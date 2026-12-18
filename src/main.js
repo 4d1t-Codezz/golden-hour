@@ -1,0 +1,740 @@
+import * as THREE from 'three';
+import { sharedUniforms } from './render/sharedLighting.js';
+import { jitterSequence } from './core/halton.js';
+import { CPU_FALLBACK_TARGET_MS, QUALITY_TIERS, budgetScale, DynamicScale, frameCostSample } from './core/quality.js';
+import { createVehicle, resetVehicle, stepVehicle } from './game/vehicle.js';
+import { createInput } from './game/input.js';
+import { createChaseCamera } from './game/chaseCamera.js';
+import { createCollision } from './game/collision.js';
+import { createDamage } from './game/damage.js';
+import { createWorld } from './world/world.js';
+import { BODY_PIVOT_HEIGHT, TRACK_HALF, WHEELBASE_HALF, createCar } from './world/car.js';
+import { createShadowAtlas } from './render/shadows.js';
+import { createReflectionProbe } from './render/probe.js';
+import { createPlanarMirror } from './render/mirror.js';
+import { createFullscreen } from './render/fullscreen.js';
+import { createTAA } from './render/taa.js';
+import { createPost } from './render/post.js';
+import { createGpuTimer } from './render/gpuTimer.js';
+import { createUI } from './ui/menu.js';
+import { createLapTimer } from './ui/lapTimer.js';
+import { showcaseCameraPose } from './ui/showcaseCamera.js';
+import { createCarAudio } from './audio/carAudio.js';
+import { createAudioStateTracker } from './audio/audioState.js';
+
+const CAMERA_NEAR = 0.25;
+const CAMERA_FAR = 8000;
+const MAX_PIXEL_RATIO = 2;
+const MIRROR_SCALE = 0.4625;
+const PROBE_SIZE = 256;
+// The probe floats at roughly the car's mid-height so the bonnet reflects the horizon level.
+const PROBE_HEIGHT = 0.9;
+// The shadow window is centred ahead of the car, where the driver is looking.
+const SHADOW_FOCUS_AHEAD = 25;
+
+const JITTER_DRIVING = jitterSequence(8);
+// Accumulation while parked sees every sample once, so a longer sequence upsamples better.
+const JITTER_PARKED = jitterSequence(64);
+
+const PARKED_SPEED = 0.05;
+const PARK_SETTLE_SECONDS = 0.3;
+const ACCUMULATION_TARGET = 64;
+// At parking time the history already blends roughly this many frames, so starting the count
+// here avoids a visible step back to a single aliased sample.
+const ACCUMULATION_START = 4;
+
+const GRAIN_AMOUNT = 0.35;
+const TIER_KEYS = ['low', 'auto', 'high', 'ultra'];
+
+const CAR_WORLD_LIMIT = 20;
+// The damage text promises a "small time penalty" for a full repair.
+const REPAIR_PENALTY_SECONDS = 5;
+// Closing speed (m/s) that plays the heaviest crash sound.
+const IMPACT_FULL_SPEED = 20;
+// Daytime running lights; the headlights come up fully inside a tunnel.
+const DRL_LEVEL = 0.3;
+
+// A timeout rather than requestAnimationFrame: background tabs never fire rAF, and start-up
+// must still complete there.
+const yieldToPaint = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+function createSceneTarget(width, height) {
+  const depthTexture = new THREE.DepthTexture(width, height, THREE.UnsignedIntType);
+  depthTexture.minFilter = THREE.NearestFilter;
+  depthTexture.magFilter = THREE.NearestFilter;
+  const target = new THREE.WebGLRenderTarget(width, height, {
+    type: THREE.UnsignedByteType,
+    format: THREE.RGBAFormat,
+    // TAA samples the current frame bilinearly at display resolution: this is the upscale.
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    generateMipmaps: false,
+    depthBuffer: true,
+    depthTexture,
+  });
+  target.texture.colorSpace = THREE.NoColorSpace;
+  return target;
+}
+
+async function main() {
+  const canvas = document.getElementById('view');
+  // Created first so the loading screen reports progress. The callbacks run only after start-up
+  // (menus are inert while loading), by which time everything they use exists; see "Session".
+  const ui = createUI({
+    getDamageReport: () => damage.report(),
+    onDrive: () => startDriving(),
+    onResume: () => audio.resume(),
+    onResetCar: () => resetToRoad(),
+    onRepairCar: () => repairCar(),
+    onQuitToMenu: () => quitToMenu(),
+    onSettingsChange: (settings) => applySettings(settings),
+    onLiveryChange: (livery) => {
+      carModel.setLivery(livery);
+      // The parked image is converged and no longer re-rendered: the new paint must restart it.
+      invalidated = true;
+    },
+    onModeChange: (mode) => uiModeChanged(mode),
+  });
+  ui.setLoadingProgress(0.08, 'Building world');
+  // Let the loading screen paint before the synchronous world generation blocks the thread.
+  await yieldToPaint();
+
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: false,
+    alpha: false,
+    stencil: false,
+    powerPreference: 'high-performance',
+  });
+  renderer.setPixelRatio(1);
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.info.autoReset = false;
+  // The scene target holds gamma-encoded colour, so the clear colour is the encoded fog colour.
+  const fog = sharedUniforms.uFogColor.value;
+  renderer.setClearColor(new THREE.Color(fog.r ** (1 / 2.2), fog.g ** (1 / 2.2), fog.b ** (1 / 2.2)), 1);
+
+  // Start fetching the car model first so the download overlaps the world generation below.
+  let worldBuilt = false;
+  const carModel = createCar({
+    onProgress: (fraction) => {
+      if (worldBuilt) ui.setLoadingProgress(0.75 + 0.25 * fraction, 'Loading car');
+    },
+  });
+  const world = createWorld(renderer);
+  worldBuilt = true;
+  const { track, road, terrain, tunnel, vegetation, forest } = world;
+  // Eye adaptation multiplies the base exposure while the camera is inside a tunnel.
+  const baseExposure = sharedUniforms.uExposure.value;
+
+  const scene = new THREE.Scene();
+  scene.add(...world.objects, carModel.group);
+
+  const probe = createReflectionProbe(renderer, PROBE_SIZE);
+  carModel.setEnvMap(probe.texture);
+  const mirror = createPlanarMirror(renderer);
+  road.setMirror(mirror.texture, mirror.textureMatrix);
+  const shadows = createShadowAtlas(renderer);
+  const fullscreen = createFullscreen();
+  const taa = createTAA(renderer, fullscreen);
+  const post = createPost(renderer, fullscreen);
+  const gpuTimer = createGpuTimer(renderer);
+
+  const camera = new THREE.PerspectiveCamera(ui.settings.fov, 1, CAMERA_NEAR, CAMERA_FAR);
+  const chase = createChaseCamera(camera, terrain.heightAt);
+  const input = createInput(window);
+
+  // ---- Car audio: browsers only allow an AudioContext to start from a user gesture ----------
+  const audio = createCarAudio();
+  const audioState = createAudioStateTracker();
+  // Menus start audio from the Drive button instead; a click on the title screen must not.
+  const startAudio = () => {
+    if (ui.isPaused()) return;
+    audio.start();
+    window.removeEventListener('keydown', startAudio);
+    window.removeEventListener('pointerdown', startAudio);
+  };
+  window.addEventListener('keydown', startAudio);
+  window.addEventListener('pointerdown', startAudio);
+
+  // Recreated (not resized) on every size change: resizing a target whose depth texture has
+  // already been sampled leaves the old depth storage attached and the framebuffer incomplete.
+  let sceneTargets = [createSceneTarget(1, 1), createSceneTarget(1, 1)];
+  let currentTargetIndex = 0;
+
+  // ---- The car: simulation, collisions, damage ---------------------------------------------
+  const start = track.startPose;
+  const car = createVehicle(start.x, start.z, start.heading);
+  let rollDistance = 0;
+  const collision = createCollision({ track, extraColliders: world.colliders });
+  const damage = createDamage();
+  car.modifiers = damage.modifiers();
+
+  // ---- Sizing and quality -------------------------------------------------------------------
+  const size = { displayWidth: 0, displayHeight: 0, renderWidth: 0, renderHeight: 0, scale: 1 };
+  let tierKey = ui.settings.quality;
+  let motionBlurAmount = 1;
+  let dynamicScale = null;
+  let lastGpuSample = null;
+  let smoothedFrameMs = 16.7;
+
+  function targetScale() {
+    const tier = QUALITY_TIERS[tierKey];
+    const budget = budgetScale(size.displayWidth * size.displayHeight, tier.pixels);
+    if (!tier.dynamic) {
+      dynamicScale = null;
+      return budget;
+    }
+    if (!dynamicScale || dynamicScale.maxScale !== budget) {
+      dynamicScale = new DynamicScale(budget, gpuTimer.supported ? undefined : CPU_FALLBACK_TARGET_MS);
+    }
+    return dynamicScale.scale;
+  }
+
+  /** Returns true when anything was reallocated (the accumulated image is then stale). */
+  function applySizes() {
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+    const displayWidth = Math.max(1, Math.floor(canvas.clientWidth * pixelRatio));
+    const displayHeight = Math.max(1, Math.floor(canvas.clientHeight * pixelRatio));
+    let changed = false;
+    if (displayWidth !== size.displayWidth || displayHeight !== size.displayHeight) {
+      size.displayWidth = displayWidth;
+      size.displayHeight = displayHeight;
+      renderer.setSize(displayWidth, displayHeight, false);
+      taa.setSize(displayWidth, displayHeight);
+      post.setSize(displayWidth, displayHeight);
+      camera.aspect = displayWidth / displayHeight;
+      changed = true;
+    }
+    const scale = targetScale();
+    const renderWidth = Math.max(1, Math.round(displayWidth * scale));
+    const renderHeight = Math.max(1, Math.round(displayHeight * scale));
+    if (renderWidth !== size.renderWidth || renderHeight !== size.renderHeight) {
+      size.renderWidth = renderWidth;
+      size.renderHeight = renderHeight;
+      for (const target of sceneTargets) {
+        target.depthTexture.dispose();
+        target.dispose();
+      }
+      sceneTargets = [createSceneTarget(renderWidth, renderHeight), createSceneTarget(renderWidth, renderHeight)];
+      mirror.setSize(renderWidth * MIRROR_SCALE, renderHeight * MIRROR_SCALE);
+      taa.reset();
+      changed = true;
+    }
+    size.scale = scale;
+    return changed;
+  }
+
+  // ---- Car placement ------------------------------------------------------------------------
+  const carGround = { slope: 0, bank: 0 };
+  // The body hangs from a pivot above the chassis. bodyFrame is the body's own frame with the
+  // pivot height taken back out, so offsets in car space (rigid cameras, TAA) stay valid.
+  const bodyPivot = carModel.group.getObjectByName('carBodyPivot');
+  const unpivot = new THREE.Matrix4().makeTranslation(0, -BODY_PIVOT_HEIGHT, 0);
+  const bodyFrame = new THREE.Matrix4();
+  const bodyFrameInverse = new THREE.Matrix4();
+  const bodyFramePrevious = new THREE.Matrix4();
+
+  function placeCar() {
+    const forwardX = Math.sin(car.heading);
+    const forwardZ = Math.cos(car.heading);
+    // The car's left (+x in its own frame) in world space.
+    const leftX = forwardZ;
+    const leftZ = -forwardX;
+    const h = terrain.heightAt;
+    const front = h(car.x + forwardX * WHEELBASE_HALF, car.z + forwardZ * WHEELBASE_HALF);
+    const back = h(car.x - forwardX * WHEELBASE_HALF, car.z - forwardZ * WHEELBASE_HALF);
+    const left = h(car.x + leftX * TRACK_HALF, car.z + leftZ * TRACK_HALF);
+    const right = h(car.x - leftX * TRACK_HALF, car.z - leftZ * TRACK_HALF);
+    const ground = Math.max((front + back + left + right) * 0.25, h(car.x, car.z));
+
+    // Road attitude under the wheels feeds the next vehicle step (gravity on slopes and banking).
+    carGround.slope = Math.atan2(front - back, WHEELBASE_HALF * 2);
+    carGround.bank = Math.atan2(left - right, TRACK_HALF * 2);
+    // Collisions tell a road deck overhead from the one under the car by this height.
+    car.y = ground;
+
+    // The chassis follows the ground; the body moves on its springs relative to it.
+    const group = carModel.group;
+    group.position.set(car.x, ground, car.z);
+    // Euler YXZ: yaw first, then pitch about the car's own x axis, then roll about its z axis.
+    // A positive x rotation tips the nose down, hence the minus sign for a raised front.
+    group.rotation.set(-carGround.slope, car.heading, carGround.bank, 'YXZ');
+    carModel.setBodyPose(car.body);
+    carModel.setWheelCompression(car.wheelCompression);
+    carModel.setWheels(car.steerAngle, rollDistance);
+    group.updateMatrixWorld(true);
+    // Shaders use the chassis for the car's contact shadow on the road.
+    sharedUniforms.uCarMatrixInv.value.copy(group.matrixWorld).invert();
+    bodyFrame.multiplyMatrices(bodyPivot.matrixWorld, unpivot);
+    bodyFrameInverse.copy(bodyFrame).invert();
+  }
+
+  function carPose() {
+    return { x: car.x, y: carModel.group.position.y, z: car.z, heading: car.heading, matrix: bodyFrame, vehicle: car };
+  }
+
+  function probePosition() {
+    return { x: car.x, y: carModel.group.position.y + PROBE_HEIGHT, z: car.z };
+  }
+
+  /** Puts the car at rest in the right-hand lane at arc length s; damage is kept. */
+  function placeOnRoad(s) {
+    const pose = track.lanePose(s);
+    resetVehicle(car, pose.x, pose.z, pose.heading);
+    input.reset();
+    collision.reset();
+    placeCar();
+    bodyFramePrevious.copy(bodyFrame);
+    chase.snap();
+    vegetation.forceUpdate();
+    forest.forceUpdate();
+    probe.renderAll(scene, probePosition());
+    taa.reset();
+  }
+
+  function resetToRoad() {
+    placeOnRoad(track.project(car.x, car.z).s);
+  }
+
+  // ---- Per-pass statistics for the HUD -----------------------------------------------------
+  const passStats = new Map();
+  function measurePass(name, targetSize, draw) {
+    renderer.info.reset();
+    const rendered = draw();
+    if (rendered !== false) {
+      passStats.set(name, {
+        name,
+        size: targetSize,
+        calls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+      });
+    }
+    return rendered;
+  }
+
+  // Anything that invalidates the converged image restarts the parked accumulation.
+  let invalidated = true;
+
+  function setTier(key) {
+    if (!QUALITY_TIERS[key]) return;
+    tierKey = key;
+    dynamicScale = null;
+    ui.setSetting('quality', key);
+    invalidated = true;
+  }
+
+  // ---- Session: menus, settings, lap timing, damage read-outs --------------------------------
+  const lapTimer = createLapTimer(track.length);
+  // Race clock: advances only while driving, so pausing never costs lap time.
+  let raceTime = 0;
+  let showcaseTime = 0;
+
+  function updateDrivingUi(dt, s) {
+    raceTime += dt;
+    lapTimer.update(s, raceTime);
+    const events = damage.takeEvents();
+    if (events.length) {
+      const report = damage.report();
+      ui.showDamage(report, events);
+      carModel.setDamage(report);
+    }
+    ui.updateHud({
+      speed: car.speed,
+      rpm: car.rpm,
+      gear: car.gear,
+      shiftEvent: car.shiftEvent,
+      idleRpm: car.idleRpm,
+      redline: car.redline,
+      maxRpm: car.maxRpm,
+      section: track.sectionAt(s).kind,
+      lap: lapTimer.state(raceTime),
+    });
+  }
+
+  function applyShowcaseCamera() {
+    const pose = showcaseCameraPose({
+      screen: ui.screen === 'garage' ? 'garage' : 'title',
+      time: showcaseTime,
+      car: { x: car.x, y: carModel.group.position.y, z: car.z, heading: car.heading },
+      view: ui.garageView,
+      groundAt: terrain.heightAt,
+    });
+    camera.position.set(pose.position.x, pose.position.y, pose.position.z);
+    camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
+    camera.fov = ui.settings.fov;
+  }
+
+  function applySettings(settings) {
+    if (settings.quality !== tierKey) setTier(settings.quality);
+    motionBlurAmount = settings.motionBlur ? 1 : 0;
+    chase.setBaseFov(settings.fov);
+    audio.setVolume({ master: settings.masterVolume, engine: settings.engineVolume, effects: settings.effectsVolume });
+    invalidated = true;
+  }
+
+  function startDriving() {
+    // Called from the Drive button's click: a user gesture, so the AudioContext may start.
+    audio.start();
+    audio.resume();
+    input.reset();
+    chase.snap();
+  }
+
+  function clearDamage() {
+    damage.repair();
+    damage.takeEvents();
+    carModel.setDamage(damage.report());
+    invalidated = true;
+  }
+
+  function repairCar() {
+    clearDamage();
+    lapTimer.addPenalty(REPAIR_PENALTY_SECONDS);
+    ui.showDamage(damage.report());
+    ui.toast(`Car repaired · +${REPAIR_PENALTY_SECONDS} s`);
+  }
+
+  function quitToMenu() {
+    // A fresh start: back to the line with a clean car and no lap history.
+    clearDamage();
+    lapTimer.reset();
+    raceTime = 0;
+    placeOnRoad(0);
+  }
+
+  function uiModeChanged(mode) {
+    // Silence the engine in menus; the render loop keeps running behind them.
+    if (mode === 'driving') chase.snap();
+    else audio.suspend();
+    invalidated = true;
+  }
+
+  carModel.setLivery(ui.livery);
+  applySettings(ui.settings);
+
+  window.addEventListener('resize', () => {
+    invalidated = true;
+  });
+
+  // ---- Matrices kept across frames --------------------------------------------------------
+  const viewProj = new THREE.Matrix4();
+  const prevViewProj = new THREE.Matrix4();
+  const invViewProj = new THREE.Matrix4();
+  const invViewProjJittered = new THREE.Matrix4();
+  const sunClip = new THREE.Vector4();
+  const sunUv = new THREE.Vector2();
+  const lastCameraPosition = new THREE.Vector3();
+  const lastCameraQuaternion = new THREE.Quaternion();
+
+  // ---- Initial state ------------------------------------------------------------------------
+  applySizes();
+  placeCar();
+  bodyFramePrevious.copy(bodyFrame);
+  chase.update(carPose(), 0);
+  camera.updateMatrixWorld();
+  camera.updateProjectionMatrix();
+  prevViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  vegetation.update(car.x, car.z, Math.sin(car.heading), Math.cos(car.heading));
+  forest.update(car.x, car.z, Math.sin(car.heading), Math.cos(car.heading));
+  probe.renderAll(scene, probePosition());
+
+  let frameIndex = 0;
+  let lastNow = performance.now();
+  let fps = 60;
+  let settledSeconds = 0;
+  let parked = false;
+  let accumulated = 0;
+  // Set only by the ?debug test hook to drive the car from a script.
+  let controlsOverride = null;
+  // While a test script steps the clock, real animation frames must not move the simulation.
+  let scriptedClock = false;
+
+  function handlePressedKeys() {
+    for (const code of input.takePressed()) {
+      if (code === 'KeyR') resetToRoad();
+      else if (code === 'KeyC') chase.cycleMode();
+      else if (code === 'KeyH') ui.toggleHud();
+      else if (code.startsWith('Digit')) setTier(TIER_KEYS[Number(code.slice(5)) - 1]);
+      if (code !== 'KeyH') invalidated = true;
+    }
+  }
+
+  function updateDynamicScale(frameMs) {
+    if (!dynamicScale || parked) return;
+    if (gpuTimer.supported) {
+      if (gpuTimer.lastMs == null || gpuTimer.lastMs === lastGpuSample) return;
+      lastGpuSample = gpuTimer.lastMs;
+      dynamicScale.update(frameCostSample(gpuTimer.lastMs, frameMs, dynamicScale.targetMs));
+    } else {
+      dynamicScale.update(frameMs);
+    }
+  }
+
+  function sunScreenPosition() {
+    const sunDir = sharedUniforms.uSunDir.value;
+    sunClip.set(
+      camera.position.x + sunDir.x * 1000,
+      camera.position.y + sunDir.y * 1000,
+      camera.position.z + sunDir.z * 1000,
+      1,
+    ).applyMatrix4(viewProj);
+    if (sunClip.w <= 0) return 0;
+    const ndcX = sunClip.x / sunClip.w;
+    const ndcY = sunClip.y / sunClip.w;
+    sunUv.set(ndcX * 0.5 + 0.5, ndcY * 0.5 + 0.5);
+    // Shafts fade out as the sun leaves the frame instead of switching off at the edge.
+    const outside = Math.max(Math.abs(ndcX), Math.abs(ndcY)) - 1;
+    return THREE.MathUtils.clamp(1 - outside / 0.4, 0, 1);
+  }
+
+  /** One simulation step while driving: physics, collisions, damage, car visuals, sound, HUD. */
+  function simulate(dt) {
+    const controls = controlsOverride ? controlsOverride(car) : input.controls(dt, car.speed);
+    const grip = terrain.surfaceGripAt(car.x, car.z);
+    stepVehicle(car, controls, dt, grip, carGround);
+    const limit = terrain.extent - CAR_WORLD_LIMIT;
+    if (Math.abs(car.x) > limit || Math.abs(car.z) > limit) {
+      car.x = THREE.MathUtils.clamp(car.x, -limit, limit);
+      car.z = THREE.MathUtils.clamp(car.z, -limit, limit);
+      car.speed *= 0.5;
+    }
+    let impactSpeed = 0;
+    for (const impact of collision.step(car, dt)) {
+      damage.applyImpact(impact);
+      impactSpeed = Math.max(impactSpeed, impact.speed);
+    }
+    damage.update(dt);
+    car.modifiers = damage.modifiers();
+    rollDistance += car.speed * dt;
+    placeCar();
+
+    const tunnelFactor = tunnel.tunnelFactorAt(car.x, car.y + 1, car.z);
+    carModel.setLights({
+      brake: car.brake,
+      reverse: car.gear === -1 ? 1 : 0,
+      headlights: Math.max(DRL_LEVEL, tunnelFactor),
+    });
+    audio.update(
+      audioState.update(car, controls, { grip, tunnel: tunnelFactor, impact: Math.min(1, impactSpeed / IMPACT_FULL_SPEED) }),
+      dt,
+    );
+    updateDrivingUi(dt, track.project(car.x, car.z).s);
+  }
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (!scriptedClock) tick(now);
+  }
+
+  function tick(now) {
+    const frameMs = now - lastNow;
+    const dt = Math.min(Math.max(frameMs / 1000, 0), 1 / 20);
+    lastNow = now;
+    if (frameMs > 0) fps += (1000 / frameMs - fps) * 0.1;
+    smoothedFrameMs += (frameMs - smoothedFrameMs) * 0.1;
+
+    // Menus freeze the simulation; scripted ?debug steps always simulate.
+    const paused = ui.isPaused() && !scriptedClock;
+    if (paused) input.takePressed();
+    else handlePressedKeys();
+
+    if (!paused) {
+      simulate(dt);
+      chase.update(carPose(), dt);
+    } else if (ui.mode === 'title' || ui.screen === 'garage') {
+      showcaseTime += dt;
+      applyShowcaseCamera();
+    }
+    camera.updateMatrixWorld();
+    sharedUniforms.uExposure.value = baseExposure * tunnel.update(camera.position, dt);
+
+    // ---- Parked detection ----
+    const cameraMoved =
+      camera.position.distanceToSquared(lastCameraPosition) > 1e-8 ||
+      1 - Math.abs(camera.quaternion.dot(lastCameraQuaternion)) > 1e-10;
+    lastCameraPosition.copy(camera.position);
+    lastCameraQuaternion.copy(camera.quaternion);
+    if (cameraMoved || invalidated) settledSeconds = 0;
+    else settledSeconds += dt;
+
+    const wantParked =
+      Math.abs(car.speed) < PARKED_SPEED && !input.isDriving() && settledSeconds >= PARK_SETTLE_SECONDS;
+    if (wantParked && !parked) accumulated = ACCUMULATION_START;
+    parked = wantParked;
+
+    updateDynamicScale(smoothedFrameMs);
+    // Reallocated targets hold nothing worth accumulating: start the parked wait over.
+    if (applySizes() && parked) {
+      parked = false;
+      settledSeconds = 0;
+    }
+    invalidated = false;
+
+    const converged = parked && accumulated >= ACCUMULATION_TARGET;
+    if (!converged) {
+      renderFrame(dt);
+      frameIndex++;
+    }
+
+    const plants = vegetation.instanceCounts();
+    ui.updateStats(now, {
+      fps,
+      cpuMs: smoothedFrameMs,
+      gpuMs: gpuTimer.lastMs,
+      renderWidth: size.renderWidth,
+      renderHeight: size.renderHeight,
+      displayWidth: size.displayWidth,
+      displayHeight: size.displayHeight,
+      scale: size.scale,
+      cameraMode: chase.modeName(),
+      treesVisible: plants.visible,
+      treesTotal: plants.scattered,
+      forest: forest.instanceCounts(),
+      parked,
+      accumulated: Math.min(accumulated, ACCUMULATION_TARGET),
+      accumulationTarget: ACCUMULATION_TARGET,
+      speed: car.speed,
+      passes: [...passStats.values()],
+    });
+  }
+
+  function renderFrame(dt) {
+    gpuTimer.begin();
+    // Frozen time while parked keeps animated detail (clouds, ripples, sky dither) identical
+    // between accumulated samples.
+    if (!parked) sharedUniforms.uTime.value += dt;
+
+    camera.updateProjectionMatrix();
+    viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    invViewProj.copy(viewProj).invert();
+
+    if (!parked) {
+      const forwardX = Math.sin(car.heading);
+      const forwardZ = Math.cos(car.heading);
+      vegetation.update(car.x, car.z, forwardX, forwardZ);
+      forest.update(car.x, car.z, forwardX, forwardZ);
+      measurePass('shadow tile', '1024²', () =>
+        shadows.update(scene, car.x + forwardX * SHADOW_FOCUS_AHEAD, car.z + forwardZ * SHADOW_FOCUS_AHEAD, dt, car.y),
+      );
+      measurePass('probe face', `${PROBE_SIZE}²`, () => probe.update(scene, probePosition()));
+      measurePass('mirror', `${Math.round(size.renderWidth * MIRROR_SCALE)}x${Math.round(size.renderHeight * MIRROR_SCALE)}`, () =>
+        // Reflect about the road under the car: the track is not flat.
+        mirror.render(scene, camera, car.y),
+      );
+    }
+
+    // Sub-pixel jitter at render resolution, applied after the mirror used the clean projection.
+    const jitter = parked ? JITTER_PARKED[accumulated % JITTER_PARKED.length] : JITTER_DRIVING[frameIndex % JITTER_DRIVING.length];
+    camera.projectionMatrix.elements[8] += (jitter[0] * 2) / size.renderWidth;
+    camera.projectionMatrix.elements[9] += (jitter[1] * 2) / size.renderHeight;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    invViewProjJittered.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
+
+    const sceneTarget = sceneTargets[currentTargetIndex];
+    const previousTarget = sceneTargets[1 - currentTargetIndex];
+    measurePass('main', `${size.renderWidth}x${size.renderHeight}`, () => {
+      renderer.setRenderTarget(sceneTarget);
+      renderer.autoClear = true;
+      renderer.render(scene, camera);
+    });
+
+    const historyWeight = parked ? accumulated / (accumulated + 1) : 0.9;
+    let resolved;
+    measurePass('taa', `${size.displayWidth}x${size.displayHeight}`, () => {
+      resolved = taa.resolve({
+        colorTexture: sceneTarget.texture,
+        depthTexture: sceneTarget.depthTexture,
+        prevDepthTexture: previousTarget.depthTexture,
+        renderWidth: size.renderWidth,
+        renderHeight: size.renderHeight,
+        invViewProjJittered,
+        viewProjUnjittered: viewProj,
+        prevViewProjUnjittered: prevViewProj,
+        // Car pixels are mostly body, which moves on its springs: reproject them with it.
+        carMatrixInv: bodyFrameInverse,
+        prevCarMatrix: bodyFramePrevious,
+        near: camera.near,
+        far: camera.far,
+        historyWeight,
+        clamp: !parked,
+        reset: false,
+      });
+    });
+
+    const sunVisible = sunScreenPosition();
+    measurePass('post', `${size.displayWidth}x${size.displayHeight}`, () =>
+      post.render({
+        colorTexture: resolved,
+        depthTexture: sceneTarget.depthTexture,
+        invViewProj,
+        prevViewProj,
+        sunUv,
+        sunVisible,
+        time: sharedUniforms.uTime.value,
+        motionBlur: parked ? 0 : motionBlurAmount,
+        grain: GRAIN_AMOUNT,
+      }),
+    );
+    gpuTimer.end();
+
+    if (parked) accumulated++;
+    prevViewProj.copy(viewProj);
+    bodyFramePrevious.copy(bodyFrame);
+    currentTargetIndex = 1 - currentTargetIndex;
+  }
+
+  // Test hook: advances the simulation and renders without requestAnimationFrame, which a
+  // background tab never fires. Only exposed when the page is opened with ?debug.
+  const debugMode = new URLSearchParams(location.search).has('debug');
+  if (debugMode) {
+    window.__drive = {
+      step(frames = 1, frameMs = 1000 / 60, controls = null) {
+        scriptedClock = true;
+        controlsOverride = controls;
+        for (let i = 0; i < frames; i++) tick(lastNow + frameMs);
+        controlsOverride = null;
+      },
+      resume() {
+        scriptedClock = false;
+        lastNow = performance.now();
+      },
+      setMotionBlur(amount) {
+        motionBlurAmount = amount;
+      },
+      // Puts the car in the right lane at arc length s, for checking each section of the lap.
+      teleport: placeOnRoad,
+      state: () => ({ car: { ...car }, parked, accumulated, size: { ...size }, passes: [...passStats.values()] }),
+      ui,
+      track,
+      world,
+      collision,
+      damage,
+      audio,
+      carModel,
+      renderer,
+      scene,
+      camera,
+      shadows,
+      gpuTimer,
+      post,
+      taa,
+      mirror,
+      probe,
+    };
+  }
+
+  ui.setLoadingProgress(0.75, 'Loading car');
+  await carModel.ready;
+  ui.setLoadingProgress(1, 'Ready');
+  // ?debug skips the menus so scripted checks and screenshots start on the road.
+  ui.finishLoading(debugMode ? null : 'title');
+  requestAnimationFrame(frame);
+}
+
+main().catch((error) => {
+  console.error(error);
+  const label = document.querySelector('#loading .ui-loading-label');
+  document.getElementById('loading')?.classList.add('is-error');
+  if (label) label.textContent = `Failed to start: ${error.message}`;
+});

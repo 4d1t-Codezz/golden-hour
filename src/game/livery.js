@@ -1,0 +1,181 @@
+// Car livery: the paint scheme a player picks in the livery editor. Plain data, so it can be
+// stored in localStorage and shared; car.setLivery() turns it into shader uniforms.
+
+export const FINISHES = Object.freeze(['gloss', 'metallic', 'pearl', 'matte', 'satin']);
+export const STRIPE_STYLES = Object.freeze(['none', 'center', 'twin', 'side', 'hood']);
+export const MAX_NUMBER_LENGTH = 3;
+
+/** The model's own blue-grey metallic, so a fresh game looks like it always has. */
+export const DEFAULT_LIVERY = Object.freeze({
+  paint: '#7d868b',
+  finish: 'metallic',
+  flake: 0.6,
+  accent: '#7d868b',
+  stripes: 'none',
+  stripeColor: '#f2f2ee',
+  number: '',
+  numberColor: '#111111',
+  wheelColor: '#65666a',
+  caliperColor: '#98342b',
+  windowTint: 0.55,
+});
+
+const preset = (id, name, overrides) => Object.freeze({ id, name, livery: Object.freeze({ ...DEFAULT_LIVERY, ...overrides }) });
+
+export const LIVERY_PRESETS = Object.freeze([
+  preset('ice-grey', 'Ice Grey Metallic', {}),
+  preset('chalk', 'Chalk', {
+    paint: '#bdb9ae',
+    finish: 'gloss',
+    flake: 0,
+    accent: '#18191b',
+    wheelColor: '#1d1e20',
+    caliperColor: '#b3141c',
+  }),
+  preset('guards-red', 'Guards Red', {
+    paint: '#b8121c',
+    finish: 'gloss',
+    flake: 0,
+    accent: '#b8121c',
+    wheelColor: '#161618',
+    caliperColor: '#e8b100',
+  }),
+  preset('shark-blue', 'Shark Blue', {
+    paint: '#1e57c2',
+    finish: 'gloss',
+    flake: 0.1,
+    accent: '#121315',
+    wheelColor: '#18191b',
+    caliperColor: '#c9a227',
+  }),
+  preset('python-green', 'Python Green', {
+    paint: '#4f9e2f',
+    finish: 'gloss',
+    flake: 0.05,
+    accent: '#121315',
+    wheelColor: '#141416',
+    caliperColor: '#151515',
+  }),
+  preset('obsidian', 'Obsidian & Gold', {
+    paint: '#0c0d10',
+    finish: 'metallic',
+    flake: 0.7,
+    accent: '#0c0d10',
+    wheelColor: '#a3823f',
+    caliperColor: '#1b1b1d',
+    windowTint: 0.8,
+  }),
+  preset('heritage', 'Heritage Stripes', {
+    paint: '#ecebe5',
+    finish: 'gloss',
+    flake: 0,
+    accent: '#ecebe5',
+    stripes: 'twin',
+    stripeColor: '#16295a',
+    wheelColor: '#c9cacc',
+    caliperColor: '#16295a',
+    windowTint: 0.4,
+  }),
+  preset('endurance', 'Endurance #47', {
+    paint: '#10233f',
+    finish: 'satin',
+    flake: 0.2,
+    accent: '#f08a00',
+    stripes: 'side',
+    stripeColor: '#f08a00',
+    number: '47',
+    numberColor: '#111111',
+    wheelColor: '#18191b',
+    caliperColor: '#f08a00',
+  }),
+]);
+
+const HEX_COLOR = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i;
+
+/** '#rrggbb' in lower case for a valid '#rgb' / '#rrggbb' (hash optional), else the fallback. */
+export function sanitizeColor(value, fallback) {
+  if (typeof value !== 'string') return fallback;
+  const match = HEX_COLOR.exec(value.trim());
+  if (!match) return fallback;
+  const digits = match[1].length === 3 ? [...match[1]].map((d) => d + d).join('') : match[1];
+  return `#${digits.toLowerCase()}`;
+}
+
+function sanitizeUnit(value, fallback) {
+  const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  if (typeof number !== 'number' || !Number.isFinite(number)) return fallback;
+  return Math.min(1, Math.max(0, number));
+}
+
+const sanitizeChoice = (value, choices, fallback) => (choices.includes(value) ? value : fallback);
+
+/** Race number: upper-case letters and digits only (the decal font has nothing else), max 3. */
+export function sanitizeNumber(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return '';
+  return String(value)
+    .toUpperCase()
+    .replace(/[^0-9A-Z]/g, '')
+    .slice(0, MAX_NUMBER_LENGTH);
+}
+
+/**
+ * A complete, valid livery from anything (typically JSON read back from localStorage, which a
+ * user or an older version may have left malformed). Each bad or missing field falls back to
+ * DEFAULT_LIVERY's value; unknown fields are dropped.
+ */
+export function sanitizeLivery(input) {
+  const source = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  const d = DEFAULT_LIVERY;
+  const paint = sanitizeColor(source.paint, d.paint);
+  return {
+    paint,
+    finish: sanitizeChoice(source.finish, FINISHES, d.finish),
+    flake: sanitizeUnit(source.flake, d.flake),
+    // A livery saved before accents existed keeps one colour all over.
+    accent: sanitizeColor(source.accent, paint),
+    stripes: sanitizeChoice(source.stripes, STRIPE_STYLES, d.stripes),
+    stripeColor: sanitizeColor(source.stripeColor, d.stripeColor),
+    number: sanitizeNumber(source.number),
+    numberColor: sanitizeColor(source.numberColor, d.numberColor),
+    wheelColor: sanitizeColor(source.wheelColor, d.wheelColor),
+    caliperColor: sanitizeColor(source.caliperColor, d.caliperColor),
+    windowTint: sanitizeUnit(source.windowTint, d.windowTint),
+  };
+}
+
+/**
+ * Clear-coat and pigment parameters for a finish, as the paint shader consumes them.
+ *  coat: strength of the clear coat's reflection (0 = none).
+ *  coatRoughness: blur of that reflection; matte and satin scatter it into a broad sheen.
+ *  flake: weight of the metallic flake layer; solid finishes only get what the player dialled in.
+ *  pearl: strength of the angle-dependent colour shift of mica pigment.
+ */
+export function finishParams(livery) {
+  const { finish, flake } = sanitizeLivery(livery);
+  switch (finish) {
+    case 'gloss':
+      return { coat: 1, coatRoughness: 0.03, flake: flake * 0.5, pearl: 0 };
+    case 'metallic':
+      return { coat: 1, coatRoughness: 0.03, flake, pearl: 0 };
+    case 'pearl':
+      return { coat: 1, coatRoughness: 0.03, flake: Math.max(flake, 0.3), pearl: 1 };
+    case 'satin':
+      return { coat: 0.55, coatRoughness: 0.32, flake, pearl: 0 };
+    case 'matte':
+      return { coat: 0.25, coatRoughness: 0.6, flake: flake * 0.6, pearl: 0 };
+    default:
+      throw new Error(`Unknown finish ${finish}`);
+  }
+}
+
+/** Relative luminance (0..1) of an sRGB '#rrggbb' colour. */
+export function luminance(hex) {
+  const value = parseInt(sanitizeColor(hex, '#000000').slice(1), 16);
+  const channel = (shift) => (((value >> shift) & 255) / 255) ** 2.2;
+  return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
+}
+
+/** The disc behind a race number: off-white under dark digits, near-black under light ones. */
+export function roundelColor(numberColor) {
+  return luminance(numberColor) > 0.35 ? '#141414' : '#f1f0ea';
+}

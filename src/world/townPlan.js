@@ -1,0 +1,444 @@
+/**
+ * Where everything in the town goes: terraced rows of houses behind the sidewalks, a church with
+ * its tower behind a small plaza, two dead-end side streets with parked cars, street lamps and
+ * zebra crossings. Pure (no three.js) so the layout is unit tested against the real track.
+ *
+ * Every building, side street and the plaza is an oriented rectangle
+ * { cx, cz, hx, hz, ax, away }: `ax` is the unit direction along the street (half size hx),
+ * `away` the unit direction from the street into the plot (half size hz). For a house its front
+ * wall is the edge nearest the street.
+ */
+
+export const TOWN_LAYOUT = Object.freeze({
+  /** The sidewalk starts this far beyond the road edge, behind the roadside gutter and curb. */
+  curbOffset: 0.9,
+  /** Lateral distance from the centre-line to the house fronts. */
+  buildingFront: 8.6,
+  /** The sidewalk runs on under the house fronts so no gap shows at their base. */
+  sidewalkOuter: 9.0,
+  sidewalkHeight: 0.15,
+  lampLateral: 5.35,
+  lampSpacing: 30,
+  /** Rows start and end this far inside the town section, so the town thins out at its edges. */
+  endMargin: 18,
+  stubHalfWidth: 3.5,
+  stubSidewalk: 1.0,
+  stubLength: 30,
+  plazaHalfLength: 15,
+  plazaDepth: 9,
+  /** contains() covers this far either side of the town street. */
+  footprintReach: 40,
+});
+
+// Linear-light colours (sRGB values raised to 2.2) so the shader can use them directly.
+const lin = (r, g, b) => [r ** 2.2, g ** 2.2, b ** 2.2];
+export const PALETTE = Object.freeze({
+  render: [
+    lin(0.86, 0.8, 0.66),
+    lin(0.8, 0.62, 0.38),
+    lin(0.82, 0.6, 0.5),
+    lin(0.62, 0.67, 0.55),
+    lin(0.62, 0.68, 0.72),
+    lin(0.88, 0.86, 0.8),
+    lin(0.72, 0.45, 0.33),
+    lin(0.88, 0.78, 0.52),
+    lin(0.7, 0.64, 0.68),
+  ],
+  brick: [lin(0.52, 0.25, 0.18), lin(0.44, 0.27, 0.2), lin(0.7, 0.58, 0.42), lin(0.38, 0.22, 0.17)],
+  stone: [lin(0.7, 0.62, 0.48), lin(0.58, 0.57, 0.53), lin(0.64, 0.58, 0.5)],
+  roofTile: [lin(0.55, 0.27, 0.17), lin(0.42, 0.26, 0.19), lin(0.5, 0.31, 0.24)],
+  roofSlate: [lin(0.22, 0.23, 0.25), lin(0.28, 0.28, 0.3)],
+  awning: [lin(0.6, 0.1, 0.08), lin(0.1, 0.35, 0.15), lin(0.1, 0.2, 0.45), lin(0.75, 0.42, 0.1), lin(0.2, 0.2, 0.2)],
+  car: [
+    lin(0.62, 0.63, 0.65),
+    lin(0.85, 0.85, 0.83),
+    lin(0.05, 0.05, 0.06),
+    lin(0.1, 0.16, 0.32),
+    lin(0.5, 0.06, 0.05),
+    lin(0.12, 0.22, 0.15),
+    lin(0.55, 0.5, 0.4),
+  ],
+});
+
+export const WALL_TYPE = Object.freeze({ RENDER: 0, BRICK: 1, STONE: 2 });
+
+/** Small deterministic PRNG (mulberry32), so the town is identical on every load. */
+function createRandom(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pick(random, list) {
+  return list[Math.floor(random() * list.length) % list.length];
+}
+
+/** Separating-axis test of two oriented rectangles; `margin` grows (or with < 0 shrinks) both. */
+export function rectanglesOverlap(a, b, margin = 0) {
+  const dx = b.cx - a.cx;
+  const dz = b.cz - a.cz;
+  for (const axis of [a.ax, a.away, b.ax, b.away]) {
+    const reachA =
+      (a.hx + margin) * Math.abs(a.ax.x * axis.x + a.ax.z * axis.z) +
+      (a.hz + margin) * Math.abs(a.away.x * axis.x + a.away.z * axis.z);
+    const reachB =
+      (b.hx + margin) * Math.abs(b.ax.x * axis.x + b.ax.z * axis.z) +
+      (b.hz + margin) * Math.abs(b.away.x * axis.x + b.away.z * axis.z);
+    if (Math.abs(dx * axis.x + dz * axis.z) >= reachA + reachB) return false;
+  }
+  return true;
+}
+
+function pointInRectangle(rect, x, z, margin = 0) {
+  const dx = x - rect.cx;
+  const dz = z - rect.cz;
+  return (
+    Math.abs(dx * rect.ax.x + dz * rect.ax.z) <= rect.hx + margin &&
+    Math.abs(dx * rect.away.x + dz * rect.away.z) <= rect.hz + margin
+  );
+}
+
+/** three.js rotation.y whose local +x is `ax` (local +x maps to (cos, -sin)). */
+const rotationFor = (ax) => Math.atan2(-ax.z, ax.x);
+
+/**
+ * Street frame at arc length s on one side (+1 right of travel, -1 left): `ax` runs along the
+ * street and `away` points from the road into that side's plots, with away = (-ax.z, ax.x) so a
+ * plot's local +z is `away` for the collision module's rotY convention.
+ */
+function streetFrame(track, s, side) {
+  const point = track.pointAt(s);
+  const tangent = track.tangentAt(s);
+  const right = { x: -tangent.z, z: tangent.x };
+  const ax = side > 0 ? { x: tangent.x, z: tangent.z } : { x: -tangent.x, z: -tangent.z };
+  const away = { x: right.x * side, z: right.z * side };
+  return { point, ax, away };
+}
+
+/** Rectangle `width` along the street and `depth` deep whose street edge is `front` m out. */
+function plot(track, s, side, front, width, depth) {
+  const { point, ax, away } = streetFrame(track, s, side);
+  const lateral = front + depth / 2;
+  return {
+    cx: point.x + away.x * lateral,
+    cz: point.z + away.z * lateral,
+    hx: width / 2,
+    hz: depth / 2,
+    ax,
+    away,
+    s,
+    side,
+    frontX: point.x + away.x * front,
+    frontZ: point.z + away.z * front,
+    roadHeight: point.y,
+  };
+}
+
+function weightedStoreys(random) {
+  const r = random();
+  if (r < 0.22) return 2;
+  if (r < 0.58) return 3;
+  if (r < 0.87) return 4;
+  return 5;
+}
+
+/**
+ * @param {object} track  createTrack() result
+ * @param {{ heightAt?: (x: number, z: number) => number }} [options]  visible ground height; the
+ *   plaza and the church stand on it. Without it everything stands at street level.
+ */
+export function planTown(track, { heightAt = null } = {}) {
+  const L = TOWN_LAYOUT;
+  const town = track.sections.find((section) => section.kind === 'town');
+  if (!town) {
+    return { buildings: [], stubs: [], plaza: null, lamps: [], parkedCars: [], crossings: [], colliders: [], section: null };
+  }
+  const random = createRandom(0x70a1);
+  const sidewalkInner = track.halfWidth + L.curbOffset;
+  const streetLevel = (roadHeight) => roadHeight + L.sidewalkHeight;
+  const groundLevel = (x, z, roadHeight) =>
+    heightAt ? Math.max(streetLevel(roadHeight), heightAt(x, z) + 0.06) : streetLevel(roadHeight);
+  const asphaltLevel = (x, z, roadHeight) =>
+    heightAt ? Math.max(roadHeight + 0.03, heightAt(x, z) + 0.06) : roadHeight + 0.03;
+
+  // The town's straight legs, found from the plan pieces so the features follow the street.
+  const legs = track.pieces.filter((piece) => piece.kind === 'town' && piece.straight !== undefined);
+  const legMiddle = (leg) => (leg.start + leg.end) / 2;
+  const [firstLeg, middleLeg, lastLeg] = [legs[0], legs[Math.floor(legs.length / 2)], legs[legs.length - 1]];
+
+  const reserved = [];
+  const buildings = [];
+
+  /** Footprint is clear of every road (by `clearance`) and of everything placed so far. */
+  function isClear(rect, clearance = L.buildingFront - 0.25) {
+    for (const other of reserved) if (rectanglesOverlap(rect, other, -0.05)) return false;
+    const stepsX = Math.max(2, Math.ceil((rect.hx * 2) / 3));
+    const stepsZ = Math.max(2, Math.ceil((rect.hz * 2) / 3));
+    for (let i = 0; i <= stepsX; i++) {
+      for (let j = 0; j <= stepsZ; j++) {
+        const a = (i / stepsX) * 2 - 1;
+        const b = (j / stepsZ) * 2 - 1;
+        const x = rect.cx + rect.ax.x * rect.hx * a + rect.away.x * rect.hz * b;
+        const z = rect.cz + rect.ax.z * rect.hx * a + rect.away.z * rect.hz * b;
+        const near = track.project(x, z);
+        if (near.distance < clearance) return false;
+        // Never beside the open road before or after the town.
+        if (track.sectionAt(near.s).kind !== 'town' && near.distance < 60) return false;
+      }
+    }
+    return true;
+  }
+
+  function houseStyle(rect, { shopAllowed = true, storeys = weightedStoreys(random) } = {}) {
+    const r = random();
+    const wallType = r < 0.5 ? WALL_TYPE.RENDER : r < 0.8 ? WALL_TYPE.BRICK : WALL_TYPE.STONE;
+    const colours = wallType === WALL_TYPE.RENDER ? PALETTE.render : wallType === WALL_TYPE.BRICK ? PALETTE.brick : PALETTE.stone;
+    let colourIndex = Math.floor(random() * colours.length);
+    // Neighbours in a row should not share a colour.
+    const previous = buildings[buildings.length - 1];
+    if (previous && previous.wallType === wallType && previous.colourIndex === colourIndex) {
+      colourIndex = (colourIndex + 1) % colours.length;
+    }
+    const storeyHeight = 2.95 + random() * 0.35;
+    const shop = shopAllowed && random() < 0.55;
+    const groundHeight = storeyHeight + (shop ? 0.8 : 0.3);
+    const width = rect.hx * 2;
+    const roofRoll = random();
+    const roof = width <= 10.5 && roofRoll < 0.35 ? 'gableFront' : roofRoll > 0.72 ? 'flat' : 'gableAlong';
+    const pitchDeg = roof === 'gableFront' ? 40 + random() * 10 : 30 + random() * 10;
+    const slate = random() < 0.35;
+    return {
+      storeys,
+      storeyHeight,
+      groundHeight,
+      wallTop: groundHeight + (storeys - 1) * storeyHeight + 0.5,
+      wallType,
+      colourIndex,
+      colour: colours[colourIndex],
+      roof,
+      pitch: (pitchDeg * Math.PI) / 180,
+      roofColour: slate ? pick(random, PALETTE.roofSlate) : pick(random, PALETTE.roofTile),
+      roofSlate: slate,
+      shop,
+      awning: shop && random() < 0.6 ? pick(random, PALETTE.awning) : null,
+      chimneys: roof === 'flat' ? 0 : 1 + Math.floor(random() * 2),
+      seed: random(),
+    };
+  }
+
+  function addBuilding(rect, kind, style, base) {
+    const building = {
+      ...rect,
+      kind,
+      ...style,
+      width: rect.hx * 2,
+      depth: rect.hz * 2,
+      base,
+      angle: rotationFor(rect.ax),
+    };
+    reserved.push(building);
+    buildings.push(building);
+    return building;
+  }
+
+  // ---- Church and plaza, on the outside of the middle leg ------------------------------------
+  const churchS = legMiddle(middleLeg);
+  const plazaRect = plot(track, churchS, 1, L.buildingFront, L.plazaHalfLength * 2, L.plazaDepth);
+  const plaza = { ...plazaRect, kind: 'plaza' };
+  reserved.push(plaza);
+  const towerFront = L.buildingFront + L.plazaDepth;
+  const towerRect = plot(track, churchS, 1, towerFront, 6.5, 6.5);
+  const plazaBase = groundLevel(towerRect.frontX, towerRect.frontZ, towerRect.roadHeight);
+  addBuilding(towerRect, 'tower', {
+    storeys: 1,
+    storeyHeight: 27,
+    groundHeight: 27,
+    wallTop: 27,
+    wallType: WALL_TYPE.STONE,
+    colourIndex: 0,
+    colour: PALETTE.stone[1],
+    roof: 'spire',
+    pitch: 1.3,
+    roofColour: PALETTE.roofSlate[0],
+    roofSlate: true,
+    shop: false,
+    awning: null,
+    chimneys: 0,
+    seed: 0.37,
+  }, plazaBase);
+  // The nave starts just inside the tower's back wall, so the tower is built into its front.
+  const naveRect = plot(track, churchS, 1, towerFront + 6.5 - 0.6, 11, 24);
+  addBuilding(naveRect, 'church', {
+    storeys: 1,
+    storeyHeight: 10,
+    groundHeight: 10,
+    wallTop: 10,
+    wallType: WALL_TYPE.STONE,
+    colourIndex: 0,
+    colour: PALETTE.stone[0],
+    roof: 'gableFront',
+    pitch: (52 * Math.PI) / 180,
+    roofColour: PALETTE.roofSlate[1],
+    roofSlate: true,
+    shop: false,
+    awning: null,
+    chimneys: 0,
+    seed: 0.61,
+  }, plazaBase);
+
+  // ---- Side streets: one off the first leg, one off the last ---------------------------------
+  const stubs = [];
+  for (const [leg, side] of [
+    [firstLeg, 1],
+    [lastLeg, -1],
+  ]) {
+    const s = legMiddle(leg) + (side > 0 ? 10 : -25);
+    const rect = plot(track, s, side, sidewalkInner, (L.stubHalfWidth + L.stubSidewalk) * 2, L.stubLength);
+    const stub = { ...rect, kind: 'stub', start: sidewalkInner, length: L.stubLength };
+    stubs.push(stub);
+    reserved.push(stub);
+    // A house closes the end of the side street, facing down it toward the main road.
+    const endRect = plot(track, s, side, sidewalkInner + L.stubLength + 0.4, 18, 10);
+    if (isClear(endRect)) {
+      const base = groundLevel(endRect.frontX, endRect.frontZ, endRect.roadHeight);
+      addBuilding(endRect, 'house', houseStyle(endRect, { shopAllowed: false, storeys: 3 }), base);
+    }
+  }
+
+  // ---- Terraced rows along both sides ----------------------------------------------------------
+  for (const side of [1, -1]) {
+    let cursor = town.start + L.endMargin;
+    const end = town.end - L.endMargin;
+    while (cursor < end - 6) {
+      // Mostly continuous terraces, with the odd alley or yard between buildings.
+      const gap = random() < 0.28 ? 2.5 + random() * 3.5 : 0;
+      let width = 7 + random() * 8;
+      const depth = 9 + random() * 5;
+      let placed = null;
+      for (let attempt = 0; attempt < 3 && !placed; attempt++) {
+        const s = cursor + gap + width / 2;
+        if (s + width / 2 > end) break;
+        const rect = plot(track, s, side, L.buildingFront, width, depth);
+        if (isClear(rect)) placed = rect;
+        else width *= 0.75;
+        if (width < 6) break;
+      }
+      if (placed) {
+        const base = streetLevel(placed.roadHeight);
+        addBuilding(placed, 'house', houseStyle(placed), base);
+        cursor = placed.s + placed.hx;
+      } else {
+        cursor += 1.5;
+      }
+    }
+  }
+
+  // ---- Street furniture ---------------------------------------------------------------------
+  const lamps = [];
+  for (const side of [1, -1]) {
+    for (let s = town.start + 12 + (side > 0 ? 0 : L.lampSpacing / 2); s < town.end - 12; s += L.lampSpacing) {
+      if (stubs.some((stub) => stub.side === side && Math.abs(stub.s - s) < L.stubHalfWidth + 3)) continue;
+      const { point, away } = streetFrame(track, s, side);
+      const x = point.x + away.x * L.lampLateral;
+      const z = point.z + away.z * L.lampLateral;
+      if (buildings.some((b) => pointInRectangle(b, x, z, 0.6))) continue;
+      // The arm reaches back over the road.
+      lamps.push({ x, z, base: streetLevel(point.y), armX: -away.x, armZ: -away.z, s, side });
+    }
+  }
+
+  const parkedCars = [];
+  const parkCar = (rect, base) => {
+    parkedCars.push({ ...rect, kind: 'car', base, colour: PALETTE.car[parkedCars.length * 3 % PALETTE.car.length], seed: random() });
+  };
+  const carHalf = { width: 0.9, length: 2.2 };
+  // Parallel parking along one kerb of each side street, the cars lying along the street axis.
+  for (const stub of stubs) {
+    const { point, ax, away } = streetFrame(track, stub.s, stub.side);
+    for (const along of [11, 16.8, 22.6]) {
+      const offset = 2.2;
+      const cx = point.x + away.x * along + ax.x * offset;
+      const cz = point.z + away.z * along + ax.z * offset;
+      const base = asphaltLevel(cx, cz, point.y);
+      parkCar({ cx, cz, hx: carHalf.width, hz: carHalf.length, ax, away }, base);
+    }
+  }
+  // Nose-in bays at both ends of the plaza, either side of the tower.
+  {
+    const { point, ax, away } = streetFrame(track, churchS, 1);
+    for (const along of [-12.2, -9.4, 9.4, 12.2]) {
+      const lateral = L.buildingFront + L.plazaDepth / 2 + 0.5;
+      const cx = point.x + away.x * lateral + ax.x * along;
+      const cz = point.z + away.z * lateral + ax.z * along;
+      parkCar({ cx, cz, hx: carHalf.width, hz: carHalf.length, ax, away }, groundLevel(cx, cz, point.y));
+    }
+  }
+
+  // Zebra crossings: near the start of town, in front of the church, by a side street, near the end.
+  const crossings = [
+    town.start + 45,
+    churchS,
+    stubs[1].s + (stubs[1].side > 0 ? -16 : 16),
+    town.end - 40,
+  ].map((s) => ({ s, halfLength: 1.5 }));
+
+  // ---- Colliders for the collision module (x / z / rotY are what it reads) ------------------------
+  const box = (cx, cz, hx, hz, angle, kind) => ({ kind, cx, cz, x: cx, z: cz, hx, hz, halfX: hx, halfZ: hz, angle, rotY: angle });
+  const colliders = [
+    ...buildings.map((b) => box(b.cx, b.cz, b.hx, b.hz, b.angle, 'building')),
+    ...lamps.map((lamp) => box(lamp.x, lamp.z, 0.16, 0.16, 0, 'lamp')),
+    ...parkedCars.map((car) => box(car.cx, car.cz, car.hx, car.hz, rotationFor(car.ax), 'car')),
+  ];
+
+  return {
+    buildings,
+    stubs,
+    plaza,
+    lamps,
+    parkedCars,
+    crossings,
+    colliders,
+    section: town,
+    sidewalkInner,
+    // Surface heights the geometry must agree with.
+    levels: { street: streetLevel, ground: groundLevel, asphalt: asphaltLevel },
+  };
+}
+
+/**
+ * Returns contains(x, z): true on the town's streets and plots, where vegetation must not grow.
+ */
+export function createTownFootprint(track, plan) {
+  if (!plan.section) return () => false;
+  const { footprintReach } = TOWN_LAYOUT;
+  const areas = [...plan.buildings, ...plan.stubs, plan.plaza].filter(Boolean);
+  // A bounding box rejects the rest of the world without a nearest-point search.
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  const grow = (x, z, r) => {
+    minX = Math.min(minX, x - r);
+    maxX = Math.max(maxX, x + r);
+    minZ = Math.min(minZ, z - r);
+    maxZ = Math.max(maxZ, z + r);
+  };
+  for (let s = plan.section.start; s <= plan.section.end; s += 4) {
+    const p = track.pointAt(s);
+    grow(p.x, p.z, footprintReach);
+  }
+  for (const area of areas) grow(area.cx, area.cz, area.hx + area.hz + 3);
+  const { start, end } = plan.section;
+
+  return function contains(x, z) {
+    if (x < minX || x > maxX || z < minZ || z > maxZ) return false;
+    for (const area of areas) if (pointInRectangle(area, x, z, 3)) return true;
+    const near = track.project(x, z);
+    return near.distance < footprintReach && near.s >= start && near.s <= end;
+  };
+}

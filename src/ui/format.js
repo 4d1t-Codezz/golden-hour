@@ -1,0 +1,88 @@
+// Pure presentation helpers shared by the HUD, the damage panel and the menus.
+
+const KMH_PER_MS = 3.6;
+const MPH_PER_MS = 2.236936;
+
+export function speedInUnits(metresPerSecond, units) {
+  return Math.abs(metresPerSecond) * (units === 'mph' ? MPH_PER_MS : KMH_PER_MS);
+}
+
+export const unitLabel = (units) => (units === 'mph' ? 'mph' : 'km/h');
+
+export function formatLapTime(seconds) {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return '-:--.---';
+  const millis = Math.round(seconds * 1000);
+  const minutes = Math.floor(millis / 60000);
+  const rest = millis - minutes * 60000;
+  const whole = Math.floor(rest / 1000);
+  return `${minutes}:${String(whole).padStart(2, '0')}.${String(rest - whole * 1000).padStart(3, '0')}`;
+}
+
+const SECTION_LABELS = {
+  forest: 'Forest',
+  mountain: 'Mountain pass',
+  bridge: 'Bridge',
+  tunnel: 'Tunnel',
+  town: 'Town',
+  lakeside: 'Lakeside',
+  valley: 'Valley',
+};
+
+export function sectionLabel(kind) {
+  if (!kind) return '';
+  return SECTION_LABELS[kind] ?? kind[0].toUpperCase() + kind.slice(1);
+}
+
+export function revFraction(rpm, idleRpm, maxRpm) {
+  return Math.min(1, Math.max(0, (rpm - idleRpm) / (maxRpm - idleRpm)));
+}
+
+// Fractions of the redline where each of the three shift-light stages comes on.
+const SHIFT_STAGES = [0.86, 0.92, 0.975];
+
+/** 0 = off, 1..3 = progressively more urgent; 3 is the flashing "shift now" stage. */
+export function shiftLightLevel(rpm, redline) {
+  const fraction = rpm / redline;
+  let level = 0;
+  for (const stage of SHIFT_STAGES) if (fraction >= stage) level++;
+  return level;
+}
+
+/** Toast text for a damage.takeEvents() entry, or null when the event deserves none. */
+export function damageToastText(event) {
+  if (event?.type === 'damage') return `${event.title} — ${event.label}`;
+  if (event?.type === 'repaired') return 'Car repaired';
+  return null;
+}
+
+export const SILHOUETTE_ZONES = Object.freeze([
+  'front',
+  'rear',
+  'bodyLeft',
+  'bodyRight',
+  'engine',
+  'wheelFL',
+  'wheelFR',
+  'wheelRL',
+  'wheelRR',
+]);
+
+/** Folds damage.report() entries onto the top-view silhouette: wheels take suspension or tyre. */
+export function zoneSeverities(report) {
+  const zones = Object.fromEntries(SILHOUETTE_ZONES.map((zone) => [zone, 0]));
+  for (const entry of report ?? []) {
+    const corner = /^(?:suspension|tyre)(FL|FR|RL|RR)$/.exec(entry.zone);
+    const key = corner ? `wheel${corner[1]}` : entry.zone;
+    if (key in zones) zones[key] = Math.max(zones[key], entry.severity);
+  }
+  return zones;
+}
+
+/** Severity bands share damage.js thresholds so colours and labels always agree. */
+export function severityTone(severity) {
+  if (severity < 0.01) return 'ok';
+  if (severity < 0.25) return 'minor';
+  if (severity < 0.5) return 'moderate';
+  if (severity < 0.75) return 'severe';
+  return 'critical';
+}

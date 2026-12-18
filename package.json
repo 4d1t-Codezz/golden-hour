@@ -1,0 +1,13 @@
+{
+  "name": "golden-hour",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/",
+    "serve": "python3 scripts/serve.py 5173",
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "three": "0.180.0"
+  }
+}
