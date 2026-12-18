@@ -57,7 +57,7 @@ const float MAX_MARCH_LENGTH = 32000.0;
 const int MARCH_STEPS = 56;
 const int LIGHT_STEPS = 6;
 const float EXTINCTION = 0.018;   // per metre at density 1
-const float SUN_SCALE = 0.34;     // keeps a sunlit cloud near white against the engine's sun
+const float SUN_SCALE = 0.27;     // keeps a sunlit cloud near white against the engine's sun
 const float AMBIENT_SCALE = 0.95;
 const float AERIAL_FADE_DISTANCE = 40000.0;
 
@@ -267,19 +267,20 @@ void main() {
   float cosSun = dot(dir, uSunDir);
   float towardSun = max(cosSun, 0.0);
 
-  // Late-afternoon sky: a clear blue overhead over a hazy horizon. The zenith never reaches deep
-  // navy because the haze layer brightens the whole dome, but it must stay visibly blue: a greyer
-  // dome made every open section (bridge, lakeside) look overcast.
-  vec3 zenith = vec3(0.15, 0.27, 0.50);
-  vec3 upperSky = vec3(0.28, 0.38, 0.53);
+  // Clear golden-hour sky: a deep, saturated blue overhead that pales toward a bright horizon
+  // band, warmed around the sun's azimuth by forward scattering in the low air.
+  // Softer than a noon sky: evening blue overhead is deep but less saturated, and pales to a
+  // slightly lilac grey above the horizon band.
+  vec3 zenith = vec3(0.04, 0.1, 0.3);
+  vec3 upperSky = vec3(0.14, 0.21, 0.4);
   // applyFog's colour at infinite distance, so fogged terrain melts into the horizon seamlessly.
   vec3 haze = hazeColor(dir);
-  vec3 skyBody = mix(upperSky, zenith, smoothstep(0.1, 0.95, elevation));
-  // Haze thins above the horizon (optical depth falls off with elevation); slowly, for a milky sky.
-  float clearAir = 1.0 - exp(-elevation * 5.5);
+  vec3 skyBody = mix(upperSky, zenith, smoothstep(0.0, 0.7, elevation));
+  // The horizon band is thin in clear air: optical depth falls off quickly with elevation.
+  float clearAir = 1.0 - exp(-elevation * 9.0);
   vec3 sky = mix(haze, skyBody, clearAir);
   // Warm low-sun scattering that also lingers above the horizon around the sun's azimuth.
-  sky += uSunColor * 0.06 * pow(towardSun, 3.0) * (1.0 - 0.5 * clearAir);
+  sky += uSunColor * 0.05 * pow(towardSun, 3.0) * (1.0 - 0.6 * clearAir);
 
   // Aureole: a wide soft lobe (dense haze), a medium one and the tight bright core round the disk.
   vec3 glow = uSunColor * (0.09 * pow(towardSun, 10.0) + 0.3 * pow(towardSun, 90.0) + 1.1 * pow(towardSun, 1200.0));

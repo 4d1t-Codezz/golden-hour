@@ -38,22 +38,25 @@ export const sharedUniforms = {
       Math.cos(sunAzimuth) * Math.cos(sunElevation),
     ),
   },
-  // Warm, slightly hazy low sun. Its ratio to the ambient (~6:1) is lower than a clear midday
-  // sky's, which keeps shadows soft-looking and readable instead of inky.
-  uSunColor: { value: new THREE.Color(2.75, 2.2, 1.55) },
-  // Sky light through hazy air: a desaturated grey-blue rather than saturated blue, so shadows
-  // read cool without turning the whole forest cyan.
-  uSkyAmbient: { value: new THREE.Color(0.38, 0.425, 0.48) },
-  // Bounce from leaf litter and moss: dark olive-brown.
-  uGroundAmbient: { value: new THREE.Color(0.115, 0.11, 0.08) },
-  // Haze colour away from the sun; toward the sun hazeColor() adds a warm forward-scattering glow.
-  // A hint warmer than neutral grey: late-afternoon air carries the sun's yellow into the haze.
-  uFogColor: { value: new THREE.Color(0.42, 0.43, 0.42) },
-  // Fog density at ground level (y = 0); it thins with height, see applyFog().
-  uFogDensity: { value: 1 / 900 },
-  // Scene-linear multiplier before the filmic curve (main pass only).
-  // Slightly above 1: the forest corridor is mostly shaded, and at 1.0 the road read near black.
-  uExposure: { value: 1.5 },
+  // Strong, warm low sun over clear air. Its luminance is about ten times the sky's, so a sunlit
+  // face reads 4-5x brighter than the same face in shadow even on flat ground (the sun is only
+  // 24 degrees up): the crisp contrast of golden-hour photography rather than an overcast flatness.
+  // Tinted toward amber rather than noon white, which is what makes the light read as evening.
+  uSunColor: { value: new THREE.Color(3.9, 2.85, 1.65) },
+  // Clear-sky light: saturated blue, so shadows read cool against the warm sun.
+  uSkyAmbient: { value: new THREE.Color(0.24, 0.355, 0.58) },
+  // Bounce from sunlit ground and foliage: warm olive.
+  uGroundAmbient: { value: new THREE.Color(0.15, 0.135, 0.085) },
+  // Aerial perspective away from the sun: the pale blue of clear distant air. Toward the sun
+  // hazeColor() adds a warm forward-scattering glow, so the haze colour follows the sun direction.
+  // Slightly warm-greyed: evening air carries dust that the low sun lights from the side.
+  uFogColor: { value: new THREE.Color(0.41, 0.47, 0.58) },
+  // Fog density at ground level (y = 0); it thins with height, see applyFog(). Light: only
+  // distant ridges and the far end of long straights pick up a veil of air.
+  uFogDensity: { value: 1 / 3200 },
+  // Scene-linear multiplier before the tone curve (main pass only). Includes the ACES fit's
+  // customary 1/0.6 pre-scale, which places scene mid-grey near display mid-grey.
+  uExposure: { value: 3.2 },
   uShadowMap: { value: null },
   uShadowEnabled: { value: 0 },
   // Slot 0 holds the older shadow tile, slot 1 the newer; uShadowFade is the weight of the newer one.
@@ -62,6 +65,13 @@ export const sharedUniforms = {
   uShadowFade: { value: 1 },
   uShadowTexel: { value: 1 / 1024 },
   uCarMatrixInv: { value: new THREE.Matrix4() },
+  // Shade the land casts on itself and everything on it, beyond the reach of the shadow atlas:
+  // per terrain grid node, the height above which the sun is visible and the penumbra width
+  // (see terrainLight.js). Bounds: world x and z of the first node and the grid's span. Filled by
+  // createTerrain().
+  uTerrainShadowMap: { value: null },
+  uTerrainShadowEnabled: { value: 0 },
+  uTerrainShadowBounds: { value: new THREE.Vector3(0, 0, 1) },
   // Tunnel tubes block sun and sky analytically (see tunnelGlsl.js); filled by createTunnel().
   ...tunnelUniforms,
 };
@@ -70,7 +80,7 @@ export const sharedUniforms = {
  * Forward-scattering haze around the sun: a broad warm lobe plus a tighter glow. Shared by the
  * fog, the sky horizon and the painted mountains so all three sit in the same air.
  */
-export const HAZE_SUN_LOBES = Object.freeze({ broadScale: 0.07, broadPower: 4, tightScale: 0.24, tightPower: 36 });
+export const HAZE_SUN_LOBES = Object.freeze({ broadScale: 0.05, broadPower: 4, tightScale: 0.2, tightPower: 36 });
 
 /** JS twin of hazeColor() in LIGHTING_GLSL (for colours baked on the CPU). Writes into `target`. */
 export function hazeColorToward(dirX, dirY, dirZ, target) {
@@ -84,22 +94,62 @@ export function hazeColorToward(dirX, dirY, dirZ, target) {
 }
 
 /**
- * Filmic tone curve (Lottes' "advanced" curve): x^a / ((x^a)^d * b + c). The contrast power a
- * deepens the shadows a little, the shoulder d rolls highlights off softly, and b, c are solved
- * so scene mid-grey lands slightly above itself and HDR_WHITE reaches display white. Applied per
- * channel, so very bright warm light also desaturates toward white like film does.
+ * Tone curve, hue-preserving. The curve is the grey response of Stephen Hill's ACES fit (its gentle
+ * toe deepens shadows, its long shoulder separates highlights), but it is applied to the brightest
+ * channel only and the colour's channel ratios are kept. A per-channel curve compresses the
+ * dominant channel first while the weaker ones keep climbing, so sunlit orange paint drifted to
+ * yellow and saturated sky to cyan. Real film still burns extreme highlights to white: the colour
+ * is mixed toward white as the scene value drives deep into the shoulder (a sun glint, the disk).
+ * The mix happens on ratio^0.7: mixing linear ratios drifts orange toward red as it whitens, mixing
+ * display-encoded ones drifts it toward yellow; in between the perceived hue holds.
  */
-const TONE = { contrast: 1.2, shoulder: 0.97, hdrWhite: 10, midIn: 0.18, midOut: 0.2 };
-function solveToneCurve({ contrast: a, shoulder: d, hdrWhite, midIn, midOut }) {
-  const midA = midIn ** a;
-  const whiteA = hdrWhite ** a;
-  const denominator = (whiteA ** d - midA ** d) * midOut;
-  return {
-    b: (-midA + whiteA * midOut) / denominator,
-    c: (whiteA ** d * midA - whiteA * midA ** d * midOut) / denominator,
-  };
+export const TONE_CURVE = Object.freeze({
+  // Scene value (after exposure) of the brightest channel at which highlights are half white.
+  // Sunlit paint sits around 3-6 and keeps its colour; glints and the sun disk sit at 20+.
+  whitePoint: 14,
+  // Below this scene value no colour is lost at all.
+  desaturationStart: 1.5,
+  mixPower: 0.7,
+});
+
+// Rational fit y = (x^2 + a x - b) / (c x^2 + d x + e) of the ACES grey response.
+const CURVE = Object.freeze({ a: 0.0245786, b: 0.000090537, c: 0.983729, d: 0.432951, e: 0.238081 });
+
+/** The scalar tone curve: scene value (after exposure) to display-linear, in [0, 1]. */
+export function toneCurve(x) {
+  const { a, b, c, d, e } = CURVE;
+  return Math.min(Math.max((x * (x + a) - b) / (x * (c * x + d) + e), 0), 1);
 }
-const TONE_BC = solveToneCurve(TONE);
+
+/**
+ * Scene value that toneCurve() maps to display-linear `y`: the positive root of the quadratic.
+ * Display values at the very top of the range are clamped first, as 8-bit white could stand
+ * for any scene value above it.
+ */
+export function inverseToneCurve(y) {
+  const { a, b, c, d, e } = CURVE;
+  const display = Math.min(Math.max(y, 0), 0.985);
+  if (display <= toneCurve(0)) return 0;
+  const qa = c * display - 1;
+  const qb = d * display - a;
+  const qc = e * display + b;
+  return (-qb - Math.sqrt(qb * qb - 4 * qa * qc)) / (2 * qa);
+}
+
+/** JS twin of toneMap() in LIGHTING_GLSL: scene-linear (already exposed) rgb to display-linear. */
+export function toneMap([r, g, b]) {
+  const colour = [Math.max(r, 0), Math.max(g, 0), Math.max(b, 0)];
+  const peak = Math.max(...colour);
+  if (peak <= 1e-6) return [0, 0, 0];
+  const mappedPeak = toneCurve(peak);
+  const over = Math.max(peak - TONE_CURVE.desaturationStart, 0);
+  const whiteness = (over * over) / (over * over + TONE_CURVE.whitePoint ** 2);
+  const power = TONE_CURVE.mixPower;
+  return colour.map((value) => {
+    const shaped = Math.pow(value / peak, power);
+    return Math.pow(shaped + (1 - shaped) * whiteness, 1 / power) * mappedPeak;
+  });
+}
 
 /**
  * Horizontal slices through the car's body (car space: origin on the ground between the axles,
@@ -159,6 +209,9 @@ uniform vec2 uShadowTile;
 uniform float uShadowFade;
 uniform float uShadowTexel;
 uniform mat4 uCarMatrixInv;
+uniform sampler2D uTerrainShadowMap;
+uniform float uTerrainShadowEnabled;
+uniform vec3 uTerrainShadowBounds;
 
 vec3 srgbToLinear(vec3 c) { return pow(c, vec3(2.2)); }
 
@@ -195,11 +248,28 @@ float shadowTile(int slot, vec3 worldPos) {
   return mix(1.0, lit, edge.x * edge.y);
 }
 
+// Sun visibility under the terrain's own cast shade: one filtered fetch of the baked shadow
+// height (r) and penumbra half-width (g) at this spot, compared with the point's height.
+// It fades in with distance from the camera: it exists to give far ridges and valleys their
+// shade, while the drive itself stays lit and shaded by the atlas alone. At full strength the
+// massif would put about 1.5 km of the mountain road in shade.
+float terrainSunVisibility(vec3 worldPos, vec3 viewer) {
+  if (uTerrainShadowEnabled < 0.5) return 1.0;
+  float strength = smoothstep(120.0, 360.0, distance(worldPos, viewer));
+  if (strength <= 0.0) return 1.0;
+  vec2 size = vec2(textureSize(uTerrainShadowMap, 0));
+  vec2 grid = (worldPos.xz - uTerrainShadowBounds.xy) / uTerrainShadowBounds.z;
+  if (any(lessThan(grid, vec2(0.0))) || any(greaterThan(grid, vec2(1.0)))) return 1.0;
+  // Texel centres sit on the grid nodes.
+  vec2 shade = texture(uTerrainShadowMap, (grid * (size - 1.0) + 0.5) / size).rg;
+  return mix(1.0, smoothstep(shade.x - shade.y, shade.x + shade.y, worldPos.y), strength);
+}
+
 float sunShadow(vec3 worldPos) {
   if (uPass == PASS_SHADOW) return 1.0;
-  float tunnel = tunnelSunVisibility(worldPos);
-  if (uShadowEnabled < 0.5) return tunnel;
-  return tunnel * mix(shadowTile(0, worldPos), shadowTile(1, worldPos), uShadowFade);
+  float analytic = tunnelSunVisibility(worldPos) * terrainSunVisibility(worldPos, cameraPosition);
+  if (uShadowEnabled < 0.5) return analytic;
+  return analytic * mix(shadowTile(0, worldPos), shadowTile(1, worldPos), uShadowFade);
 }
 
 // One unfiltered depth compare, for passes that take many samples per pixel (the volumetric
@@ -215,12 +285,13 @@ float shadowTileTap(int slot, vec3 worldPos, float outside) {
   return mix(outside, lit, edge.x * edge.y);
 }
 
-float sunShadowTap(vec3 worldPos, float outside) {
-  float tunnel = tunnelSunVisibility(worldPos);
-  if (uShadowEnabled < 0.5) return outside * tunnel;
+// viewer: the eye the march starts from (full-screen passes draw with a stand-in camera).
+float sunShadowTap(vec3 worldPos, float outside, vec3 viewer) {
+  float analytic = tunnelSunVisibility(worldPos) * terrainSunVisibility(worldPos, viewer);
+  if (uShadowEnabled < 0.5) return outside * analytic;
   float newer = shadowTileTap(1, worldPos, outside);
-  if (uShadowFade >= 0.999) return newer * tunnel;
-  return mix(shadowTileTap(0, worldPos, outside), newer, uShadowFade) * tunnel;
+  if (uShadowFade >= 0.999) return newer * analytic;
+  return mix(shadowTileTap(0, worldPos, outside), newer, uShadowFade) * analytic;
 }
 
 // The car is not in the shadow atlas (that is only re-rendered as the car travels), so it gets
@@ -275,9 +346,9 @@ vec3 hazeColor(vec3 viewDir) {
 }
 
 // Haze pools in the valleys: density falls off exponentially with height, integrated exactly
-// along the ray. A thin height-independent floor keeps distant ridges from turning crisp.
-const float FOG_HEIGHT_FALLOFF = 1.0 / 60.0;
-const float FOG_UNIFORM_FRACTION = 0.3;
+// along the ray. A thin height-independent floor gives far ridges their aerial perspective.
+const float FOG_HEIGHT_FALLOFF = 1.0 / 70.0;
+const float FOG_UNIFORM_FRACTION = 0.15;
 
 float fogAmount(vec3 fromPos, vec3 toPos) {
   float dist = length(toPos - fromPos);
@@ -320,14 +391,22 @@ vec3 shadeDiffuse(vec3 albedo, vec3 n, vec3 worldPos, float occlusion) {
   return shadeDiffuseSunScaled(albedo, n, worldPos, occlusion, 1.0);
 }
 
-vec3 filmicToneMap(vec3 x) {
-  vec3 xa = pow(x, vec3(${TONE.contrast.toFixed(4)}));
-  return min(xa / (pow(xa, vec3(${TONE.shoulder.toFixed(4)})) * ${TONE_BC.b.toFixed(6)} + ${TONE_BC.c.toFixed(6)}), vec3(1.0));
+vec3 toneMap(vec3 x) {
+  float peak = max(x.r, max(x.g, x.b));
+  if (peak <= 1e-6) return vec3(0.0);
+  float mappedPeak = clamp((peak * (peak + ${CURVE.a}) - ${CURVE.b}) / (peak * (${CURVE.c} * peak + ${CURVE.d}) + ${CURVE.e}), 0.0, 1.0);
+  float over = max(peak - ${TONE_CURVE.desaturationStart.toFixed(3)}, 0.0);
+  float whiteness = over * over / (over * over + ${(TONE_CURVE.whitePoint ** 2).toFixed(3)});
+  vec3 ratio = x / peak;
+  if (whiteness > 0.0) {
+    ratio = pow(mix(pow(ratio, vec3(${TONE_CURVE.mixPower.toFixed(3)})), vec3(1.0), whiteness), vec3(${(1 / TONE_CURVE.mixPower).toFixed(5)}));
+  }
+  return ratio * mappedPeak;
 }
 
 vec4 finalColor(vec3 linearColor, float tag) {
   vec3 color = max(linearColor, vec3(0.0));
-  if (uPass == PASS_MAIN) color = filmicToneMap(color * uExposure);
+  if (uPass == PASS_MAIN) color = toneMap(color * uExposure);
   return vec4(pow(color, vec3(1.0 / 2.2)), tag);
 }
 `;

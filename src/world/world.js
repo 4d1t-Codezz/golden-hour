@@ -10,6 +10,8 @@ import { createTunnel } from './tunnel.js';
 import { createBridge } from './bridge.js';
 import { createWater } from './water.js';
 import { createTown } from './town.js';
+import { createGroundCover } from './groundCover.js';
+import { createFarForest } from './farForest.js';
 import { lakeMeadowRing, lakeShoreMeadow, startClearing, startClearingDisc } from './clearings.js';
 
 /**
@@ -19,7 +21,7 @@ import { lakeMeadowRing, lakeShoreMeadow, startClearing, startClearingDisc } fro
 export function createWorld(renderer) {
   // Sun and colours are fixed before the sky and mountains bake them in.
   const sky = createSky(renderer);
-  const mountains = createMountains();
+  const mountains = createMountains(renderer);
   const track = createTrack();
   const road = createRoad({ track });
   const terrain = createTerrain(road);
@@ -31,9 +33,9 @@ export function createWorld(renderer) {
   const bridge = createBridge({ track, heightAt });
   const water = createWater({ track, heightAt });
 
-  // Nothing grows in town, in open water, where the ground height is a tunnel's floor, between
-  // the start grid and the sun (the menus show the car parked there), or on most of the meadow
-  // on the lake side of the lakeside road (so the lake can be seen from the road).
+  // Nothing grows in town, in open water, where the ground height is a tunnel's floor or the
+  // bridge deck, between the start grid and the sun (the menus show the car parked there), or on
+  // most of the meadow on the lake side of the lakeside road (so the lake can be seen from the road).
   const lake = track.water.find((feature) => feature.kind === 'lake');
   const inStartClearing = startClearing(track);
   const inLakeMeadow = lakeShoreMeadow(lake, terrain, track);
@@ -42,6 +44,7 @@ export function createWorld(renderer) {
     town.contains(x, z) ||
     water.isWaterAt(x, z) ||
     tunnel.keepsClear(x, z) ||
+    bridge.keepsClear(x, z) ||
     inStartClearing(x, z) ||
     inLakeMeadow(x, z);
   const vegetation = createVegetation({
@@ -60,6 +63,26 @@ export function createWorld(renderer) {
     exclude: growthExcluded,
   });
   const roadsideProps = createRoadsideProps({ road });
+  // Grass, flowers and rocks keep off the same ground as the trees, except that they grow in the
+  // meadows; the far canopy covers the hills wherever trees may grow.
+  const bareGround = (x, z) =>
+    town.contains(x, z) || water.isWaterAt(x, z) || tunnel.keepsClear(x, z) || bridge.keepsClear(x, z);
+  const groundCover = createGroundCover({
+    heightAt,
+    roadDistanceAt: terrain.roadDistanceAt,
+    halfWidth: road.halfWidth,
+    exclude: bareGround,
+    meadow: (x, z) => inStartClearing(x, z) || inLakeMeadow(x, z),
+  });
+  // The canopy follows the land, so it fills the gorge under the bridge and the hill over the
+  // tunnel instead of being pinned to the deck and the tube floor.
+  const farForest = createFarForest({
+    heightAt: terrain.landHeightAt,
+    roadDistanceAt: terrain.roadDistanceAt,
+    extent: terrain.extent,
+    open: (x, z) => bareGround(x, z) || inStartClearing(x, z),
+    lake,
+  });
 
   return {
     sky,
@@ -77,6 +100,8 @@ export function createWorld(renderer) {
       terrain.mesh,
       vegetation.group,
       forest.group,
+      groundCover.group,
+      farForest.mesh,
       roadsideProps.group,
       tunnel.group,
       bridge.group,

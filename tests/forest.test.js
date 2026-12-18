@@ -148,3 +148,19 @@ test('every forest trunk is a solid circle for collisions, at its base and a lit
     assert.equal(c.kind, 'tree');
   }
 });
+
+test('foliage that reaches over the road leaves headroom for the car and the chase camera', () => {
+  let overRoad = 0;
+  for (let k = 0; k < cards.count; k++) {
+    const x = cards.center[k * 4];
+    const y = cards.center[k * 4 + 1];
+    const z = cards.center[k * 4 + 2];
+    const halfSize = cards.center[k * 4 + 3] * 0.5;
+    if (roadDistanceAt(x, z) - halfSize > HALF_WIDTH + 0.5) continue;
+    overRoad++;
+    const headroom = y - halfSize - heightAt(x, z);
+    assert.ok(headroom >= 4.5, `card ${k} hangs ${headroom.toFixed(2)} m over the road`);
+  }
+  // The corridor still closes overhead: plenty of cards reach over the road, just higher up.
+  assert.ok(overRoad > 100, `only ${overRoad} cards over the road`);
+});

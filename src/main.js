@@ -10,12 +10,15 @@ import { createDamage } from './game/damage.js';
 import { createWorld } from './world/world.js';
 import { BODY_PIVOT_HEIGHT, TRACK_HALF, WHEELBASE_HALF, createCar } from './world/car.js';
 import { createShadowAtlas } from './render/shadows.js';
-import { createReflectionProbe } from './render/probe.js';
-import { createPlanarMirror } from './render/mirror.js';
+import { PROBE_FACES_PER_FRAME_BY_TIER, PROBE_SIZE_BY_TIER, createReflectionProbe } from './render/probe.js';
+import { MIRROR_SCALE_BY_TIER, createPlanarMirror } from './render/mirror.js';
 import { createFullscreen } from './render/fullscreen.js';
 import { createTAA } from './render/taa.js';
 import { createPost } from './render/post.js';
 import { createGpuTimer } from './render/gpuTimer.js';
+import { createSparks } from './render/sparks.js';
+import { createSectionExposure } from './render/exposure.js';
+import { createCanvasSizeTracker } from './render/canvasSize.js';
 import { createUI } from './ui/menu.js';
 import { createLapTimer } from './ui/lapTimer.js';
 import { showcaseCameraPose } from './ui/showcaseCamera.js';
@@ -25,8 +28,6 @@ import { createAudioStateTracker } from './audio/audioState.js';
 const CAMERA_NEAR = 0.25;
 const CAMERA_FAR = 8000;
 const MAX_PIXEL_RATIO = 2;
-const MIRROR_SCALE = 0.4625;
-const PROBE_SIZE = 256;
 // The probe floats at roughly the car's mid-height so the bonnet reflects the horizon level.
 const PROBE_HEIGHT = 0.9;
 // The shadow window is centred ahead of the car, where the driver is looking.
@@ -126,12 +127,15 @@ async function main() {
   const { track, road, terrain, tunnel, vegetation, forest } = world;
   // Eye adaptation multiplies the base exposure while the camera is inside a tunnel.
   const baseExposure = sharedUniforms.uExposure.value;
+  // Each stretch of the lap is metered on its own: shaded forest opens up, the open bridge closes down.
+  const sectionExposure = createSectionExposure(track);
 
   const scene = new THREE.Scene();
-  scene.add(...world.objects, carModel.group);
+  const sparks = createSparks({ groundAt: terrain.heightAt });
+  scene.add(...world.objects, carModel.group, sparks.mesh);
 
-  const probe = createReflectionProbe(renderer, PROBE_SIZE);
-  carModel.setEnvMap(probe.texture);
+  const probe = createReflectionProbe(renderer, PROBE_SIZE_BY_TIER[ui.settings.quality] ?? PROBE_SIZE_BY_TIER.auto);
+  carModel.setEnvMap(probe.texture, probe);
   const mirror = createPlanarMirror(renderer);
   road.setMirror(mirror.texture, mirror.textureMatrix);
   const shadows = createShadowAtlas(renderer);
@@ -172,6 +176,11 @@ async function main() {
 
   // ---- Sizing and quality -------------------------------------------------------------------
   const size = { displayWidth: 0, displayHeight: 0, renderWidth: 0, renderHeight: 0, scale: 1 };
+  // Device-pixel size of the canvas, kept current through resizes and pixel-ratio changes; any
+  // change also redraws a converged (no longer rendering) parked image at the new size.
+  const canvasSize = createCanvasSizeTracker(canvas, MAX_PIXEL_RATIO, () => {
+    invalidated = true;
+  });
   let tierKey = ui.settings.quality;
   let motionBlurAmount = 1;
   let dynamicScale = null;
@@ -193,9 +202,7 @@ async function main() {
 
   /** Returns true when anything was reallocated (the accumulated image is then stale). */
   function applySizes() {
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
-    const displayWidth = Math.max(1, Math.floor(canvas.clientWidth * pixelRatio));
-    const displayHeight = Math.max(1, Math.floor(canvas.clientHeight * pixelRatio));
+    const { width: displayWidth, height: displayHeight } = canvasSize.size();
     let changed = false;
     if (displayWidth !== size.displayWidth || displayHeight !== size.displayHeight) {
       size.displayWidth = displayWidth;
@@ -217,16 +224,18 @@ async function main() {
         target.dispose();
       }
       sceneTargets = [createSceneTarget(renderWidth, renderHeight), createSceneTarget(renderWidth, renderHeight)];
-      mirror.setSize(renderWidth * MIRROR_SCALE, renderHeight * MIRROR_SCALE);
       taa.reset();
       changed = true;
     }
     size.scale = scale;
+    // No-op unless the size changed (render size or tier).
+    const mirrorScale = MIRROR_SCALE_BY_TIER[tierKey];
+    mirror.setSize(size.renderWidth * mirrorScale, size.renderHeight * mirrorScale);
     return changed;
   }
 
   // ---- Car placement ------------------------------------------------------------------------
-  const carGround = { slope: 0, bank: 0 };
+  const carGround = { slope: 0, bank: 0, height: undefined };
   // The body hangs from a pivot above the chassis. bodyFrame is the body's own frame with the
   // pivot height taken back out, so offsets in car space (rigid cameras, TAA) stay valid.
   const bodyPivot = carModel.group.getObjectByName('carBodyPivot');
@@ -251,6 +260,8 @@ async function main() {
     // Road attitude under the wheels feeds the next vehicle step (gravity on slopes and banking).
     carGround.slope = Math.atan2(front - back, WHEELBASE_HALF * 2);
     carGround.bank = Math.atan2(left - right, TRACK_HALF * 2);
+    // Its change over time loads the tyres in compressions and lightens them over crests.
+    carGround.height = ground;
     // Collisions tell a road deck overhead from the one under the car by this height.
     car.y = ground;
 
@@ -284,6 +295,7 @@ async function main() {
     resetVehicle(car, pose.x, pose.z, pose.heading);
     input.reset();
     collision.reset();
+    sparks.reset();
     placeCar();
     bodyFramePrevious.copy(bodyFrame);
     chase.snap();
@@ -320,6 +332,10 @@ async function main() {
     if (!QUALITY_TIERS[key]) return;
     tierKey = key;
     dynamicScale = null;
+    if (probe.setSize(PROBE_SIZE_BY_TIER[key])) {
+      carModel.setEnvMap(probe.texture, probe);
+      probe.renderAll(scene, probePosition());
+    }
     ui.setSetting('quality', key);
     invalidated = true;
   }
@@ -413,9 +429,6 @@ async function main() {
   carModel.setLivery(ui.livery);
   applySettings(ui.settings);
 
-  window.addEventListener('resize', () => {
-    invalidated = true;
-  });
 
   // ---- Matrices kept across frames --------------------------------------------------------
   const viewProj = new THREE.Matrix4();
@@ -500,10 +513,14 @@ async function main() {
       car.speed *= 0.5;
     }
     let impactSpeed = 0;
+    let scrapeSpeed = 0;
     for (const impact of collision.step(car, dt)) {
       damage.applyImpact(impact);
+      sparks.emit(impact, car, dt);
       impactSpeed = Math.max(impactSpeed, impact.speed);
+      scrapeSpeed = Math.max(scrapeSpeed, impact.slideSpeed ?? 0);
     }
+    sparks.update(dt, size.renderHeight);
     damage.update(dt);
     car.modifiers = damage.modifiers();
     rollDistance += car.speed * dt;
@@ -516,7 +533,13 @@ async function main() {
       headlights: Math.max(DRL_LEVEL, tunnelFactor),
     });
     audio.update(
-      audioState.update(car, controls, { grip, tunnel: tunnelFactor, impact: Math.min(1, impactSpeed / IMPACT_FULL_SPEED) }),
+      audioState.update(car, controls, {
+        grip,
+        tunnel: tunnelFactor,
+        impact: Math.min(1, impactSpeed / IMPACT_FULL_SPEED),
+        scrape: scrapeSpeed,
+        view: chase.modeName(),
+      }),
       dt,
     );
     updateDrivingUi(dt, track.project(car.x, car.z).s);
@@ -547,7 +570,9 @@ async function main() {
       applyShowcaseCamera();
     }
     camera.updateMatrixWorld();
-    sharedUniforms.uExposure.value = baseExposure * tunnel.update(camera.position, dt);
+    const handSetExposure = baseExposure * sectionExposure.update(camera.position, dt) * tunnel.update(camera.position, dt);
+    // The metered eye adaptation partly evens out what the hand-set exposure leaves too dark or bright.
+    sharedUniforms.uExposure.value = handSetExposure * post.autoExposure.update(dt, camera.position, handSetExposure);
 
     // ---- Parked detection ----
     const cameraMoved =
@@ -617,8 +642,9 @@ async function main() {
       measurePass('shadow tile', '1024²', () =>
         shadows.update(scene, car.x + forwardX * SHADOW_FOCUS_AHEAD, car.z + forwardZ * SHADOW_FOCUS_AHEAD, dt, car.y),
       );
-      measurePass('probe face', `${PROBE_SIZE}²`, () => probe.update(scene, probePosition()));
-      measurePass('mirror', `${Math.round(size.renderWidth * MIRROR_SCALE)}x${Math.round(size.renderHeight * MIRROR_SCALE)}`, () =>
+      const probeFaces = PROBE_FACES_PER_FRAME_BY_TIER[tierKey];
+      measurePass(`probe ${probeFaces}x face`, `${probe.getSize()}²`, () => probe.update(scene, probePosition(), probeFaces));
+      measurePass('mirror', `${Math.round(size.renderWidth * MIRROR_SCALE_BY_TIER[tierKey])}x${Math.round(size.renderHeight * MIRROR_SCALE_BY_TIER[tierKey])}`, () =>
         // Reflect about the road under the car: the track is not flat.
         mirror.render(scene, camera, car.y),
       );
@@ -674,6 +700,7 @@ async function main() {
         time: sharedUniforms.uTime.value,
         motionBlur: parked ? 0 : motionBlurAmount,
         grain: GRAIN_AMOUNT,
+        meterSync: scriptedClock,
       }),
     );
     gpuTimer.end();
@@ -701,6 +728,14 @@ async function main() {
       },
       setMotionBlur(amount) {
         motionBlurAmount = amount;
+      },
+      // Pins Auto's dynamic scale (null releases it), so GPU costs compare at one resolution.
+      pinScale(scale) {
+        targetScale();
+        if (!dynamicScale) return;
+        const pinned = scale == null ? null : Math.min(scale, dynamicScale.maxScale);
+        dynamicScale.update = pinned == null ? DynamicScale.prototype.update : () => pinned;
+        if (pinned != null) dynamicScale.raw = dynamicScale.scale = pinned;
       },
       // Puts the car in the right lane at arc length s, for checking each section of the lap.
       teleport: placeOnRoad,

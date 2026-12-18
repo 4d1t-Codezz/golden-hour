@@ -176,3 +176,15 @@ test('the bridge deck and tunnel floor are road, and the gorge and ridge are not
     assert.ok(terrain.roadDistanceAt(p.x - t.z * 15, p.z + t.x * 15) > 40, `${kind} surroundings`);
   }
 });
+
+test('the land height under the bridge deck is the gorge and over the tunnel is the hillside', () => {
+  for (const kind of ['bridge', 'tunnel']) {
+    const section = track.sections.find((candidate) => candidate.kind === kind);
+    const s = (section.start + section.end) / 2;
+    const p = track.pointAt(s);
+    // On the centre line heightAt is the drivable surface; the land is far below or above it.
+    assert.ok(Math.abs(terrain.heightAt(p.x, p.z) - p.y) < 1e-3);
+    const gap = terrain.landHeightAt(p.x, p.z) - p.y;
+    assert.ok(kind === 'bridge' ? gap < -8 : gap > 8, `${kind} land gap ${gap.toFixed(1)}`);
+  }
+});

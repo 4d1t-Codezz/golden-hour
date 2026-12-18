@@ -32,9 +32,14 @@ export function windNoise(speed) {
   return { gain: pace ** 2.2, frequency: 280 + 1400 * pace };
 }
 
+// vehicle.js reports 0 slip until a tyre passes 60 % of its peak slip angle and about 0.3 at the
+// peak itself; a tyre working at its limit only hums, the squeal starts once it slides past it.
+const SQUEAL_SLIP_START = 0.25;
+const SQUEAL_SLIP_FULL = 0.7;
+
 /** Tyre squeal from the worst wheel's slip (0..1). Loose surfaces scrabble rather than squeal. */
 export function tyreSqueal(slip, speed, surface) {
-  const sliding = smoothstep(0.12, 0.6, slip) * clamp01(Math.abs(speed) / 4);
+  const sliding = smoothstep(SQUEAL_SLIP_START, SQUEAL_SLIP_FULL, slip) * clamp01(Math.abs(speed) / 4);
   const grip = surface === 'asphalt' ? 1 : 0.15;
   return { gain: sliding * grip, frequency: 780 + 520 * clamp01(slip) };
 }
@@ -75,4 +80,51 @@ export function generateImpulseResponse({ sampleRate, seconds = 2.4, rt60 = 2, s
     }
   });
   return channels;
+}
+
+/**
+ * What each camera hears. The car is rear-engined: the chase views sit behind the tailpipes, so
+ * the exhaust leads; the onboard views sit ahead of the engine, which reaches them through the
+ * cabin as a darker exhaust, a louder intake and engine bay, and the cabin's low boom; the
+ * bumper view is furthest from the engine and closest to the tyres. Gains are linear, cutoffs
+ * the low-pass corners (Hz) of each engine path, boomDb the cabin resonance near 110 Hz.
+ */
+const PERSPECTIVES = Object.freeze({
+  chase: Object.freeze({ exhaust: 1, exhaustCutoff: 16000, bay: 0.45, bayCutoff: 16000, boomDb: 0, road: 1, wind: 1 }),
+  far: Object.freeze({ exhaust: 0.78, exhaustCutoff: 10000, bay: 0.3, bayCutoff: 9000, boomDb: 0, road: 0.75, wind: 0.85 }),
+  hood: Object.freeze({ exhaust: 0.6, exhaustCutoff: 2400, bay: 0.85, bayCutoff: 5500, boomDb: 5, road: 1.25, wind: 1.3 }),
+  bumper: Object.freeze({ exhaust: 0.42, exhaustCutoff: 2000, bay: 0.5, bayCutoff: 4500, boomDb: 2, road: 1.5, wind: 1.4 }),
+});
+
+/** Mix for a camera mode name (chaseCamera.js); unknown views hear the chase mix. */
+export function perspectiveMix(view) {
+  return PERSPECTIVES[view] ?? PERSPECTIVES.chase;
+}
+
+/**
+ * Transfer curve for the last stage of the master bus: unity gain below `knee`, then a smooth
+ * tanh shoulder that never exceeds `ceiling`, so no burst of pops can clip the output. A
+ * WaveShaperNode maps its input range [-1, 1] onto the curve, so the curve spans inputs of
+ * +-`inputRange` and the node needs a gain of 1 / inputRange in front of it.
+ */
+export function softClipCurve(samples = 2049, { knee = 0.6, ceiling = 0.97, inputRange = 2 } = {}) {
+  const curve = new Float32Array(samples);
+  const range = ceiling - knee;
+  for (let i = 0; i < samples; i++) {
+    const x = ((i / (samples - 1)) * 2 - 1) * inputRange;
+    const magnitude = Math.abs(x);
+    const shaped = magnitude <= knee ? magnitude : knee + range * Math.tanh((magnitude - knee) / range);
+    curve[i] = Math.sign(x) * shaped;
+  }
+  return curve;
+}
+
+/**
+ * Bodywork grinding along a barrier, from the speed (m/s) the car slides along what it touches:
+ * a faint rub at walking pace, a loud bright grind at racing speed.
+ */
+export function scrapeNoise(slideSpeed) {
+  const speed = Math.abs(slideSpeed) || 0;
+  const pace = clamp01(speed / 30);
+  return { gain: smoothstep(0.3, 3, speed) * (0.35 + 0.65 * Math.sqrt(pace)), frequency: 700 + 1900 * pace };
 }

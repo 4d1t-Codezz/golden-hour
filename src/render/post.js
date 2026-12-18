@@ -2,13 +2,15 @@ import * as THREE from 'three';
 import { createFullscreenMaterial } from './fullscreen.js';
 import { sharedUniforms } from './sharedLighting.js';
 import { VOLUMETRIC, VOLUMETRIC_UPSAMPLE_GLSL, createVolumetricLight } from './volumetrics.js';
+import { AUTO_EXPOSURE, createAutoExposure } from './autoExposure.js';
 
 /**
- * Post chain, exactly four fullscreen passes:
+ * Post chain, four fullscreen passes plus a tiny exposure meter:
  *   1. bright-pass + downsample to quarter resolution; alpha gets the sun-shaft occlusion mask
  *   2. gaussian blur, horizontal
  *   3. gaussian blur, vertical
  *   4. develop to the canvas: motion blur, bloom, sun shafts, sharpening, grade, vignette, grain
+ *   +  meter: the frame's luminance at 64x36, read back for the eye adaptation (autoExposure.js)
  *
  * Input colours are already filmic tone-mapped by finalColor() and gamma-encoded 8-bit (alpha =
  * material tag), so everything here works on display-referred values in [0, 1]. The bloom targets
@@ -35,7 +37,7 @@ const float KNEE = 0.25;
 // A small share of ALL light also blooms: the veiling glare of hazy air and a diffusion filter.
 // It softens edges against bright sky and lifts shadows next to highlights, which a pure
 // threshold bloom cannot do.
-const float DIFFUSION = 0.05;
+const float DIFFUSION = 0.015;
 
 vec3 brightTap(vec2 uv, out float weight, out float shaftSource) {
   vec3 linearColor = pow(texture(tColor, uv).rgb, vec3(2.2));
@@ -63,6 +65,26 @@ void main() {
   vec3 c3 = brightTap(vUv + vec2(1.0, 1.0) * uSourceTexel, w3, s3);
   vec3 energy = (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3) / (w0 + w1 + w2 + w3);
   gl_FragColor = vec4(encodeBloom(energy), 0.25 * (s0 + s1 + s2 + s3));
+}
+`;
+
+// Average display luminance of each meter texel's block of the frame (4x4 bilinear taps, each
+// covering 2x2 pixels), stored gamma-encoded so the 8-bit readback keeps precision in the darks.
+const METER_GLSL = /* glsl */ `
+uniform sampler2D tColor;
+uniform vec2 uBlockUv;
+varying vec2 vUv;
+
+void main() {
+  float sum = 0.0;
+  for (int y = 0; y < 4; y++) {
+    for (int x = 0; x < 4; x++) {
+      vec2 offset = (vec2(float(x), float(y)) + 0.5) / 4.0 - 0.5;
+      vec3 linearColor = pow(texture(tColor, vUv + offset * uBlockUv).rgb, vec3(2.2));
+      sum += dot(linearColor, vec3(0.2126, 0.7152, 0.0722));
+    }
+  }
+  gl_FragColor = vec4(pow(sum / 16.0, 1.0 / 2.2), 0.0, 0.0, 1.0);
 }
 `;
 
@@ -114,10 +136,14 @@ const int MOTION_TAPS = 8;
 const float MAX_BLUR_UV = 0.035;
 const int SHAFT_STEPS = 28;
 const float SHARPEN_AMOUNT = 0.3;
-const float BLOOM_STRENGTH = 0.5;
+const float BLOOM_STRENGTH = 0.45;
+const float VIBRANCE = 0.28;
+// Display-space S-curve strength: midtone punch on top of the tone curve's own toe.
+const float CONTRAST = 0.2;
+const float VIGNETTE = 0.3;
 // Warm, slightly desaturated sunlight colour of the shafts (display-referred).
 const vec3 SHAFT_COLOR = vec3(1.0, 0.86, 0.66);
-const float SHAFT_STRENGTH = 1.7;
+const float SHAFT_STRENGTH = 0.9;
 // Metres of air in front of a surface at which its shafts reach ~63% strength: a car a few
 // metres away is barely veiled, the forest 50 m down the road sits in the light.
 const float SHAFT_AIR_DISTANCE = 35.0;
@@ -219,11 +245,15 @@ vec3 sunShafts(float noise, float depth) {
 }
 
 // Identity below the knee, exponential roll-off to 1 above it. The scene is already filmic
-// tone-mapped; this only catches what bloom and shafts add on top of bright areas.
+// tone-mapped; this only catches what bloom and shafts add on top of bright areas. Applied to the
+// brightest channel with the ratios kept, like the tone curve: clipping channels one by one
+// turned bright orange paint yellow again.
 vec3 softClip(vec3 x) {
   const float KNEE = 0.88;
-  vec3 over = max(x - KNEE, 0.0);
-  return min(x, KNEE) + (1.0 - KNEE) * (1.0 - exp(-over / (1.0 - KNEE)));
+  float peak = max(x.r, max(x.g, x.b));
+  if (peak <= KNEE) return x;
+  float rolled = KNEE + (1.0 - KNEE) * (1.0 - exp(-(peak - KNEE) / (1.0 - KNEE)));
+  return x * (rolled / peak);
 }
 
 // Colour grade on display-referred linear values.
@@ -231,30 +261,19 @@ vec3 grade(vec3 col) {
   col = softClip(col);
   float l = luma(col);
 
-  // Foliage toward olive. "Foliage" is any pixel whose green clearly exceeds its blue without
-  // red dominating: pure greens and yellow-greens, but not sky, grey asphalt or autumn reds.
-  // Those hues are pulled a little toward red (earthier), darkened slightly and desaturated more
-  // than the rest; generic greens otherwise read as saturated "video game" grass.
-  float foliage = clamp((col.g - col.b) / max(col.g, 1e-4), 0.0, 1.0) *
-    clamp(1.0 - 2.0 * (col.r - col.g) / max(col.g, 1e-4), 0.0, 1.0);
-  col.r += (col.g - col.r) * 0.12 * foliage;
-  col.g *= 1.0 - 0.04 * foliage;
+  // Vibrance: lift the saturation of muted colours (sky, foliage, painted walls) most and leave
+  // colours that are already saturated (the livery, lamps) nearly alone, so nothing goes neon.
+  float maxChannel = max(col.r, max(col.g, col.b));
+  float minChannel = min(col.r, min(col.g, col.b));
+  float saturation = (maxChannel - minChannel) / max(maxChannel, 1e-4);
+  col = mix(vec3(l), col, 1.0 + VIBRANCE * (1.0 - saturation));
 
-  // Overall muted palette. Materials, haze and the filmic shoulder already desaturate, so the
-  // grade only trims a little more; stacking a strong cut on top left the forest monochrome.
-  l = luma(col);
-  // Bright foliage (sunlit or backlit sprays) is cut harder than shaded foliage: leaf
-  // transmission is saturated by nature, and uncut it read as acid yellow-green on screen.
-  col = mix(vec3(l), col, 1.0 - foliage * (0.06 + 0.3 * smoothstep(0.08, 0.45, l)));
+  // Split toning: cool shadows (sky-lit), warm highlights (sun-lit), as in golden-hour film.
+  float shadowAmount = 1.0 - smoothstep(0.0, 0.3, l);
+  float highlightAmount = smoothstep(0.25, 0.9, l);
+  col *= mix(vec3(1.0), vec3(0.94, 0.99, 1.06), shadowAmount * 0.6);
+  col *= mix(vec3(1.0), vec3(1.05, 1.0, 0.93), highlightAmount * 0.5);
 
-  // Split toning: cool shadows, warm highlights.
-  float shadowAmount = 1.0 - smoothstep(0.0, 0.35, l);
-  float highlightAmount = smoothstep(0.3, 0.95, l);
-  col *= mix(vec3(1.0), vec3(0.93, 0.99, 1.07), shadowAmount * 0.7);
-  col *= mix(vec3(1.0), vec3(1.06, 1.0, 0.9), highlightAmount * 0.5);
-
-  // A slightly lifted, cool-tinted black: deep shadows without crushing them to pure black.
-  col = col * 0.985 + vec3(0.0045, 0.0055, 0.0065);
   return max(col, vec3(0.0));
 }
 
@@ -298,13 +317,13 @@ void main() {
   vec3 graded = grade(linearColor);
 
   vec2 fromCenter = (vUv - 0.5) * vec2(uAspect, 1.0);
-  float vignette = mix(1.0, smoothstep(1.2, 0.2, length(fromCenter)), 0.42);
+  float vignette = mix(1.0, smoothstep(1.25, 0.25, length(fromCenter)), VIGNETTE);
   graded *= vignette;
 
   vec3 display = pow(graded, vec3(1.0 / 2.2));
-  // Mild S-curve in display space for a touch more punch in the mid-tones.
+  // S-curve in display space for punch in the mid-tones.
   display = clamp(display, 0.0, 1.0);
-  display = mix(display, display * display * (3.0 - 2.0 * display), 0.14);
+  display = mix(display, display * display * (3.0 - 2.0 * display), CONTRAST);
 
   // Luminance-shaped grain, strongest in the mid-tones like real film; plus a 1/255 dither that
   // hides 8-bit banding in the sky gradient and bloom.
@@ -320,7 +339,7 @@ void main() {
 
 // Display-referred gain on the scene-linear beams; the scene's own filmic curve compresses
 // surfaces, so the air needs less than 1:1 to sit at the same brightness as the sunlit road.
-const VOLUMETRIC_STRENGTH = 0.8;
+const VOLUMETRIC_STRENGTH = 0.5;
 
 function createQuarterTarget() {
   return new THREE.WebGLRenderTarget(1, 1, {
@@ -376,6 +395,44 @@ export function createPost(renderer, fullscreen) {
     uVolumetricColor: { value: new THREE.Color() },
   };
   const volumetrics = createVolumetricLight(renderer, fullscreen);
+
+  const { meterWidth, meterHeight } = AUTO_EXPOSURE;
+  const meterTarget = createQuarterTarget();
+  meterTarget.setSize(meterWidth, meterHeight);
+  const meterMaterial = createFullscreenMaterial({
+    fragmentShader: METER_GLSL,
+    uniforms: { tColor: { value: null }, uBlockUv: { value: new THREE.Vector2(1 / meterWidth, 1 / meterHeight) } },
+  });
+  const autoExposure = createAutoExposure();
+  const syncPixels = new Uint8Array(meterWidth * meterHeight * 4);
+  const asyncPixels = new Uint8Array(meterWidth * meterHeight * 4);
+  let readbackPending = false;
+
+  // Async readbacks never stall the GPU; they land a frame or two later, tagged with the exposure
+  // the frame was rendered at. Scripted (?debug) stepping runs many frames without yielding, so
+  // it reads back synchronously instead, or the eye would never adapt during a scripted run.
+  function meter(colorTexture, sync) {
+    meterMaterial.uniforms.tColor.value = colorTexture;
+    fullscreen.render(renderer, meterMaterial, meterTarget);
+    const exposureUsed = sharedUniforms.uExposure.value;
+    const epoch = autoExposure.epoch;
+    if (sync) {
+      renderer.readRenderTargetPixels(meterTarget, 0, 0, meterWidth, meterHeight, syncPixels);
+      autoExposure.measure(syncPixels, meterWidth, meterHeight, exposureUsed, epoch);
+      return;
+    }
+    if (readbackPending) return;
+    readbackPending = true;
+    renderer
+      .readRenderTargetPixelsAsync(meterTarget, 0, 0, meterWidth, meterHeight, asyncPixels)
+      .then((pixels) => autoExposure.measure(pixels, meterWidth, meterHeight, exposureUsed, epoch))
+      // A failed readback (e.g. a lost context) only skips one meter reading.
+      .catch(() => {})
+      .finally(() => {
+        readbackPending = false;
+      });
+  }
+
   const developMaterial = createFullscreenMaterial({ fragmentShader: DEVELOP_GLSL, uniforms: developUniforms });
 
   function setSize(displayWidth, displayHeight) {
@@ -403,6 +460,7 @@ export function createPost(renderer, fullscreen) {
     fullscreen.render(renderer, brightMaterial, bloomA);
     fullscreen.render(renderer, blurHorizontalMaterial, bloomB);
     fullscreen.render(renderer, blurVerticalMaterial, bloomA);
+    meter(params.colorTexture, params.meterSync);
 
     developUniforms.tVolumetric.value = volumetrics.render(params);
     // The march returns light as a fraction of the sun's colour, scene-linear: bring it to the
@@ -423,5 +481,5 @@ export function createPost(renderer, fullscreen) {
     fullscreen.render(renderer, developMaterial, null);
   }
 
-  return { setSize, render };
+  return { setSize, render, autoExposure };
 }

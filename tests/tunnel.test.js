@@ -11,7 +11,7 @@ import {
   tunnelSkyVisibility,
   tunnelSunVisibility,
 } from '../src/render/tunnelGlsl.js';
-import { TUNNEL_ADAPTATION, adaptTowards, createTunnel, planTunnelFittings } from '../src/world/tunnel.js';
+import { NICHE, TUNNEL_ADAPTATION, adaptTowards, createTunnel, planTunnelFittings, tubeStations } from '../src/world/tunnel.js';
 import { PART, PartGeometryBuilder, mirrorSegments, vaultSegments } from '../src/world/structureGeometry.js';
 import { windingAgreement } from './geometryAssert.js';
 
@@ -79,6 +79,41 @@ test('lamps line both sides of the vault the whole way through, under the vault'
   assert.ok(plan.fans.length >= 2);
   for (const fan of plan.fans) assert.ok(fan.height - 0.55 > 4.5, 'fans clear any car');
   assert.ok(plan.signs.length >= 2);
+});
+
+test('emergency niches alternate sides clear of the portals, each with a phone sign over it', () => {
+  const plan = planTunnelFittings(tunnel);
+  const length = tunnel.end - tunnel.start;
+  assert.ok(plan.niches.length >= 2);
+  for (let i = 0; i < plan.niches.length; i++) {
+    const niche = plan.niches[i];
+    assert.ok(niche.along > 20 && niche.along + NICHE.length < length - 20, `niche at ${niche.along}`);
+    if (i > 0) assert.equal(niche.side, -plan.niches[i - 1].side);
+    const sos = plan.sosSigns[i];
+    assert.equal(Math.sign(sos.lateral), niche.side);
+    assert.ok(sos.along > niche.along && sos.along < niche.along + NICHE.length);
+    assert.ok(sos.height > NICHE.top, 'the sign hangs above the opening');
+  }
+  // Escape signs never crowd a niche, and every kerb has guide lights the whole way.
+  for (const sign of plan.signs) {
+    for (const niche of plan.niches) assert.ok(Math.abs(sign.along - (niche.along + NICHE.length / 2)) >= 6);
+  }
+  for (const side of [1, -1]) {
+    const lights = plan.guideLights.filter((light) => light.side === side);
+    assert.ok(lights.length >= Math.floor(length / 12.5));
+  }
+});
+
+test('the tube is swept at every niche end so its openings have square edges', () => {
+  const niches = [{ along: 75, side: 1 }];
+  const stations = tubeStations(100, niches);
+  assert.equal(stations[0], 0);
+  assert.equal(stations[stations.length - 1], 100);
+  assert.ok(stations.includes(75) && stations.includes(75 + NICHE.length));
+  for (let i = 1; i < stations.length; i++) {
+    assert.ok(stations[i] > stations[i - 1]);
+    assert.ok(stations[i] - stations[i - 1] <= 4 + 1e-9);
+  }
 });
 
 test('createTunnel lights the shared uniforms and builds a tube that reflects and casts', () => {

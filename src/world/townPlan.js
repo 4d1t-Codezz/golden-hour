@@ -32,23 +32,28 @@ export const TOWN_LAYOUT = Object.freeze({
 
 // Linear-light colours (sRGB values raised to 2.2) so the shader can use them directly.
 const lin = (r, g, b) => [r ** 2.2, g ** 2.2, b ** 2.2];
+// Limewashed render in the warm earth pigments of an old Italian or Alpine town: ochres,
+// Pompeian and Venetian reds, cream, salmon, faded sage and the odd pale blue-grey.
 export const PALETTE = Object.freeze({
   render: [
-    lin(0.86, 0.8, 0.66),
-    lin(0.8, 0.62, 0.38),
-    lin(0.82, 0.6, 0.5),
-    lin(0.62, 0.67, 0.55),
-    lin(0.62, 0.68, 0.72),
-    lin(0.88, 0.86, 0.8),
-    lin(0.72, 0.45, 0.33),
-    lin(0.88, 0.78, 0.52),
-    lin(0.7, 0.64, 0.68),
+    lin(0.9, 0.7, 0.4),
+    lin(0.84, 0.52, 0.33),
+    lin(0.93, 0.84, 0.64),
+    lin(0.9, 0.62, 0.5),
+    lin(0.95, 0.8, 0.48),
+    lin(0.7, 0.72, 0.56),
+    lin(0.74, 0.42, 0.3),
+    lin(0.92, 0.72, 0.58),
+    lin(0.68, 0.72, 0.74),
+    lin(0.86, 0.6, 0.38),
   ],
-  brick: [lin(0.52, 0.25, 0.18), lin(0.44, 0.27, 0.2), lin(0.7, 0.58, 0.42), lin(0.38, 0.22, 0.17)],
-  stone: [lin(0.7, 0.62, 0.48), lin(0.58, 0.57, 0.53), lin(0.64, 0.58, 0.5)],
-  roofTile: [lin(0.55, 0.27, 0.17), lin(0.42, 0.26, 0.19), lin(0.5, 0.31, 0.24)],
-  roofSlate: [lin(0.22, 0.23, 0.25), lin(0.28, 0.28, 0.3)],
-  awning: [lin(0.6, 0.1, 0.08), lin(0.1, 0.35, 0.15), lin(0.1, 0.2, 0.45), lin(0.75, 0.42, 0.1), lin(0.2, 0.2, 0.2)],
+  brick: [lin(0.6, 0.3, 0.2), lin(0.52, 0.3, 0.22), lin(0.72, 0.52, 0.36)],
+  stone: [lin(0.76, 0.66, 0.5), lin(0.66, 0.62, 0.55), lin(0.72, 0.6, 0.46)],
+  roofTile: [lin(0.66, 0.33, 0.2), lin(0.58, 0.3, 0.2), lin(0.7, 0.4, 0.26), lin(0.52, 0.3, 0.22)],
+  roofSlate: [lin(0.3, 0.3, 0.32), lin(0.36, 0.35, 0.36)],
+  awning: [lin(0.62, 0.1, 0.08), lin(0.1, 0.36, 0.18), lin(0.12, 0.22, 0.45), lin(0.8, 0.45, 0.1), lin(0.85, 0.8, 0.7)],
+  // Louvred shutters: the classic bottle greens, a walnut brown, dove grey and a faded blue.
+  shutter: [lin(0.17, 0.32, 0.2), lin(0.24, 0.4, 0.26), lin(0.38, 0.24, 0.14), lin(0.55, 0.56, 0.52), lin(0.3, 0.4, 0.46)],
   car: [
     lin(0.62, 0.63, 0.65),
     lin(0.85, 0.85, 0.83),
@@ -61,6 +66,9 @@ export const PALETTE = Object.freeze({
 });
 
 export const WALL_TYPE = Object.freeze({ RENDER: 0, BRICK: 1, STONE: 2 });
+
+/** The parked city cars: half extents of the body, and where the wheels touch the ground. */
+export const PARKED_CAR = Object.freeze({ halfLength: 1.84, halfWidth: 0.82, axle: 1.15, track: 0.72 });
 
 /** Small deterministic PRNG (mulberry32), so the town is identical on every load. */
 function createRandom(seed) {
@@ -196,7 +204,7 @@ export function planTown(track, { heightAt = null } = {}) {
 
   function houseStyle(rect, { shopAllowed = true, storeys = weightedStoreys(random) } = {}) {
     const r = random();
-    const wallType = r < 0.5 ? WALL_TYPE.RENDER : r < 0.8 ? WALL_TYPE.BRICK : WALL_TYPE.STONE;
+    const wallType = r < 0.7 ? WALL_TYPE.RENDER : r < 0.82 ? WALL_TYPE.BRICK : WALL_TYPE.STONE;
     const colours = wallType === WALL_TYPE.RENDER ? PALETTE.render : wallType === WALL_TYPE.BRICK ? PALETTE.brick : PALETTE.stone;
     let colourIndex = Math.floor(random() * colours.length);
     // Neighbours in a row should not share a colour.
@@ -210,8 +218,11 @@ export function planTown(track, { heightAt = null } = {}) {
     const width = rect.hx * 2;
     const roofRoll = random();
     const roof = width <= 10.5 && roofRoll < 0.35 ? 'gableFront' : roofRoll > 0.72 ? 'flat' : 'gableAlong';
-    const pitchDeg = roof === 'gableFront' ? 40 + random() * 10 : 30 + random() * 10;
-    const slate = random() < 0.35;
+    // Low-pitched clay roofs, as round the Alps' southern side.
+    const pitchDeg = roof === 'gableFront' ? 30 + random() * 8 : 20 + random() * 9;
+    const slate = random() < 0.15;
+    const shutterRoll = random();
+    const balconyRoll = random();
     return {
       storeys,
       storeyHeight,
@@ -227,6 +238,9 @@ export function planTown(track, { heightAt = null } = {}) {
       shop,
       awning: shop && random() < 0.6 ? pick(random, PALETTE.awning) : null,
       chimneys: roof === 'flat' ? 0 : 1 + Math.floor(random() * 2),
+      shutterColour: shutterRoll < 0.78 ? pick(random, PALETTE.shutter) : null,
+      // Balconies on the first floor: none, one over the middle bay, or one at every window.
+      balconies: storeys < 3 ? 'none' : balconyRoll < 0.45 ? 'none' : balconyRoll < 0.75 ? 'middle' : 'every',
       seed: random(),
     };
   }
@@ -261,7 +275,7 @@ export function planTown(track, { heightAt = null } = {}) {
     wallTop: 27,
     wallType: WALL_TYPE.STONE,
     colourIndex: 0,
-    colour: PALETTE.stone[1],
+    colour: PALETTE.stone[0],
     roof: 'spire',
     pitch: 1.3,
     roofColour: PALETTE.roofSlate[0],
@@ -269,6 +283,8 @@ export function planTown(track, { heightAt = null } = {}) {
     shop: false,
     awning: null,
     chimneys: 0,
+    shutterColour: null,
+    balconies: 'none',
     seed: 0.37,
   }, plazaBase);
   // The nave starts just inside the tower's back wall, so the tower is built into its front.
@@ -280,14 +296,16 @@ export function planTown(track, { heightAt = null } = {}) {
     wallTop: 10,
     wallType: WALL_TYPE.STONE,
     colourIndex: 0,
-    colour: PALETTE.stone[0],
+    colour: PALETTE.stone[2],
     roof: 'gableFront',
-    pitch: (52 * Math.PI) / 180,
-    roofColour: PALETTE.roofSlate[1],
-    roofSlate: true,
+    pitch: (30 * Math.PI) / 180,
+    roofColour: PALETTE.roofTile[0],
+    roofSlate: false,
     shop: false,
     awning: null,
     chimneys: 0,
+    shutterColour: null,
+    balconies: 'none',
     seed: 0.61,
   }, plazaBase);
 
@@ -353,29 +371,49 @@ export function planTown(track, { heightAt = null } = {}) {
   }
 
   const parkedCars = [];
-  const parkCar = (rect, base) => {
-    parkedCars.push({ ...rect, kind: 'car', base, colour: PALETTE.car[parkedCars.length * 3 % PALETTE.car.length], seed: random() });
+  /**
+   * A car standing on `groundAt` on all four wheels: the plane through its wheel contacts gives
+   * the height under its middle, its pitch (`slope`, rise per metre along it) and its roll
+   * (`roll`, rise per metre toward +ax).
+   */
+  const parkCar = (cx, cz, ax, away, groundAt) => {
+    const { axle, track: wheelTrack } = PARKED_CAR;
+    const contact = (l, w) => groundAt(cx + away.x * l + ax.x * w, cz + away.z * l + ax.z * w);
+    const [fl, fr, rl, rr] = [contact(axle, -wheelTrack), contact(axle, wheelTrack), contact(-axle, -wheelTrack), contact(-axle, wheelTrack)];
+    parkedCars.push({
+      cx,
+      cz,
+      hx: PARKED_CAR.halfWidth,
+      hz: PARKED_CAR.halfLength,
+      ax,
+      away,
+      kind: 'car',
+      base: (fl + fr + rl + rr) / 4,
+      slope: (fl + fr - rl - rr) / (4 * axle),
+      roll: (fr + rr - fl - rl) / (4 * wheelTrack),
+      colour: PALETTE.car[(parkedCars.length * 3) % PALETTE.car.length],
+      seed: random(),
+    });
   };
-  const carHalf = { width: 0.9, length: 2.2 };
-  // Parallel parking along one kerb of each side street, the cars lying along the street axis.
+  // Parallel parking along one kerb of each side street, the cars lying along the street axis,
+  // starting clear of the steepest ground where the street climbs out of the road's cutting.
   for (const stub of stubs) {
     const { point, ax, away } = streetFrame(track, stub.s, stub.side);
-    for (const along of [11, 16.8, 22.6]) {
+    for (const along of [13.5, 18.7, 23.9]) {
       const offset = 2.2;
       const cx = point.x + away.x * along + ax.x * offset;
       const cz = point.z + away.z * along + ax.z * offset;
-      const base = asphaltLevel(cx, cz, point.y);
-      parkCar({ cx, cz, hx: carHalf.width, hz: carHalf.length, ax, away }, base);
+      parkCar(cx, cz, ax, away, (x, z) => asphaltLevel(x, z, point.y));
     }
   }
   // Nose-in bays at both ends of the plaza, either side of the tower.
   {
     const { point, ax, away } = streetFrame(track, churchS, 1);
-    for (const along of [-12.2, -9.4, 9.4, 12.2]) {
+    for (const along of [-12.2, -9.6, 9.6, 12.2]) {
       const lateral = L.buildingFront + L.plazaDepth / 2 + 0.5;
       const cx = point.x + away.x * lateral + ax.x * along;
       const cz = point.z + away.z * lateral + ax.z * along;
-      parkCar({ cx, cz, hx: carHalf.width, hz: carHalf.length, ax, away }, groundLevel(cx, cz, point.y));
+      parkCar(cx, cz, ax, away, (x, z) => groundLevel(x, z, point.y));
     }
   }
 
@@ -441,4 +479,109 @@ export function createTownFootprint(track, plan) {
     const near = track.project(x, z);
     return near.distance < footprintReach && near.s >= start && near.s <= end;
   };
+}
+
+// ---- Street-front openings ---------------------------------------------------------------------
+
+/** The shader's fract() of a float32 product, so both sides pick the same bay for the door. */
+const fract32 = (seed, k) => {
+  const x = Math.fround(Math.fround(seed) * Math.fround(k));
+  return x - Math.floor(x);
+};
+
+/** Small integer hash in [0, 1) for per-window choices the shader never needs to repeat. */
+function windowHash(seed, bay, storey, salt) {
+  let h = Math.imul(Math.floor(seed * 1e6) ^ (bay * 0x9e3779b1) ^ (storey * 0x85ebca77) ^ salt, 0x27d4eb2f);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x165667b1);
+  h ^= h >>> 13;
+  return (h >>> 0) / 4294967296;
+}
+
+/** French doors onto a balcony: from just above its floor to this far up the storey. */
+export const BALCONY_DOOR = Object.freeze({ sill: 0.05, head: 2.35 });
+
+/** How a house's balconies are passed to the shader: 0 none, 1 middle bay, 2 every bay. */
+export const BALCONY_CODE = Object.freeze({ none: 0, middle: 1, every: 2 });
+
+/** Open shutters stand this far out from the window opening, clear of its stone surround. */
+export const SHUTTER_GAP = 0.13;
+
+/** The ground-floor door of a house, the same size the shader paints. */
+export const DOOR = Object.freeze({ halfWidth: 0.6, height: 2.55 });
+
+/**
+ * Where a house's street front has its openings, matching the town shader's procedural layout
+ * (facade(), window(), shopfront(), houseDoor()) so the stone surrounds, sills, shutters and
+ * balconies built as geometry land around the windows it paints. All in the front face's own
+ * coordinates: u metres from the face's left end as seen from the street, v metres above the
+ * building's base.
+ *
+ * Returns { bays, bayWidth, shopfront, door, windows }. Each window is
+ * { bay, storey (-1 for the ground floor), u0, u1, v0, v1, arched, balcony, shutters }, where
+ * `shutters` is 'open', 'closed' or 'none'. A balcony window is a French door down to the
+ * balcony floor.
+ */
+export function facadeLayout(building) {
+  const { width: faceWidth, storeyHeight, groundHeight, wallTop, seed, shop } = building;
+  const bays = Math.max(1, Math.floor(faceWidth / 3.1 + 0.3));
+  const bayWidth = faceWidth / bays;
+  const halfWidth = Math.min(0.62, bayWidth * 0.27);
+  const centre = (bay) => (bay + 0.5) * bayWidth;
+  const arched = fract32(seed, 4.3) > 0.8;
+  const doorBay = Math.floor(fract32(seed, 3.1) * bays);
+  // An open pair needs room beside the window's surround for both leaves, short of the next bay.
+  const roomForOpen = halfWidth * 2 + SHUTTER_GAP <= bayWidth / 2 - 0.05;
+  const shutterState = (bay, storey) => {
+    if (!building.shutterColour || arched) return 'none';
+    const h = windowHash(seed, bay, storey, 0x51);
+    if (h < 0.08) return 'none';
+    if (h < (storey < 0 ? 0.55 : 0.3) || !roomForOpen) return 'closed';
+    return 'open';
+  };
+  const balconyAt = (bay, storey) => {
+    if (storey !== 0 || !building.balconies || building.balconies === 'none') return false;
+    return building.balconies === 'every' || bay === Math.floor(bays / 2);
+  };
+
+  const windows = [];
+  const winHeight = Math.min(1.65, storeyHeight - 1.25);
+  for (let storey = 0; groundHeight + (storey + 1) * storeyHeight <= wallTop - 0.45; storey++) {
+    const floor = groundHeight + storey * storeyHeight;
+    for (let bay = 0; bay < bays; bay++) {
+      const balcony = balconyAt(bay, storey);
+      windows.push({
+        bay,
+        storey,
+        u0: centre(bay) - halfWidth,
+        u1: centre(bay) + halfWidth,
+        v0: floor + (balcony ? BALCONY_DOOR.sill : 0.85),
+        v1: floor + (balcony ? Math.min(BALCONY_DOOR.head, storeyHeight - 0.55) : 0.85 + winHeight),
+        arched,
+        balcony,
+        shutters: shutterState(bay, storey),
+      });
+    }
+  }
+  let door = null;
+  if (!shop) {
+    for (let bay = 0; bay < bays; bay++) {
+      if (bay === doorBay) {
+        door = { bay, u0: centre(bay) - DOOR.halfWidth, u1: centre(bay) + DOOR.halfWidth, v0: 0, v1: DOOR.height };
+        continue;
+      }
+      windows.push({
+        bay,
+        storey: -1,
+        u0: centre(bay) - halfWidth,
+        u1: centre(bay) + halfWidth,
+        v0: 0.95,
+        v1: 0.95 + Math.min(1.65, groundHeight - 1.5),
+        arched: false,
+        balcony: false,
+        shutters: shutterState(bay, -1),
+      });
+    }
+  }
+  return { bays, bayWidth, shopfront: Boolean(shop), door, windows };
 }

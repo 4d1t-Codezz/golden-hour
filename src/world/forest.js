@@ -194,6 +194,9 @@ void main() {
   float sunAccess = mix(0.1, 1.0, dapple) * mix(1.0, 0.45, interior);
   sunAccess = mix(sunAccess, 1.0, smoothstep(10.0, 22.0, h) * 0.5);
   vec3 color = shadeDiffuseSunScaled(albedo, n, vWorldPos, occlusion, sunAccess);
+  // Inside a stand the light scattered by the crowns outweighs the blue skylight reaching a trunk;
+  // without it the bark went grey-blue.
+  color += canopyScatter(albedo, 0.55 * occlusion);
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);
 }
@@ -219,8 +222,8 @@ vec3 orientCard(vec3 v, float yaw, float pitch) {
 vec3 foliageTint(float seed) {
   float warmth = fract(seed * 7.13) - 0.5;
   float olive = fract(seed * 13.7) - 0.5;
-  vec3 tint = vec3(1.0 + 0.16 * warmth + 0.06 * olive, 1.0 + 0.03 * warmth, 1.0 - 0.2 * warmth - 0.08 * olive);
-  return (0.8 + 0.4 * seed) * tint;
+  vec3 tint = vec3(1.0 + 0.26 * warmth + 0.06 * olive, 1.0 + 0.05 * warmth, 1.0 - 0.32 * warmth - 0.08 * olive);
+  return (0.82 + 0.36 * seed) * tint;
 }
 `;
 
@@ -306,21 +309,22 @@ void main() {
   // painted occlusion adds the spray's own depth.
   float underside = smoothstep(-0.7, 0.5, fromCrown.y / max(vCrownRadius, 0.5));
   float occlusion = shape.b * mix(0.4, 1.0, smoothstep(0.1, 1.0, crownDepth)) * mix(0.55, 1.0, underside);
-  vec3 albedo = srgbToLinear(albedoSample.rgb) * vTint;
+  vec3 albedo = foliageAlbedo(albedoSample.rgb) * vTint;
   // The sun shadow is looked up toward the sun so the card does not shadow itself; the crown's
   // upper sprays still shade its lower and inner ones.
   vec3 shadowLookup = vWorldPos + uSunDir * 0.8;
-  vec3 color = shadeDiffuse(albedo * (0.3 + 0.7 * occlusion), n, shadowLookup, occlusion * (0.4 + 0.6 * occlusion));
+  vec3 color = shadeDiffuse(albedo * (0.45 + 0.55 * occlusion), n, shadowLookup, occlusion * (0.55 + 0.45 * occlusion));
 
   // The low sun shining through the leaves toward the eye lights the canopy from within.
   vec3 viewDir = normalize(vWorldPos - cameraPosition);
   float lit = sunShadow(shadowLookup);
-  color += leafTransmission(albedo) * uSunColor * (0.6 * leafTranslucency(viewDir, n) * silhouette * shape.b * lit);
+  color += leafTransmission(albedo) * uSunColor * (0.85 * leafTranslucency(viewDir, n) * silhouette * shape.b * lit);
+  color += canopyScatter(albedo, 1.0 - lit);
   // Waxy leaf cuticle: a soft sun sheen on the leaves angled toward the eye, damp after rain.
   vec3 halfVector = normalize(uSunDir - viewDir);
   float sheen = pow(max(dot(n, halfVector), 0.0), 24.0) * max(dot(n, uSunDir), 0.0);
   color += uSunColor * (0.06 * sheen * silhouette * lit);
-  color *= mix(0.7, 1.0, silhouette);
+  color *= mix(0.85, 1.0, silhouette);
 
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);
@@ -391,12 +395,14 @@ void main() {
   float silhouette = foliageSilhouette(albedoSample.a);
   // The base of every plant sits in the shade of its own leaves and of the litter around it.
   float occlusion = shape.b * mix(0.3, 1.0, smoothstep(0.0, 0.7, vLocalY));
-  vec3 albedo = srgbToLinear(albedoSample.rgb) * vTint;
-  vec3 color = shadeDiffuse(albedo * (0.3 + 0.7 * occlusion), n, vWorldPos + uSunDir * 0.3, occlusion * (0.4 + 0.6 * occlusion));
+  vec3 albedo = foliageAlbedo(albedoSample.rgb) * vTint;
+  vec3 color = shadeDiffuse(albedo * (0.45 + 0.55 * occlusion), n, vWorldPos + uSunDir * 0.3, occlusion * (0.55 + 0.45 * occlusion));
 
   vec3 viewDir = normalize(vWorldPos - cameraPosition);
-  color += leafTransmission(albedo) * uSunColor * (0.5 * leafTranslucency(viewDir, n) * silhouette * shape.b * sunShadow(vWorldPos + uSunDir * 0.3));
-  color *= mix(0.7, 1.0, silhouette);
+  float lit = sunShadow(vWorldPos + uSunDir * 0.3);
+  color += leafTransmission(albedo) * uSunColor * (0.7 * leafTranslucency(viewDir, n) * silhouette * shape.b * lit);
+  color += canopyScatter(albedo, 1.0 - lit);
+  color *= mix(0.85, 1.0, silhouette);
 
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);

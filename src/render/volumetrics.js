@@ -24,8 +24,9 @@ export const VOLUMETRIC = Object.freeze({
   // inside it. Beyond, the ordinary height fog carries the haze.
   maxDistance: 110,
   steps: 20,
-  // Scattering coefficient per metre: hazy forest air after rain.
-  scattering: 1 / 160,
+  // Scattering coefficient per metre: clear forest air with a little haze, enough to show beams
+  // without veiling the whole corridor.
+  scattering: 1 / 240,
   // Extinction includes absorption by the same haze.
   extinction: 1 / 140,
   // Forward-scattering haze plus an isotropic share, so beams are clearly brightest toward the
@@ -100,7 +101,7 @@ void main() {
     float t = (float(i) + jitter) * stepLength;
     vec3 p = uCameraPos + dir * t;
     float density = exp(-max(p.y - uCameraPos.y + 1.0, 0.0) * ${(1 / VOLUMETRIC.heightFalloffMetres).toFixed(5)});
-    float visibility = sunShadowTap(p, ${VOLUMETRIC.outsideVisibility.toFixed(3)});
+    float visibility = sunShadowTap(p, ${VOLUMETRIC.outsideVisibility.toFixed(3)}, uCameraPos);
     scatter += visibility * density * exp(-EXTINCTION * t);
   }
   scatter *= stepLength * SCATTERING * phase;

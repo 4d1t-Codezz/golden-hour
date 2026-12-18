@@ -1,0 +1,529 @@
+// Physically modelled flat-six, sample by sample. Plain JS with no Web Audio dependency, so the
+// audio worklet (engineWorklet.js) wraps it and node tests render it directly.
+//
+// Signal flow:
+//   crank angle -> per-cylinder valve events (engineModel.cycleEvents)
+//   exhaust blowdown pulses -> left / right bank header waveguides -> three-port collector
+//     junction -> collector pipe -> open end (partial reflection) -> muffler -> exhaust out
+//     -> shock steepening at the tailpipe (the 1.5-4 kHz rasp)
+//   intake suction pulses -> runner waveguide -> throttle body (reflection set by the plate)
+//     -> airbox -> intake out, plus valvetrain ticks, block clatter and gearbox whine (the bay)
+// Overrun afterfires are injected into the collector, so they ring through the same pipes.
+//
+// Every excitation is a smooth pulse or a resonator impulse response well below Nyquist, and
+// every pipe is a lossy, passive waveguide, so the output cannot alias or run away.
+
+import {
+  cycleEvents,
+  EVENT_EXHAUST,
+  EVENT_INTAKE,
+  rpmFraction,
+  combustionLoad,
+  exhaustPulse,
+  intakePulse,
+  combustionVariation,
+  timingScatter,
+  cylinderBalance,
+  throttleReflection,
+  exhaustCutoff,
+  firingFrequency,
+  gearWhine,
+  GEAR_WHINE_ORDER,
+  PIPES,
+  EXHAUST_SOUND_SPEED,
+  INTAKE_SOUND_SPEED,
+  pipeDelaySamples,
+  createRandom,
+} from './engineModel.js';
+
+const TAU = 2 * Math.PI;
+const SLOTS = 6;
+// Limiter: the ECU cuts and restores the sparks in bursts at about this rate, never quite
+// regularly because the revs it reacts to bounce.
+const LIMITER_HZ = 15;
+const LIMITER_JITTER = 0.2;
+// Share of each limiter period with the sparks cut.
+const LIMITER_DUTY = 0.45;
+// Lean burns per exhaust event on the overrun (scaled by the overrun intensity): the burble.
+const BURBLE_CHANCE = 0.3;
+// Afterfire chance per event on the overrun, and when a cylinder re-fires after a spark cut and
+// lights the unburnt mixture it pushed into the hot pipe.
+const OVERRUN_POP_CHANCE = 0.05;
+const REFIRE_POP_CHANCE = 0.45;
+// Shock steepening: rasp drive per unit of flow (see the tailpipe stage in render()).
+const RASP_DRIVE = 60;
+const RASP_SATURATION = 0.4;
+// Afterfires are bangs: on the overrun they stand well above the quiet, motored engine.
+const POP_LEVEL = 2;
+// Ignored pulse tails: below this envelope a pulse is retired.
+const ENVELOPE_FLOOR = 1e-3;
+// Output trims: set so a flat-out pull peaks near -6 dBFS before the master bus.
+const EXHAUST_TRIM = 0.42;
+const INTAKE_TRIM = 0.18;
+
+const onePole = (hz, sampleRate) => 1 - Math.exp((-TAU * hz) / sampleRate);
+
+/** Transposed direct-form II biquad with RBJ cookbook designs. */
+export class Biquad {
+  constructor() {
+    this.b0 = 1;
+    this.b1 = 0;
+    this.b2 = 0;
+    this.a1 = 0;
+    this.a2 = 0;
+    this.z1 = 0;
+    this.z2 = 0;
+  }
+
+  set(b0, b1, b2, a0, a1, a2) {
+    this.b0 = b0 / a0;
+    this.b1 = b1 / a0;
+    this.b2 = b2 / a0;
+    this.a1 = a1 / a0;
+    this.a2 = a2 / a0;
+  }
+
+  lowpass(frequency, q, sampleRate) {
+    const w = (TAU * frequency) / sampleRate;
+    const alpha = Math.sin(w) / (2 * q);
+    const c = Math.cos(w);
+    this.set((1 - c) / 2, 1 - c, (1 - c) / 2, 1 + alpha, -2 * c, 1 - alpha);
+  }
+
+  highpass(frequency, q, sampleRate) {
+    const w = (TAU * frequency) / sampleRate;
+    const alpha = Math.sin(w) / (2 * q);
+    const c = Math.cos(w);
+    this.set((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + alpha, -2 * c, 1 - alpha);
+  }
+
+  peaking(frequency, q, gainDb, sampleRate) {
+    const w = (TAU * frequency) / sampleRate;
+    const alpha = Math.sin(w) / (2 * q);
+    const c = Math.cos(w);
+    const a = 10 ** (gainDb / 40);
+    this.set(1 + alpha * a, -2 * c, 1 - alpha * a, 1 + alpha / a, -2 * c, 1 - alpha / a);
+  }
+
+  bandpass(frequency, q, sampleRate) {
+    const w = (TAU * frequency) / sampleRate;
+    const alpha = Math.sin(w) / (2 * q);
+    const c = Math.cos(w);
+    this.set(alpha, 0, -alpha, 1 + alpha, -2 * c, 1 - alpha);
+  }
+
+  process(x) {
+    const y = this.b0 * x + this.z1;
+    this.z1 = this.b1 * x - this.a1 * y + this.z2;
+    this.z2 = this.b2 * x - this.a2 * y;
+    return y;
+  }
+}
+
+/** A pipe: one delay line per travel direction, sharing a ring index. */
+class Pipe {
+  constructor(length) {
+    this.length = length;
+    this.forward = new Float32Array(length);
+    this.backward = new Float32Array(length);
+    this.index = 0;
+  }
+
+  /** Wave arriving at the far end (travelling forward). */
+  get forwardOut() {
+    return this.forward[this.index];
+  }
+
+  /** Wave arriving back at the near end. */
+  get backwardOut() {
+    return this.backward[this.index];
+  }
+
+  write(forwardIn, backwardIn) {
+    this.forward[this.index] = forwardIn;
+    this.backward[this.index] = backwardIn;
+    if (++this.index === this.length) this.index = 0;
+  }
+}
+
+/** One smooth pulse per slot: raised-cosine attack, exponential decay, optional start delay. */
+class PulseBank {
+  constructor(count) {
+    this.time = new Float64Array(count);
+    this.amplitude = new Float32Array(count);
+    this.attack = new Float32Array(count);
+    this.decay = new Float32Array(count);
+    this.envelope = new Float32Array(count);
+    this.active = new Uint8Array(count);
+  }
+
+  trigger(slot, amplitude, attack, decaySeconds, delay, sampleRate) {
+    this.time[slot] = -delay;
+    this.amplitude[slot] = amplitude;
+    this.attack[slot] = attack;
+    this.decay[slot] = Math.exp(-1 / (decaySeconds * sampleRate));
+    this.envelope[slot] = 0;
+    this.active[slot] = 1;
+  }
+
+  /** Advances one slot by dt and returns its current value. */
+  next(slot, dt) {
+    const t = this.time[slot];
+    this.time[slot] = t + dt;
+    if (t < 0) return 0;
+    const attack = this.attack[slot];
+    if (t < attack) {
+      // The decay starts from the attack's peak of 1.
+      this.envelope[slot] = 1;
+      return this.amplitude[slot] * (0.5 - 0.5 * Math.cos((Math.PI * t) / attack));
+    }
+    const envelope = this.envelope[slot];
+    if (envelope < ENVELOPE_FLOOR) {
+      this.active[slot] = 0;
+      return 0;
+    }
+    this.envelope[slot] = envelope * this.decay[slot];
+    return this.amplitude[slot] * envelope;
+  }
+}
+
+export class FlatSixSynth {
+  constructor(sampleRate, seed = 0x5eed) {
+    this.sampleRate = sampleRate;
+    this.dt = 1 / sampleRate;
+    this.random = createRandom(seed);
+    this.events = cycleEvents();
+    this.eventIndex = 0;
+    this.theta = 0;
+    this.rpm = 950;
+
+    const exhaustDelay = (metres) => pipeDelaySamples(metres, sampleRate, EXHAUST_SOUND_SPEED);
+    this.headers = [new Pipe(exhaustDelay(PIPES.leftHeader)), new Pipe(exhaustDelay(PIPES.rightHeader))];
+    this.collector = new Pipe(exhaustDelay(PIPES.collector));
+    this.runner = new Pipe(pipeDelaySamples(PIPES.intakeRunner, sampleRate, INTAKE_SOUND_SPEED));
+
+    this.exhaustPulses = new PulseBank(SLOTS);
+    this.exhaustBank = new Uint8Array(SLOTS);
+    this.intakePulses = new PulseBank(SLOTS);
+    this.popPulse = new PulseBank(1);
+    this.pendingCrack = 0;
+    this.limiterCount = 0;
+    this.limiterPeriod = 0;
+    this.unburnt = 0;
+    this.previousRadiated = 0;
+
+    // Reflection losses: valves and walls absorb the highs of each round trip.
+    this.portLoss = [0, 0];
+    this.portCoefficient = onePole(2600, sampleRate);
+    this.openEndLow = 0;
+    this.openEndCoefficient = onePole(700, sampleRate);
+    this.wallLow = 0;
+    this.wallCoefficient = onePole(7000, sampleRate);
+    this.runnerPortLow = 0;
+    this.turbulence = [0, 0];
+    this.turbulenceCoefficient = onePole(3500, sampleRate);
+    this.popLow = 0;
+    this.popCoefficient = onePole(3800, sampleRate);
+
+    // Muffler: a chamber resonance, a low-pass that opens with flow and the radiation high-pass.
+    this.mufflerBody = new Biquad();
+    this.mufflerBody.peaking(88, 0.9, 5, sampleRate);
+    this.mufflerTone = new Biquad();
+    this.mufflerTone.lowpass(1500, 0.6, sampleRate);
+    this.tailRadiation = new Biquad();
+    this.tailRadiation.highpass(45, 0.7, sampleRate);
+
+    this.airboxBody = new Biquad();
+    this.airboxBody.peaking(520, 1.2, 6, sampleRate);
+    this.intakeRadiation = new Biquad();
+    this.intakeRadiation.highpass(140, 0.7, sampleRate);
+    this.intakeTone = new Biquad();
+    this.intakeTone.lowpass(3200, 0.7, sampleRate);
+    this.hissBand = new Biquad();
+    this.hissBand.bandpass(1900, 0.9, sampleRate);
+    // The rasp band: a band-pass for the 1.5-4 kHz howl and a low-pass so its spiky source
+    // cannot step the output from one sample to the next.
+    this.raspBand = new Biquad();
+    this.raspBand.bandpass(2600, 1.2, sampleRate);
+    this.raspTop = new Biquad();
+    this.raspTop.lowpass(3500, 0.7, sampleRate);
+
+    // Valvetrain: two plate-like resonances rung by each valve seating.
+    this.tickResonators = [
+      { frequency: 4300, decay: 0.0007, y1: 0, y2: 0, c1: 0, c2: 0 },
+      { frequency: 6900, decay: 0.0004, y1: 0, y2: 0, c1: 0, c2: 0 },
+    ];
+    for (const r of this.tickResonators) {
+      const radius = Math.exp(-1 / (r.decay * sampleRate));
+      r.c1 = 2 * radius * Math.cos((TAU * r.frequency) / sampleRate);
+      r.c2 = -radius * radius;
+      r.gain = 1 - radius;
+    }
+    this.tickImpulse = 0;
+    this.whinePhase = 0;
+
+    // Block and cam-cover clatter: low-Q panel modes rung by short noise bursts at every valve
+    // seating, injector click and combustion knock. This is the 1-2 kHz texture of the idle.
+    this.clatterModes = [new Biquad(), new Biquad(), new Biquad()];
+    this.clatterModes[0].bandpass(1150, 3, sampleRate);
+    this.clatterModes[1].bandpass(1650, 3.5, sampleRate);
+    this.clatterModes[2].bandpass(2400, 3.5, sampleRate);
+    this.clatterEnvelope = 0;
+    this.clatterDecay = Math.exp(-1 / (0.0016 * sampleRate));
+
+    this.state = { rpmFrac: 0, load: 0, throttle: 0, cut: 0, limiter: false, overrun: 0, maxRpm: 9500 };
+  }
+
+  /** Queue a single exhaust crack (gear-shift ignition cut) for the next exhaust event. */
+  crack(amount = 1) {
+    this.pendingCrack = Math.max(this.pendingCrack, amount);
+  }
+
+  gaussian() {
+    const r = this.random;
+    return (r() + r() + r() - 1.5) * 2;
+  }
+
+  onExhaustEvent(event) {
+    const { rpmFrac, maxRpm, cut, limiter, overrun } = this.state;
+    const rpm = this.rpm;
+    let ignition = 1 - cut;
+    if (limiter) {
+      if (this.limiterCount >= this.limiterPeriod) {
+        this.limiterCount = 0;
+        const jitter = 1 + LIMITER_JITTER * (2 * this.random() - 1);
+        this.limiterPeriod = Math.max(4, Math.round((firingFrequency(rpm) / LIMITER_HZ) * jitter));
+      }
+      if (this.limiterCount++ < this.limiterPeriod * LIMITER_DUTY) ignition = 0;
+    } else {
+      this.limiterCount = 0;
+      this.limiterPeriod = 0;
+    }
+
+    let load = combustionLoad(rpm, this.state.load) * ignition;
+    // Overrun burble: with the fuel cut, a few cylinders still catch the lean mixture left in
+    // their ports and fire weakly and irregularly.
+    if (overrun > 0 && ignition > 0 && this.random() < overrun * BURBLE_CHANCE) load = Math.max(load, 0.1 + 0.3 * this.random());
+    this.clatterImpulse(0.25 + 0.75 * load);
+    const pulse = exhaustPulse(rpm, load, maxRpm);
+    const variation = 1 + this.gaussian() * combustionVariation(rpmFrac, load);
+    const amplitude = pulse.amplitude * cylinderBalance(event.slot, rpmFrac) * Math.max(0.2, variation);
+    const delay = Math.max(0, 0.0003 + this.gaussian() * timingScatter(rpmFrac));
+    this.exhaustPulses.trigger(event.slot, amplitude, pulse.attack, pulse.decay, delay, this.sampleRate);
+    this.exhaustBank[event.slot] = event.bank;
+
+    // Afterfire: unburnt fuel lighting off in the hot collector. Only without combustion in the
+    // cylinder (overrun fuel cut, shift cut, limiter) and only at high revs.
+    let popChance = overrun * OVERRUN_POP_CHANCE;
+    if (ignition < 0.5) {
+      if (rpmFrac > 0.5) popChance = Math.max(popChance, 0.02);
+      this.unburnt = Math.min(this.unburnt + 1, 8);
+    } else {
+      // The first sparks after a cut light what the cut cylinders pumped into the pipe.
+      if (this.unburnt >= 2 && rpmFrac > 0.5) popChance = Math.max(popChance, REFIRE_POP_CHANCE);
+      this.unburnt = 0;
+    }
+    if (this.pendingCrack > 0) {
+      this.triggerCrack(this.pendingCrack);
+      this.pendingCrack = 0;
+    } else if (popChance > 0 && this.random() < popChance) {
+      this.triggerPop(0.35 + 0.65 * this.random());
+    }
+  }
+
+  triggerPop(amount) {
+    const pop = this.popPulse;
+    if (pop.active[0] && pop.amplitude[0] > POP_LEVEL * amount * 1.4) return;
+    // Short sharp cracks and longer bassy bangs.
+    const decay = 0.0006 + 0.0035 * this.random() ** 2;
+    pop.trigger(0, POP_LEVEL * amount * (0.7 + 0.5 * this.random()), 0.00012, decay, 0, this.sampleRate);
+  }
+
+  /** The shift crack: always short and hard, so it reads as a crack rather than a bang. */
+  triggerCrack(amount) {
+    this.popPulse.trigger(0, POP_LEVEL * Math.min(1.2, amount), 0.00008, 0.0011, 0, this.sampleRate);
+  }
+
+  /** Queues a burst of block clatter. */
+  clatterImpulse(amount) {
+    this.clatterEnvelope += amount * (0.5 + 0.5 * this.random());
+  }
+
+  onIntakeEvent(event) {
+    const pulse = intakePulse(this.rpm, this.state.throttle, this.state.maxRpm);
+    this.intakePulses.trigger(event.slot, pulse.amplitude, pulse.attack, pulse.decay, 0, this.sampleRate);
+  }
+
+  onEvent(event) {
+    if (event.type === EVENT_EXHAUST) this.onExhaustEvent(event);
+    else if (event.type === EVENT_INTAKE) {
+      this.onIntakeEvent(event);
+      // The injector clicks as it opens for the next charge; on the overrun the fuel is cut.
+      if (combustionLoad(this.rpm, this.state.load) > 0.02) this.clatterImpulse(0.35);
+    } else {
+      this.tickImpulse += (0.5 + 0.5 * this.state.rpmFrac) * (0.7 + 0.6 * this.random());
+      this.clatterImpulse(0.6);
+    }
+  }
+
+  /** Crank rotation by `degrees`, firing every event the crank passes. */
+  advanceCrank(degrees) {
+    const events = this.events;
+    let theta = this.theta + degrees;
+    if (theta >= 720) {
+      while (this.eventIndex < events.length) this.onEvent(events[this.eventIndex++]);
+      theta -= 720;
+      this.eventIndex = 0;
+    }
+    while (this.eventIndex < events.length && events[this.eventIndex].angle <= theta) this.onEvent(events[this.eventIndex++]);
+    this.theta = theta;
+  }
+
+  /**
+   * Renders one block. params: { rpm, maxRpm, load, throttle, cut, limiter, overrun };
+   * exhaustOut / bayOut: Float32Arrays of equal length (bayOut may be null).
+   */
+  render(params, exhaustOut, bayOut) {
+    const sr = this.sampleRate;
+    const dt = this.dt;
+    const maxRpm = params.maxRpm;
+    const targetRpm = Math.max(0, params.rpm);
+    const state = this.state;
+    state.maxRpm = maxRpm;
+    state.load = params.load;
+    state.throttle = params.throttle;
+    state.cut = params.cut;
+    state.limiter = params.limiter > 0.5;
+    state.overrun = params.overrun;
+    state.rpmFrac = rpmFraction(targetRpm, maxRpm);
+    const rpmFrac = state.rpmFrac;
+
+    const flowLoad = combustionLoad(targetRpm, params.load) * (1 - params.cut);
+    this.mufflerTone.lowpass(exhaustCutoff(rpmFrac, flowLoad), 0.6, sr);
+    const turbulenceDepth = 0.15 + 0.75 * flowLoad;
+    const throttleR = throttleReflection(params.throttle);
+    const throttleTransmission = 1 - throttleR;
+    const hissLevel = 0.012 * rpmFrac ** 1.5 * (0.3 + 0.7 * params.throttle);
+    const whineLevel = gearWhine(rpmFrac, params.load);
+    const whineIncrement = (targetRpm / 60) * GEAR_WHINE_ORDER * dt;
+    const whineHarmonic = whineIncrement * 2 < 0.45 ? 0.3 : 0;
+    const rpmSmoothing = onePole(60, sr);
+    // Rasp: second order in the pulse amplitude, so it already grows with load and revs; the
+    // drive adds that faster, fuller flow also makes the pipe flow rougher.
+    const raspDrive = RASP_DRIVE * (0.35 + 0.65 * flowLoad) * (0.2 + 0.8 * rpmFrac);
+    // Clatter grows with revs through the event rate alone; each seating is a little softer at
+    // speed, where the valve springs and oil film are working in their designed range.
+    const clatterLevel = 0.36 * (1 - 0.65 * rpmFrac);
+    const [clatterA, clatterB, clatterC] = this.clatterModes;
+
+    const [left, right] = this.headers;
+    const collector = this.collector;
+    const runner = this.runner;
+    const pulses = this.exhaustPulses;
+    const intake = this.intakePulses;
+    const pop = this.popPulse;
+    const random = this.random;
+    const [tickA, tickB] = this.tickResonators;
+
+    for (let i = 0; i < exhaustOut.length; i++) {
+      this.rpm += (targetRpm - this.rpm) * rpmSmoothing;
+      this.advanceCrank(this.rpm * 6 * dt);
+
+      // ---- Sources ----
+      this.turbulence[0] += (random() * 2 - 1 - this.turbulence[0]) * this.turbulenceCoefficient;
+      this.turbulence[1] += (random() * 2 - 1 - this.turbulence[1]) * this.turbulenceCoefficient;
+      let sourceLeft = 0;
+      let sourceRight = 0;
+      let suction = 0;
+      for (let s = 0; s < SLOTS; s++) {
+        if (pulses.active[s]) {
+          const bank = this.exhaustBank[s];
+          const value = pulses.next(s, dt) * (1 + turbulenceDepth * 2.2 * this.turbulence[bank]);
+          if (bank === 0) sourceLeft += value;
+          else sourceRight += value;
+        }
+        if (intake.active[s]) suction += intake.next(s, dt);
+      }
+      let popValue = 0;
+      if (pop.active[0]) popValue = pop.next(0, dt) * (0.5 + 1.6 * (random() * 2 - 1));
+
+      // ---- Exhaust waveguides ----
+      const leftAtPort = left.backwardOut;
+      const rightAtPort = right.backwardOut;
+      const leftAtJunction = left.forwardOut;
+      const rightAtJunction = right.forwardOut;
+      const collectorAtJunction = collector.backwardOut;
+      let collectorAtEnd = collector.forwardOut;
+
+      // Mostly-closed valves reflect the returning wave back down the header, minus the highs.
+      this.portLoss[0] += (leftAtPort - this.portLoss[0]) * this.portCoefficient;
+      this.portLoss[1] += (rightAtPort - this.portLoss[1]) * this.portCoefficient;
+      const leftIn = sourceLeft + 0.72 * this.portLoss[0];
+      const rightIn = sourceRight + 0.72 * this.portLoss[1];
+
+      // Three-port junction; the collector's larger bore gives it a larger admittance.
+      const junction = (2 * (leftAtJunction + rightAtJunction + 1.6 * collectorAtJunction)) / 3.6;
+      left.write(leftIn, junction - leftAtJunction);
+      right.write(rightIn, junction - rightAtJunction);
+
+      // Wall losses along the collector, then the open end: lows reflect inverted, highs escape.
+      this.wallLow += (collectorAtEnd - this.wallLow) * this.wallCoefficient;
+      collectorAtEnd = 0.985 * this.wallLow;
+      this.openEndLow += (collectorAtEnd - this.openEndLow) * this.openEndCoefficient;
+      const reflected = -0.7 * this.openEndLow;
+      collector.write(junction - collectorAtJunction + 0.5 * popValue, reflected);
+      const radiated = collectorAtEnd - reflected;
+
+      // Shock steepening at the tailpipe: a strong pulse's crest outruns its foot, so each front
+      // sharpens and sheds energy into the 1.5-4 kHz rasp, roughened by the turbulent flow. The
+      // radiated pressure here is the negative of the outgoing wave's slope, hence the sign: the
+      // added harmonics reinforce the ones the pipes already carry.
+      const edge = radiated - this.previousRadiated;
+      this.previousRadiated = radiated;
+      // Once a front is a shock it cannot steepen further, so the rasp saturates; the band
+      // filters come after the saturation so the output stays band-limited.
+      let steepening = edge * Math.abs(radiated) * (1 + 1.6 * this.turbulence[1]) * raspDrive;
+      steepening /= 1 + Math.abs(steepening) * RASP_SATURATION;
+      const rasp = -this.raspTop.process(this.raspBand.process(steepening));
+
+      this.popLow += (popValue - this.popLow) * this.popCoefficient;
+      let exhaust = this.mufflerTone.process(this.mufflerBody.process(radiated));
+      exhaust = this.tailRadiation.process(exhaust + rasp + 0.7 * this.popLow);
+      exhaustOut[i] = exhaust * EXHAUST_TRIM;
+
+      if (!bayOut) continue;
+
+      // ---- Intake runner and throttle body ----
+      const runnerAtThrottle = runner.forwardOut;
+      const runnerAtPort = runner.backwardOut;
+      this.runnerPortLow += (runnerAtPort - this.runnerPortLow) * this.portCoefficient;
+      runner.write(suction + 0.6 * this.runnerPortLow, throttleR * runnerAtThrottle);
+      // Air volume velocity through the bore drives the airbox mouth.
+      let induction = this.intakeTone.process(this.airboxBody.process(runnerAtThrottle * throttleTransmission));
+      induction += this.hissBand.process((random() * 2 - 1) * hissLevel);
+      induction = this.intakeRadiation.process(induction) * INTAKE_TRIM;
+
+      // ---- Valvetrain and gearbox ----
+      const impulse = this.tickImpulse;
+      this.tickImpulse = 0;
+      const ya = tickA.c1 * tickA.y1 + tickA.c2 * tickA.y2 + impulse * tickA.gain;
+      tickA.y2 = tickA.y1;
+      tickA.y1 = ya;
+      const yb = tickB.c1 * tickB.y1 + tickB.c2 * tickB.y2 + impulse * tickB.gain;
+      tickB.y2 = tickB.y1;
+      tickB.y1 = yb;
+      const ticks = (ya + 0.6 * yb) * 0.6;
+
+      const burst = this.clatterEnvelope * (random() * 2 - 1);
+      this.clatterEnvelope *= this.clatterDecay;
+      const clatter = (clatterA.process(burst) + 0.8 * clatterB.process(burst) + 0.6 * clatterC.process(burst)) * clatterLevel;
+
+      let whine = 0;
+      if (whineLevel > 0 && whineIncrement < 0.45) {
+        this.whinePhase = (this.whinePhase + whineIncrement) % 1;
+        whine = whineLevel * (Math.sin(TAU * this.whinePhase) + whineHarmonic * Math.sin(2 * TAU * this.whinePhase));
+      }
+      bayOut[i] = induction + ticks + clatter + whine;
+    }
+  }
+}

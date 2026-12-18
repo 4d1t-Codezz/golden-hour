@@ -18,8 +18,9 @@ export const MAX_TUNNELS = 2;
 
 /**
  * Lighting design of the tube. Lamps hang in two rows either side of the crown. The colour is a
- * warm-white LED rather than sodium amber: amber light on the pale panels tinted the whole tube
- * sepia, which read as a colour filter rather than as light.
+ * cool-white LED rather than sodium amber: amber light on the pale panels tinted the whole tube
+ * sepia, which read as a colour filter rather than as light, and the cool interior sets off the
+ * warm golden-hour daylight glowing at the exit.
  */
 export const TUNNEL_LIGHTING = Object.freeze({
   // Sky light seen from inside halves this many metres in from the portal.
@@ -28,11 +29,15 @@ export const TUNNEL_LIGHTING = Object.freeze({
   lampRowLateral: 2.4,
   // Below the arch at the row's lateral position.
   lampDrop: 0.35,
-  // Radiant intensity (scene-linear units * m^2): a pool of about 1.1 on the road under a lamp.
-  lampIntensity: 40,
-  // Light bounced off the pale wall panels, everywhere inside.
-  bounce: 0.05,
-  lampColor: Object.freeze([1.0, 0.88, 0.72]),
+  // Radiant intensity (scene-linear units * m^2): a pool of about 0.7 on the road under a lamp,
+  // kept well below the daylight outside so the tube reads dark and the exit glows.
+  lampIntensity: 30,
+  // Exponent of the luminaires' downward beam: light pools on the road and scallops the walls,
+  // and the vault over the lamps stays dark.
+  beamPower: 3,
+  // Light bounced off the walls and road, everywhere inside.
+  bounce: 0.025,
+  lampColor: Object.freeze([0.82, 0.9, 1.0]),
   // The soft fringe (metres) around the tube where points still count as inside.
   fringe: 1.0,
 });
@@ -76,6 +81,7 @@ const float TUNNEL_LAMP_LATERAL = ${TUNNEL_LIGHTING.lampRowLateral.toFixed(3)};
 const float TUNNEL_LAMP_DROP = ${TUNNEL_LIGHTING.lampDrop.toFixed(3)};
 const float TUNNEL_LAMP_INTENSITY = ${TUNNEL_LIGHTING.lampIntensity.toFixed(3)};
 const float TUNNEL_BOUNCE = ${TUNNEL_LIGHTING.bounce.toFixed(4)};
+const float TUNNEL_BEAM_POWER = ${TUNNEL_LIGHTING.beamPower.toFixed(3)};
 const float TUNNEL_FRINGE = ${TUNNEL_LIGHTING.fringe.toFixed(3)};
 
 // Point in tunnel i's frame: x metres along from the first portal, y lateral (+ right of travel),
@@ -179,8 +185,8 @@ vec3 tunnelLampLight(vec3 p, vec3 n) {
       vec3 toLamp = vec3(lampAlong - local.x, (side == 0 ? TUNNEL_LAMP_LATERAL : -TUNNEL_LAMP_LATERAL) - local.y, mount - local.z);
       float distSq = dot(toLamp, toLamp);
       vec3 dir = toLamp * inversesqrt(distSq);
-      // Wide-beam luminaires: they light downward and sideways, not up onto the vault beside them.
-      float beam = smoothstep(-0.15, 0.35, dir.z);
+      // Downward-beam luminaires: little light goes sideways and none up onto the vault.
+      float beam = pow(max(dir.z, 0.0), TUNNEL_BEAM_POWER);
       sum += max(dot(nl, dir), 0.0) * beam / (distSq + 0.6);
     }
   }

@@ -49,7 +49,7 @@ float crackLine(float field, float widthMetres, float footprint) {
   float distancePixels = abs(field) / max(fwidth(field), 1e-6);
   float widthPixels = widthMetres / footprint;
   float line = 1.0 - smoothstep(widthPixels * 0.5, widthPixels * 0.5 + 1.0, distancePixels);
-  return line * clamp(widthPixels * 1.5, 0.0, 1.0);
+  return line * clamp(widthPixels * 0.6, 0.0, 1.0);
 }
 
 // Interleaved gradient noise: a cheap per-pixel rotation for the blur kernel that TAA averages out.
@@ -62,27 +62,49 @@ vec3 analyticSkyReflection(vec3 dir) {
   return mix(hazeColor(dir), uSkyAmbient * 1.35, smoothstep(0.0, 0.45, up));
 }
 
+// Squeezes radiance above knee toward ceiling by luminance, so the hue survives. The tone
+// curve desaturates whatever is left very bright, and the low sun mirrored in water would
+// otherwise burn into flat white blotches.
+vec3 compressHighlights(vec3 c, float knee, float ceiling) {
+  float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  if (luma <= knee) return c;
+  float range = ceiling - knee;
+  float compressed = knee + range * (1.0 - exp(-(luma - knee) / range));
+  return c * (compressed / luma);
+}
+
+// The mirror seen through a water film of some roughness. The mirror target is mipmapped, so blur
+// comes from coarser levels (stable under TAA) rather than wide scattered taps; four taps along a
+// vertical streak give the stretched look of wet-road reflections. Calm puddles stay at level 0.
 vec3 sampleMirror(vec3 n, float roughness, out bool valid) {
   vec4 projected = uMirrorMatrix * vec4(vWorldPos, 1.0);
   valid = projected.w > 1e-4;
   if (!valid) return vec3(0.0);
   vec2 uv = projected.xy / projected.w;
-  // Bumps bend the reflected ray; wet roads mostly smear reflections vertically, so the
-  // distortion and blur kernels are stretched along screen y.
-  uv += n.xz * vec2(0.06, 0.15);
-  float radius = roughness * roughness * 0.09 + 0.0015;
-  float angle = interleavedGradientNoise(gl_FragCoord.xy + uTime * 61.0) * 2.0 * PI;
-  mat2 rotation = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
-  vec2 stretch = vec2(1.0, 2.8) * radius;
+  uv += n.xz * vec2(0.05, 0.12);
+  vec2 size = vec2(textureSize(uMirrorMap, 0));
+  float alpha = roughness * roughness;
+  vec2 radius = vec2(0.09, 0.3) * alpha;
+  float lod = clamp(log2(max(radius.x * size.x, 1.0)), 0.0, 6.0);
+  float jitter = interleavedGradientNoise(gl_FragCoord.xy + uTime * 61.0) - 0.5;
   vec3 sum = vec3(0.0);
   for (int i = 0; i < 4; i++) {
-    float a = float(i) * 0.5 * PI + 0.785;
-    float r = (float(i) + 0.5) / 4.0;
-    vec2 offset = rotation * vec2(cos(a), sin(a)) * sqrt(r);
-    vec2 tapUv = clamp(uv + offset * stretch, vec2(0.001), vec2(0.999));
-    sum += srgbToLinear(textureLod(uMirrorMap, tapUv, 0.0).rgb);
+    float t = (float(i) - 1.5 + jitter) / 1.5;
+    vec2 tapUv = clamp(uv + vec2(0.0, t * radius.y), vec2(0.001), vec2(0.999));
+    sum += srgbToLinear(textureLod(uMirrorMap, tapUv, lod).rgb);
   }
-  return sum * 0.25;
+  return compressHighlights(sum * 0.25, 1.5, 4.0);
+}
+
+// Karis' fit of the split-sum environment BRDF: the share of the environment a surface reflects
+// for its F0, roughness and view angle; rough surfaces lose the grazing boost.
+float envBRDF(float f0, float roughness, float ndv) {
+  const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+  const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+  vec4 r = roughness * c0 + c1;
+  float a004 = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;
+  vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
+  return f0 * ab.x + ab.y;
 }
 
 void main() {
@@ -164,7 +186,9 @@ void main() {
   // road so the noise isolines run with it.
   vec2 roadCoords = vec2(across, along);
   float crackZone = smoothstep(-0.1, 0.35, age + blotches * 0.4) * (1.0 - repairPatch);
-  float network = crackLine(fbmFiltered(roadCoords * vec2(0.9, 0.22) + 71.0, footprint * 0.9, 3), 0.008, footprint) * crackZone;
+  // Real cracks run in short broken runs; an unbroken noise isoline loops across the lane like a cable.
+  float network = crackLine(fbmFiltered(roadCoords * vec2(0.9, 0.22) + 71.0, footprint * 0.9, 3), 0.008, footprint) * crackZone
+    * smoothstep(0.55, 0.8, valueNoise(roadCoords * vec2(1.1, 0.6) + 17.0));
   float blockCracks = crackLine(fbmFiltered(world * 1.3 + 9.0, footprint * 1.3, 2), 0.01, footprint)
     * edgeZone * smoothstep(0.0, 0.3, blotches + 0.2) * (1.0 - repairPatch);
   float transverseCell = floor(along / 11.0);
@@ -176,12 +200,12 @@ void main() {
   float centreJoint = stripe(across + (valueNoise(vec2(along * 0.4, 0.0)) - 0.5) * 0.12, 0.0, 0.01, fwidth(across) * 1.5)
     * smoothstep(-0.2, 0.2, fbmFiltered(vec2(along * 0.05, 1.0), 0.0, 2));
   float cracks = max(max(network, blockCracks), max(transverse, centreJoint)) * detailFade;
-  // Kept rare and only partly opaque: long, fully black sealant loops read as cables on the road.
-  float sealedCracks = crackLine(fbmFiltered(roadCoords * vec2(0.7, 0.09) + 33.0, footprint * 0.7, 3), 0.025, footprint)
-    * smoothstep(0.3, 0.55, -age) * detailFade * 0.6;
+  // Kept rare, partly opaque and broken into short runs, for the same reason.
+  float sealedCracks = crackLine(fbmFiltered(roadCoords * vec2(0.7, 0.09) + 33.0, footprint * 0.7, 3), 0.02, footprint)
+    * smoothstep(0.3, 0.55, -age) * smoothstep(0.45, 0.7, valueNoise(roadCoords * vec2(0.6, 0.12) + 91.0)) * detailFade * 0.6;
   sealedCracks = max(sealedCracks, patchSeam * 0.9);
-  asphalt *= 1.0 - 0.65 * cracks;
-  asphalt = mix(asphalt, asphalt * 0.35, sealedCracks);
+  asphalt *= 1.0 - 0.4 * cracks;
+  asphalt = mix(asphalt, asphalt * 0.6, sealedCracks);
 
   // --- Markings: worn white paint, scrubbed away where the tyres run ----------------------------
   float acrossFootprint = fwidth(across);
@@ -215,47 +239,45 @@ void main() {
   albedo = mix(albedo, leafTint, leafCover);
 
   // --- Water ------------------------------------------------------------------------------------
-  // A road drying after rain: standing water in the wheel tracks, cracks and along the edges, damp
-  // asphalt around it, and raised crowns already dry and rough (sun-warmed stretches dry first).
-  // The contrast between the three is what sells "wet"; a uniformly damp road reads as dark paint.
+  // A dry, sun-warmed road under a clear evening sky. A uniformly damp road reads as wet paint
+  // and contradicts the cloudless light, so only a few low spots along the edges and the wheel
+  // tracks still hold a film of water, with darker soaked rims; everything else is dry asphalt
+  // whose sheen comes from the polished wheel tracks.
   float puddleField = fbmFiltered(world * 0.09 + 3.0, footprint * 0.09, 4) * 0.8
     + tracks * 0.45 + edgeZone * 0.3 + cracks * 0.15 - repairPatch * 0.1;
   // A narrow edge (in field units, widened to the pixel footprint) keeps puddle rims crisp up
   // close without aliasing far away.
   float puddleEdge = max(0.025, fwidth(puddleField));
-  float puddle = smoothstep(0.55 - puddleEdge, 0.55 + puddleEdge, puddleField) * (1.0 - leafCover * 0.8);
+  float puddle = smoothstep(0.84 - puddleEdge, 0.84 + puddleEdge, puddleField) * (1.0 - leafCover * 0.8);
   // Soaked rim: the asphalt around standing water stays darkest longest.
-  float soaked = smoothstep(0.38, 0.55, puddleField);
-  float dryness = smoothstep(0.05, 0.4, fbmFiltered(world * 0.035 + 61.0, footprint * 0.035, 3) + 0.25 * blotches - 0.3 * tracks);
-  float damp = clamp((0.6 + 0.25 * smoothstep(-0.4, 0.4, blotches) + 0.15 * tracks) * (1.0 - 0.8 * dryness) + 0.5 * soaked, 0.0, 1.0);
+  float soaked = smoothstep(0.66, 0.84, puddleField);
+  float dryness = smoothstep(-0.05, 0.3, fbmFiltered(world * 0.035 + 61.0, footprint * 0.035, 3) + 0.25 * blotches - 0.3 * tracks);
+  float damp = clamp(0.12 * smoothstep(-0.4, 0.4, blotches) * (1.0 - dryness) + 0.6 * soaked, 0.0, 1.0);
   // Water darkens porous asphalt far more than it darkens paint or leaves.
-  albedo *= mix(1.0, mix(0.5, 0.85, max(paint, leafCover)), damp);
-  albedo *= mix(1.0, 0.75, puddle);
+  albedo *= mix(1.0, mix(0.45, 0.85, max(paint, leafCover)), damp);
+  albedo *= mix(1.0, 0.7, puddle);
 
-  float roughness = 0.75 + 0.1 * grain - 0.2 * tracks - 0.15 * paint + 0.1 * leafCover - 0.25 * sealedCracks;
-  roughness = mix(roughness, roughness * 0.55, damp);
-  roughness = mix(roughness, 0.02, puddle);
-  roughness = clamp(roughness, 0.03, 1.0);
+  // Dry asphalt is rough; a water film fills its texture only partly (the aggregate still pokes
+  // through), so damp asphalt stays fairly rough and blurs what it reflects. Only standing water
+  // is a mirror.
+  float dryRoughness = clamp(0.82 + 0.1 * grain - 0.12 * tracks - 0.1 * paint + 0.08 * leafCover - 0.2 * sealedCracks, 0.4, 1.0);
+  float roughness = mix(dryRoughness, 0.34 + 0.08 * grain, damp);
+  roughness = clamp(mix(roughness, 0.015, puddle), 0.015, 1.0);
 
   // --- Normal ---------------------------------------------------------------------------------
   float bumpFade = 1.0 - smoothstep(0.1, 0.4, footprint * 2.0);
   // Kept shallow: with a sun this low, steep micro-normals would turn the grain into noisy lighting.
+  // Standing water is calm and flat: no ripples, so puddles hold a clean image.
   vec2 bumpGrad = valueNoiseGrad(world * 2.0).yz * 2.0 * 0.035 + valueNoiseGrad(world * 9.0).yz * 9.0 * 0.005;
-  vec2 rippleUv = world * 2.2 + vec2(uTime * 0.35, uTime * 0.21);
-  vec2 rippleGrad = (valueNoiseGrad(rippleUv).yz - valueNoiseGrad(rippleUv * 1.7 + 5.0).yz) * 0.012;
-  vec2 slope = bumpGrad * bumpFade * (1.0 - puddle) + rippleGrad * puddle;
+  vec2 slope = bumpGrad * bumpFade * (1.0 - puddle);
   vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
 
   // --- Lighting -------------------------------------------------------------------------------
   vec3 viewDir = normalize(cameraPosition - vWorldPos);
   float NdotV = max(dot(n, viewDir), 1e-3);
-  float f0 = 0.03;
-  // Roughness-aware Fresnel: a rough damp surface never becomes a full mirror at grazing angles,
-  // only standing water does.
-  float grazing = pow(1.0 - NdotV, 5.0);
-  float fresnel = f0 + (max(1.0 - roughness, f0) - f0) * grazing;
-  // Dry asphalt barely reflects at all; only a water film turns it into a mirror.
-  float reflectivity = mix(mix(0.15, 0.6, damp), 1.0, puddle) * mix(1.0, 0.6, paint * (1.0 - puddle));
+  // Water's F0 is 0.02, asphalt binder's about 0.04.
+  float f0 = mix(0.04, 0.02, max(puddle, damp * 0.5));
+  float reflectWeight = envBRDF(f0, roughness, NdotV);
 
   vec3 reflected = reflect(-viewDir, n);
   vec3 reflection = analyticSkyReflection(reflected);
@@ -269,20 +291,27 @@ void main() {
   float shadow = sunShadow(vWorldPos) * carSunShadow(vWorldPos);
   reflection *= mix(1.0, contact, 0.85);
 
-  // GGX sun highlight: the low sun streaks across the wet road toward the camera.
+  // GGX sun highlight with height-correlated Smith visibility: the low sun streaks across the
+  // wet road toward the camera. The lobe is widened by how much the normal varies within the
+  // pixel (specular anti-aliasing), so the glint does not crawl under TAA.
+  vec3 nDx = dFdx(n);
+  vec3 nDy = dFdy(n);
+  float normalVariance = 0.25 * (dot(nDx, nDx) + dot(nDy, nDy));
+  float alpha = roughness * roughness;
+  alpha = sqrt(clamp(alpha * alpha + min(2.0 * normalVariance, 0.18), 0.0004, 1.0));
   vec3 halfVector = normalize(uSunDir + viewDir);
   float NdotH = max(dot(n, halfVector), 0.0);
   float NdotL = max(dot(n, uSunDir), 0.0);
-  float alpha = max(roughness * roughness, 0.0025);
   float alpha2 = alpha * alpha;
   float denom = NdotH * NdotH * (alpha2 - 1.0) + 1.0;
   float distribution = alpha2 / (PI * denom * denom);
+  float lambdaV = NdotL * sqrt(NdotV * NdotV * (1.0 - alpha2) + alpha2);
+  float lambdaL = NdotV * sqrt(NdotL * NdotL * (1.0 - alpha2) + alpha2);
+  float visibility = 0.5 / max(lambdaV + lambdaL, 1e-4);
   float sunFresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(halfVector, viewDir), 0.0), 5.0);
-  float visibility = 0.25 / max(NdotL * NdotV, 0.05);
-  float wetness = max(damp * 0.7, puddle);
-  vec3 glint = uSunColor * min(distribution * visibility * sunFresnel * NdotL, 16.0) * shadow * wetness;
+  vec3 glint = uSunColor * (distribution * visibility * sunFresnel * NdotL * shadow);
+  glint = compressHighlights(glint, 0.5, 1.8);
 
-  float reflectWeight = fresnel * reflectivity;
   vec3 diffuse = shadeDiffuse(albedo, n, vWorldPos, 1.0 - 0.3 * cracks);
   vec3 color = diffuse * (1.0 - reflectWeight) + reflection * reflectWeight + glint;
 

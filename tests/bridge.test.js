@@ -4,7 +4,7 @@ import { createTrack } from '../src/world/track.js';
 import { createRoad } from '../src/world/road.js';
 import { createTerrain } from '../src/world/terrain.js';
 import { LAYER } from '../src/render/sharedLighting.js';
-import { BRIDGE, createBridge, planBridge } from '../src/world/bridge.js';
+import { BALUSTRADE, BRIDGE, PARAPET_FACE, createBridge, planBalustrade, planBridge } from '../src/world/bridge.js';
 import { windingAgreement } from './geometryAssert.js';
 
 /** A gorge: 25 m terraces either side of a river cut 50 m below a 50 m deck. */
@@ -75,7 +75,68 @@ test('the real bridge spans its section with a closed, outward-facing structure'
   for (const pier of bridge.plan.piers) assert.ok(pier.s > section.start && pier.s < section.end);
   const mesh = bridge.group.getObjectByName('bridgeStructure');
   assert.ok(mesh.layers.isEnabled(LAYER.SHADOW_CASTER) && mesh.layers.isEnabled(LAYER.MIRROR));
-  assert.ok(windingAgreement(mesh.geometry) > 0.999, `winding ${windingAgreement(mesh.geometry)}`);
+  for (const child of bridge.group.children) {
+    assert.ok(windingAgreement(child.geometry) > 0.999, `${child.name} winding ${windingAgreement(child.geometry)}`);
+  }
   // A handful of draws for the whole bridge.
   assert.ok(bridge.group.children.length <= 3);
+});
+
+test('the balustrade divides each side into even bays between posts, lamp pedestals among them', () => {
+  const lamps = plan.lamps;
+  const balustrade = planBalustrade(plan);
+  for (const side of [1, -1]) {
+    const { posts, balusters } = balustrade[side > 0 ? 'right' : 'left'];
+    assert.equal(posts[0].s, plan.start);
+    assert.equal(posts[posts.length - 1].s, plan.end);
+    for (let i = 1; i < posts.length; i++) {
+      assert.ok(posts[i].s > posts[i - 1].s);
+      assert.ok(posts[i].s - posts[i - 1].s <= BALUSTRADE.postSpacing + 1e-9, `bay ${posts[i].s - posts[i - 1].s}`);
+    }
+    // Every lamp on this side stands on a pedestal post.
+    for (const lamp of lamps.filter((candidate) => candidate.side === side)) {
+      assert.ok(posts.some((post) => post.pedestal && Math.abs(post.s - lamp.s) < 1e-9), `lamp at ${lamp.s}`);
+    }
+    // No baluster runs into a post, and neighbours keep the pitch.
+    for (const baluster of balusters) {
+      for (const post of posts) {
+        const clearance = Math.abs(baluster - post.s) - post.halfWidth - BALUSTRADE.balusterHalfWidth;
+        assert.ok(clearance > 0, `baluster at ${baluster} hits the post at ${post.s}`);
+      }
+    }
+    for (let i = 1; i < balusters.length; i++) assert.ok(balusters[i] - balusters[i - 1] >= BALUSTRADE.pitch - 1e-9);
+    assert.ok(balusters.length > (plan.end - plan.start) / BALUSTRADE.pitch * 0.7, 'the bays are filled');
+  }
+});
+
+test('the parapet face the car meets is where its collider stands', () => {
+  const track = createTrack();
+  const section = track.sections.find((s) => s.kind === 'bridge');
+  const bounds = track.boundsAt((section.start + section.end) / 2);
+  assert.equal(bounds.kind, 'parapet');
+  assert.ok(Math.abs(bounds.right - PARAPET_FACE) < 1e-9 && Math.abs(bounds.left - PARAPET_FACE) < 1e-9, `${bounds.left} ${bounds.right}`);
+});
+
+test('nothing grows on the bridge deck, but the gorge beside it stays open to planting', () => {
+  const track = createTrack();
+  const terrain = createTerrain(createRoad({ track }));
+  const bridge = createBridge({ track, heightAt: terrain.heightAt });
+  const section = track.sections.find((s) => s.kind === 'bridge');
+  const offset = (s, lateral) => {
+    const p = track.pointAt(s);
+    const t = track.tangentAt(s);
+    const inv = 1 / Math.hypot(t.x, t.z);
+    // track.project's lateral axis is (-tz, tx).
+    return { x: p.x - t.z * inv * lateral, z: p.z + t.x * inv * lateral };
+  };
+  for (let s = section.start + 2; s < section.end - 2; s += 7) {
+    for (const lateral of [-5.6, -2, 0, 3, 5.6]) {
+      const { x, z } = offset(s, lateral);
+      assert.ok(bridge.keepsClear(x, z), `deck at s=${s.toFixed(0)} lateral ${lateral}`);
+    }
+    const beside = offset(s, 20);
+    assert.ok(!bridge.keepsClear(beside.x, beside.z), `gorge beside s=${s.toFixed(0)}`);
+  }
+  const before = offset(section.start - 40, 0);
+  assert.ok(!bridge.keepsClear(before.x, before.z), 'the approach road is not the bridge');
 });

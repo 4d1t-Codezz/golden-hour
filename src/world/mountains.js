@@ -1,24 +1,29 @@
 import * as THREE from 'three';
-import { LAYER, LIGHTING_GLSL, hazeColorToward, sharedUniforms, withShared } from '../render/sharedLighting.js';
+import { LAYER, LIGHTING_GLSL, sharedUniforms, withShared } from '../render/sharedLighting.js';
 
 /**
- * Far mountains: a panorama strip painted once on a 2D canvas and shown on an open cylinder at
- * "infinity" around the camera. Four seamless ridgelines are composited far to near; far ranges
- * are paler and bluer (atmospheric perspective), the highest far peaks carry snow, and faces are
- * lit from the scene's actual sun direction so the painting agrees with the 3D lighting.
+ * Far mountains: a panorama strip painted once at load time and shown on an open cylinder at
+ * "infinity" around the camera. Five seamless ridgelines are composited far to near; each range
+ * further back is paler and bluer (aerial perspective), the highest far peaks carry snow, and the
+ * faces are lit from the scene's actual sun direction, with the crests to the sun's side casting
+ * shade down the flanks, so the painting agrees with the 3D lighting.
  *
- * Strip layout (shared by the painter and the cylinder geometry):
+ * The ridgelines are computed on the CPU (pure, testable); the painting itself runs as a one-off
+ * fragment-shader bake into a mipmapped render target, which allows a strip fine enough for
+ * jagged crests at full resolution and costs a few milliseconds instead of a second of JS.
+ *
+ * Strip layout (shared by the ridge profiles, the painter and the cylinder geometry):
  *   column x -> azimuth phi = -2pi * (x + 0.5) / width, view direction (sin phi, 0, cos phi).
- *     The minus sign makes canvas x run left-to-right on screen when seen from inside.
- *   row -> cylinder height y = tan(elevation), linear in y from Y_MAX (top row) to Y_MIN.
+ *     The minus sign makes strip x run left-to-right on screen when seen from inside.
+ *   row -> cylinder height y = tan(elevation), linear in y from Y_MIN (row 0, bottom) to Y_MAX.
  *     Rows are linear in y (not in angle) so the cylinder's linear UV interpolation is exact.
  */
 
 export const MOUNTAIN_STRIP = Object.freeze({
-  width: 4096,
-  height: 512,
+  width: 8192,
+  height: 640,
   elevationMinDeg: -1.5,
-  elevationMaxDeg: 7,
+  elevationMaxDeg: 9.5,
 });
 
 const DEG = Math.PI / 180;
@@ -26,52 +31,61 @@ const Y_MIN = Math.tan(MOUNTAIN_STRIP.elevationMinDeg * DEG);
 const Y_MAX = Math.tan(MOUNTAIN_STRIP.elevationMaxDeg * DEG);
 // Texture v of the horizon (y = 0); below it the strip fades into the fog colour in the shader.
 const HORIZON_V = -Y_MIN / (Y_MAX - Y_MIN);
-const CYLINDER_SEGMENTS = 256;
+const CYLINDER_SEGMENTS = 512;
 // The cylinder is scaled around the camera; depth is forced to the far plane, so the scale
 // only has to keep it beyond the near plane.
 const CYLINDER_SCALE = 100;
 // Fog applied on top of the painted haze, so runtime fog-colour changes still tint the range.
 const BASE_FOG = 0.1;
+// The bake is split into strips, each flushed on its own, so a slow GPU never sees one huge
+// draw that could trip the driver's watchdog.
+const BAKE_STRIPS = 8;
 
-// Ridge layers, FAR to NEAR. Elevations in degrees above the horizon.
+/**
+ * Ridge layers, FAR to NEAR. Elevations in degrees above the horizon.
+ *   ridged: folded noise with sharp crests (rock ranges) rather than rounded hills.
+ *   jag: how strongly the fine octaves are kept on the high ground (multifractal roughness).
+ *   warp: sideways domain warp in cells, so peaks lean and their spacing varies.
+ *   haze: aerial perspective of the whole range, the main depth cue between layers.
+ *   vegetation / treelineDeg: forest cover below the tree line; rock above it.
+ *   snowFromDeg: snow line (99 = none). gullyCellPx: erosion-gully size in strip pixels (power
+ *   of two, so the gully noise tiles the strip). relief: strength of the gully shading.
+ */
 const RIDGE_LAYERS = [
   {
-    // Distant alpine range: sharp ridged crests, the only layer that reaches the snow line.
-    baseDeg: 0.9, amplitudeDeg: 5.7, cells: 44, octaves: 5, gain: 0.46, ridged: true,
-    envelopeCells: 7, seed: 11, canopyDeg: 0,
-    haze: 0.66, vegetation: 0, treelineDeg: 0, snowFromDeg: 2.6, gullyCellPx: 8, gullyStretch: 1.6, relief: 2.2,
+    // Distant alpine range: the only layer that reaches the snow line.
+    baseDeg: 0.9, amplitudeDeg: 7.4, cells: 36, octaves: 7, gain: 0.5, ridged: true, jag: 1.0, warp: 0.6, warpCells: 9,
+    envelopeCells: 6, seed: 11, canopyDeg: 0,
+    haze: 0.44, vegetation: 0.3, treelineDeg: 1.7, snowFromDeg: 3.2, gullyCellPx: 16, gullyStretch: 1.7, relief: 2.4,
   },
   {
-    baseDeg: 0.7, amplitudeDeg: 3.7, cells: 60, octaves: 5, gain: 0.46, ridged: true,
-    envelopeCells: 9, seed: 23, canopyDeg: 0,
-    haze: 0.5, vegetation: 0.6, treelineDeg: 2.0, snowFromDeg: 3.3, gullyCellPx: 16, gullyStretch: 1.5, relief: 2.0,
+    // A second rock range in front: lower, its tallest summits just touching the snow line.
+    baseDeg: 0.75, amplitudeDeg: 4.8, cells: 48, octaves: 7, gain: 0.5, ridged: true, jag: 0.9, warp: 0.5, warpCells: 11,
+    envelopeCells: 8, seed: 23, canopyDeg: 0,
+    haze: 0.33, vegetation: 0.7, treelineDeg: 2.1, snowFromDeg: 3.9, gullyCellPx: 32, gullyStretch: 1.5, relief: 2.2,
   },
   {
-    // Rounded forested foothills with a slightly bumpy (tree canopy) silhouette.
-    baseDeg: 0.45, amplitudeDeg: 2.1, cells: 40, octaves: 4, gain: 0.45, ridged: false,
-    envelopeCells: 8, seed: 37, canopyDeg: 0.03,
-    haze: 0.34, vegetation: 0.9, treelineDeg: 99, snowFromDeg: 99, gullyCellPx: 32, gullyStretch: 1.2, relief: 1.2,
+    // Craggy wooded mountains: forest flanks, rock breaking through on the crests.
+    baseDeg: 0.55, amplitudeDeg: 3.0, cells: 44, octaves: 6, gain: 0.48, ridged: true, jag: 0.6, warp: 0.4, warpCells: 7,
+    envelopeCells: 9, seed: 37, canopyDeg: 0.012,
+    haze: 0.23, vegetation: 0.95, treelineDeg: 2.6, snowFromDeg: 99, gullyCellPx: 32, gullyStretch: 1.3, relief: 1.6,
+  },
+  {
+    // Rounded forested foothills with a bumpy (tree canopy) silhouette.
+    baseDeg: 0.35, amplitudeDeg: 1.8, cells: 34, octaves: 5, gain: 0.45, ridged: false, jag: 0, warp: 0.3, warpCells: 5,
+    envelopeCells: 7, seed: 53, canopyDeg: 0.03,
+    haze: 0.14, vegetation: 1, treelineDeg: 99, snowFromDeg: 99, gullyCellPx: 64, gullyStretch: 1.1, relief: 1.2,
   },
   {
     // Nearest hills: its body also fills the strip to the bottom, covering the gap beyond the
     // terrain edge.
-    baseDeg: 0.2, amplitudeDeg: 1.2, cells: 30, octaves: 4, gain: 0.45, ridged: false,
-    envelopeCells: 5, seed: 53, canopyDeg: 0.055,
-    haze: 0.17, vegetation: 1, treelineDeg: 99, snowFromDeg: 99, gullyCellPx: 64, gullyStretch: 1, relief: 1,
+    baseDeg: 0.15, amplitudeDeg: 1.1, cells: 26, octaves: 5, gain: 0.45, ridged: false, jag: 0, warp: 0.2, warpCells: 4,
+    envelopeCells: 5, seed: 71, canopyDeg: 0.05,
+    haze: 0.08, vegetation: 1, treelineDeg: 99, snowFromDeg: 99, gullyCellPx: 128, gullyStretch: 1, relief: 1,
   },
 ];
 
-// Strip pixels per degree vertically divided by pixels per degree horizontally: noise cells
-// are scaled by this so features have the intended proportions in angle, i.e. on screen.
-const STRIP_ANISOTROPY = (MOUNTAIN_STRIP.height / (MOUNTAIN_STRIP.elevationMaxDeg - MOUNTAIN_STRIP.elevationMinDeg)) /
-  (MOUNTAIN_STRIP.width / 360);
-
-// Linear albedos, muted to the forest palette: grey-brown rock, deep olive conifer forest,
-// dry olive meadow, slightly dulled late-season snow.
-const ROCK_ALBEDO = [0.15, 0.14, 0.13];
-const FOREST_ALBEDO = [0.032, 0.042, 0.028];
-const MEADOW_ALBEDO = [0.07, 0.074, 0.045];
-const SNOW_ALBEDO = [0.62, 0.64, 0.66];
+export const MOUNTAIN_LAYER_COUNT = RIDGE_LAYERS.length;
 
 // ---------------------------------------------------------------------------------------------
 // Seamless noise. Every lattice period is an integer number of cells around the panorama, so
@@ -98,48 +112,6 @@ export function periodicValueNoise1D(x, period, seed) {
   return a + (b - a) * u;
 }
 
-// 16 unit gradient directions for gradient noise.
-const GRADIENTS_X = new Float32Array(16);
-const GRADIENTS_Y = new Float32Array(16);
-for (let i = 0; i < 16; i++) {
-  GRADIENTS_X[i] = Math.cos((i / 16) * 2 * Math.PI);
-  GRADIENTS_Y[i] = Math.sin((i / 16) * 2 * Math.PI);
-}
-
-// x-derivative (per lattice unit) of the most recent periodicGradientNoise2D call. A
-// module-level slot avoids allocating a result object for millions of calls during painting.
-let lastNoiseDx = 0;
-
-/**
- * Gradient (Perlin-style) noise in roughly [-0.7, 0.7], periodic in x. Gradient rather than value
- * noise because the shading uses the derivative, and value noise's derivative vanishes on every
- * lattice line, which paints regular stripes.
- */
-function periodicGradientNoise2D(x, y, periodX, seed) {
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const fx = x - ix;
-  const fy = y - iy;
-  const x0 = wrapIndex(ix, periodX);
-  const x1 = x0 + 1 === periodX ? 0 : x0 + 1;
-  const g00 = (hash2(x0, iy, seed) * 16) | 0;
-  const g10 = (hash2(x1, iy, seed) * 16) | 0;
-  const g01 = (hash2(x0, iy + 1, seed) * 16) | 0;
-  const g11 = (hash2(x1, iy + 1, seed) * 16) | 0;
-  const a = GRADIENTS_X[g00] * fx + GRADIENTS_Y[g00] * fy;
-  const b = GRADIENTS_X[g10] * (fx - 1) + GRADIENTS_Y[g10] * fy;
-  const c = GRADIENTS_X[g01] * fx + GRADIENTS_Y[g01] * (fy - 1);
-  const d = GRADIENTS_X[g11] * (fx - 1) + GRADIENTS_Y[g11] * (fy - 1);
-  const ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
-  const uy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
-  const dux = 30 * fx * fx * (fx * (fx - 2) + 1);
-  const k = a - b - c + d;
-  const dkdx = GRADIENTS_X[g00] - GRADIENTS_X[g10] - GRADIENTS_X[g01] + GRADIENTS_X[g11];
-  lastNoiseDx = GRADIENTS_X[g00] + dux * (b - a) + ux * (GRADIENTS_X[g10] - GRADIENTS_X[g00]) +
-    uy * (GRADIENTS_X[g01] - GRADIENTS_X[g00]) + dux * uy * k + ux * uy * dkdx;
-  return a + (b - a) * ux + (c - a) * uy + k * ux * uy;
-}
-
 // ---------------------------------------------------------------------------------------------
 // Ridgelines
 
@@ -154,15 +126,29 @@ function frontLitAmount(azimuth, sunDir) {
   return 0.5 - 0.5 * cosToSun;
 }
 
-function ridgeElevationDeg(layer, u, frontLit) {
+function ridgeElevationDeg(layer, u, frontLit, width) {
+  // Sideways domain warp. It is periodic in u, so u + warp still wraps after one turn.
+  const warp = (layer.warp / layer.cells) * (periodicValueNoise1D(u * layer.warpCells, layer.warpCells, layer.seed + 401) - 0.5) * 2;
+  const w = u + warp;
   let sum = 0;
   let norm = 0;
   let amplitude = 1;
   let cells = layer.cells;
+  // Multifractal weighting: each octave is scaled by how high the previous ones reached, so the
+  // crests are broken into teeth and pinnacles while the valleys between them stay smooth.
+  let weight = 1;
   for (let octave = 0; octave < layer.octaves; octave++) {
-    let n = periodicValueNoise1D(u * cells, cells, layer.seed + octave * 101);
-    // Ridged noise folds the value around its midpoint, turning smooth bumps into sharp crests.
-    if (layer.ridged) n = 1 - Math.abs(2 * n - 1);
+    let n = periodicValueNoise1D(w * cells, cells, layer.seed + octave * 101);
+    if (layer.ridged) {
+      // Folding turns smooth bumps into sharp crests; squaring makes the flanks concave, like
+      // eroded rock, instead of tent-shaped.
+      n = 1 - Math.abs(2 * n - 1);
+      // The base octave stays tent-shaped so the range keeps broad massifs instead of needles.
+      if (octave > 0) n *= n;
+      const signal = n * (octave === 0 ? 1 : 1 - layer.jag + layer.jag * weight);
+      weight = Math.min(Math.max(n * 1.6, 0), 1);
+      n = signal;
+    }
     sum += amplitude * n;
     norm += amplitude;
     amplitude *= layer.gain;
@@ -174,13 +160,12 @@ function ridgeElevationDeg(layer, u, frontLit) {
   // The tallest far peaks are biased toward the side facing away from the sun, where they are
   // front-lit and their snow catches the warm light.
   const sunBias = layer.ridged ? 0.8 + 0.2 * frontLit : 1;
-  const envelope = (0.3 + 0.7 * envelopeNoise) * sunBias;
-  let elevation = layer.baseDeg + layer.amplitudeDeg * shape * envelope;
+  const envelope = (0.25 + 0.75 * envelopeNoise * envelopeNoise * (3 - 2 * envelopeNoise)) * sunBias;
+  let elevation = layer.baseDeg + layer.amplitudeDeg * shape * envelope * (layer.ridged ? 1.2 : 1);
   if (layer.canopyDeg > 0) {
     // Tree crowns a few pixels wide roughen the silhouettes of the forested layers.
-    const width = MOUNTAIN_STRIP.width;
-    const crowns = 0.65 * periodicValueNoise1D(u * width / 4, width / 4, layer.seed + 555) +
-      0.35 * periodicValueNoise1D(u * width / 2, width / 2, layer.seed + 556);
+    const crowns = 0.65 * periodicValueNoise1D(u * width / 8, width / 8, layer.seed + 555) +
+      0.35 * periodicValueNoise1D(u * width / 4, width / 4, layer.seed + 556);
     elevation += layer.canopyDeg * crowns;
   }
   return Math.min(elevation, MOUNTAIN_STRIP.elevationMaxDeg - 0.25);
@@ -195,73 +180,22 @@ export function buildRidgeProfiles(sunDir = sharedUniforms.uSunDir.value, width 
     const profile = new Float32Array(width);
     for (let x = 0; x < width; x++) {
       const u = (x + 0.5) / width;
-      profile[x] = ridgeElevationDeg(layer, u, frontLitAmount(columnAzimuth(x, width), sunDir));
+      profile[x] = ridgeElevationDeg(layer, u, frontLitAmount(columnAzimuth(x, width), sunDir), width);
     }
     return profile;
   });
 }
 
-// ---------------------------------------------------------------------------------------------
-// Painting
-
-/** Strip row-space height (pixels above the bottom edge) of an elevation. */
-function heightPxFromElevationDeg(elevationDeg) {
-  return ((Math.tan(elevationDeg * DEG) - Y_MIN) / (Y_MAX - Y_MIN)) * MOUNTAIN_STRIP.height;
-}
-
-function elevationDegFromHeightPx(heightPx) {
-  return Math.atan(Y_MIN + (heightPx / MOUNTAIN_STRIP.height) * (Y_MAX - Y_MIN)) / DEG;
-}
-
-function smoothstep(edge0, edge1, x) {
-  const t = Math.min(Math.max((x - edge0) / (edge1 - edge0), 0), 1);
-  return t * t * (3 - 2 * t);
-}
-
-function linearToSrgbByte(value) {
-  return Math.round(Math.pow(Math.min(Math.max(value, 0), 1), 1 / 2.2) * 255);
-}
-
-/** Per-column lighting frame: the sun expressed in the (screen-right, up, toward-viewer) basis. */
-function buildColumnLighting(width, sunDir) {
-  const sunRight = new Float32Array(width);
-  const sunTowardViewer = new Float32Array(width);
-  const sunAlongView = new Float32Array(width);
-  const haze = new Float32Array(width * 3);
-  const hazeColor = new THREE.Color();
-  for (let x = 0; x < width; x++) {
-    const phi = columnAzimuth(x, width);
-    const forwardX = Math.sin(phi);
-    const forwardZ = Math.cos(phi);
-    const along = sunDir.x * forwardX + sunDir.z * forwardZ;
-    // Screen right when looking along forward: forward x up = (-cos phi, 0, sin phi).
-    sunRight[x] = -sunDir.x * forwardZ + sunDir.z * forwardX;
-    sunTowardViewer[x] = -along;
-    sunAlongView[x] = along;
-    // Same sun-tinted haze as applyFog / the sky horizon, so the range sits in the same air.
-    hazeColorToward(forwardX, 0, forwardZ, hazeColor);
-    haze[x * 3] = hazeColor.r;
-    haze[x * 3 + 1] = hazeColor.g;
-    haze[x * 3 + 2] = hazeColor.b;
-  }
-  return { sunRight, sunTowardViewer, sunAlongView, haze };
-}
-
-function paintStrip(canvas) {
-  const { width, height } = MOUNTAIN_STRIP;
-  const sunDir = sharedUniforms.uSunDir.value;
-  const sunColor = sharedUniforms.uSunColor.value;
-  const skyAmbient = sharedUniforms.uSkyAmbient.value;
-  const groundAmbient = sharedUniforms.uGroundAmbient.value;
-
-  const profiles = buildRidgeProfiles(sunDir, width);
-  const ridgeHeightPx = profiles.map((profile) => profile.map(heightPxFromElevationDeg));
-  // Angular slope (degrees of elevation per degree of azimuth) of each ridgeline, used to shade
-  // the flanks below it. Measured across a window of a few gully cells: the slope of every tiny
-  // notch, carried down the face, would paint vertical stripes.
+/**
+ * Angular slope (degrees of elevation per degree of azimuth) of each ridgeline, measured across
+ * a window of a few gully cells: the slope of every tiny notch, carried down the face, would
+ * paint vertical stripes. Used to turn the flanks below the crest toward or away from the sun.
+ */
+export function buildRidgeSlopes(profiles, width = MOUNTAIN_STRIP.width) {
   const degreesPerColumn = 360 / width;
-  const ridgeSlope = profiles.map((profile, layerIndex) => {
-    const halfWindow = RIDGE_LAYERS[layerIndex].gullyCellPx;
+  const columnsPerGullyPx = width / MOUNTAIN_STRIP.width;
+  return profiles.map((profile, layerIndex) => {
+    const halfWindow = Math.max(1, Math.round(RIDGE_LAYERS[layerIndex].gullyCellPx * columnsPerGullyPx));
     const slope = new Float32Array(width);
     for (let x = 0; x < width; x++) {
       const next = profile[(x + halfWindow) % width];
@@ -270,125 +204,325 @@ function paintStrip(canvas) {
     }
     return slope;
   });
-  const columns = buildColumnLighting(width, sunDir);
-  const ambientR = skyAmbient.r * 0.85 + groundAmbient.r * 0.15;
-  const ambientG = skyAmbient.g * 0.85 + groundAmbient.g * 0.15;
-  const ambientB = skyAmbient.b * 0.85 + groundAmbient.b * 0.15;
+}
 
-  // Shaded colour of one layer at one pixel, written to these slots (linear RGB).
-  let shadeR = 0;
-  let shadeG = 0;
-  let shadeB = 0;
+// ---------------------------------------------------------------------------------------------
+// Painting (GPU bake)
 
-  function shadeLayerPixel(layerIndex, x, elevationDeg, depthBelowRidgePx) {
-    const layer = RIDGE_LAYERS[layerIndex];
-    const cell = layer.gullyCellPx;
+const LAYER_COUNT = RIDGE_LAYERS.length;
+const PX_PER_DEG_X = MOUNTAIN_STRIP.width / 360;
+// Strip pixels per degree vertically (near the horizon) divided by pixels per degree
+// horizontally: noise cells are scaled by this so features keep their intended proportions in
+// angle, i.e. on screen.
+const STRIP_ANISOTROPY = (MOUNTAIN_STRIP.height / (Y_MAX - Y_MIN) * DEG) / PX_PER_DEG_X;
 
-    // Erosion gullies: noise stretched down the slope and anchored to the ridgeline, so the
-    // streaks start at the crest. Its x-derivative tilts the facet normals left/right.
-    // The first octave is coarser than the gully cell: broad buttresses and spurs.
-    let gully = 0;
-    let gullyDx = 0;
-    let amplitude = 0.5;
-    let norm = 0;
-    let octaveCell = cell * 4;
-    for (let octave = 0; octave < 4; octave++) {
-      const n = 0.5 + periodicGradientNoise2D(x / octaveCell, depthBelowRidgePx / (octaveCell * STRIP_ANISOTROPY * layer.gullyStretch),
-        width / octaveCell, layer.seed + 31 * octave);
-      gully += amplitude * n;
-      gullyDx += amplitude * lastNoiseDx * (cell / octaveCell);
-      norm += amplitude;
-      amplitude *= 0.55;
-      octaveCell /= 2;
-    }
-    gully /= norm;
-    gullyDx /= norm;
+const paintVertexShader = /* glsl */ `
+void main() {
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`;
 
-    // Near the crest the flank orientation follows the ridgeline's slope; deeper down the
-    // gullies take over.
-    const crestInfluence = Math.exp(-depthBelowRidgePx / (cell * 6));
-    const slope = Math.max(-1.6, Math.min(1.6, ridgeSlope[layerIndex][x] * 1.1));
-    let normalRight = -slope * crestInfluence - gullyDx * layer.relief * 0.35;
-    let normalUp = 0.5;
-    let normalToward = 0.85;
-    const normalLength = Math.hypot(normalRight, normalUp, normalToward);
-    normalRight /= normalLength;
-    normalUp /= normalLength;
-    normalToward /= normalLength;
-    const lambert = Math.max(
-      normalRight * columns.sunRight[x] + normalUp * sunDir.y + normalToward * columns.sunTowardViewer[x], 0);
+const paintFragmentShader = /* glsl */ `
+${LIGHTING_GLSL}
+#define LAYERS ${LAYER_COUNT}
+#define STRIP_WIDTH ${MOUNTAIN_STRIP.width}
+const float STRIP_HEIGHT = ${MOUNTAIN_STRIP.height.toFixed(1)};
+const float Y_MIN = ${Y_MIN.toFixed(8)};
+const float Y_MAX = ${Y_MAX.toFixed(8)};
+const float PX_PER_DEG_X = ${PX_PER_DEG_X.toFixed(6)};
+const float STRIP_ANISOTROPY = ${STRIP_ANISOTROPY.toFixed(6)};
+const float PI = 3.14159265359;
+const float DEG = PI / 180.0;
 
-    // Albedo: forest/meadow below the tree line, rock above, snow on the highest far peaks.
-    const variation = 0.5 + periodicGradientNoise2D(x / 32, depthBelowRidgePx / (32 * STRIP_ANISOTROPY) + layerIndex * 7.3,
-      width / 32, layer.seed + 7);
-    const forestFraction = layer.vegetation * smoothstep(layer.treelineDeg + 0.5, layer.treelineDeg - 0.5,
-      elevationDeg + (variation - 0.5) * 0.8);
-    const meadow = 0.5 * smoothstep(0.6, 0.85, variation);
-    let albedoR = ROCK_ALBEDO[0] + (FOREST_ALBEDO[0] + (MEADOW_ALBEDO[0] - FOREST_ALBEDO[0]) * meadow - ROCK_ALBEDO[0]) * forestFraction;
-    let albedoG = ROCK_ALBEDO[1] + (FOREST_ALBEDO[1] + (MEADOW_ALBEDO[1] - FOREST_ALBEDO[1]) * meadow - ROCK_ALBEDO[1]) * forestFraction;
-    let albedoB = ROCK_ALBEDO[2] + (FOREST_ALBEDO[2] + (MEADOW_ALBEDO[2] - FOREST_ALBEDO[2]) * meadow - ROCK_ALBEDO[2]) * forestFraction;
-    // Snow lingers in the gullies and thins out on the exposed ribs.
-    const snow = smoothstep(-0.1, 0.25, elevationDeg - (layer.snowFromDeg + (0.5 - gully) * 1.1));
-    albedoR += (SNOW_ALBEDO[0] - albedoR) * snow;
-    albedoG += (SNOW_ALBEDO[1] - albedoG) * snow;
-    albedoB += (SNOW_ALBEDO[2] - albedoB) * snow;
+// Per column and layer: r = ridge elevation (degrees), g = crest slope (deg / deg).
+uniform sampler2D uProfiles;
+uniform vec4 uLayerA[LAYERS]; // haze, vegetation, tree line (deg), snow line (deg)
+uniform vec4 uLayerB[LAYERS]; // gully cell (px), gully stretch, relief, base (deg)
+uniform vec4 uLayerC[LAYERS]; // amplitude (deg), seed, -, -
 
-    const occlusion = 0.7 + 0.3 * gully;
-    // Backlit columns get a thin bright rim where light grazes the silhouette.
-    const rim = Math.exp(-depthBelowRidgePx / 2.5) * Math.pow(Math.max(columns.sunAlongView[x], 0), 3) * 0.35;
-    let r = albedoR * (ambientR * occlusion + sunColor.r * lambert) + sunColor.r * rim * 0.25;
-    let g = albedoG * (ambientG * occlusion + sunColor.g * lambert) + sunColor.g * rim * 0.25;
-    let b = albedoB * (ambientB * occlusion + sunColor.b * lambert) + sunColor.b * rim * 0.25;
+// Linear albedos, muted to the forest palette.
+const vec3 ROCK_WARM = vec3(0.17, 0.15, 0.13);
+const vec3 ROCK_COOL = vec3(0.11, 0.105, 0.1);
+const vec3 SCREE = vec3(0.21, 0.2, 0.18);
+const vec3 FOREST = vec3(0.028, 0.042, 0.026);
+const vec3 FOREST_LIGHT = vec3(0.045, 0.06, 0.03);
+const vec3 MEADOW = vec3(0.1, 0.1, 0.045);
+const vec3 SNOW = vec3(0.66, 0.68, 0.71);
 
-    // Atmospheric perspective: the layer's distance haze, plus valley haze pooling low down.
-    const heightAboveBase = (elevationDeg - layer.baseDeg) / (layer.amplitudeDeg * 0.5);
-    const valleyHaze = 0.18 * Math.min(Math.max(1 - heightAboveBase, 0), 1);
-    const haze = layer.haze + (1 - layer.haze) * valleyHaze;
-    r += (columns.haze[x * 3] - r) * haze;
-    g += (columns.haze[x * 3 + 1] - g) * haze;
-    b += (columns.haze[x * 3 + 2] - b) * haze;
-    shadeR = r;
-    shadeG = g;
-    shadeB = b;
+float hashGrid(int ix, int iy, int seed) {
+  uint h = (uint(ix) * 374761393u) ^ (uint(iy) * 668265263u) ^ (uint(seed) * 1274126177u);
+  h = (h ^ (h >> 13u)) * 1274126177u;
+  h ^= h >> 16u;
+  return float(h) * (1.0 / 4294967296.0);
+}
+
+vec2 gradientAt(int ix, int iy, int seed) {
+  float angle = floor(hashGrid(ix, iy, seed) * 16.0) * (2.0 * PI / 16.0);
+  return vec2(cos(angle), sin(angle));
+}
+
+// Gradient noise in about [-0.7, 0.7], periodic in x, with its analytic derivatives in .yz.
+// Gradient rather than value noise: the shading uses the derivative, and value noise's
+// derivative vanishes on every lattice line, which paints regular stripes.
+vec3 gradientNoise(vec2 p, int periodX, int seed) {
+  vec2 cell = floor(p);
+  vec2 f = p - cell;
+  int x0 = int(cell.x) % periodX;
+  if (x0 < 0) x0 += periodX;
+  int x1 = x0 + 1 == periodX ? 0 : x0 + 1;
+  int y0 = int(cell.y);
+  vec2 ga = gradientAt(x0, y0, seed);
+  vec2 gb = gradientAt(x1, y0, seed);
+  vec2 gc = gradientAt(x0, y0 + 1, seed);
+  vec2 gd = gradientAt(x1, y0 + 1, seed);
+  float va = dot(ga, f);
+  float vb = dot(gb, f - vec2(1.0, 0.0));
+  float vc = dot(gc, f - vec2(0.0, 1.0));
+  float vd = dot(gd, f - vec2(1.0, 1.0));
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+  float value = va + u.x * (vb - va) + u.y * (vc - va) + u.x * u.y * (va - vb - vc + vd);
+  vec2 derivative = ga + u.x * (gb - ga) + u.y * (gc - ga) + u.x * u.y * (ga - gb - gc + gd) +
+    du * (u.yx * (va - vb - vc + vd) + vec2(vb - va, vc - va));
+  return vec3(value, derivative);
+}
+
+float heightPxFromElevationDeg(float elevationDeg) {
+  return (tan(elevationDeg * DEG) - Y_MIN) / (Y_MAX - Y_MIN) * STRIP_HEIGHT;
+}
+
+vec4 profileAt(int column, int layer) {
+  column = column % STRIP_WIDTH;
+  if (column < 0) column += STRIP_WIDTH;
+  return texelFetch(uProfiles, ivec2(column, layer), 0);
+}
+
+// The sun in the column's (screen-right, up, toward-viewer) frame.
+vec3 sunInColumnFrame(float phi) {
+  vec3 forward = vec3(sin(phi), 0.0, cos(phi));
+  vec3 right = vec3(-cos(phi), 0.0, sin(phi));
+  return vec3(dot(uSunDir, right), uSunDir.y, -dot(uSunDir, forward));
+}
+
+// Shade from the crests on the sun's side: a ray from the face toward the sun climbs at the
+// sun's elevation over its sideways travel; where the ridgeline rises above it, the face is in
+// the crest's shade. Only meaningful when the light comes from the side.
+float crestShadow(int layer, int column, float elevationDeg, vec3 sun) {
+  float lateral = abs(sun.x);
+  if (lateral < 0.05) return 1.0;
+  float climb = sun.y / lateral;
+  float side = sign(sun.x);
+  float lit = 1.0;
+  for (int k = 1; k <= 14; k++) {
+    float travelDeg = float(k * k) * 0.025;
+    int sample_ = column + int(side * travelDeg * PX_PER_DEG_X);
+    float crest = profileAt(sample_, layer).r;
+    float rayElevation = elevationDeg + travelDeg * climb;
+    lit = min(lit, smoothstep(-0.06, 0.12, rayElevation - crest));
   }
+  return mix(1.0, lit, smoothstep(0.05, 0.3, lateral));
+}
 
-  const context = canvas.getContext('2d');
-  const image = context.createImageData(width, height);
-  const pixels = image.data;
-  const layerCount = RIDGE_LAYERS.length;
+vec3 shadeLayerPixel(int layer, int column, float elevationDeg, float depthPx, float crestSlope, vec3 sun, vec3 haze) {
+  vec4 A = uLayerA[layer];
+  vec4 B = uLayerB[layer];
+  vec4 C = uLayerC[layer];
+  int seed = int(C.y);
+  float cell = B.x;
+  float x = float(column) + 0.5;
+  float amplitudePx = C.x * PX_PER_DEG_X * STRIP_ANISOTROPY;
 
-  for (let row = 0; row < height; row++) {
-    const pixelHeight = height - row - 0.5;
-    const elevationDeg = elevationDegFromHeightPx(pixelHeight);
+  // Erosion gullies: noise stretched down the slope and anchored to the ridgeline, so the
+  // streaks start at the crest. Its x-derivative tilts the facet normals left/right. The first
+  // octave is coarser than the gully cell: broad buttresses and spurs.
+  float gully = 0.0;
+  float gullyDx = 0.0;
+  float amplitude = 0.5;
+  float norm = 0.0;
+  float octaveCell = cell * 4.0;
+  for (int octave = 0; octave < 5; octave++) {
+    vec3 n = gradientNoise(vec2(x / octaveCell, depthPx / (octaveCell * STRIP_ANISOTROPY * B.y)),
+      int(float(STRIP_WIDTH) / octaveCell + 0.5), seed + 31 * octave);
+    gully += amplitude * (0.5 + n.x);
+    gullyDx += amplitude * n.y * (cell / octaveCell);
+    norm += amplitude;
+    amplitude *= 0.55;
+    octaveCell *= 0.5;
+  }
+  gully /= norm;
+  gullyDx /= norm;
+
+  // Facet normal. Near the crest the flank turns with the ridgeline's slope; deeper down the
+  // gullies take over; toward the foot of the range the ground lies back (faces more upward).
+  float crestInfluence = exp(-depthPx / max(amplitudePx * 0.3, cell * 4.0));
+  float slope = clamp(crestSlope * 1.1, -1.6, 1.6);
+  float foot = smoothstep(0.2, 1.0, depthPx / max(amplitudePx, 1.0));
+  vec3 normal = normalize(vec3(-slope * crestInfluence - gullyDx * B.z * 0.7, mix(0.42, 0.95, foot), 0.85));
+  float lambert = max(dot(normal, sun), 0.0);
+  float shadow = crestShadow(layer, column, elevationDeg, sun);
+
+  // Materials: forest and meadow below the tree line, rock above, scree fanning out below the
+  // rock in the gullies, snow above the snow line (deepest in gullies and on ledges).
+  vec3 variation = gradientNoise(vec2(x / 64.0, depthPx / (64.0 * STRIP_ANISOTROPY) + float(layer) * 7.3),
+    STRIP_WIDTH / 64, seed + 7);
+  float patches = 0.5 + variation.x;
+  float treeline = A.z + (patches - 0.5) * 0.9 - (normal.y - 0.6) * 0.6;
+  float forest = A.y * smoothstep(treeline + 0.35, treeline - 0.35, elevationDeg);
+  // Rock breaks through the forest on steep flanks and spurs.
+  forest *= 1.0 - smoothstep(0.35, 0.55, abs(normal.x) * (1.0 - foot) + (gully - 0.5) * 0.4);
+  float meadow = smoothstep(0.58, 0.78, patches) * foot;
+  vec3 vegetation = mix(mix(FOREST, FOREST_LIGHT, smoothstep(0.3, 0.7, gully)), MEADOW, meadow);
+  float strata = 0.5 + 0.5 * sin(elevationDeg * 38.0 + gully * 5.0 + patches * 3.0);
+  vec3 rock = mix(ROCK_COOL, ROCK_WARM, smoothstep(0.2, 0.8, patches + 0.3 * (strata - 0.5)));
+  rock = mix(rock, SCREE, smoothstep(0.55, 0.75, 1.0 - gully) * foot * 0.8);
+  vec3 albedo = mix(rock, vegetation, forest);
+  float snowLine = A.w + (0.5 - gully) * 1.3 - (normal.y - 0.6) * 1.2;
+  float snow = smoothstep(-0.12, 0.2, elevationDeg - snowLine);
+  albedo = mix(albedo, SNOW, snow);
+
+  // Gullies and the foot of the range get less sky.
+  float occlusion = (0.62 + 0.38 * gully) * mix(1.0, 0.8, foot);
+  vec3 ambient = mix(uGroundAmbient, uSkyAmbient, normal.y * 0.5 + 0.5) * occlusion;
+  vec3 color = albedo * (ambient + uSunColor * lambert * shadow);
+  // Backlit columns get a thin bright rim where light grazes the silhouette.
+  float backlight = pow(max(-sun.z, 0.0), 3.0);
+  color += uSunColor * exp(-depthPx / 2.5) * backlight * 0.09;
+
+  // Atmospheric perspective: the layer's distance haze, plus valley haze pooling low down.
+  float heightAboveBase = (elevationDeg - B.w) / (C.x * 0.5);
+  float valleyHaze = 0.22 * clamp(1.0 - heightAboveBase, 0.0, 1.0);
+  float aerial = A.x + (1.0 - A.x) * valleyHaze;
+  return mix(color, haze, aerial);
+}
+
+void main() {
+  int column = int(gl_FragCoord.x);
+  float pixelHeight = gl_FragCoord.y;
+  float y = Y_MIN + pixelHeight / STRIP_HEIGHT * (Y_MAX - Y_MIN);
+  float elevationDeg = atan(y) / DEG;
+  float phi = -2.0 * PI * (float(column) + 0.5) / float(STRIP_WIDTH);
+  vec3 sun = sunInColumnFrame(phi);
+  // Same sun-tinted haze as applyFog / the sky horizon, so the range sits in the same air.
+  vec3 haze = hazeColor(normalize(vec3(sin(phi), y, cos(phi))));
+
+  // Front-to-back composite, nearest layer first; partial coverage at a ridge edge antialiases
+  // against the layer behind (or the transparent sky).
+  vec3 color = vec3(0.0);
+  float alpha = 0.0;
+  for (int layer = LAYERS - 1; layer >= 0; layer--) {
+    vec4 profile = profileAt(column, layer);
+    float ridgePx = heightPxFromElevationDeg(profile.r);
+    float coverage = clamp(ridgePx - pixelHeight + 0.5, 0.0, 1.0);
+    if (coverage <= 0.0) continue;
+    vec3 shaded = shadeLayerPixel(layer, column, elevationDeg, max(ridgePx - pixelHeight, 0.0), profile.g, sun, haze);
+    float weight = (1.0 - alpha) * coverage;
+    color += shaded * weight;
+    alpha += weight;
+    if (alpha >= 0.999) break;
+  }
+  if (alpha <= 0.0) {
+    gl_FragColor = vec4(0.0);
+    return;
+  }
+  // Premultiplied, gamma-encoded: 8-bit precision goes to the darker faces, and mip filtering
+  // never bleeds the empty sky texels' colour into the ridge edge.
+  vec3 encoded = pow(clamp(color / alpha, 0.0, 1.0), vec3(1.0 / 2.2));
+  gl_FragColor = vec4(encoded * alpha, alpha);
+}
+`;
+
+function createProfileTexture() {
+  const { width } = MOUNTAIN_STRIP;
+  const profiles = buildRidgeProfiles(sharedUniforms.uSunDir.value, width);
+  const slopes = buildRidgeSlopes(profiles, width);
+  const data = new Float32Array(width * LAYER_COUNT * 4);
+  for (let layer = 0; layer < LAYER_COUNT; layer++) {
     for (let x = 0; x < width; x++) {
-      // Front-to-back composite, nearest layer first; partial coverage at a ridge edge
-      // antialiases against the layer behind (or the transparent sky).
-      let r = 0;
-      let g = 0;
-      let b = 0;
-      let alpha = 0;
-      for (let layerIndex = layerCount - 1; layerIndex >= 0; layerIndex--) {
-        const ridge = ridgeHeightPx[layerIndex][x];
-        const coverage = Math.min(Math.max(ridge - pixelHeight + 0.5, 0), 1);
-        if (coverage <= 0) continue;
-        shadeLayerPixel(layerIndex, x, elevationDeg, Math.max(ridge - pixelHeight, 0));
-        const weight = (1 - alpha) * coverage;
-        r += shadeR * weight;
-        g += shadeG * weight;
-        b += shadeB * weight;
-        alpha += weight;
-        if (alpha >= 0.999) break;
-      }
-      const offset = (row * width + x) * 4;
-      if (alpha > 0) {
-        pixels[offset] = linearToSrgbByte(r / alpha);
-        pixels[offset + 1] = linearToSrgbByte(g / alpha);
-        pixels[offset + 2] = linearToSrgbByte(b / alpha);
-        pixels[offset + 3] = Math.round(alpha * 255);
-      }
+      const k = (layer * width + x) * 4;
+      data[k] = profiles[layer][x];
+      data[k + 1] = slopes[layer][x];
     }
   }
-  context.putImageData(image, 0, 0);
+  const texture = new THREE.DataTexture(data, width, LAYER_COUNT, THREE.RGBAFormat, THREE.FloatType);
+  texture.minFilter = THREE.NearestFilter;
+  texture.magFilter = THREE.NearestFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function layerUniforms() {
+  return {
+    uLayerA: { value: RIDGE_LAYERS.map((l) => new THREE.Vector4(l.haze, l.vegetation, l.treelineDeg, l.snowFromDeg)) },
+    uLayerB: { value: RIDGE_LAYERS.map((l) => new THREE.Vector4(l.gullyCellPx, l.gullyStretch, l.relief, l.baseDeg)) },
+    uLayerC: { value: RIDGE_LAYERS.map((l) => new THREE.Vector4(l.amplitudeDeg, l.seed, 0, 0)) },
+  };
+}
+
+/** Paints the strip into a mipmapped render target, leaving renderer state as it was. */
+function paintStrip(renderer) {
+  const { width, height } = MOUNTAIN_STRIP;
+  const target = new THREE.WebGLRenderTarget(width, height, {
+    type: THREE.UnsignedByteType,
+    format: THREE.RGBAFormat,
+    depthBuffer: false,
+    stencilBuffer: false,
+    generateMipmaps: true,
+    minFilter: THREE.LinearMipmapLinearFilter,
+    magFilter: THREE.LinearFilter,
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+  });
+  target.texture.colorSpace = THREE.NoColorSpace;
+  target.texture.name = 'mountainPanorama';
+  // The strip is far denser vertically than horizontally on screen; anisotropic filtering keeps
+  // the ridges crisp instead of dropping to a blurry mip. three clamps it to the GPU maximum.
+  target.texture.anisotropy = 16;
+
+  const profiles = createProfileTexture();
+  const material = new THREE.ShaderMaterial({
+    name: 'mountainPaint',
+    uniforms: withShared({ uProfiles: { value: profiles }, ...layerUniforms() }),
+    vertexShader: paintVertexShader,
+    fragmentShader: paintFragmentShader,
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.NoBlending,
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+  const quad = new THREE.Mesh(geometry, material);
+  quad.frustumCulled = false;
+  const paintScene = new THREE.Scene();
+  paintScene.add(quad);
+  const paintCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+  const previousTarget = renderer.getRenderTarget();
+  const previousCubeFace = renderer.getActiveCubeFace();
+  const previousMipLevel = renderer.getActiveMipmapLevel();
+  const previousAutoClear = renderer.autoClear;
+  const gl = renderer.getContext();
+  try {
+    renderer.autoClear = false;
+    target.scissorTest = true;
+    const stripWidth = Math.ceil(width / BAKE_STRIPS);
+    for (let strip = 0; strip < BAKE_STRIPS; strip++) {
+      const x = strip * stripWidth;
+      target.scissor.set(x, 0, Math.min(stripWidth, width - x), height);
+      // setRenderTarget re-reads the target's scissor rectangle.
+      renderer.setRenderTarget(target);
+      renderer.render(paintScene, paintCamera);
+      gl.flush();
+    }
+  } finally {
+    target.scissorTest = false;
+    target.scissor.set(0, 0, width, height);
+    renderer.autoClear = previousAutoClear;
+    renderer.setRenderTarget(previousTarget, previousCubeFace, previousMipLevel);
+    geometry.dispose();
+    material.dispose();
+    profiles.dispose();
+  }
+  return target;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -441,8 +575,8 @@ varying vec3 vDirection;
 void main() {
   vec4 texel = texture(uMountainMap, vUv);
   if (texel.a < 0.5) discard;
-  // The texture is uploaded premultiplied so filtering never bleeds the empty sky texels'
-  // colour into the ridge edge; divide it back out.
+  // The strip is stored premultiplied so filtering never bleeds the empty sky texels' colour
+  // into the ridge edge; divide it back out.
   vec3 color = srgbToLinear(texel.rgb / texel.a);
 
   vec3 haze = hazeColor(normalize(vDirection));
@@ -456,28 +590,13 @@ void main() {
 }
 `;
 
-export function createMountains() {
-  const canvas = document.createElement('canvas');
-  canvas.width = MOUNTAIN_STRIP.width;
-  canvas.height = MOUNTAIN_STRIP.height;
-  paintStrip(canvas);
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.name = 'mountainPanorama';
-  texture.colorSpace = THREE.NoColorSpace;
-  texture.premultiplyAlpha = true;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  // The strip is far denser vertically than horizontally on screen; anisotropic filtering keeps
-  // the ridges crisp instead of dropping to a blurry mip. three clamps it to the GPU maximum.
-  texture.anisotropy = 8;
+export function createMountains(renderer) {
+  const target = paintStrip(renderer);
 
   const material = new THREE.ShaderMaterial({
     name: 'mountains',
     uniforms: withShared({
-      uMountainMap: { value: texture },
+      uMountainMap: { value: target.texture },
       uHorizonV: { value: HORIZON_V },
       uBaseFog: { value: BASE_FOG },
     }),
@@ -498,5 +617,5 @@ export function createMountains() {
   mesh.layers.enable(LAYER.MIRROR);
   mesh.layers.enable(LAYER.PROBE);
 
-  return { mesh };
+  return { mesh, target };
 }

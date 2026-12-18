@@ -25,6 +25,8 @@ const OUTSIDE_REACH = 3;
 const TELEPORT_DISTANCE = 10;
 const GRID_CELL = 16;
 const CONTACT_EPSILON = 1e-9;
+// How much shallower (m) a contact along one of the car's own axes must be to beat an obstacle face.
+const BOX_FACE_PREFERENCE = 0.25;
 
 /** World-space velocity of the car, whichever state the vehicle model keeps. */
 export function carVelocity(car) {
@@ -342,19 +344,29 @@ export function createCollision({
     const { fx, fz, rx, rz } = frame;
     const dx = car.x - box.x;
     const dz = car.z - box.z;
-    let best = null;
-    // Separating-axis test over both boxes' axes; the least overlap is the way out.
-    for (const [ax, az] of [[rx, rz], [fx, fz], [box.uX, box.uZ], [box.vX, box.vZ]]) {
+    // Separating-axis test over both boxes' axes; the least overlap is the way out. The obstacle's
+    // own faces are preferred unless one of the car's is clearly shallower: when the car clips a
+    // building's corner the wall face is the surface it slides along, while taking the car's nose
+    // as the normal would stop it dead as if it had hit the corner square on.
+    let carBest = null;
+    let boxBest = null;
+    const axes = [[rx, rz], [fx, fz], [box.uX, box.uZ], [box.vX, box.vZ]];
+    for (let index = 0; index < axes.length; index++) {
+      const [ax, az] = axes[index];
       const carRadius = halfWidth * Math.abs(rx * ax + rz * az) + halfLength * Math.abs(fx * ax + fz * az);
       const boxRadius = box.halfX * Math.abs(box.uX * ax + box.uZ * az) + box.halfZ * Math.abs(box.vX * ax + box.vZ * az);
       const distance = dx * ax + dz * az;
       const overlap = carRadius + boxRadius - Math.abs(distance);
       if (overlap <= CONTACT_EPSILON) return null;
-      if (!best || overlap < best.depth) {
-        const sign = distance >= 0 ? 1 : -1;
-        best = { depth: overlap, normalX: ax * sign, normalZ: az * sign };
+      const sign = distance >= 0 ? 1 : -1;
+      const candidate = { depth: overlap, normalX: ax * sign, normalZ: az * sign };
+      if (index < 2) {
+        if (!carBest || overlap < carBest.depth) carBest = candidate;
+      } else if (!boxBest || overlap < boxBest.depth) {
+        boxBest = candidate;
       }
     }
+    const best = carBest.depth < boxBest.depth - BOX_FACE_PREFERENCE ? carBest : boxBest;
     // Contact point: car corners inside the box, else box corners inside the car.
     let sumX = 0;
     let sumZ = 0;

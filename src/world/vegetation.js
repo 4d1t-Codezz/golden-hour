@@ -82,12 +82,31 @@ float leafTranslucency(vec3 viewDir, vec3 n) {
   return 0.7 * forward + 0.18 * diffuseBack;
 }
 
+// Linear foliage albedo from the painted sRGB atlas, with saturation restored: the atlas is
+// painted muted so that mip averaging stays clean, and under a saturated sky the muted greens
+// read grey-olive.
+vec3 foliageAlbedo(vec3 painted) {
+  vec3 linear = srgbToLinear(painted);
+  float level = dot(linear, vec3(0.2126, 0.7152, 0.0722));
+  return max(mix(vec3(level), linear, 1.1), vec3(0.0));
+}
+
 // Colour of sunlight after passing through a leaf. Chlorophyll absorbs red and blue far more
 // than it reflects them, so transmitted light is a richer yellow-green than the leaf's albedo;
 // this is what makes a backlit canopy glow instead of turning flat grey-olive.
 vec3 leafTransmission(vec3 albedo) {
   float level = max(dot(albedo, vec3(0.3333)), 1e-4);
   return albedo * (albedo / level) * vec3(1.05, 1.15, 0.6);
+}
+
+// Sunlight scattered on through the leaves above. In a stand of plants most of the light reaching
+// shaded leaves, bark and undergrowth arrives this way, green-gold and from every side, not as
+// blue open-sky light: that is why a canopy seen from below glows green instead of sinking to
+// blue-black. The light is tinted by the leaves it passed through; the receiving surface reflects
+// it by its own albedo (bark stays brown). "shaded" is the share the direct sun does not reach.
+const vec3 CANOPY_LIGHT = vec3(0.05, 0.075, 0.025);
+vec3 canopyScatter(vec3 albedo, float shaded) {
+  return albedo * uSunColor * CANOPY_LIGHT * shaded;
 }
 `;
 
@@ -173,8 +192,10 @@ void main() {
   vLocalY = position.y;
   vHalfWidth = 0.5 * width;
   // Per-plant variation in brightness and warmth so neighbouring plants of one kind differ.
+  // Per-plant brightness and a warm axis from sun-crown yellow-green to shade-leaf blue-green:
+  // a stand of one species is never one green, and uniform tints read as a painted backdrop.
   float warmth = hash12(base.zx * 0.71) - 0.5;
-  vTint = (0.88 + 0.24 * seed) * vec3(1.0 + 0.1 * warmth, 1.0, 1.0 - 0.12 * warmth);
+  vTint = (0.85 + 0.3 * seed) * vec3(1.0 + 0.28 * warmth, 1.0 + 0.06 * warmth, 1.0 - 0.34 * warmth);
   // Dissolve toward the selection radius so plants do not pop in at its edge.
   float horizontalDistance = length(base.xz - cameraPosition.xz);
   vFade = uPass == PASS_SHADOW ? 1.0 : smoothstep(uFadeDistance, uFadeDistance * 0.88, horizontalDistance);
@@ -221,24 +242,26 @@ void main() {
   float facingAmount = sqrt(max(1.0 - dot(spriteNormal, spriteNormal), 0.0));
   vec3 normal = normalize(vRight * (spriteNormal.x * vFlip) + vec3(0.0, spriteNormal.y, 0.0) + vFacing * facingAmount);
 
-  vec3 albedo = srgbToLinear(albedoSample.rgb) * vTint;
+  vec3 albedo = foliageAlbedo(albedoSample.rgb) * vTint;
   // Grass hides the base of every plant from sky light.
   float groundOcclusion = mix(0.55, 1.0, smoothstep(0.0, 0.12, vLocalY));
   float occlusion = shape.b * groundOcclusion;
   // Look up the sun shadow half a crown toward the sun: the caster billboard faces the sun while
   // this one faces the eye, so sampling at the surface would shadow half of every tree by itself.
   vec3 shadowLookup = vWorldPos + uSunDir * vHalfWidth;
-  // Leaves deep in the crown receive less of every light, not only less sky; the sky term is
-  // squared-ish so crown interiors go properly dark, as in a real forest.
-  vec3 color = shadeDiffuse(albedo * (0.25 + 0.75 * occlusion), normal, shadowLookup, occlusion * (0.4 + 0.6 * occlusion));
+  // Leaves deep in the crown receive less of every light, not only less sky; light scattered
+  // between leaves keeps the interior a deep green rather than a black hole in the crown.
+  vec3 color = shadeDiffuse(albedo * (0.45 + 0.55 * occlusion), normal, shadowLookup, occlusion * (0.55 + 0.45 * occlusion));
 
   // Backlit foliage: thin, exposed leaves let warm sunlight through toward the viewer. Kept off the
   // filtered silhouette texels, where it would otherwise trace a bright outline around every crown.
   float silhouette = foliageSilhouette(coverage);
   vec3 viewDir = normalize(vWorldPos - cameraPosition);
   float thinness = (1.0 - 0.6 * facingAmount) * shape.b * silhouette;
-  color += leafTransmission(albedo) * uSunColor * (0.4 * leafTranslucency(viewDir, normal) * thinness * sunShadow(shadowLookup));
-  color *= mix(0.7, 1.0, silhouette);
+  float lit = sunShadow(shadowLookup);
+  color += leafTransmission(albedo) * uSunColor * (0.65 * leafTranslucency(viewDir, normal) * thinness * lit);
+  color += canopyScatter(albedo, 1.0 - lit);
+  color *= mix(0.85, 1.0, silhouette);
 
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);

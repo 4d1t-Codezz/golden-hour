@@ -8,26 +8,42 @@ import {
   tunnelFrameAt,
   tunnelSkyVisibility,
 } from '../render/tunnelGlsl.js';
-import { PART, PartGeometryBuilder, mirrorSegments, vaultSegments } from './structureGeometry.js';
+import { PART, PartGeometryBuilder, instancedMesh, mirrorSegments, vaultSegments } from './structureGeometry.js';
 import { createStructureMaterial } from './structureMaterial.js';
 
 /**
- * Road tunnels: the tube (walkways, clad walls, sooty vault, an outer shell where the hillside is
- * cut open at the portals), concrete portal headwalls with a chamfered arch, two rows of ceiling
- * lamps, jet fans and lit emergency signs. Lighting inside comes from tunnelGlsl.js, which this
- * module configures; tunnelFactorAt() gives the CPU the same answer for audio and exposure.
+ * Road tunnels: the tube (gutters with drain grates, raised walkways behind painted kerbs,
+ * enamelled wall cladding over a dark plinth, a steel capping trim, then a sprayed-concrete vault
+ * with cast ribs; an outer shell where the hillside is cut open at the portals), emergency niches
+ * with their own lamp, telephone cabinet and SOS sign, stone-faced portal headwalls with a ring
+ * of voussoirs round a chamfered arch, two rows of linear lamps on cable trays near the crown,
+ * jet fans, lit escape signs and kerb guide lights. Lighting inside comes from tunnelGlsl.js,
+ * which this module configures; tunnelFactorAt() gives the CPU the same answer for audio and
+ * exposure.
  */
 
 const ROAD_EDGE = 4;
+/** Slot drain along the gutter, lateral extent. */
+const GRATE = Object.freeze({ inner: 4.82, outer: 5.02 });
 const WALKWAY_EDGE = 5.1;
 const WALKWAY_HEIGHT = 0.25;
-const PANEL_BOTTOM = 0.8;
-const PANEL_TOP = 3.2;
+/** Enamelled cladding from the walkway up to here, capped by a steel trim standing proud. */
+const CLADDING_TOP = 3.15;
+const TRIM = Object.freeze({ proud: 0.14, height: 0.15 });
+/** Cast ribs across the vault: every `spacing` metres, `width` long, standing `depth` proud. */
+const RIB = Object.freeze({ spacing: 12, width: 0.6, depth: 0.16 });
+/** Emergency niches, alternating sides: `length` along the wall, `depth` into it, `top` high. */
+export const NICHE = Object.freeze({ spacing: 150, first: 75, length: 3, depth: 0.8, top: 2.4 });
+/** Lit escape-route signs on the walls, alternating sides, and guide lights in the kerbs. */
+const ESCAPE_SIGN = Object.freeze({ spacing: 50, height: 1.35, nicheClearance: 6 });
+const GUIDE_LIGHT_SPACING = 12.5;
+/** Cable tray each lamp row hangs from, just under the vault. */
+const TRAY = Object.freeze({ halfWidth: 0.13, depth: 0.08 });
 /** The terrain hole is 2.5 m wider and 1.5 m taller than the tube; the shell fills it. */
 const SHELL_OUTSET = 2.6;
 const SHELL_FLOOR = -1.5;
 const FRAME_STEP = 4;
-const VAULT_STEPS = 10;
+const VAULT_STEPS = 14;
 
 const PORTAL = Object.freeze({
   halfWidth: 16,
@@ -38,6 +54,9 @@ const PORTAL = Object.freeze({
   maxTop: 13,
   // The hillside is sampled this far inside the portal to size the headwall to it.
   hillProbe: 8,
+  /** Voussoir ring and jamb quoins: width on the face and how far they stand proud of it. */
+  ringWidth: 1.05,
+  ringProud: 0.14,
 });
 
 /**
@@ -47,8 +66,17 @@ const PORTAL = Object.freeze({
  */
 const WING_WALL = Object.freeze({ lateral: 7.7, thickness: 0.6, length: 16, endHeight: 1.4, step: 2 });
 
+/**
+ * The open cutting in front of each portal, between the wing walls: the terrain is cut away
+ * here (the coarse terrain grid otherwise bridges from the road up to the hillside and rises
+ * as a mound inside the portal opening) and nothing is planted.
+ */
+export const PORTAL_CUTTING = Object.freeze({
+  length: WING_WALL.length,
+  halfWidth: WING_WALL.lateral + WING_WALL.thickness,
+});
+
 const JET_FAN = Object.freeze({ radius: 0.55, length: 4, lateral: 3.6, gap: 0.25 });
-const SIGN_SPACING = 120;
 
 /**
  * Exposure adaptation: inside a tunnel the eye opens up (exposure x (1 + gain)), slowly going
@@ -64,43 +92,97 @@ export function adaptTowards(current, target, dt) {
   return current + (target - current) * (1 - Math.exp(-Math.max(dt, 0) / seconds));
 }
 
+/** Frame `along` metres into the tunnel: origin on the road centre-line, right of travel. */
+function tunnelFrame(track, tunnel, along) {
+  const s = tunnel.start + along;
+  const point = track.pointAt(s);
+  const tangent = track.tangentAt(s);
+  return {
+    origin: new THREE.Vector3(point.x, point.y, point.z),
+    right: new THREE.Vector3(-tangent.z, 0, tangent.x),
+    forward: [tangent.x, 0, tangent.z],
+    along,
+  };
+}
+
 /** Arc-length frames along the tunnel section of the track, every FRAME_STEP metres. */
-function tunnelFrames(track, tunnel, from = tunnel.start, to = tunnel.end) {
+function tunnelFrames(track, tunnel, from = 0, to = tunnel.end - tunnel.start) {
   const frames = [];
   const steps = Math.max(1, Math.ceil((to - from) / FRAME_STEP));
-  for (let k = 0; k <= steps; k++) {
-    const s = from + ((to - from) * k) / steps;
-    const point = track.pointAt(s);
-    const tangent = track.tangentAt(s);
-    frames.push({
-      origin: new THREE.Vector3(point.x, point.y, point.z),
-      right: new THREE.Vector3(-tangent.z, 0, tangent.x),
-      along: s - tunnel.start,
-    });
-  }
+  for (let k = 0; k <= steps; k++) frames.push(tunnelFrame(track, tunnel, from + ((to - from) * k) / steps));
   return frames;
 }
 
-/** Cross-section of the right half of the tube, from the road edge round to the crown. */
-function innerHalfProfile(halfWidth, height) {
-  const springing = height * 0.5;
+/**
+ * Stations along the tube every FRAME_STEP metres plus the ends of every niche, so each span
+ * between neighbouring stations is either wholly beside a niche or wholly clear of one.
+ */
+export function tubeStations(length, niches) {
+  const stations = new Set([0, length]);
+  for (let along = FRAME_STEP; along < length; along += FRAME_STEP) stations.add(along);
+  for (const niche of niches) {
+    stations.add(niche.along);
+    stations.add(niche.along + NICHE.length);
+  }
+  return [...stations].sort((a, b) => a - b);
+}
+
+/** Wall of the right half from the walkway up to the springing; `niche` opens its lower part. */
+function wallProfile(halfWidth, springing, niche) {
+  const trimBottom = CLADDING_TOP;
+  const trimTop = CLADDING_TOP + TRIM.height;
+  const inner = halfWidth - TRIM.proud;
   return [
-    { a: [ROAD_EDGE, 0], b: [WALKWAY_EDGE, 0], part: PART.WALKWAY },
-    { a: [WALKWAY_EDGE, 0], b: [WALKWAY_EDGE, WALKWAY_HEIGHT], part: PART.WALKWAY },
-    { a: [WALKWAY_EDGE, WALKWAY_HEIGHT], b: [halfWidth, WALKWAY_HEIGHT], part: PART.WALKWAY },
-    { a: [halfWidth, WALKWAY_HEIGHT], b: [halfWidth, PANEL_BOTTOM], part: PART.WALKWAY },
-    { a: [halfWidth, PANEL_BOTTOM], b: [halfWidth, PANEL_TOP], part: PART.PANEL, v0: PANEL_BOTTOM },
-    { a: [halfWidth, PANEL_TOP], b: [halfWidth, springing], part: PART.SOOT },
-    ...vaultSegments(halfWidth, springing, height, VAULT_STEPS, PART.SOOT),
+    // v is the height above the road on the cladding, which lays out its bands and grime.
+    { a: [halfWidth, WALKWAY_HEIGHT], b: [halfWidth, NICHE.top], part: PART.PANEL, v0: WALKWAY_HEIGHT, opening: niche },
+    { a: [halfWidth, NICHE.top], b: [halfWidth, trimBottom], part: PART.PANEL, v0: NICHE.top },
+    // Capping trim: underside, face, top.
+    { a: [halfWidth, trimBottom], b: [inner, trimBottom], part: PART.STEEL, ao: 0.8 },
+    { a: [inner, trimBottom], b: [inner, trimTop], part: PART.STEEL },
+    { a: [inner, trimTop], b: [halfWidth, trimTop], part: PART.STEEL, ao: [1, 0.7] },
+    { a: [halfWidth, trimTop], b: [halfWidth, springing], part: PART.SHOTCRETE, ao: [0.75, 1] },
   ];
 }
 
-function buildTube(track, tunnel, builder) {
+/** Cross-section of the right half of the tube, from the road edge round to the crown. */
+function innerHalfProfile(halfWidth, height, niche = false) {
+  const springing = height * 0.5;
+  return [
+    { a: [ROAD_EDGE, 0], b: [GRATE.inner, 0], part: PART.WALKWAY, ao: [1, 0.85] },
+    { a: [GRATE.inner, 0], b: [GRATE.outer, 0], part: PART.DARK_METAL, ao: 0.7 },
+    { a: [GRATE.outer, 0], b: [WALKWAY_EDGE, 0], part: PART.WALKWAY, ao: 0.7 },
+    { a: [WALKWAY_EDGE, 0], b: [WALKWAY_EDGE, WALKWAY_HEIGHT], part: PART.KERB, v0: 0, ao: [0.75, 1] },
+    { a: [WALKWAY_EDGE, WALKWAY_HEIGHT], b: [halfWidth, WALKWAY_HEIGHT], part: PART.WALKWAY, ao: [1, 0.8] },
+    ...wallProfile(halfWidth, springing, niche),
+    ...vaultSegments(halfWidth, springing, height, VAULT_STEPS, PART.SHOTCRETE),
+  ];
+}
+
+function buildTube(track, tunnel, plan, builder) {
   const { halfWidth, height } = tunnel.profile;
-  const frames = tunnelFrames(track, tunnel);
+  const length = tunnel.end - tunnel.start;
   const right = innerHalfProfile(halfWidth, height);
-  builder.sweep(frames, [...right, ...mirrorSegments(right)]);
+  const sections = {
+    clear: [...right, ...mirrorSegments(right)],
+    nicheRight: [...innerHalfProfile(halfWidth, height, true), ...mirrorSegments(right)],
+    nicheLeft: [...right, ...mirrorSegments(innerHalfProfile(halfWidth, height, true))],
+  };
+  const stations = tubeStations(length, plan.niches);
+  let frame = tunnelFrame(track, tunnel, stations[0]);
+  for (let k = 0; k < stations.length - 1; k++) {
+    const next = tunnelFrame(track, tunnel, stations[k + 1]);
+    const middle = (stations[k] + stations[k + 1]) / 2;
+    const niche = plan.niches.find((n) => middle > n.along && middle < n.along + NICHE.length);
+    const profile = !niche ? sections.clear : niche.side > 0 ? sections.nicheRight : sections.nicheLeft;
+    builder.sweep([frame, next], profile);
+    frame = next;
+  }
+  for (const niche of plan.niches) buildNiche(track, tunnel, niche, builder);
+  buildRibs(track, tunnel, plan, builder);
+  buildCableTrays(track, tunnel, builder);
+
   // Outer shell, faces outward: only seen where the portal slopes dip into the terrain hole.
+  const frames = tunnelFrames(track, tunnel);
   const outer = halfWidth + SHELL_OUTSET;
   const roof = height + SHELL_OUTSET - 1;
   builder.sweep(
@@ -112,6 +194,137 @@ function buildTube(track, tunnel, builder) {
     ],
     { flip: true },
   );
+}
+
+/** World point of a frame at (lateral, height). */
+function framePoint(frame, lateral, height) {
+  return [frame.origin.x + frame.right.x * lateral, frame.origin.y + height, frame.origin.z + frame.right.z * lateral];
+}
+
+/**
+ * An emergency niche: floor, back wall and ceiling recessed into the wall, the two reveals, and
+ * its fittings: a lamp in the ceiling and an orange telephone cabinet with an extinguisher box.
+ */
+function buildNiche(track, tunnel, niche, builder) {
+  const { halfWidth } = tunnel.profile;
+  const back = halfWidth + NICHE.depth;
+  const half = [
+    { a: [halfWidth, WALKWAY_HEIGHT], b: [back, WALKWAY_HEIGHT], part: PART.WALKWAY, ao: 0.7 },
+    { a: [back, WALKWAY_HEIGHT], b: [back, NICHE.top], part: PART.NICHE, v0: WALKWAY_HEIGHT, ao: [0.6, 0.9] },
+    { a: [back, NICHE.top], b: [halfWidth, NICHE.top], part: PART.NICHE, v0: NICHE.top, ao: 0.8 },
+  ];
+  const profile = niche.side > 0 ? half : mirrorSegments(half);
+  const start = tunnelFrame(track, tunnel, niche.along);
+  const end = tunnelFrame(track, tunnel, niche.along + NICHE.length);
+  builder.sweep([start, end], profile);
+  // Reveals, facing into the niche from either end.
+  const side = niche.side;
+  for (const [frame, facing] of [
+    [start, 1],
+    [end, -1],
+  ]) {
+    builder.facingQuad(
+      framePoint(frame, side * halfWidth, WALKWAY_HEIGHT),
+      framePoint(frame, side * back, WALKWAY_HEIGHT),
+      framePoint(frame, side * back, NICHE.top),
+      framePoint(frame, side * halfWidth, NICHE.top),
+      frame.forward.map((v) => v * facing),
+      PART.NICHE,
+      [
+        [0, WALKWAY_HEIGHT],
+        [NICHE.depth, WALKWAY_HEIGHT],
+        [NICHE.depth, NICHE.top],
+        [0, NICHE.top],
+      ],
+      [0.7, 0.6, 0.85, 0.9],
+    );
+  }
+  // Fittings in the niche's own frame: x along the niche, y up, z toward its back wall.
+  const middle = niche.along + NICHE.length / 2;
+  const matrix = fittingMatrix(track, tunnel, middle, side * halfWidth, 0);
+  // On the left wall turn the frame round so z still points into the niche.
+  if (side < 0) matrix.multiply(new THREE.Matrix4().makeRotationY(Math.PI));
+  const boxes = [
+    // Ceiling lamp.
+    [[-0.45, NICHE.top - 0.08, 0.25], [0.45, NICHE.top, 0.55], PART.DARK_METAL],
+    [[-0.4, NICHE.top - 0.09, 0.3], [0.4, NICHE.top - 0.08, 0.5], PART.LAMP],
+    // Telephone cabinet and extinguisher box on the back wall.
+    [[-0.9, 0.95, NICHE.depth - 0.3], [-0.2, 1.95, NICHE.depth], PART.CABINET],
+    [[0.35, 0.6, NICHE.depth - 0.25], [0.85, 1.4, NICHE.depth], PART.CABINET],
+  ];
+  for (const [min, max, part] of boxes) builder.box(min, max, part, matrix);
+}
+
+/**
+ * Outline of the vault from the right trim up over the crown to the left trim, at `inset` in
+ * from the finished surface: [lateral, height] points.
+ */
+function vaultOutline(halfWidth, height, inset) {
+  const springing = height * 0.5;
+  const trimTop = CLADDING_TOP + TRIM.height;
+  const a = halfWidth - inset;
+  const b = height - springing - inset;
+  const points = [[a, trimTop]];
+  const steps = VAULT_STEPS * 2;
+  for (let k = 0; k <= steps; k++) {
+    const t = (k / steps) * Math.PI;
+    points.push([a * Math.cos(t), springing + b * Math.sin(t)]);
+  }
+  points.push([-a, trimTop]);
+  return points;
+}
+
+/** Cast ribs: bands standing proud of the vault between the two capping trims. */
+function buildRibs(track, tunnel, plan, builder) {
+  const { halfWidth, height } = tunnel.profile;
+  const surface = vaultOutline(halfWidth, height, 0);
+  const rib = vaultOutline(halfWidth, height, RIB.depth);
+  // The rib's inner face as sweep segments; its front side faces the axis.
+  const segments = [];
+  for (let k = 0; k < rib.length - 1; k++) {
+    const [a, b] = [rib[k], rib[k + 1]];
+    segments.push({ a, b, part: PART.SHOTCRETE, ao: 0.9 });
+  }
+  for (const along of plan.ribs) {
+    const start = tunnelFrame(track, tunnel, along);
+    const end = tunnelFrame(track, tunnel, along + RIB.width);
+    builder.sweep([start, end], segments);
+    for (const [frame, facing] of [
+      [start, -1],
+      [end, 1],
+    ]) {
+      for (let k = 0; k < rib.length - 1; k++) {
+        builder.facingQuad(
+          framePoint(frame, ...surface[k]),
+          framePoint(frame, ...surface[k + 1]),
+          framePoint(frame, ...rib[k + 1]),
+          framePoint(frame, ...rib[k]),
+          frame.forward.map((v) => v * facing),
+          PART.SHOTCRETE,
+          null,
+          0.75,
+        );
+      }
+    }
+  }
+}
+
+/** A cable tray under the vault along each lamp row. */
+function buildCableTrays(track, tunnel, builder) {
+  const { halfWidth, height } = tunnel.profile;
+  const lateral = TUNNEL_LIGHTING.lampRowLateral;
+  const top = archHeightAt(lateral + TRAY.halfWidth, halfWidth, height);
+  const bottom = lampMountHeight(tunnel) + LAMP_HOUSING.top;
+  const frames = tunnelFrames(track, tunnel);
+  for (const side of [1, -1]) {
+    const [l0, l1] = side > 0 ? [lateral - TRAY.halfWidth, lateral + TRAY.halfWidth] : [-lateral - TRAY.halfWidth, -lateral + TRAY.halfWidth];
+    builder.sweep(frames, [
+      // Underside, then the two side faces (each faces away from the tray).
+      { a: [l1, bottom], b: [l0, bottom], part: PART.DARK_METAL },
+      { a: [l0, bottom], b: [l0, top], part: PART.DARK_METAL, ao: [1, 0.7] },
+      { a: [l1, top], b: [l1, bottom], part: PART.DARK_METAL, ao: [0.7, 1] },
+    ]);
+  }
 }
 
 /** Headwall outline in portal space (x lateral, y height), the arch opening cut up from below. */
@@ -177,17 +390,104 @@ function buildPortal(track, tunnel, heightAt, atStart, builder) {
   const up = new THREE.Vector3(0, 1, 0);
   const across = new THREE.Vector3().crossVectors(up, outward);
   const matrix = new THREE.Matrix4().makeBasis(across, up, outward).setPosition(point.x, point.y, point.z);
-  builder.geometry(extruded, PART.CONCRETE, matrix);
+  builder.geometry(extruded, PART.STONE, matrix);
   extruded.dispose();
-  // Coping along the top, overhanging both faces.
+  buildPortalRing(builder, halfWidth, height, matrix);
+  // Coping along the top, overhanging both faces, over a plain string course.
   const coping = PORTAL.depth + PORTAL.chamfer * 2 + 0.5;
+  const face = PORTAL.depth + PORTAL.chamfer;
+  builder.box([-PORTAL.halfWidth, top - 1.1, face - 0.02], [PORTAL.halfWidth, top - 0.8, face + 0.12], PART.STONE, matrix);
   builder.box(
     [-PORTAL.halfWidth - 0.6, top, -PORTAL.chamfer - 0.25],
     [PORTAL.halfWidth + 0.6, top + 0.55, -PORTAL.chamfer - 0.25 + coping],
-    PART.WALKWAY,
+    PART.STONE,
     matrix,
   );
   return { s, top };
+}
+
+/**
+ * Ring of voussoirs round the portal arch and quoins down its jambs, standing proud of the
+ * headwall's outer face. Portal space: x across, y up, z outward.
+ */
+function buildPortalRing(builder, halfWidth, height, matrix) {
+  const { chamfer, ringWidth, ringProud } = PORTAL;
+  const springing = height * 0.5;
+  const face = PORTAL.depth + chamfer;
+  const front = face + ringProud;
+  // The opening on the outer face is grown by the chamfer (see headwallShape).
+  const a = halfWidth + chamfer;
+  const b = height - springing + chamfer;
+  // Outline of the opening from the right jamb's foot, up and over to the left jamb's foot.
+  const inner = [];
+  const outer = [];
+  const jambSteps = 3;
+  for (let k = 0; k <= jambSteps; k++) {
+    const y = (springing * k) / jambSteps;
+    inner.push([a, y]);
+    outer.push([a + ringWidth * 0.8, y]);
+  }
+  const archSteps = 18;
+  for (let k = 1; k <= archSteps; k++) {
+    const t = (k / archSteps) * Math.PI;
+    inner.push([a * Math.cos(t), springing + b * Math.sin(t)]);
+    outer.push([(a + ringWidth) * Math.cos(t), springing + (b + ringWidth) * Math.sin(t)]);
+  }
+  for (let k = jambSteps - 1; k >= 0; k--) {
+    const y = (springing * k) / jambSteps;
+    inner.push([-a, y]);
+    outer.push([-a - ringWidth * 0.8, y]);
+  }
+  const start = builder.positions.length;
+  const startNormals = builder.normals.length;
+  let around = 0;
+  for (let k = 0; k < inner.length - 1; k++) {
+    const [i0, i1, o0, o1] = [inner[k], inner[k + 1], outer[k], outer[k + 1]];
+    const step = Math.hypot(i1[0] - i0[0], i1[1] - i0[1]);
+    // Dressed face of the ring.
+    builder.facingQuad(
+      [i0[0], i0[1], front],
+      [i1[0], i1[1], front],
+      [o1[0], o1[1], front],
+      [o0[0], o0[1], front],
+      [0, 0, 1],
+      PART.VOUSSOIR,
+      [
+        [around, 0],
+        [around + step, 0],
+        [around + step, ringWidth],
+        [around, ringWidth],
+      ],
+    );
+    // Soffit edge, facing into the opening, and the back edge facing out over the headwall.
+    // In-plane normal of the edge, turned toward the middle of the opening.
+    const mid = [(i0[0] + i1[0]) / 2, (i0[1] + i1[1]) / 2];
+    let n = [-(i1[1] - i0[1]) / step, (i1[0] - i0[0]) / step];
+    if (n[0] * (0 - mid[0]) + n[1] * (springing - mid[1]) < 0) n = [-n[0], -n[1]];
+    const towardAxis = [n[0], n[1], 0];
+    builder.facingQuad(
+      [i0[0], i0[1], face],
+      [i1[0], i1[1], face],
+      [i1[0], i1[1], front],
+      [i0[0], i0[1], front],
+      towardAxis,
+      PART.VOUSSOIR,
+      null,
+      0.7,
+    );
+    builder.facingQuad(
+      [o0[0], o0[1], face],
+      [o1[0], o1[1], face],
+      [o1[0], o1[1], front],
+      [o0[0], o0[1], front],
+      [-towardAxis[0], -towardAxis[1], 0],
+      PART.VOUSSOIR,
+      null,
+      0.85,
+    );
+    around += step;
+  }
+  builder.transformRange(start, startNormals, matrix);
 }
 
 /** Wing walls and apron either side of the approach to a portal. */
@@ -230,19 +530,30 @@ function buildWingWalls(track, portal, atStart, builder) {
         [rowA.along, vB(rowA)],
       ];
       const heights = uv(a, b, () => -1.5, (row) => row.top);
-      builder.quad(a.innerBase, b.innerBase, b.innerTop, a.innerTop, a.normal, PART.CONCRETE, heights);
-      builder.quad(b.outerBase, a.outerBase, a.outerTop, b.outerTop, a.normal.map((v) => -v), PART.CONCRETE, heights);
-      builder.quad(a.innerTop, b.innerTop, b.outerTop, a.outerTop, [0, 1, 0], PART.WALKWAY);
+      builder.quad(a.innerBase, b.innerBase, b.innerTop, a.innerTop, a.normal, PART.STONE, heights, [0.7, 0.7, 1, 1]);
+      builder.quad(b.outerBase, a.outerBase, a.outerTop, b.outerTop, a.normal.map((v) => -v), PART.STONE, heights);
+      builder.quad(a.innerTop, b.innerTop, b.outerTop, a.outerTop, [0, 1, 0], PART.STONE);
       builder.quad(a.apronInner, b.apronInner, b.apronOuter, a.apronOuter, [0, 1, 0], PART.WALKWAY);
     }
   }
 }
 
-/** Ceiling lamp: a dark housing with its lens on the underside; local x runs along the tunnel. */
+/** Lamp housing, relative to a lamp's placement height: its top sits on the cable tray. */
+const LAMP_HOUSING = Object.freeze({ halfLength: 0.7, halfWidth: 0.15, top: 0.06, bottom: -0.11 });
+
+/** Placement height of the lamps: the light source (lens) is TUNNEL_LIGHTING.lampDrop under the arch. */
+function lampMountHeight(tunnel) {
+  const { halfWidth, height } = tunnel.profile;
+  return archHeightAt(TUNNEL_LIGHTING.lampRowLateral, halfWidth, height) - TUNNEL_LIGHTING.lampDrop + 0.16;
+}
+
+/** Linear ceiling luminaire: aluminium body, end caps and a long lens; local x along the tunnel. */
 function buildLampGeometry() {
   const builder = new PartGeometryBuilder();
-  builder.box([-0.75, -0.16, -0.2], [0.75, 0.04, 0.2], PART.DARK_METAL);
-  builder.box([-0.68, -0.175, -0.15], [0.68, -0.16, 0.15], PART.LAMP);
+  const { halfLength, halfWidth, top, bottom } = LAMP_HOUSING;
+  builder.box([-halfLength, bottom, -halfWidth], [halfLength, top, halfWidth], PART.STEEL);
+  for (const x of [-halfLength, halfLength - 0.05]) builder.box([x, bottom - 0.02, -halfWidth - 0.01], [x + 0.05, top, halfWidth + 0.01], PART.DARK_METAL);
+  builder.box([-halfLength + 0.07, bottom - 0.015, -halfWidth + 0.04], [halfLength - 0.07, bottom, halfWidth - 0.04], PART.LAMP);
   return builder.toGeometry();
 }
 
@@ -264,23 +575,19 @@ function buildJetFanGeometry() {
   return builder.toGeometry();
 }
 
-/** Lit emergency sign box on the wall; local z faces the road. */
-function buildSignGeometry() {
+/** Lit sign box on the wall with its face on local +z (toward the road); uv on the face in metres. */
+function buildSignGeometry(halfWidth, halfHeight, part) {
   const builder = new PartGeometryBuilder();
-  builder.box([-0.45, -0.18, -0.12], [0.45, 0.18, 0.0], PART.DARK_METAL);
-  builder.box([-0.4, -0.14, 0.0], [0.4, 0.14, 0.012], PART.SIGN);
+  builder.box([-halfWidth - 0.03, -halfHeight - 0.03, -0.08], [halfWidth + 0.03, halfHeight + 0.03, 0.0], PART.DARK_METAL);
+  builder.box([-halfWidth, -halfHeight, 0.0], [halfWidth, halfHeight, 0.01], part);
   return builder.toGeometry();
 }
 
-function instanced(geometry, material, matrices, name) {
-  const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, matrices.length));
-  matrices.forEach((matrix, i) => mesh.setMatrixAt(i, matrix));
-  mesh.count = matrices.length;
-  mesh.instanceMatrix.needsUpdate = true;
-  mesh.computeBoundingSphere();
-  mesh.name = name;
-  return mesh;
-}
+/** Sign faces: escape-route (green, with an arrow) and emergency telephone (blue SOS). */
+const SIGN_FACE = Object.freeze({
+  escape: { halfWidth: 0.42, halfHeight: 0.17, part: PART.SIGN },
+  sos: { halfWidth: 0.36, halfHeight: 0.19, part: PART.SOS },
+});
 
 /** Placement of a fitting at `along` metres into the tunnel: x along travel, y up, z to the right. */
 function fittingMatrix(track, tunnel, along, lateral, height) {
@@ -302,10 +609,10 @@ export function planTunnelFittings(tunnel) {
   const length = tunnel.end - tunnel.start;
   const spacing = TUNNEL_LIGHTING.lampSpacing;
   const lampLateral = TUNNEL_LIGHTING.lampRowLateral;
-  const lampHeight = archHeightAt(lampLateral, halfWidth, height) - TUNNEL_LIGHTING.lampDrop;
+  const lampHeight = lampMountHeight(tunnel);
   const lamps = [];
   for (let along = spacing * 0.5; along <= length; along += spacing) {
-    for (const lateral of [lampLateral, -lampLateral]) lamps.push({ along, lateral, height: lampHeight + 0.16 });
+    for (const lateral of [lampLateral, -lampLateral]) lamps.push({ along, lateral, height: lampHeight });
   }
   const fanTop = archHeightAt(JET_FAN.lateral + JET_FAN.radius, halfWidth, height) - JET_FAN.gap;
   const fans = [];
@@ -314,12 +621,32 @@ export function planTunnelFittings(tunnel) {
       fans.push({ along: length * fraction, lateral, height: fanTop - JET_FAN.radius });
     }
   }
-  const signs = [];
-  for (let along = SIGN_SPACING * 0.5; along < length; along += SIGN_SPACING) {
-    signs.push({ along, lateral: halfWidth - 0.01, height: 2.4, side: 1 });
-    signs.push({ along: along + SIGN_SPACING * 0.5, lateral: -(halfWidth - 0.01), height: 2.4, side: -1 });
+  // Niches keep well clear of the portals, where the wall meets the headwall.
+  const niches = [];
+  for (let along = NICHE.first, k = 0; along + NICHE.length < length - 20; along += NICHE.spacing, k++) {
+    niches.push({ along, side: k % 2 === 0 ? 1 : -1 });
   }
-  return { lamps, fans, signs: signs.filter((sign) => sign.along < length - 10) };
+  const ribs = [];
+  for (let along = RIB.spacing / 2; along + RIB.width < length; along += RIB.spacing) ribs.push(along);
+  const wall = (side) => side * (halfWidth - 0.01);
+  const nearNiche = (along) => niches.some((niche) => Math.abs(niche.along + NICHE.length / 2 - along) < ESCAPE_SIGN.nicheClearance);
+  const signs = [];
+  for (let along = ESCAPE_SIGN.spacing / 2, k = 0; along < length - 10; along += ESCAPE_SIGN.spacing, k++) {
+    const side = k % 2 === 0 ? 1 : -1;
+    if (!nearNiche(along)) signs.push({ along, lateral: wall(side), height: ESCAPE_SIGN.height, side });
+  }
+  // The telephone sign hangs over its niche, under the capping trim.
+  const sosSigns = niches.map((niche) => ({
+    along: niche.along + NICHE.length / 2,
+    lateral: wall(niche.side),
+    height: (NICHE.top + CLADDING_TOP) / 2,
+    side: niche.side,
+  }));
+  const guideLights = [];
+  for (let along = GUIDE_LIGHT_SPACING / 2; along < length; along += GUIDE_LIGHT_SPACING) {
+    for (const side of [1, -1]) guideLights.push({ along, lateral: side * WALKWAY_EDGE, height: WALKWAY_HEIGHT * 0.5, side });
+  }
+  return { lamps, fans, niches, ribs, signs, sosSigns, guideLights };
 }
 
 /**
@@ -344,32 +671,41 @@ export function createTunnel({ track, heightAt }) {
 
   const lampMatrices = [];
   const fanMatrices = [];
-  const signMatrices = [];
+  const signMatrices = { escape: [], sos: [] };
   const builder = new PartGeometryBuilder();
   const portals = [];
+  // Wall fittings face the road: turn the fitting frame so local z points away from the wall.
+  const wallFitting = (tunnel, fitting) => {
+    const matrix = fittingMatrix(track, tunnel, fitting.along, fitting.lateral, fitting.height);
+    if (fitting.side > 0) matrix.multiply(new THREE.Matrix4().makeRotationY(Math.PI));
+    return matrix;
+  };
   for (const tunnel of lit) {
-    buildTube(track, tunnel, builder);
+    const plan = planTunnelFittings(tunnel);
+    buildTube(track, tunnel, plan, builder);
     for (const atStart of [true, false]) {
       const portal = buildPortal(track, tunnel, heightAt, atStart, builder);
       buildWingWalls(track, portal, atStart, builder);
       portals.push(portal);
     }
-    const plan = planTunnelFittings(tunnel);
     for (const lamp of plan.lamps) lampMatrices.push(fittingMatrix(track, tunnel, lamp.along, lamp.lateral, lamp.height));
     for (const fan of plan.fans) fanMatrices.push(fittingMatrix(track, tunnel, fan.along, fan.lateral, fan.height));
-    for (const sign of plan.signs) {
-      // Signs face the road: turn the fitting frame so local z points away from the wall.
-      const matrix = fittingMatrix(track, tunnel, sign.along, sign.lateral, sign.height);
-      if (sign.side > 0) matrix.multiply(new THREE.Matrix4().makeRotationY(Math.PI));
-      signMatrices.push(matrix);
+    for (const sign of plan.signs) signMatrices.escape.push(wallFitting(tunnel, sign));
+    for (const sign of plan.sosSigns) signMatrices.sos.push(wallFitting(tunnel, sign));
+    // Guide lights: small lenses set into the kerb face.
+    for (const light of plan.guideLights) {
+      builder.box([-0.09, -0.035, 0], [0.09, 0.035, 0.012], PART.LAMP, wallFitting(tunnel, light));
     }
   }
 
   const structure = new THREE.Mesh(builder.toGeometry(), material);
   structure.name = 'tunnelStructure';
-  const lamps = instanced(buildLampGeometry(), material, lampMatrices, 'tunnelLamps');
-  const fans = instanced(buildJetFanGeometry(), material, fanMatrices, 'tunnelJetFans');
-  const signs = instanced(buildSignGeometry(), material, signMatrices, 'tunnelSigns');
+  const lamps = instancedMesh(buildLampGeometry(), material, lampMatrices, 'tunnelLamps');
+  const fans = instancedMesh(buildJetFanGeometry(), material, fanMatrices, 'tunnelJetFans');
+  const signs = Object.entries(signMatrices).map(([kind, matrices]) => {
+    const { halfWidth, halfHeight, part } = SIGN_FACE[kind];
+    return instancedMesh(buildSignGeometry(halfWidth, halfHeight, part), material, matrices, `tunnelSigns-${kind}`);
+  });
   // The wet road mirrors the vault and its lamps; the car's probe must see the tube around it.
   for (const mesh of [structure, lamps, fans]) {
     mesh.layers.enable(LAYER.MIRROR);
@@ -377,7 +713,7 @@ export function createTunnel({ track, heightAt }) {
   }
   // The portals shade the ground in front of them; the tube itself is lit analytically.
   structure.layers.enable(LAYER.SHADOW_CASTER);
-  group.add(structure, lamps, fans, signs);
+  group.add(structure, lamps, fans, ...signs);
 
   /** 0 in the open, rising to 1 deep inside a tunnel: for reverb and exposure. */
   function tunnelFactorAt(x, y, z) {
@@ -389,13 +725,12 @@ export function createTunnel({ track, heightAt }) {
    * is the road's: nothing should be planted there or it would stand inside the tunnel.
    */
   function keepsClear(x, z) {
-    const clearance = WING_WALL.lateral + WING_WALL.thickness;
     return described.some((tunnel) => {
       const frame = tunnelFrameAt(tunnel, x, 0, z);
       return (
-        Math.abs(frame.lateral) < clearance &&
-        frame.along > -WING_WALL.length &&
-        frame.along < tunnel.length + WING_WALL.length
+        Math.abs(frame.lateral) < PORTAL_CUTTING.halfWidth &&
+        frame.along > -PORTAL_CUTTING.length &&
+        frame.along < tunnel.length + PORTAL_CUTTING.length
       );
     });
   }

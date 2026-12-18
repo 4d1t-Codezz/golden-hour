@@ -18,8 +18,28 @@ test('throttle accelerates the car forward along its heading', () => {
 test('braking stops a moving car without throwing it into reverse', () => {
   const car = createVehicle(0, 0, 0);
   car.speed = 20;
-  run(car, { ...idle, brake: 1 }, 4);
+  car.gear = 2;
+  while (car.speed > 0) stepVehicle(car, { ...idle, brake: 1 }, 1 / 60);
+  // Still on the pedal well after the stop, as at a hairpin or a junction.
+  run(car, { ...idle, brake: 1 }, 0.8);
   assert.equal(car.speed, 0);
+  assert.notEqual(car.gear, -1);
+});
+
+test('keeping the brake held after a stop backs the car out after a short pause', () => {
+  // The way out of a head-on: hold the brake key and the car reverses once it has paused.
+  const car = createVehicle(0, 0, 0);
+  car.speed = 20;
+  car.gear = 2;
+  let stoppedFor = 0;
+  while (stoppedFor < 0.5) {
+    stepVehicle(car, { ...idle, brake: 1 }, 1 / 60);
+    stoppedFor = car.speed === 0 ? stoppedFor + 1 / 60 : 0;
+  }
+  assert.equal(car.speed, 0, 'still waiting half a second after the stop');
+  run(car, { ...idle, brake: 1 }, 1.5);
+  assert.equal(car.gear, -1);
+  assert.ok(car.speed < -0.5, `reversing at ${car.speed.toFixed(2)} m/s`);
 });
 
 test('holding brake from rest reverses slowly', () => {

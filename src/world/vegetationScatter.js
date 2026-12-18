@@ -369,6 +369,10 @@ export function trunkPointAt(trees, i, t, out = [0, 0, 0]) {
   return out;
 }
 
+/** Clear height kept under foliage over the road, and how far short of the road edge it starts. */
+const ROAD_HEADROOM = 4.8;
+const ROAD_OVERHANG_MARGIN = 0.8;
+
 /**
  * Canopy cards for every tree, stored contiguously per tree (`first`, `count`) so the visible set
  * can be copied tree by tree. Conifers get whorls of drooping boughs along the upper trunk; beeches
@@ -386,7 +390,18 @@ export function buildCanopyCards(trees, { seed = 4711 } = {}) {
   const perTree = new Uint16Array(trees.count);
   const point = [0, 0, 0];
 
+  // The tree being built: where it stands and which way, and how far, the road lies.
+  let baseX = 0;
+  let baseZ = 0;
+  let groundY = 0;
+  let towardRoadX = 0;
+  let towardRoadZ = 0;
+  let gap = 0;
   const pushCard = (x, y, z, size, yaw, pitch, variant, crownX, crownY, crownZ, crownRadius) => {
+    // Foliage reaching over the carriageway is lifted clear of the car and the chase camera,
+    // which otherwise drove through low boughs that filled the top of the frame.
+    const overhang = (x - baseX) * towardRoadX + (z - baseZ) * towardRoadZ + size * 0.5 - gap;
+    if (overhang > -ROAD_OVERHANG_MARGIN) y = Math.max(y, groundY + ROAD_HEADROOM + size * 0.5);
     center.push(x, y, z, size);
     orient.push(yaw, pitch, variant, rng());
     crown.push(crownX, crownY, crownZ, crownRadius);
@@ -396,9 +411,13 @@ export function buildCanopyCards(trees, { seed = 4711 } = {}) {
     first[i] = center.length / 4;
     const height = trees.base[i * 4 + 3];
     const species = trees.trunk[i * 4 + 1];
-    const gap = trees.trunk[i * 4 + 3];
-    const towardRoadX = trees.roadward[i * 2];
-    const towardRoadZ = trees.roadward[i * 2 + 1];
+    baseX = trees.base[i * 4];
+    baseZ = trees.base[i * 4 + 2];
+    // The trunk base is sunk 0.3 m into the ground.
+    groundY = trees.base[i * 4 + 1] + 0.3;
+    gap = trees.trunk[i * 4 + 3];
+    towardRoadX = trees.roadward[i * 2];
+    towardRoadZ = trees.roadward[i * 2 + 1];
     const nearness = 1 - smoothstep(0, 12, gap);
 
     if (species === TREE_SPECIES.CONIFER) {

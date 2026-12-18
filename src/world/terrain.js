@@ -1,8 +1,10 @@
 import * as THREE from 'three';
-import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
+import { LAYER, LIGHTING_GLSL, sharedUniforms, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 import { WORLD_EXTENT } from './landscape.js';
+import { bakeSkyVisibility, bakeSunShadowHeights } from './terrainLight.js';
 import { TUNNEL_PROFILE } from './track.js';
+import { PORTAL_CUTTING } from './tunnel.js';
 import {
   BANK_FULL,
   BANK_START,
@@ -62,16 +64,19 @@ function bankLift(roadDistance) {
 
 const terrainVertexShader = /* glsl */ `
 attribute float aRoadDistance;
+attribute float aSkyVisibility;
 
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying float vRoadDistance;
+varying float vSkyVisibility;
 
 void main() {
   vec4 worldPos = modelMatrix * vec4(position, 1.0);
   vWorldPos = worldPos.xyz;
   vNormal = normalize(mat3(modelMatrix) * normal);
   vRoadDistance = aRoadDistance;
+  vSkyVisibility = aSkyVisibility;
   gl_Position = projectionMatrix * viewMatrix * worldPos;
 }
 `;
@@ -86,6 +91,8 @@ uniform float uHalfWidth;
 uniform vec3 uTunnelStart;
 uniform vec3 uTunnelEnd;
 uniform vec3 uTunnelHole;
+// The approach cutting at each portal: x its length out from the portal, y its half width.
+uniform vec2 uTunnelCutting;
 // Ground kept open where trees were removed (world.js): the start clearing as a disc (x, z,
 // radius) and the lake meadow as a ring (x, z, inner, outer). Zero radius means none.
 uniform vec3 uMeadowDisc;
@@ -94,6 +101,8 @@ uniform vec4 uMeadowRing;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying float vRoadDistance;
+// Baked fraction of the sky the spot sees past the surrounding land (terrainLight.js).
+varying float vSkyVisibility;
 
 // The hillside is one continuous height field, so the tunnel tube is cut out of it per fragment;
 // only the slopes at the portals ever reach into the hole, the cover in between is far above it.
@@ -103,9 +112,13 @@ bool insideTunnelHole(vec3 p) {
   if (lengthSq < 1.0) return false;
   vec2 offset = p.xz - uTunnelStart.xz;
   float t = dot(offset, along) / lengthSq;
-  if (t <= 0.0 || t >= 1.0) return false;
   float lateral = abs(offset.x * along.y - offset.y * along.x) * inversesqrt(lengthSq);
   float roadY = mix(uTunnelStart.y, uTunnelEnd.y, t);
+  if (t <= 0.0 || t >= 1.0) {
+    // The open cutting in front of a portal: cleared to the sky between the wing walls.
+    float beyond = (t <= 0.0 ? -t : t - 1.0) * sqrt(lengthSq);
+    return beyond < uTunnelCutting.x && lateral < uTunnelCutting.y && p.y > roadY - uTunnelHole.z;
+  }
   return lateral < uTunnelHole.x && p.y < roadY + uTunnelHole.y && p.y > roadY - uTunnelHole.z;
 }
 
@@ -141,15 +154,16 @@ void main() {
   float clumps = fbmTriplanar(vWorldPos * 0.45 + 21.0, n, footprint3 * 0.45, 3);
   float fine = fbmTriplanar(vWorldPos * 3.5 + 33.0, n, footprint3 * 3.5, 3);
 
-  // A muted temperate palette: authored in sRGB, shaded in linear.
-  vec3 litterBrown = srgbToLinear(vec3(0.34, 0.27, 0.19));
-  vec3 litterGrey = srgbToLinear(vec3(0.29, 0.26, 0.21));
-  vec3 soilDark = srgbToLinear(vec3(0.16, 0.13, 0.10));
-  vec3 mossOlive = srgbToLinear(vec3(0.25, 0.29, 0.13));
-  vec3 mossDeep = srgbToLinear(vec3(0.14, 0.19, 0.08));
-  vec3 grassOlive = srgbToLinear(vec3(0.30, 0.33, 0.18));
-  vec3 grassDry = srgbToLinear(vec3(0.41, 0.38, 0.26));
-  vec3 grassLush = srgbToLinear(vec3(0.22, 0.31, 0.11));
+  // A late-summer palette: authored in sRGB, shaded in linear. Saturated meadow greens with
+  // sun-dried golden patches; the sky's blue ambient already cools the shadowed parts.
+  vec3 litterBrown = srgbToLinear(vec3(0.36, 0.27, 0.17));
+  vec3 litterGrey = srgbToLinear(vec3(0.30, 0.26, 0.20));
+  vec3 soilDark = srgbToLinear(vec3(0.17, 0.13, 0.09));
+  vec3 mossOlive = srgbToLinear(vec3(0.25, 0.31, 0.11));
+  vec3 mossDeep = srgbToLinear(vec3(0.13, 0.20, 0.06));
+  vec3 grassOlive = srgbToLinear(vec3(0.30, 0.38, 0.13));
+  vec3 grassDry = srgbToLinear(vec3(0.50, 0.42, 0.20));
+  vec3 grassLush = srgbToLinear(vec3(0.21, 0.36, 0.08));
   // Damp, shaded forest rock: darker than open-mountain stone so cut banks do not glow.
   vec3 rockGrey = srgbToLinear(vec3(0.31, 0.30, 0.27));
   vec3 rockLichen = srgbToLinear(vec3(0.36, 0.37, 0.29));
@@ -188,7 +202,7 @@ void main() {
   // also holds on banks and hillsides. Without it slopes read as bare, evenly brown sheets at
   // mid-distance, where the billboard plants are too sparse to break them up.
   float coverMask = smoothstep(-0.05, 0.35, patches * 0.7 + clumps * 0.6 + fine * 0.1) * (1.0 - smoothstep(0.7, 0.85, slope));
-  vec3 cover = mix(srgbToLinear(vec3(0.13, 0.16, 0.08)), srgbToLinear(vec3(0.22, 0.25, 0.12)), smoothstep(-0.3, 0.5, clumps + fine * 0.5));
+  vec3 cover = mix(srgbToLinear(vec3(0.12, 0.17, 0.06)), srgbToLinear(vec3(0.22, 0.28, 0.10)), smoothstep(-0.3, 0.5, clumps + fine * 0.5));
   ground = mix(ground, cover, coverMask * 0.75);
 
   // Away from the road the forest opens into glades of muted grass on sunny, high ground.
@@ -243,6 +257,48 @@ void main() {
   float rockMask = max(smoothstep(rockStart, rockStart + 0.12, slope + clumps * 0.06 + patches * 0.04), outcrop * (1.0 - meadow * 0.6));
   vec3 albedo = mix(ground, rock, rockMask);
 
+  // --- Far land -------------------------------------------------------------------------------
+  // At range the ground noise above has faded to its mean, and every hill shaded as one flat
+  // tone. Beyond a few hundred metres the land is painted from its shape instead: meadow on
+  // gentle ground (golden where it faces the sun or lies high), dark woodland green on the
+  // slopes, scree and grey rock on steep faces and bare crags on the heights, all broken up by
+  // noise at kilometre, glade and copse scales.
+  float viewDistance = distance(vWorldPos, cameraPosition);
+  float farBlend = smoothstep(140.0, 520.0, viewDistance);
+  float farMacro = 0.0;
+  if (farBlend > 0.0) {
+    float macroBroad = fbmFiltered(world * 0.0009 + 3.0, footprint * 0.0009, 3);
+    float macroGlade = fbmFiltered(world * 0.0041 + 17.0, footprint * 0.0041, 3);
+    float macroCopse = fbmFiltered(world * 0.017 + 29.0, footprint * 0.017, 3);
+    farMacro = macroCopse;
+    float sunSide = dot(n.xz, normalize(uSunDir.xz));
+    vec3 hayWarm = srgbToLinear(vec3(0.5, 0.44, 0.2));
+    vec3 meadowGreen = srgbToLinear(vec3(0.3, 0.38, 0.12));
+    vec3 woodland = srgbToLinear(vec3(0.12, 0.17, 0.07));
+    vec3 woodlandDeep = srgbToLinear(vec3(0.07, 0.11, 0.05));
+    vec3 scree = srgbToLinear(vec3(0.43, 0.4, 0.34));
+    vec3 cliff = srgbToLinear(vec3(0.34, 0.32, 0.29));
+    vec3 cliffDark = srgbToLinear(vec3(0.2, 0.19, 0.18));
+    float dry = smoothstep(-0.3, 0.5, macroGlade * 0.8 + macroCopse * 0.35 + sunSide * slope * 3.0 + (vWorldPos.y - 40.0) * 0.003);
+    vec3 farMeadow = mix(meadowGreen, hayWarm, dry * 0.8);
+    float wood = smoothstep(0.05, 0.13, slope + macroBroad * 0.06 + macroGlade * 0.05);
+    wood = max(wood, smoothstep(0.2, 0.45, macroBroad * 0.7 + macroGlade * 0.5)) * (1.0 - smoothstep(0.3, 0.42, slope));
+    vec3 farWood = mix(woodland, woodlandDeep, smoothstep(-0.3, 0.4, macroCopse + macroGlade * 0.5));
+    vec3 farLand = mix(farMeadow, farWood, wood * 0.85);
+    // Rock: cliffs on the steep faces, pale scree on the aprons below them, crags on the heights.
+    float high = smoothstep(180.0, 250.0, vWorldPos.y + macroGlade * 35.0);
+    float rockFace = max(smoothstep(0.26, 0.4, slope + macroCopse * 0.06), high * smoothstep(0.06, 0.16, slope));
+    float strataBands = valueNoise(vec2((vWorldPos.x + vWorldPos.z) * 0.01, vWorldPos.y * 0.25 + macroCopse * 2.0));
+    vec3 farRock = mix(cliffDark, cliff, smoothstep(0.2, 0.8, strataBands + macroCopse * 0.3));
+    farRock = mix(farRock, scree, (1.0 - smoothstep(0.24, 0.34, slope)) * 0.7);
+    farLand = mix(farLand, farRock, rockFace);
+    // Short, pale alpine grass on the gentle high ground.
+    farLand = mix(farLand, mix(hayWarm, scree, 0.45), high * (1.0 - rockFace) * 0.7);
+    farLand *= 0.85 + 0.3 * (0.5 + 0.5 * macroCopse);
+    albedo = mix(albedo, farLand, farBlend);
+    rockMask = mix(rockMask, rockFace, farBlend);
+  }
+
   // --- Shoulder: damp gravel strewn with leaves behind the curb --------------------------------
   float gravelMask = 1.0 - smoothstep(uHalfWidth + 2.0, uHalfWidth + 3.4, d + clumps * 0.7 + fine * 0.3);
   float pebbles = step(0.8, hash21(floor(world * 14.0))) * (1.0 - smoothstep(0.03, 0.08, footprint));
@@ -276,9 +332,18 @@ void main() {
   float reliefFade = rockMask * (1.0 - smoothstep(0.15, 0.6, footprint3));
   n = normalize(abs(det) * n - surfaceGradient * reliefFade * 1.5);
 
+  // Hummocks and terracing the 10 m grid cannot carry, at range only: the low sun picks them
+  // out as a light/shade texture across otherwise smooth far slopes.
+  if (farBlend > 0.0) {
+    vec2 hummocks = valueNoiseGrad(world * 0.021 + 7.0).yz * 0.021 * 7.0 + valueNoiseGrad(world * 0.06 + 13.0).yz * 0.06 * 2.2;
+    n = normalize(n - vec3(hummocks.x, 0.0, hummocks.y) * farBlend);
+  }
+
   // Litter and moss self-shadow, crevices more so; the forest interior gets less sky.
   float occlusion = mix(0.62 + 0.38 * smoothstep(-0.4, 0.4, clumps), 0.75 - 0.3 * crevices, rockMask);
-  occlusion *= mix(1.0, 0.75, smoothstep(12.0, 45.0, d) * (1.0 - openness));
+  occlusion *= mix(1.0, 0.75, smoothstep(12.0, 45.0, d) * (1.0 - openness) * (1.0 - farBlend));
+  // Valley floors, gullies and the feet of slopes see less of the sky than the crests.
+  occlusion *= clamp(vSkyVisibility * 1.35 - 0.35, 0.3, 1.0);
 
   vec3 color = shadeDiffuse(albedo, n, vWorldPos, occlusion);
   color = applyFog(color, vWorldPos);
@@ -286,7 +351,7 @@ void main() {
 }
 `;
 
-function buildTerrainGeometry(heights, roadDistances) {
+function buildTerrainGeometry(heights, roadDistances, skyVisibility) {
   const row = SEGMENTS + 1;
   const cellSize = (EXTENT * 2) / SEGMENTS;
   const positions = new Float32Array(row * row * 3);
@@ -335,10 +400,31 @@ function buildTerrainGeometry(heights, roadDistances) {
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geometry.setAttribute('aRoadDistance', new THREE.BufferAttribute(roadDistances, 1));
+  geometry.setAttribute('aSkyVisibility', new THREE.BufferAttribute(skyVisibility, 1));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeBoundingSphere();
   geometry.computeBoundingBox();
   return geometry;
+}
+
+/**
+ * The land's cast shade as a half-float texture for sunShadow(): per grid node, the height above
+ * which the sun is visible (r) and the penumbra half-width (g). Texel centres are the nodes.
+ */
+function createTerrainShadowTexture(heights) {
+  const { shadowHeight, penumbra } = bakeSunShadowHeights(heights, SEGMENTS, EXTENT, sharedUniforms.uSunDir.value);
+  const row = SEGMENTS + 1;
+  const data = new Uint16Array(row * row * 2);
+  for (let k = 0; k < row * row; k++) {
+    data[k * 2] = THREE.DataUtils.toHalfFloat(shadowHeight[k]);
+    data[k * 2 + 1] = THREE.DataUtils.toHalfFloat(penumbra[k]);
+  }
+  const texture = new THREE.DataTexture(data, row, row, THREE.RGFormat, THREE.HalfFloatType);
+  texture.name = 'terrainShadow';
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 /** Whether the fine bank strip runs at arc length s: not on bridges or through tunnels. */
@@ -354,7 +440,7 @@ function stripRunsAt(track, s) {
  * agree. Quads that sit wholly under the grid (the downhill side) are dropped, and so are the
  * stretches over bridges and through tunnels, where the land does not follow the road.
  */
-function buildBankGeometry(track, bankHeightAt, gridHeightAt, roadDistanceAt) {
+function buildBankGeometry(track, bankHeightAt, gridHeightAt, roadDistanceAt, skyVisibilityAt) {
   const { samplesXZ, tangentsXZ, curvature, count: sampleCount, spacing } = track;
   const rings = Math.floor(sampleCount / BANK_RING_STRIDE);
   const columnsPerSide = BANK_COLUMNS.length;
@@ -362,6 +448,7 @@ function buildBankGeometry(track, bankHeightAt, gridHeightAt, roadDistanceAt) {
   const vertexCount = rings * columns;
   const positions = new Float32Array(vertexCount * 3);
   const roadDistances = new Float32Array(vertexCount);
+  const skyVisibility = new Float32Array(vertexCount);
   const hidden = new Uint8Array(vertexCount);
   const skipped = new Uint8Array(rings);
 
@@ -391,6 +478,7 @@ function buildBankGeometry(track, bankHeightAt, gridHeightAt, roadDistanceAt) {
       positions[k * 3 + 1] = y;
       positions[k * 3 + 2] = z;
       roadDistances[k] = skipped[r] ? DISTANCE_CAP : roadDistanceAt(x, z);
+      skyVisibility[k] = skyVisibilityAt(x, z);
       hidden[k] = skipped[r] || y < gridHeightAt(x, z) - HIDDEN_BELOW_GRID ? 1 : 0;
     }
   }
@@ -416,6 +504,7 @@ function buildBankGeometry(track, bankHeightAt, gridHeightAt, roadDistanceAt) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('aRoadDistance', new THREE.BufferAttribute(roadDistances, 1));
+  geometry.setAttribute('aSkyVisibility', new THREE.BufferAttribute(skyVisibility, 1));
   geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(indices), 1));
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
@@ -526,12 +615,21 @@ export function createTerrain(road) {
     return roadsideGroundHeight(near, freeAt(x, z, near.distance, near.kind), false) + bankLift(near.distance);
   }
 
+  const skyVisibility = bakeSkyVisibility(heights, SEGMENTS, EXTENT);
+  const skyVisibilityAt = (x, z) => sampleHeightGrid(skyVisibility, SEGMENTS, EXTENT, x, z);
+  // Every material's sunShadow() reads this, so trees, canopy and road share the land's shade.
+  const terrainShadow = createTerrainShadowTexture(heights);
+  sharedUniforms.uTerrainShadowMap.value = terrainShadow;
+  sharedUniforms.uTerrainShadowEnabled.value = 1;
+  sharedUniforms.uTerrainShadowBounds.value.set(-EXTENT, -EXTENT, EXTENT * 2);
+
   const tunnel = track.tunnels[0];
   const uniforms = withShared({
     uHalfWidth: { value: halfWidth },
     uTunnelStart: { value: tunnel ? new THREE.Vector3(tunnel.from.x, tunnel.from.y, tunnel.from.z) : new THREE.Vector3() },
     uTunnelEnd: { value: tunnel ? new THREE.Vector3(tunnel.to.x, tunnel.to.y, tunnel.to.z) : new THREE.Vector3() },
     uTunnelHole: { value: new THREE.Vector3(TUNNEL_HOLE_HALF_WIDTH, TUNNEL_HOLE_HEIGHT, TUNNEL_HOLE_FLOOR) },
+    uTunnelCutting: { value: new THREE.Vector2(tunnel ? PORTAL_CUTTING.length : 0, PORTAL_CUTTING.halfWidth) },
     uMeadowDisc: { value: new THREE.Vector3() },
     uMeadowRing: { value: new THREE.Vector4() },
   });
@@ -551,13 +649,13 @@ export function createTerrain(road) {
     polygonOffsetUnits: -1,
   });
 
-  const mesh = new THREE.Mesh(buildTerrainGeometry(heights, vertexRoadDistances), material);
+  const mesh = new THREE.Mesh(buildTerrainGeometry(heights, vertexRoadDistances, skyVisibility), material);
   mesh.name = 'terrain';
   mesh.layers.enable(LAYER.MIRROR);
   mesh.layers.enable(LAYER.PROBE);
 
   // A child of the terrain so the scene picks it up without the integrator knowing it exists.
-  const bank = new THREE.Mesh(buildBankGeometry(track, bankHeightAt, gridHeightAt, roadDistanceAt), bankMaterial);
+  const bank = new THREE.Mesh(buildBankGeometry(track, bankHeightAt, gridHeightAt, roadDistanceAt, skyVisibilityAt), bankMaterial);
   bank.name = 'terrainBanks';
   bank.layers.enable(LAYER.MIRROR);
   bank.layers.enable(LAYER.PROBE);
@@ -587,5 +685,9 @@ export function createTerrain(road) {
     uniforms.uMeadowRing.value.set(ring?.x ?? 0, ring?.z ?? 0, ring?.inner ?? 0, ring?.outer ?? 0);
   }
 
-  return { mesh, bank, heightAt, roadDistanceAt, surfaceGripAt, setMeadows, extent: EXTENT };
+  // The land itself, never the deck or tunnel floor: what lies under the bridge or over the tube.
+  // For things that cover the land at a distance and so need neither the bank strip nor the road.
+  const landHeightAt = gridHeightAt;
+
+  return { mesh, bank, heightAt, landHeightAt, roadDistanceAt, surfaceGripAt, setMeadows, extent: EXTENT };
 }

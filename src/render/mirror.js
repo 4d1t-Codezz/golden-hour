@@ -86,19 +86,26 @@ export function updateMirrorCamera(camera, virtualCamera, textureMatrix, clipBia
   return true;
 }
 
+/** Mirror resolution relative to the render resolution, per quality tier. */
+export const MIRROR_SCALE_BY_TIER = Object.freeze({ low: 0.35, auto: 0.5, high: 0.6, ultra: 0.7 });
+
 /**
  * Planar reflection of the scene in the ground plane, for the wet road. Rendered at reduced
- * resolution (the integrator calls setSize); the road shader blurs and distorts it anyway.
+ * resolution (the integrator calls setSize, see MIRROR_SCALE_BY_TIER).
+ *
+ * Half float, so the low sun's glow and sunlit clouds keep their brightness in puddles instead of
+ * clipping to a flat white; mipmapped, so the road can blur damp asphalt by reading coarser
+ * levels instead of scattering taps that shimmer under TAA.
  *
  * Texels hold what finalColor() wrote: gamma-encoded rgb with the material tag in alpha.
  */
 export function createPlanarMirror(renderer) {
   const target = new THREE.WebGLRenderTarget(1, 1, {
-    type: THREE.UnsignedByteType,
+    type: THREE.HalfFloatType,
     format: THREE.RGBAFormat,
-    minFilter: THREE.LinearFilter,
+    minFilter: THREE.LinearMipmapLinearFilter,
     magFilter: THREE.LinearFilter,
-    generateMipmaps: false,
+    generateMipmaps: true,
     depthBuffer: true,
   });
   target.texture.name = 'groundMirror';

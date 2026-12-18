@@ -17,13 +17,19 @@ const CG_TO_REAR = WHEELBASE - CG_TO_FRONT;
 const CG_HEIGHT = 0.46;
 const WHEEL_RADIUS = 0.352;
 // Front anti-roll bar takes slightly more of the lateral load transfer: mild, predictable understeer.
-const FRONT_ROLL_SHARE = 0.6;
+const FRONT_ROLL_SHARE = 0.55;
+// Share of the load transfer that goes straight through the suspension links (roll centres,
+// anti-dive/anti-squat geometry). The rest is elastic: it follows the body as it rolls and pitches
+// on its springs, so a quick steering input loads the outside tyres over a fraction of a second.
+const GEOMETRIC_LATERAL_SHARE = 0.3;
+const GEOMETRIC_LONGITUDINAL_SHARE = 0.35;
 
 const STATIC_FRONT_AXLE = (MASS * GRAVITY * CG_TO_REAR) / WHEELBASE;
 const STATIC_REAR_AXLE = (MASS * GRAVITY * CG_TO_FRONT) / WHEELBASE;
 const NOMINAL_WHEEL_LOAD = (MASS * GRAVITY) / 4;
 
-// Aerodynamics: 0.5 * rho * Cd * A with CdA ~0.95 m^2, and a big rear wing's downforce.
+// Aerodynamics: 0.5 * rho * Cd * A with CdA ~0.95 m^2, and a big rear wing's downforce
+// (~0.55 of the car's weight at 300 km/h).
 const DRAG_COEFFICIENT = 0.5 * 1.225 * 0.95;
 const DOWNFORCE_COEFFICIENT = 1.1;
 // Rear-biased aero balance (the static weight is 39 % front) keeps the car stable at speed.
@@ -33,18 +39,28 @@ const ROLLING_RESISTANCE = 0.013;
 const SURFACE_RESISTANCE = 0.25;
 const SURFACE_RESISTANCE_PER_SPEED = 0.04;
 
-// Tyres: Pacejka-style lateral curve sin(C * atan(B * slip)), peak near 8 deg, ~15 % fall-off
-// once fully sliding. Wider rear tyres grip a little more; grip per unit load falls as load rises.
-const TYRE_B = 16;
-const TYRE_C = 1.35;
-const TYRE_PEAK_SLIP = Math.tan(Math.PI / (2 * TYRE_C)) / TYRE_B;
-const TYRE_MU = 1.25;
-const REAR_GRIP = 1.1;
+// Tyres: Pacejka-style lateral curve sin(C * atan(B * slip)). The wider rear tyres are stiffer and
+// grip a little more, which gives the car a small understeer gradient and a well-damped yaw
+// response; past the peak (~6 deg front, ~5 deg rear) grip falls away gently (~6-11 % at 15 deg),
+// so the limit is progressive rather than a cliff. Grip per unit load falls as the load rises.
+const TYRES = {
+  front: { B: 15, C: 1.55, mu: 1.26 },
+  rear: { B: 26, C: 1.35, mu: 1.42 },
+};
+const peakSlip = ({ B, C }) => Math.tan(Math.PI / (2 * C)) / B;
+const FRONT_PEAK_SLIP = peakSlip(TYRES.front);
+const REAR_PEAK_SLIP = peakSlip(TYRES.rear);
 const LOAD_SENSITIVITY = 0.12;
 const SLIDING_FRICTION = 0.85;
 const SPINNING_LATERAL = 0.55;
+const TRACTION_CONTROL_MARGIN = 0.9;
 // Below this contact-patch speed slip angles would blow up; the tyre behaves like a damper instead.
 const LOW_SPEED_SLIP_REFERENCE = 2.5;
+// The carcass needs to roll this far before a change of slip angle builds its full force. Faded
+// out at walking pace, where the lag would turn the tyre's damping into a lateral buzz.
+const RELAXATION_LENGTH = 0.3;
+const RELAXATION_FADE_LOW = 4;
+const RELAXATION_FADE_HIGH = 9;
 
 // Engine: 4.0 l flat-six, ~465 Nm at 6300 rpm and ~520 hp at 8500 rpm.
 const TORQUE_CURVE = [
@@ -66,7 +82,7 @@ const REDLINE = 9000;
 const MAX_RPM = 9500;
 const LIMITER_HYSTERESIS = 250;
 // Revs the clutch holds while slipping off the line at full throttle.
-const LAUNCH_RPM = 4300;
+const LAUNCH_RPM = 3900;
 const RPM_RESPONSE = 28;
 const FREE_REV_RESPONSE = 6;
 
@@ -78,16 +94,28 @@ const DRIVETRAIN_EFFICIENCY = 0.9;
 const RPM_PER_METRE_PER_SECOND = 60 / (2 * Math.PI * WHEEL_RADIUS);
 // Never reached at full power on the flat; the damage system lowers it with maxSpeedScale.
 const TOP_SPEED_GOVERNOR = 88;
-const REVERSE_MAX_SPEED = 10;
-const REVERSE_MAX_ACCEL = 4.5;
+const REVERSE_MAX_SPEED = 6.5;
+// Braking to a stop never drops straight into reverse; keeping the pedal down this long afterwards
+// does, so backing out of a wall needs no release-and-press.
+const REVERSE_HOLD_DELAY = 1;
+const REVERSE_MAX_ACCEL = 3.5;
 
-// Gearbox behaviour.
-const UPSHIFT_RPM_LIGHT = 2700;
+// Gearbox behaviour: a dual-clutch in its sport mapping. Even gentle driving keeps the flat-six
+// above ~2300 rpm, where it sounds like what it is; lugging at 1500-2700 through corners made
+// the engine note drone and sound unrelated to the driving.
+const UPSHIFT_RPM_LIGHT = 3600;
 const UPSHIFT_RPM_FULL = REDLINE - 250;
-const DOWNSHIFT_RPM_LIGHT = 1500;
+const DOWNSHIFT_RPM_LIGHT = 2300;
 const DOWNSHIFT_RPM_FULL = 3800;
-// Braking downshifts early so the engine is in its power band on corner exit.
-const DOWNSHIFT_RPM_BRAKING = 3300;
+// Braking downshifts early, one gear at a time with a rev-matching blip, so the engine is in its
+// power band on corner exit and the extra engine braking helps rotate the car on turn-in.
+const DOWNSHIFT_RPM_BRAKING = 5000;
+const BRAKING_DOWNSHIFT_CEILING = 7600;
+// First is kept for the slowest hairpins (braking or kicking down into it): a 55 km/h bend sits in
+// the torque of second instead of screaming at 7000 rpm in first, where every throttle tap is a
+// jolt and the exit needs another shift a second later.
+const FIRST_GEAR_CEILING = 6000;
+const BRAKING_SHIFT_COOLDOWN = 0.18;
 const KICKDOWN_BELOW_RPM = 5000;
 const KICKDOWN_TARGET_RPM = 7300;
 const UPSHIFT_TIME_LIGHT = 0.15;
@@ -96,13 +124,19 @@ const DOWNSHIFT_TIME = 0.12;
 const UPSHIFT_TORQUE_FLOOR = 0.1;
 const DOWNSHIFT_TORQUE_FLOOR = 0.3;
 const SHIFT_COOLDOWN = 0.35;
+// Engine speed response while the clutch is open for a downshift: a fast throttle blip.
+const BLIP_RESPONSE = 45;
 const THROTTLE_MEMORY_RISE = 3;
 const THROTTLE_MEMORY_FALL = 0.6;
+// Corner hold: above this lateral acceleration the gearbox only upshifts at the limiter, so
+// feathering the throttle through a hairpin never short-shifts the car out of its power band
+// (and then has to kick down again on the exit).
+const CORNER_HOLD_ACCEL = 0.45 * 9.81;
 
 // Brakes: more force than the tyres can take, so the ABS (axle grip limit) decides.
 const MAX_BRAKE_FORCE = MASS * GRAVITY * 1.6;
 const BRAKE_FRONT_BIAS = 0.62;
-const ABS_EFFICIENCY = 0.95;
+const ABS_EFFICIENCY = 0.88;
 // Brake and handbrake force fade in over this contact speed so a stop never chatters.
 const BRAKE_SMOOTH_SPEED = 0.4;
 const STOP_SPEED = 0.15;
@@ -110,32 +144,59 @@ const STOP_SPEED = 0.15;
 // Steering: road-wheel lock shrinks with speed so a full keyboard input stays usable at 250 km/h.
 const MAX_STEER = 0.55;
 const STEER_SPEED_REFERENCE = 15;
-const STEER_RESPONSE = 14;
+const STEER_RESPONSE = 16;
 // The assist keeps the front tyres near peak slip and lets go below walking pace.
 const ASSIST_MIN_SPEED = 6;
 const ASSIST_STRENGTH = 0.85;
-const ASSIST_SLIP_WINDOW = TYRE_PEAK_SLIP * 1.05;
+const ASSIST_SLIP_WINDOW = FRONT_PEAK_SLIP * 1.1;
 // Stability control: once the rear axle slides past this fraction of peak slip it cuts torque and
-// brakes the outside front wheel, which yaws the car back toward its path.
-const ESC_THRESHOLD = 0.8;
-const ESC_GAIN = 2.5;
+// brakes the outside front wheel, which yaws the car back toward its path. The threshold leaves
+// room for a lift-off or trail-braking slide before it steps in.
+const ESC_THRESHOLD = 1.6;
+const ESC_GAIN = 1.2;
+// Sideslip growth (rad/s) the driver is allowed before stability control steps in, and the range
+// over which it reaches full strength.
+const ESC_SIDESLIP_RATE = 0.12;
+const ESC_SIDESLIP_RANGE = 0.25;
 const ESC_TORQUE_CUT = 0.85;
 const ESC_BRAKE = 0.7;
 
-// Body motion for the visuals: spring-dampers driven by the measured accelerations.
-const PITCH_PER_G = 0.02;
-const ROLL_PER_G = 0.028;
-const BODY_FREQUENCY = 2 * Math.PI * 1.6;
-const BODY_DAMPING = 0.42;
+// Sprung mass: the body rolls ~2.3 deg per g of cornering and pitches ~1.1 deg per g of braking or
+// acceleration, on firm, well-damped springs (a stiff track car, not a limousine).
+const PITCH_PER_G = 0.019;
+const ROLL_PER_G = 0.04;
+const ROLL_FREQUENCY = 2 * Math.PI * 1.9;
+const ROLL_DAMPING = 0.7;
+const PITCH_FREQUENCY = 2 * Math.PI * 1.8;
+const PITCH_DAMPING = 0.6;
+const HEAVE_FREQUENCY = 2 * Math.PI * 2;
+const HEAVE_DAMPING = 0.5;
 const HEAVE_STIFFNESS = 180000;
 const WHEEL_RATE = 120000;
 // An upshift under power nods the body: the torque cut unloads the rear, which rises, and the
-// clutch re-engaging squats it again. The cut is too short for the 1.6 Hz body to follow the
+// clutch re-engaging squats it again. The cut is too short for the body to follow the
 // acceleration alone, so both ends of the nod are given as velocity kicks.
-const UPSHIFT_UNLOAD_KICK = 0.22;
-const UPSHIFT_PITCH_KICK = 0.42;
-const UPSHIFT_HEAVE_KICK = 0.1;
-const ACCEL_FILTER = 25;
+const UPSHIFT_UNLOAD_KICK = 0.24;
+const UPSHIFT_PITCH_KICK = 0.6;
+const UPSHIFT_HEAVE_KICK = 0.16;
+// Fast enough to follow the tyres, slow enough to break the force -> load -> force loop.
+const ACCEL_FILTER = 40;
+
+// Vertical dynamics from the road profile: over a crest the road drops away under the car and the
+// tyres lose load; in a compression they gain it. Measured from the ground height under the car.
+const GROUND_ACCEL_FILTER = 10;
+const MAX_GROUND_ACCEL = 0.8 * GRAVITY;
+const GROUND_HEAVE_SHARE = 0.6;
+// A jump in ground height bigger than this between frames is a teleport, not a road profile.
+const GROUND_JUMP = 1.5;
+
+// Impacts: a barrier gives over a few hundredths of a second while the tyres resist the spin, so
+// an off-centre hit turns the car less than a rigid point impulse would. Effective yaw inertia
+// during the hit, and the largest yaw-rate change one contact may cause.
+const IMPACT_YAW_INERTIA = YAW_INERTIA * 2.5;
+const MAX_IMPACT_YAW_KICK = 1.6;
+// Below this closing speed a contact is the car resting or sliding against a wall, not a hit.
+const RESTING_CONTACT_SPEED = 0.5;
 
 const MAX_FRAME_DT = 0.1;
 const MAX_SUBSTEP = 1 / 240;
@@ -235,6 +296,7 @@ export function createVehicle(x, z, heading) {
     vz: 0,
     steerAngle: 0,
     reverseLock: false,
+    reverseHold: 0,
     rpm: IDLE_RPM,
     gear: 0,
     shifting: false,
@@ -257,6 +319,10 @@ export function createVehicle(x, z, heading) {
     stabilityActive: false,
     impactCount: 0,
     impactSpeed: 0,
+    // Engine revs being raised to match a lower gear (0/1), for the sound.
+    blip: 0,
+    // Tyre load relative to static from the road profile: < 1 over a crest, > 1 in a compression.
+    verticalLoad: 1,
     // Internal state below: gearbox timing, filters and spring velocities.
     shiftTimer: 0,
     shiftDuration: 0,
@@ -269,6 +335,9 @@ export function createVehicle(x, z, heading) {
     accelX: 0,
     accelY: 0,
     bodyVelocity: { pitch: 0, roll: 0, heave: 0 },
+    // Lateral slip angle each tyre has built up (relaxation length lag).
+    tyreSlip: [0, 0, 0, 0],
+    ground: null,
   };
   return car;
 }
@@ -330,7 +399,8 @@ function updateGearbox(car, pedals, h) {
     }
     if (progress >= 1) {
       car.shifting = false;
-      car.shiftCooldown = SHIFT_COOLDOWN;
+      car.shiftCooldown = car.shiftBraking ? BRAKING_SHIFT_COOLDOWN : SHIFT_COOLDOWN;
+      car.shiftBraking = false;
       if (car.shiftUp && pedals.throttle > 0.2 && car.speed > 1) {
         const strength = upshiftStrength(pedals.throttle, car.gear);
         car.bodyVelocity.pitch += UPSHIFT_PITCH_KICK * strength;
@@ -348,7 +418,8 @@ function updateGearbox(car, pedals, h) {
   // Kickdown: a stab of throttle at low revs skips straight to the lowest gear that stays under redline.
   if (pedals.throttle >= 0.85 && wheelRpm < KICKDOWN_BELOW_RPM && car.gear > 1) {
     let target = car.gear;
-    while (target > 1 && engineRpmForGear(speed, target - 1) <= KICKDOWN_TARGET_RPM) target--;
+    const targetCeiling = (gear) => (gear === 1 ? FIRST_GEAR_CEILING : KICKDOWN_TARGET_RPM);
+    while (target > 1 && engineRpmForGear(speed, target - 1) <= targetCeiling(target - 1)) target--;
     if (target < car.gear) {
       beginShift(car, target);
       return;
@@ -357,16 +428,20 @@ function updateGearbox(car, pedals, h) {
   if (car.shiftCooldown > 0) return;
 
   const up = upshiftRpm(memory);
-  // Coasting and braking hold the gear (engine braking) unless the revs are near the limiter.
-  const wantsPower = pedals.throttle > 0.05 && pedals.brake < 0.1;
+  // Coasting, braking and cornering hold the gear unless the revs are near the limiter.
+  const wantsPower = pedals.throttle > 0.05 && pedals.brake < 0.1 && Math.abs(car.accelY) < CORNER_HOLD_ACCEL;
   if (car.gear < TOP_GEAR && speed > 0 && (wheelRpm >= REDLINE - 150 || (wantsPower && wheelRpm >= up))) {
     beginShift(car, car.gear + 1, pedals.throttle);
     return;
   }
   if (car.gear > 1) {
     const lowerRpm = engineRpmForGear(speed, car.gear - 1);
-    if (wheelRpm < downshiftRpm(memory, pedals.brake) && lowerRpm < Math.min(up - 700, REDLINE - 700)) {
+    const braking = pedals.brake > 0.1;
+    const brakingCeiling = car.gear === 2 ? FIRST_GEAR_CEILING : BRAKING_DOWNSHIFT_CEILING;
+    const ceiling = braking ? brakingCeiling : Math.min(up - 700, REDLINE - 700);
+    if (wheelRpm < downshiftRpm(memory, pedals.brake) && lowerRpm < ceiling) {
       beginShift(car, car.gear - 1);
+      if (braking) car.shiftBraking = true;
     }
   }
 }
@@ -382,13 +457,14 @@ function gearForSpeed(speed) {
  * Maps the pedals onto drive direction. Like an automatic: brake held at a standstill selects
  * reverse, where the brake pedal drives and the throttle brakes.
  */
-function selectDirection(car, input) {
+function selectDirection(car, input, dt) {
   const throttleInput = clamp(finiteOr(input.throttle, 0), 0, 1);
   const brakeInput = clamp(finiteOr(input.brake, 0), 0, 1);
   const handbrake = Boolean(input.handbrake);
 
-  if (brakeInput === 0) car.reverseLock = false;
   const stopped = Math.abs(car.speed) < 0.01;
+  car.reverseHold = stopped && car.reverseLock && brakeInput > 0 ? (car.reverseHold || 0) + dt : 0;
+  if (brakeInput === 0 || car.reverseHold >= REVERSE_HOLD_DELAY) car.reverseLock = false;
 
   if (car.gear === -1) {
     if (throttleInput > 0 && car.speed > -0.3) car.gear = 1;
@@ -416,6 +492,12 @@ function updateEngine(car, pedals, h) {
     // The clutch slips off the line (first and reverse) and opens below idle in any gear.
     const slipRpm = gear === 1 || gear === -1 ? IDLE_RPM + pedals.throttle * (LAUNCH_RPM - IDLE_RPM) : IDLE_RPM;
     target = Math.max(wheelRpm, slipRpm) + car.spinRpm;
+  }
+  // Downshift: the gearbox blips the throttle so the revs meet the lower gear before it engages.
+  car.blip = car.shifting && !car.shiftUp && !car.shiftEngaged ? 1 : 0;
+  if (car.blip) {
+    target = Math.max(target, Math.min(engineRpmForGear(car.speed, car.shiftTarget), REDLINE - 100));
+    response = BLIP_RESPONSE;
   }
   car.rpm += (target - car.rpm) * (1 - Math.exp(-response * h));
   car.rpm = clamp(car.rpm, IDLE_RPM * 0.8, MAX_RPM);
@@ -451,13 +533,44 @@ function driveForce(car, pedals, mods) {
   return force;
 }
 
-function springTo(body, velocity, key, target, h) {
-  const accel = BODY_FREQUENCY * BODY_FREQUENCY * (target - body[key]) - 2 * BODY_DAMPING * BODY_FREQUENCY * velocity[key];
+/** Semi-implicit step of a damped spring pulling body[key] toward target, plus an external acceleration. */
+function springTo(body, velocity, key, target, frequency, damping, h, extraAccel = 0) {
+  const accel = frequency * frequency * (target - body[key]) - 2 * damping * frequency * velocity[key] + extraAccel;
   velocity[key] += accel * h;
   body[key] += velocity[key] * h;
 }
 
+/** Lateral tyre force fraction for a slip angle: Pacejka's sin(C atan(B slip)). */
+function lateralCurve(tyre, slipAngle) {
+  return Math.sin(tyre.C * Math.atan(tyre.B * slipAngle));
+}
+
 const scratchLoads = [0, 0, 0, 0];
+
+/**
+ * Wheel loads: static weight (less on slopes, scaled by the road profile), aero downforce, and the
+ * load transfer of the sprung mass. The geometric part follows the (filtered) accelerations at
+ * once; the elastic part comes from the body's actual roll and pitch on its springs.
+ */
+function computeWheelLoads(car, downforce, normalGravity) {
+  const body = car.body;
+  const elasticAccelX = (body.pitch / PITCH_PER_G) * GRAVITY;
+  const elasticAccelY = (-body.roll / ROLL_PER_G) * GRAVITY;
+  const effectiveAccelX = GEOMETRIC_LONGITUDINAL_SHARE * car.accelX + (1 - GEOMETRIC_LONGITUDINAL_SHARE) * elasticAccelX;
+  const effectiveAccelY = GEOMETRIC_LATERAL_SHARE * car.accelY + (1 - GEOMETRIC_LATERAL_SHARE) * elasticAccelY;
+  const longTransfer = (MASS * effectiveAccelX * CG_HEIGHT) / WHEELBASE;
+  const frontAxle = STATIC_FRONT_AXLE * normalGravity + downforce * DOWNFORCE_FRONT_SHARE - longTransfer;
+  const rearAxle = STATIC_REAR_AXLE * normalGravity + downforce * (1 - DOWNFORCE_FRONT_SHARE) + longTransfer;
+  // Rightward acceleration (a right turn) loads the left-hand, outside wheels.
+  const latTransfer = (MASS * effectiveAccelY * CG_HEIGHT) / TRACK;
+  const frontLat = latTransfer * FRONT_ROLL_SHARE;
+  const rearLat = latTransfer - frontLat;
+  scratchLoads[0] = Math.max(0, frontAxle / 2 + frontLat);
+  scratchLoads[1] = Math.max(0, frontAxle / 2 - frontLat);
+  scratchLoads[2] = Math.max(0, rearAxle / 2 + rearLat);
+  scratchLoads[3] = Math.max(0, rearAxle / 2 - rearLat);
+  return scratchLoads;
+}
 
 function substep(car, pedals, mods, grip, env, h) {
   const u = car.speed;
@@ -477,7 +590,10 @@ function substep(car, pedals, mods, grip, env, h) {
   car.steerAngle += (steerTarget - car.steerAngle) * (1 - Math.exp(-STEER_RESPONSE * h));
 
   // ---- Powertrain ----
-  car.throttleMemory += clamp(pedals.throttle - car.throttleMemory, -THROTTLE_MEMORY_FALL * h, THROTTLE_MEMORY_RISE * h);
+  // Hard braking is as much a sign of hurried driving as full throttle: the memory holds while the
+  // brake is on, so the exit of a corner still gets the sporty shift points.
+  const memoryFall = pedals.brake > 0.1 ? 0 : THROTTLE_MEMORY_FALL;
+  car.throttleMemory += clamp(pedals.throttle - car.throttleMemory, -memoryFall * h, THROTTLE_MEMORY_RISE * h);
   updateGearbox(car, pedals, h);
   updateEngine(car, pedals, h);
   let drive = driveForce(car, pedals, mods);
@@ -486,9 +602,14 @@ function substep(car, pedals, mods, grip, env, h) {
   let escStrength = 0;
   if (car.assists.stability && u > 5 && !pedals.handbrake) {
     const rearSlip = Math.atan((v - CG_TO_REAR * r) / u);
-    // Only a rear sliding out of the direction the car is rotating is an oversteer to catch.
+    // Only a rear sliding out of the direction the car is rotating is an oversteer to catch:
+    // either the rear is already well past its peak, or the body is yawing faster than its path
+    // turns (the sideslip is growing, the first sign of a snap).
     if (rearSlip * r < 0) {
-      escStrength = clamp(((Math.abs(rearSlip) / TYRE_PEAK_SLIP - ESC_THRESHOLD) * ESC_GAIN), 0, 1);
+      const slide = (Math.abs(rearSlip) / REAR_PEAK_SLIP - ESC_THRESHOLD) * ESC_GAIN;
+      const sideslipGrowth = -Math.sign(r) * (car.accelY / u - r);
+      const rotation = (sideslipGrowth - ESC_SIDESLIP_RATE) / ESC_SIDESLIP_RANGE;
+      escStrength = clamp(Math.max(slide, rotation), 0, 1);
       if (escStrength > 0) {
         escWheel = r > 0 ? 0 : 1;
         if (drive > 0) drive *= 1 - ESC_TORQUE_CUT * escStrength;
@@ -497,25 +618,17 @@ function substep(car, pedals, mods, grip, env, h) {
   }
   car.stabilityActive = escStrength > 0;
 
-  // ---- Wheel loads: static + aero + load transfer from the (filtered) accelerations ----
+  // ---- Wheel loads ----
   const downforce = DOWNFORCE_COEFFICIENT * u * u;
-  const longTransfer = (MASS * car.accelX * CG_HEIGHT) / WHEELBASE;
   // On a slope or steep bank only the component of gravity into the ground presses the tyres down.
-  const normalGravity = env ? Math.cos(finiteOr(env.slope, 0)) * Math.cos(finiteOr(env.bank, 0)) : 1;
-  const frontAxle = STATIC_FRONT_AXLE * normalGravity + downforce * DOWNFORCE_FRONT_SHARE - longTransfer;
-  const rearAxle = STATIC_REAR_AXLE * normalGravity + downforce * (1 - DOWNFORCE_FRONT_SHARE) + longTransfer;
-  // Rightward acceleration (a right turn) loads the left-hand, outside wheels.
-  const latTransfer = (MASS * car.accelY * CG_HEIGHT) / TRACK;
-  const frontLat = latTransfer * FRONT_ROLL_SHARE;
-  const rearLat = latTransfer - frontLat;
-  scratchLoads[0] = Math.max(0, frontAxle / 2 + frontLat);
-  scratchLoads[1] = Math.max(0, frontAxle / 2 - frontLat);
-  scratchLoads[2] = Math.max(0, rearAxle / 2 + rearLat);
-  scratchLoads[3] = Math.max(0, rearAxle / 2 - rearLat);
+  const normalGravity =
+    (env ? Math.cos(finiteOr(env.slope, 0)) * Math.cos(finiteOr(env.bank, 0)) : 1) * car.verticalLoad;
+  const loads = computeWheelLoads(car, downforce, normalGravity);
 
   // Off-road surfaces keep a fraction of the tarmac friction.
-  const surfaceMu = TYRE_MU * (0.25 + 0.75 * grip);
+  const surfaceScale = 0.25 + 0.75 * grip;
   const brakeForce = pedals.brake * MAX_BRAKE_FORCE * mods.brakeScale;
+  const relaxationFade = smoothstep(RELAXATION_FADE_LOW, RELAXATION_FADE_HIGH, Math.abs(u));
 
   let forceX = 0;
   let forceY = 0;
@@ -523,7 +636,9 @@ function substep(car, pedals, mods, grip, env, h) {
   let maxSpin = 0;
   for (let i = 0; i < 4; i++) {
     const wheel = WHEELS[i];
-    const load = scratchLoads[i];
+    const tyre = wheel.front ? TYRES.front : TYRES.rear;
+    const peak = wheel.front ? FRONT_PEAK_SLIP : REAR_PEAK_SLIP;
+    const load = loads[i];
     car.wheelLoad[i] = load;
     const vxBody = u - r * wheel.y;
     const vyBody = v + r * wheel.x;
@@ -533,11 +648,17 @@ function substep(car, pedals, mods, grip, env, h) {
     const vxWheel = vxBody * cosD + vyBody * sinD;
     const vyWheel = -vxBody * sinD + vyBody * cosD;
     const mu =
-      surfaceMu *
-      mods.gripScale[i] *
-      (wheel.front ? 1 : REAR_GRIP) *
-      Math.max(0.5, 1 - LOAD_SENSITIVITY * (load / NOMINAL_WHEEL_LOAD - 1));
+      tyre.mu * surfaceScale * mods.gripScale[i] * Math.max(0.5, 1 - LOAD_SENSITIVITY * (load / NOMINAL_WHEEL_LOAD - 1));
     const capacity = mu * load;
+
+    // Slip angle the tyre would settle at, and the one its carcass has built up so far.
+    const steadySlip = Math.atan(vyWheel / Math.max(Math.abs(vxWheel), LOW_SPEED_SLIP_REFERENCE));
+    let slipAngle = steadySlip;
+    if (relaxationFade > 0) {
+      const rate = Math.abs(vxWheel) / (RELAXATION_LENGTH * relaxationFade);
+      slipAngle = car.tyreSlip[i] + (steadySlip - car.tyreSlip[i]) * (1 - Math.exp(-rate * h));
+    }
+    car.tyreSlip[i] = slipAngle;
 
     let fx;
     let fy;
@@ -550,9 +671,8 @@ function substep(car, pedals, mods, grip, env, h) {
       fy = -vyWheel * scale;
       slip = clamp(patchSpeed / 3, 0, 1);
     } else {
-      const slipAngle = Math.atan(vyWheel / Math.max(Math.abs(vxWheel), LOW_SPEED_SLIP_REFERENCE));
-      const lateralPure = -capacity * Math.sin(TYRE_C * Math.atan(TYRE_B * slipAngle));
-      const lateralSlip = clamp((Math.abs(slipAngle) - TYRE_PEAK_SLIP * 0.6) / (TYRE_PEAK_SLIP * 1.4), 0, 1);
+      const lateralPure = -capacity * lateralCurve(tyre, slipAngle);
+      const lateralSlip = clamp((Math.abs(slipAngle) - peak * 0.6) / (peak * 1.4), 0, 1);
 
       const brakeShare = (wheel.front ? BRAKE_FRONT_BIAS : 1 - BRAKE_FRONT_BIAS) / 2;
       const wheelBrake = brakeForce * brakeShare + (i === escWheel ? escStrength * ESC_BRAKE * capacity : 0);
@@ -560,7 +680,8 @@ function substep(car, pedals, mods, grip, env, h) {
       let driving = wheel.front ? 0 : drive / 2;
       if (car.assists.traction && driving * Math.sign(u || driving) > 0) {
         // Traction control keeps the grip the corner needs, so power cannot snap the rear away.
-        const spare = Math.sqrt(Math.max(0, capacity * capacity - lateralPure * lateralPure));
+        // It works on measured wheel slip, so it keeps a margin below the very peak.
+        const spare = Math.sqrt(Math.max(0, capacity * capacity - lateralPure * lateralPure)) * TRACTION_CONTROL_MARGIN;
         const allowed = Math.max(spare, capacity * 0.25);
         driving = clamp(driving, -allowed, allowed);
       }
@@ -582,6 +703,7 @@ function substep(car, pedals, mods, grip, env, h) {
         lateralScale = SPINNING_LATERAL;
         maxSpin = Math.max(maxSpin, excess);
       }
+      // Friction circle: whatever the tyre spends on driving or braking it cannot use to corner.
       const lateralLimit = Math.sqrt(Math.max(0, capacity * capacity - fx * fx)) * lateralScale;
       fy = clamp(lateralPure, -lateralLimit, lateralLimit);
       slip = Math.max(lateralSlip, longSlip);
@@ -641,24 +763,55 @@ function substep(car, pedals, mods, grip, env, h) {
   car.x += car.vx * h;
   car.z += car.vz * h;
 
-  // Suspension takes a moment to transfer load: filtering also breaks the force/load feedback loop.
+  // Tyre forces reach the chassis through the links in a few milliseconds; filtering also breaks
+  // the force -> load -> force loop of the geometric load transfer.
   const filter = 1 - Math.exp(-ACCEL_FILTER * h);
   car.accelX += (accelX - car.accelX) * filter;
   car.accelY += (accelY - car.accelY) * filter;
 
-  // ---- Body motion for the visuals ----
+  // ---- Sprung mass: roll, pitch and heave on the springs ----
   const body = car.body;
   const velocity = car.bodyVelocity;
-  springTo(body, velocity, 'pitch', (car.accelX / GRAVITY) * PITCH_PER_G, h);
-  springTo(body, velocity, 'roll', (-car.accelY / GRAVITY) * ROLL_PER_G, h);
-  springTo(body, velocity, 'heave', -downforce / HEAVE_STIFFNESS, h);
-  for (let i = 0; i < 4; i++) car.wheelCompression[i] = (scratchLoads[i] - STATIC_LOADS[i]) / WHEEL_RATE;
+  springTo(body, velocity, 'pitch', (car.accelX / GRAVITY) * PITCH_PER_G, PITCH_FREQUENCY, PITCH_DAMPING, h);
+  springTo(body, velocity, 'roll', (-car.accelY / GRAVITY) * ROLL_PER_G, ROLL_FREQUENCY, ROLL_DAMPING, h);
+  // The road heaving the wheels up (a compression) presses the body down on its springs, and a
+  // crest lets it rise.
+  const groundAccel = car.ground ? car.ground.accel : 0;
+  springTo(body, velocity, 'heave', -downforce / HEAVE_STIFFNESS, HEAVE_FREQUENCY, HEAVE_DAMPING, h, -GROUND_HEAVE_SHARE * groundAccel);
+  for (let i = 0; i < 4; i++) car.wheelCompression[i] = (loads[i] - STATIC_LOADS[i]) / WHEEL_RATE;
+}
+
+/**
+ * Follows the ground height under the car from frame to frame: its second derivative is the
+ * vertical acceleration the road imposes, which loads or unloads the tyres.
+ */
+function updateGround(car, height, dt) {
+  if (!Number.isFinite(height)) {
+    car.ground = null;
+    car.verticalLoad = 1;
+    return;
+  }
+  const ground = car.ground;
+  if (!ground || Math.abs(height - ground.height) > GROUND_JUMP) {
+    car.ground = { height, velocity: 0, accel: 0 };
+    car.verticalLoad = 1;
+    return;
+  }
+  const velocity = (height - ground.height) / dt;
+  const rawAccel = clamp((velocity - ground.velocity) / dt, -MAX_GROUND_ACCEL * 4, MAX_GROUND_ACCEL * 4);
+  ground.accel += (rawAccel - ground.accel) * (1 - Math.exp(-GROUND_ACCEL_FILTER * dt));
+  ground.accel = clamp(ground.accel, -MAX_GROUND_ACCEL, MAX_GROUND_ACCEL);
+  ground.velocity = velocity;
+  ground.height = height;
+  car.verticalLoad = 1 + ground.accel / GRAVITY;
 }
 
 /**
  * Advances the car by `dt` seconds. `input` = { throttle 0..1, brake 0..1, steer -1..1, handbrake }.
- * `surfaceGrip` is 1 on tarmac and lower off road. Optional `env` = { slope, bank } in radians:
- * slope > 0 climbs along the heading, bank > 0 has the right side lower.
+ * `surfaceGrip` is 1 on tarmac and lower off road. Optional `env` = { slope, bank, height }: slope
+ * and bank in radians (slope > 0 climbs along the heading, bank > 0 has the right side lower) and
+ * height, the ground height under the car in metres, whose curvature over time loads the tyres in
+ * compressions and lightens them over crests.
  */
 export function stepVehicle(car, input, dt, surfaceGrip = 1, env = null) {
   if (!(dt > 0)) return car;
@@ -667,11 +820,12 @@ export function stepVehicle(car, input, dt, surfaceGrip = 1, env = null) {
   const h = total / steps;
   const grip = clamp(finiteOr(surfaceGrip, 1), 0, 1);
   const mods = readModifiers(car);
-  const pedals = selectDirection(car, input || {});
+  const pedals = selectDirection(car, input || {}, total);
   pedals.steer = clamp(finiteOr(input?.steer, 0), -1, 1);
   car.throttle = pedals.throttle;
   car.brake = pedals.brake;
   car.handbrake = pedals.handbrake;
+  updateGround(car, env ? env.height : undefined, total);
 
   for (let i = 0; i < steps; i++) substep(car, pedals, mods, grip, env, h);
 
@@ -683,8 +837,10 @@ export function stepVehicle(car, input, dt, surfaceGrip = 1, env = null) {
 /**
  * Collision response against a barrier whose outward normal (pointing back toward the car) is
  * (normalX, normalZ). Optional contactX/contactZ: world-space offset of the contact point from the
- * car's centre, so corner hits also spin the car. Returns the closing speed along the normal (m/s),
- * 0 when the car is already moving away.
+ * car's centre, so corner hits also spin the car. The normal impulse removes the closing speed
+ * (plus `restitution` of it as a bounce); Coulomb friction (`friction` times the normal impulse)
+ * scrubs the sliding speed along the barrier, so a glancing hit keeps most of the car's speed.
+ * Returns the closing speed along the normal (m/s), 0 when the car is already moving away.
  */
 export function applyImpulse(car, { normalX, normalZ, restitution = 0.2, friction = 0.3, contactX = 0, contactZ = 0 }) {
   const length = Math.hypot(normalX, normalZ);
@@ -702,16 +858,17 @@ export function applyImpulse(car, { normalX, normalZ, restitution = 0.2, frictio
   const closing = pointVx * nx + pointVy * ny;
   if (closing >= 0) return 0;
 
-  const e = clamp(finiteOr(restitution, 0.2), 0, 1);
+  // A resting contact (the car leaning on a wall it slides along) only cancels the approach.
+  const e = -closing < RESTING_CONTACT_SPEED ? 0 : clamp(finiteOr(restitution, 0.2), 0, 1);
   const mu = Math.max(0, finiteOr(friction, 0.3));
   const armN = cx * ny - cy * nx;
-  const normalImpulse = (-(1 + e) * closing) / (1 / MASS + (armN * armN) / YAW_INERTIA);
+  const normalImpulse = (-(1 + e) * closing) / (1 / MASS + (armN * armN) / IMPACT_YAW_INERTIA);
   const tx = -ny;
   const ty = nx;
   const armT = cx * ty - cy * tx;
   const sliding = pointVx * tx + pointVy * ty;
   const tangentImpulse = clamp(
-    -sliding / (1 / MASS + (armT * armT) / YAW_INERTIA),
+    -sliding / (1 / MASS + (armT * armT) / IMPACT_YAW_INERTIA),
     -mu * normalImpulse,
     mu * normalImpulse,
   );
@@ -720,10 +877,15 @@ export function applyImpulse(car, { normalX, normalZ, restitution = 0.2, frictio
   const py = normalImpulse * ny + tangentImpulse * ty;
   car.speed += px / MASS;
   car.lateralSpeed += py / MASS;
-  car.yawRate = clamp(car.yawRate + (cx * py - cy * px) / YAW_INERTIA, -MAX_YAW_RATE, MAX_YAW_RATE);
+  const yawKick = clamp((cx * py - cy * px) / IMPACT_YAW_INERTIA, -MAX_IMPACT_YAW_KICK, MAX_IMPACT_YAW_KICK);
+  car.yawRate = clamp(car.yawRate + yawKick, -MAX_YAW_RATE, MAX_YAW_RATE);
   car.vx = car.speed * sinH - car.lateralSpeed * cosH;
   car.vz = car.speed * cosH + car.lateralSpeed * sinH;
-  car.impactCount++;
-  car.impactSpeed = -closing;
+  // The tyres were dragged sideways: their carcass deflection no longer matches, start afresh.
+  car.tyreSlip?.fill(0);
+  if (-closing >= RESTING_CONTACT_SPEED) {
+    car.impactCount++;
+    car.impactSpeed = -closing;
+  }
   return -closing;
 }

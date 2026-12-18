@@ -1,25 +1,34 @@
-// Procedural car audio: a worklet flat-six (engineWorklet.js) plus intake, overrun pops, tyre,
-// road, wind and impact layers, a generated tunnel reverb and a master compressor/limiter.
+// Procedural car audio: a physically modelled flat-six in an AudioWorklet (engineWorklet.js ->
+// engineSynth.js: combustion pulses through exhaust and intake waveguides, voiced for small
+// speakers and the camera's perspective by engineVoicing.js) plus tyre, road, wind, scrape and
+// impact layers, a generated tunnel reverb and a master compressor, limiter and soft clipper.
 // No audio files. Every continuous parameter is ramped with setTargetAtTime so per-frame
 // updates never click.
 
+import { createEngineControl } from './engineControl.js';
 import {
-  rpmFraction,
-  engineLoudness,
-  intakeHowl,
-  overrunIntensity,
-  limiterEngaged,
-  exhaustCutoff,
-} from './engineModel.js';
-import { rollingNoise, windNoise, tyreSqueal, tunnelMix, generateImpulseResponse } from './mixModel.js';
+  rollingNoise,
+  windNoise,
+  tyreSqueal,
+  tunnelMix,
+  generateImpulseResponse,
+  perspectiveMix,
+  scrapeNoise,
+  softClipCurve,
+} from './mixModel.js';
 
 // Time constants (seconds) for parameter smoothing.
+// rpm follows the simulation's tachometer as closely as a 60 Hz update allows.
+const RPM_TAU = 0.012;
 const FAST = 0.02;
 const MEDIUM = 0.06;
 const SLOW = 0.25;
-const UPSHIFT_CUT_SECONDS = 0.085;
-const DOWNSHIFT_BLIP_SECONDS = 0.14;
 const IMPACT_COOLDOWN = 0.15;
+// Contact with a barrier comes and goes frame to frame while the body grinds along it; the
+// scrape holds this long after the last contact so it reads as one continuous grind.
+const SCRAPE_HOLD = 0.12;
+// The soft clipper's curve spans +-2 at its input (see mixModel.softClipCurve).
+const CLIP_INPUT_RANGE = 2;
 // The convolver is detached after the car has been out of a tunnel this long, so its FFT work
 // only runs where it can be heard.
 const REVERB_IDLE_SECONDS = 3;
@@ -83,7 +92,10 @@ function buildGraph(context, engineNode) {
     return node;
   };
 
-  // ---- Master: buses -> glue compressor -> brick-wall limiter ----
+  // ---- Master: buses -> glue compressor -> limiter -> soft clipper ----
+  // The compressors keep the level consistent from idle to the limiter; DynamicsCompressorNode
+  // adds its own make-up gain and reacts in about a millisecond, so the soft clipper after it
+  // catches what gets through and the output can never clip.
   const master = g(0);
   const glue = context.createDynamicsCompressor();
   glue.threshold.value = -20;
@@ -92,16 +104,22 @@ function buildGraph(context, engineNode) {
   glue.attack.value = 0.006;
   glue.release.value = 0.18;
   const limiter = context.createDynamicsCompressor();
-  limiter.threshold.value = -3;
+  // DynamicsCompressorNode adds make-up gain of 60 % of its full-scale reduction, so a -10 dB
+  // threshold settles limited peaks near -4 dBFS, just under the soft clipper's knee.
+  limiter.threshold.value = -10;
   limiter.knee.value = 0;
   limiter.ratio.value = 20;
   limiter.attack.value = 0.001;
   limiter.release.value = 0.08;
-  master.connect(glue).connect(limiter).connect(context.destination);
+  const clipDrive = g(1 / CLIP_INPUT_RANGE);
+  const clipper = context.createWaveShaper();
+  clipper.curve = softClipCurve(2049, { inputRange: CLIP_INPUT_RANGE });
+  clipper.oversample = '4x';
+  master.connect(glue).connect(limiter).connect(clipDrive).connect(clipper).connect(context.destination);
   // Output meter for the debug hook, so the mix can be checked without listening.
   const meter = context.createAnalyser();
   meter.fftSize = 2048;
-  limiter.connect(meter);
+  clipper.connect(meter);
 
   const engineBus = g(1);
   const effectsBus = g(1);
@@ -119,33 +137,14 @@ function buildGraph(context, engineNode) {
   effectsVolume.connect(reverbSend);
   convolver.connect(reverbReturn).connect(master);
 
-  // ---- Engine ----
+  // ---- Engine: the worklet models the pipes and balances exhaust and bay for the camera; here
+  // the two are only summed ----
   const splitter = context.createChannelSplitter(2);
   engineNode.connect(splitter);
-  const engineVoice = g(1);
-  splitter.connect(engineVoice, 0);
-
-  // Exhaust: body resonance around the muffler and a low-pass that opens with revs and load.
-  const exhaustBody = filter('peaking', 160, 1.1, 5);
-  const exhaustTone = filter('lowpass', 1500, 0.6);
-  const exhaustGain = g(0);
   const engineDry = g(1);
-  engineVoice.connect(exhaustBody).connect(exhaustTone).connect(exhaustGain).connect(engineDry).connect(engineBus);
-
-  // Intake howl: a resonant band of the same voice, opened by the throttle.
-  const intakeBand = filter('bandpass', 500, 2.4);
-  const intakeGain = g(0);
-  engineVoice.connect(intakeBand).connect(intakeGain).connect(engineDry);
-
-  // Overrun pops: a bassy bang and a sharp crack from the same bursts.
-  const popBang = filter('lowpass', 320, 1.2);
-  const popCrack = filter('bandpass', 2100, 0.9);
-  const popGain = g(1.2);
-  splitter.connect(popBang, 1);
-  splitter.connect(popCrack, 1);
-  popBang.connect(popGain);
-  popCrack.connect(popGain);
-  popGain.connect(engineDry);
+  splitter.connect(engineDry, 0);
+  splitter.connect(engineDry, 1);
+  engineDry.connect(engineBus);
 
   // ---- Noise-based layers, each from its own offset into one buffer so they decorrelate ----
   const noise = createNoiseBuffer(context, NOISE_SECONDS, 12345);
@@ -181,6 +180,16 @@ function buildGraph(context, engineNode) {
   const windGain = g(0);
   windSource.connect(windBand).connect(windGain).connect(effectsBus);
 
+  // Bodywork grinding along a barrier: two resonant bands of the same noise, so it rasps
+  // rather than hisses.
+  const scrapeSource = noiseSource(noise, 2.4);
+  const scrapeGain = g(0);
+  const scrapeLow = filter('bandpass', 900, 2.2);
+  const scrapeHigh = filter('bandpass', 2300, 3);
+  scrapeSource.connect(scrapeLow).connect(scrapeGain);
+  scrapeSource.connect(scrapeHigh).connect(scrapeGain);
+  scrapeGain.connect(effectsBus);
+
   return {
     master,
     meter,
@@ -189,10 +198,6 @@ function buildGraph(context, engineNode) {
     reverbSend,
     convolver,
     engineDry,
-    exhaustTone,
-    exhaustGain,
-    intakeBand,
-    intakeGain,
     squealGain,
     squealA,
     squealB,
@@ -204,6 +209,9 @@ function buildGraph(context, engineNode) {
     gravelClickGain,
     windBand,
     windGain,
+    scrapeGain,
+    scrapeLow,
+    scrapeHigh,
     effectsBus,
     noise,
   };
@@ -230,14 +238,11 @@ export function createCarAudio() {
   let userSuspended = false;
   const volume = { master: 0.8, engine: 1, effects: 0.85 };
 
-  // Event tracking across frames.
-  let lastShiftEvent = null;
-  let lastGear = null;
-  let cutTimer = 0;
-  let blipTimer = 0;
-  let secondsSinceLift = 10;
-  let wasOnThrottle = false;
+  const engineControl = createEngineControl();
   let impactCooldown = 0;
+  let scrapeSpeed = 0;
+  let scrapeHeld = 0;
+  let view = 'chase';
   let reverbIdle = 0;
   let reverbConnected = false;
   let clock = 0;
@@ -318,49 +323,31 @@ export function createCarAudio() {
   function update(state, dt) {
     if (!nodes || context.state !== 'running') return;
     clock += dt;
-    const maxRpm = state.maxRpm ?? 9000;
-    const rpm = Math.max(0, state.rpm ?? 900);
-    const throttle = state.throttle ?? 0;
-    const rpmFrac = rpmFraction(rpm, maxRpm);
     const params = engineNode.parameters;
 
-    // ---- Gear changes: an ignition-cut dip with a crack on upshifts, a throttle blip down ----
-    if (lastShiftEvent !== null && state.shiftEvent !== lastShiftEvent) {
-      const downshift = lastGear !== null && state.gear < lastGear;
-      if (downshift) blipTimer = DOWNSHIFT_BLIP_SECONDS;
-      else cutTimer = UPSHIFT_CUT_SECONDS;
-      if (rpmFrac > 0.35 && (throttle > 0.4 || downshift)) {
-        engineNode.port.postMessage({ type: 'crack', amount: downshift ? 0.6 : 0.5 + 0.5 * rpmFrac });
-      }
-    }
-    lastShiftEvent = state.shiftEvent;
-    lastGear = state.gear;
-    cutTimer = Math.max(0, cutTimer - dt);
-    blipTimer = Math.max(0, blipTimer - dt);
-    const cut = (state.shifting && !blipTimer) || cutTimer > 0 ? 1 : 0;
-    const load = blipTimer > 0 ? 1 : (state.load ?? throttle) * (1 - cut);
-
-    // ---- Lift-off tracking for overrun ----
-    const onThrottle = throttle > 0.15;
-    if (wasOnThrottle && !onThrottle) secondsSinceLift = 0;
-    else secondsSinceLift += dt;
-    wasOnThrottle = onThrottle;
-    const overrun = blipTimer > 0 ? 0 : overrunIntensity({ rpmFrac, throttle, secondsSinceLift });
-
-    set(params.get('rpm'), rpm, FAST);
-    set(params.get('maxRpm'), maxRpm, SLOW);
-    set(params.get('load'), load, FAST);
-    set(params.get('cut'), cut, 0.008);
-    set(params.get('limiter'), limiterEngaged(rpm, maxRpm, throttle) ? 1 : 0, 0.005);
-    set(params.get('overrun'), overrun, MEDIUM);
+    // ---- Engine: rpm, load, shifts, limiter and overrun all come from the simulation ----
+    const engine = engineControl.update(
+      { ...state, rpm: state.rpm ?? 950, maxRpm: state.maxRpm ?? 9500, throttle: state.throttle ?? 0, load: state.load ?? state.throttle ?? 0 },
+      dt,
+    );
+    if (engine.crack > 0) engineNode.port.postMessage({ type: 'crack', amount: engine.crack });
+    set(params.get('rpm'), engine.rpm, RPM_TAU);
+    set(params.get('maxRpm'), engine.maxRpm, SLOW);
+    set(params.get('load'), engine.load, FAST);
+    set(params.get('throttle'), engine.throttle, FAST);
+    set(params.get('cut'), engine.cut, 0.004);
+    set(params.get('limiter'), engine.limiter, 0.004);
+    set(params.get('overrun'), engine.overrun, MEDIUM);
 
     const tunnel = tunnelMix(state.tunnel ?? 0);
-    set(nodes.exhaustGain.gain, engineLoudness(rpmFrac, load), MEDIUM);
-    set(nodes.exhaustTone.frequency, exhaustCutoff(rpmFrac, load), MEDIUM);
     set(nodes.engineDry.gain, tunnel.dry, SLOW);
-    const intake = intakeHowl(rpmFrac, blipTimer > 0 ? 1 : throttle * (1 - cut));
-    set(nodes.intakeGain.gain, intake.gain * 0.9, MEDIUM);
-    set(nodes.intakeBand.frequency, intake.frequency, MEDIUM);
+
+    // ---- Listening perspective of the current camera ----
+    if (state.view && state.view !== view) {
+      view = state.view;
+      engineNode.port.postMessage({ type: 'perspective', view });
+    }
+    const perspective = perspectiveMix(view);
 
     // ---- Tyres, surface and wind ----
     const speed = Math.abs(state.speed ?? 0);
@@ -368,22 +355,34 @@ export function createCarAudio() {
     const squeal = tyreSqueal(state.wheelSlip ?? 0, speed, surface);
     // Stick-slip makes a squealing tyre warble rather than whistle at one pitch.
     const warble = 1 + 0.035 * Math.sin(clock * 7.3) + 0.02 * Math.sin(clock * 17.9);
-    set(nodes.squealGain.gain, squeal.gain * 0.55, MEDIUM);
+    set(nodes.squealGain.gain, squeal.gain, MEDIUM);
     set(nodes.squealA.frequency, squeal.frequency * warble, FAST);
     set(nodes.squealB.frequency, squeal.frequency * 1.48 * warble, FAST);
 
     const rolling = rollingNoise(speed, surface);
-    set(nodes.asphaltGain.gain, rolling.asphalt, MEDIUM);
-    set(nodes.grassGain.gain, rolling.grass * 0.9, MEDIUM);
-    set(nodes.swishGain.gain, rolling.grass * 0.25, MEDIUM);
-    set(nodes.gravelGain.gain, rolling.gravel * 0.5, MEDIUM);
+    set(nodes.asphaltGain.gain, rolling.asphalt * perspective.road, MEDIUM);
+    set(nodes.grassGain.gain, rolling.grass * 0.9 * perspective.road, MEDIUM);
+    set(nodes.swishGain.gain, rolling.grass * 0.25 * perspective.road, MEDIUM);
+    set(nodes.gravelGain.gain, rolling.gravel * 0.5 * perspective.road, MEDIUM);
     set(nodes.gravelClickGain.gain, rolling.gravel > 0 ? 1.4 : 0, MEDIUM);
     set(nodes.gravelClicks.playbackRate, 0.5 + speed / 25, MEDIUM);
 
     const wind = windNoise(speed);
     // Slow gusts so a steady cruise does not sound like a fan.
     const gust = 1 + 0.22 * Math.sin(clock * 0.71) * Math.sin(clock * 0.23 + 1);
-    set(nodes.windGain.gain, wind.gain * 0.5 * gust * tunnel.wind, SLOW);
+    set(nodes.windGain.gain, wind.gain * 0.5 * gust * tunnel.wind * perspective.wind, SLOW);
+
+    // ---- Scraping along a barrier ----
+    if ((state.scrape ?? 0) > 0) {
+      scrapeSpeed = Math.max(state.scrape, scrapeSpeed * 0.5);
+      scrapeHeld = SCRAPE_HOLD;
+    } else if ((scrapeHeld -= dt) <= 0) scrapeSpeed = 0;
+    const scrape = scrapeNoise(scrapeSpeed);
+    // Stick-slip: the grind judders irregularly rather than hissing steadily.
+    const judder = 0.7 + 0.6 * Math.random();
+    set(nodes.scrapeGain.gain, scrape.gain * 0.6 * judder, scrapeSpeed > 0 ? 0.012 : MEDIUM);
+    set(nodes.scrapeLow.frequency, scrape.frequency, FAST);
+    set(nodes.scrapeHigh.frequency, scrape.frequency * 2.6, FAST);
     set(nodes.windBand.frequency, wind.frequency, SLOW);
 
     // ---- Tunnel reverb, attached only while it can be heard ----
@@ -442,10 +441,10 @@ export function createCarAudio() {
         reverbConnected,
         volume: { ...volume },
         engine: params,
+        view,
         gains: nodes && {
           master: nodes.master.gain.value,
-          exhaust: nodes.exhaustGain.gain.value,
-          intake: nodes.intakeGain.gain.value,
+          scrape: nodes.scrapeGain.gain.value,
           squeal: nodes.squealGain.gain.value,
           asphalt: nodes.asphaltGain.gain.value,
           gravel: nodes.gravelGain.gain.value,

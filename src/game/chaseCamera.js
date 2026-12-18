@@ -5,10 +5,10 @@ import * as THREE from 'three';
 export const CAMERA_MODES = [
   {
     name: 'chase',
-    distance: 5.6,
-    height: 1.5,
-    lookAhead: 6,
-    lookHeight: 1.0,
+    distance: 5.3,
+    height: 1.4,
+    lookAhead: 7,
+    lookHeight: 0.95,
     stiffness: 6,
     headingStiffness: 5,
     speedDistance: 1.3,
@@ -38,13 +38,26 @@ const MIN_GROUND_CLEARANCE = 0.5;
 // How far ahead in time (s) the chase view aims into a corner, and the most it may turn.
 const LOOK_INTO_CORNER = 0.35;
 const MAX_LOOK_YAW = 0.3;
+// The heading lag and the look into the corner both push the car toward the outside of the frame;
+// together they may not move it further off centre than this share of the horizontal half-FOV,
+// which in a narrow (portrait) window is only a few degrees.
+const MAX_CAR_FRAME_OFFSET = 0.3;
 // The camera's own inertia: the car's acceleration pulls it back, braking lets it close in.
 const FOLLOW_INERTIA = 1;
 const MAX_OFFSET_ERROR = 2.5;
+const UP = new THREE.Vector3(0, 1, 0);
 const SPRING_SUBSTEP = 1 / 120;
 const TOP_SPEED = 85;
 const FOV_RESPONSE = 3;
+const MIN_HORIZONTAL_FOV = 55;
 const ACCEL_FILTER = 8;
+// The camera rides its own vertical spring, so crests, dips and bumps reach it smoothly instead of
+// bolting the view to every ripple in the road.
+const HEIGHT_FOLLOW = 9;
+// In a slide the view swings part of the way toward where the car is travelling, as a camera
+// car following it would, so a drift stays framed.
+const TRAVEL_FOLLOW = 0.45;
+const MAX_TRAVEL_OFFSET = 0.6;
 // Shake amplitudes in radians: a fine road buzz at top speed, a hard jolt for a big impact.
 const ROAD_SHAKE = 0.0016;
 const SLIP_SHAKE = 0.0012;
@@ -70,9 +83,19 @@ export function shakeNoise(time, seed) {
   );
 }
 
-/** Pure: vertical FOV in degrees for a mode at `speed` m/s with longitudinal acceleration `longG`. */
-export function fovFor(baseFov, mode, speed, longG = 0) {
-  return baseFov + mode.fovBoost * smoothstep(12, TOP_SPEED, Math.abs(speed)) + 2.5 * Math.min(1, Math.max(0, longG));
+/** Vertical FOV (degrees) that shows `horizontal` degrees across a view of the given aspect. */
+function verticalFovFor(horizontal, aspect) {
+  return 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(horizontal) / 2) / aspect));
+}
+
+/**
+ * Pure: vertical FOV in degrees for a mode at `speed` m/s with longitudinal acceleration `longG`.
+ * A narrow (portrait) view widens the base FOV so it still shows MIN_HORIZONTAL_FOV across;
+ * otherwise the car would fill the frame and the road ahead would be cut off at the sides.
+ */
+export function fovFor(baseFov, mode, speed, longG = 0, aspect = Infinity) {
+  const base = aspect > 0 ? Math.max(baseFov, verticalFovFor(MIN_HORIZONTAL_FOV, aspect)) : baseFov;
+  return base + mode.fovBoost * smoothstep(12, TOP_SPEED, Math.abs(speed)) + 2.5 * Math.min(1, Math.max(0, longG));
 }
 
 /**
@@ -90,8 +113,14 @@ export function createChaseCamera(camera, heightAt) {
   let impactShake = 0;
   let lastImpactCount = 0;
 
+  let followY = 0;
+  let followYVelocity = 0;
   const offset = new THREE.Vector3();
-  const offsetVelocity = new THREE.Vector3();
+  // How far the spring has let the camera drift from its ideal offset, kept in the camera's own
+  // turning frame: rotating with the car is the heading follow's job, so the spring adds no extra
+  // swing-out in a hairpin and only reacts to acceleration, braking and bumps.
+  const offsetError = new THREE.Vector3();
+  const offsetErrorVelocity = new THREE.Vector3();
   const desiredOffset = new THREE.Vector3();
   const carPosition = new THREE.Vector3();
   const previousCarPosition = new THREE.Vector3();
@@ -123,10 +152,29 @@ export function createChaseCamera(camera, heightAt) {
       // Start from the car's own velocity so switching view at speed does not jolt the spring.
       carVelocity.set(vehicle?.vx || 0, 0, vehicle?.vz || 0);
       carAcceleration.set(0, 0, 0);
+      followY = carPose.y;
+      followYVelocity = 0;
     } else if (dt > 0) {
       carVelocity.subVectors(carPosition, previousCarPosition).divideScalar(dt);
-      scratch.subVectors(carVelocity, previousCarVelocity).divideScalar(dt);
+      if (vehicle && Number.isFinite(vehicle.accelX) && Number.isFinite(vehicle.accelY)) {
+        // The simulation's own (filtered) acceleration: differentiating positions twice would
+        // turn every collision push-out and road ripple into a camera jolt.
+        const forwardX = Math.sin(carPose.heading);
+        const forwardZ = Math.cos(carPose.heading);
+        scratch.set(vehicle.accelX * forwardX - vehicle.accelY * forwardZ, 0, vehicle.accelX * forwardZ + vehicle.accelY * forwardX);
+      } else {
+        scratch.subVectors(carVelocity, previousCarVelocity).divideScalar(dt);
+        scratch.y = 0;
+      }
       carAcceleration.lerp(scratch, 1 - Math.exp(-ACCEL_FILTER * dt));
+      // Critically damped follow of the car's height.
+      const steps = Math.max(1, Math.ceil(dt / SPRING_SUBSTEP));
+      const h = dt / steps;
+      for (let i = 0; i < steps; i++) {
+        followYVelocity += (HEIGHT_FOLLOW * HEIGHT_FOLLOW * (carPose.y - followY) - 2 * HEIGHT_FOLLOW * followYVelocity) * h;
+        followY += followYVelocity * h;
+      }
+      if (Math.abs(carPose.y - followY) < 1e-7 && Math.abs(followYVelocity) < 1e-7) followY = carPose.y;
     }
     previousCarPosition.copy(carPosition);
     previousCarVelocity.copy(carVelocity);
@@ -134,37 +182,49 @@ export function createChaseCamera(camera, heightAt) {
 
   function updateFollow(mode, carPose, vehicle, speed, dt) {
     const headingBlend = initialised ? 1 - Math.exp(-mode.headingStiffness * dt) : 1;
-    followHeading += wrapAngle(carPose.heading - followHeading) * headingBlend;
+    const previousFollowHeading = followHeading;
+    let targetHeading = carPose.heading;
+    if (vehicle && speed > 3) {
+      const travel = Math.atan2(vehicle.vx || 0, vehicle.vz || 0);
+      const slide = Math.max(-MAX_TRAVEL_OFFSET, Math.min(MAX_TRAVEL_OFFSET, wrapAngle(travel - carPose.heading)));
+      targetHeading += slide * TRAVEL_FOLLOW * smoothstep(3, 10, speed);
+    }
+    followHeading += wrapAngle(targetHeading - followHeading) * headingBlend;
     const distance = mode.distance + mode.speedDistance * smoothstep(0, TOP_SPEED, speed);
     desiredOffset.set(-Math.sin(followHeading) * distance, mode.height, -Math.cos(followHeading) * distance);
 
     if (!initialised) {
-      offset.copy(desiredOffset);
-      offsetVelocity.set(0, 0, 0);
+      offsetError.set(0, 0, 0);
+      offsetErrorVelocity.set(0, 0, 0);
     } else {
-      // Critically damped spring on the offset from the car, so a steady cruise adds no lag but
-      // acceleration, braking and bumps swing the camera a little.
+      const turned = wrapAngle(followHeading - previousFollowHeading);
+      offsetError.applyAxisAngle(UP, turned);
+      offsetErrorVelocity.applyAxisAngle(UP, turned);
+      // Critically damped spring, so a steady cruise adds no lag but acceleration, braking and
+      // bumps swing the camera a little.
       const omega = mode.stiffness;
       const steps = Math.max(1, Math.ceil(dt / SPRING_SUBSTEP));
       const h = dt / steps;
       for (let i = 0; i < steps; i++) {
         scratch
-          .subVectors(desiredOffset, offset)
-          .multiplyScalar(omega * omega)
-          .addScaledVector(offsetVelocity, -2 * omega)
+          .copy(offsetError)
+          .multiplyScalar(-omega * omega)
+          .addScaledVector(offsetErrorVelocity, -2 * omega)
           .addScaledVector(carAcceleration, -FOLLOW_INERTIA);
-        offsetVelocity.addScaledVector(scratch, h);
-        offset.addScaledVector(offsetVelocity, h);
+        offsetErrorVelocity.addScaledVector(scratch, h);
+        offsetError.addScaledVector(offsetErrorVelocity, h);
       }
-      scratch.subVectors(offset, desiredOffset);
-      if (scratch.length() > MAX_OFFSET_ERROR) offset.copy(desiredOffset).addScaledVector(scratch.normalize(), MAX_OFFSET_ERROR);
+      if (offsetError.length() > MAX_OFFSET_ERROR) offsetError.setLength(MAX_OFFSET_ERROR);
     }
+    offset.addVectors(desiredOffset, offsetError);
 
     camera.position.copy(carPosition).add(offset);
+    // Height from the smoothed follow, so the view glides over crests and road ripples.
+    camera.position.y += followY - carPosition.y;
     const ground = heightAt(camera.position.x, camera.position.z) + MIN_GROUND_CLEARANCE;
     if (camera.position.y < ground) {
-      offset.y += ground - camera.position.y;
-      offsetVelocity.y = Math.max(0, offsetVelocity.y);
+      offsetError.y += ground - camera.position.y;
+      offsetErrorVelocity.y = Math.max(0, offsetErrorVelocity.y);
       camera.position.y = ground;
     }
 
@@ -173,14 +233,30 @@ export function createChaseCamera(camera, heightAt) {
     const lookYaw = carPose.heading - Math.max(-MAX_LOOK_YAW, Math.min(MAX_LOOK_YAW, yawRate * LOOK_INTO_CORNER));
     lookTarget.set(
       carPose.x + Math.sin(lookYaw) * mode.lookAhead,
-      carPose.y + mode.lookHeight,
+      followY + mode.lookHeight,
       carPose.z + Math.cos(lookYaw) * mode.lookAhead,
     );
+    keepCarFramed(carPose);
     camera.up.set(0, 1, 0);
     camera.lookAt(lookTarget);
     // Lean slightly with the cornering load, as a camera car's body would.
     const latG = vehicle ? vehicle.latG || 0 : 0;
     camera.rotateZ(-Math.max(-1.5, Math.min(1.5, latG)) * mode.bank);
+  }
+
+  /** Swings the look target about the camera so the car sits within MAX_CAR_FRAME_OFFSET of centre. */
+  function keepCarFramed(carPose) {
+    const toCarYaw = Math.atan2(carPose.x - camera.position.x, carPose.z - camera.position.z);
+    const targetX = lookTarget.x - camera.position.x;
+    const targetZ = lookTarget.z - camera.position.z;
+    const offset = wrapAngle(Math.atan2(targetX, targetZ) - toCarYaw);
+    const halfHorizontalFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * (camera.aspect || 1));
+    const limit = MAX_CAR_FRAME_OFFSET * halfHorizontalFov;
+    if (Math.abs(offset) <= limit) return;
+    const yaw = toCarYaw + Math.sign(offset) * limit;
+    const reach = Math.hypot(targetX, targetZ);
+    lookTarget.x = camera.position.x + Math.sin(yaw) * reach;
+    lookTarget.z = camera.position.z + Math.cos(yaw) * reach;
   }
 
   function updateRigid(mode, carPose) {
@@ -228,7 +304,7 @@ export function createChaseCamera(camera, heightAt) {
     else updateFollow(mode, carPose, vehicle, speed, dt);
     applyShake(mode, vehicle, speed, dt);
 
-    const targetFov = fovFor(baseFov, mode, speed, vehicle ? vehicle.longG : 0);
+    const targetFov = fovFor(baseFov, mode, speed, vehicle ? vehicle.longG : 0, camera.aspect);
     fov = initialised ? fov + (targetFov - fov) * (1 - Math.exp(-FOV_RESPONSE * dt)) : targetFov;
     // Land exactly on the target so a parked view stops changing and can accumulate.
     if (Math.abs(targetFov - fov) < 0.01) fov = targetFov;

@@ -101,3 +101,13 @@ test('the environment supplies impacts and the tunnel send', () => {
   assert.equal(state.tunnel, 0.7);
   assert.equal(state.surface, 'gravel');
 });
+
+test('the tracker passes the barrier scrape speed and the camera view through', () => {
+  const tracker = createAudioStateTracker();
+  const scraping = tracker.update({ speed: 30, rpm: 6000 }, { throttle: 1 }, { grip: 1, scrape: 12.5, view: 'hood' });
+  assert.equal(scraping.scrape, 12.5);
+  assert.equal(scraping.view, 'hood');
+  const plain = tracker.update({ speed: 30, rpm: 6000 }, { throttle: 1 }, { grip: 1 });
+  assert.equal(plain.scrape, 0);
+  assert.equal(plain.view, 'chase');
+});

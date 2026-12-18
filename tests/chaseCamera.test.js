@@ -7,7 +7,8 @@ const flat = () => 0;
 const identity = new THREE.Matrix4();
 
 function rig() {
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.25, 1000);
+  // A typical landscape window: narrow ones widen the FOV (tested separately).
+  const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.25, 1000);
   return { camera, chase: createChaseCamera(camera, flat) };
 }
 
@@ -117,4 +118,95 @@ test('a new base FOV from the settings takes effect without recreating the camer
   chase.setBaseFov(Number.NaN);
   chase.update(pose, 1 / 60);
   assert.equal(camera.fov, 60);
+});
+
+test('round a hairpin the camera trails the car by only a slight yaw lag', () => {
+  const { camera, chase } = rig();
+  const speed = 15;
+  const yawRate = 0.6; // a ~25 m radius hairpin, turning right
+  let heading = 0;
+  let x = 0;
+  let z = 0;
+  const pose = () => ({ x, y: 0, z, heading, matrix: identity, vehicle: vehicleAt(speed, { yawRate, vx: Math.sin(heading) * speed, vz: Math.cos(heading) * speed }) });
+  chase.update(pose(), 0);
+  for (let i = 0; i < 180; i++) {
+    heading -= yawRate / 60;
+    x += (Math.sin(heading) * speed) / 60;
+    z += (Math.cos(heading) * speed) / 60;
+    chase.update(pose(), 1 / 60);
+  }
+  const cameraYaw = Math.atan2(x - camera.position.x, z - camera.position.z);
+  const lag = cameraYaw - heading;
+  assert.ok(lag > 0.03, `some lag for a sense of rotation (${lag.toFixed(3)} rad)`);
+  assert.ok(lag < 0.16, `but the car stays framed (${lag.toFixed(3)} rad)`);
+});
+
+test('a sudden step in the road eases the camera up instead of jolting it', () => {
+  const { camera, chase } = rig();
+  let y = 0;
+  let z = 0;
+  const pose = () => ({ x: 0, y, z, heading: 0, matrix: identity, vehicle: vehicleAt(20) });
+  chase.update(pose(), 0);
+  for (let i = 0; i < 60; i++) {
+    z += 20 / 60;
+    chase.update(pose(), 1 / 60);
+  }
+  const before = camera.position.y;
+  y = 0.3;
+  z += 20 / 60;
+  chase.update(pose(), 1 / 60);
+  assert.ok(camera.position.y - before < 0.1, 'no jump on the frame of the step');
+  for (let i = 0; i < 90; i++) {
+    z += 20 / 60;
+    chase.update(pose(), 1 / 60);
+  }
+  assert.ok(Math.abs(camera.position.y - before - 0.3) < 0.01, 'then settles at the new height');
+});
+
+test('round a hairpin the car stays near the middle of the frame, even in a narrow window', () => {
+  for (const aspect of [16 / 9, 0.74]) {
+    const camera = new THREE.PerspectiveCamera(42, aspect, 0.25, 1000);
+    const chase = createChaseCamera(camera, flat);
+    const speed = 17;
+    const yawRate = 0.75; // the mountain hairpins at ~60 km/h, turning right
+    let heading = 0;
+    let x = 0;
+    let z = 0;
+    const pose = () => ({
+      x,
+      y: 0,
+      z,
+      heading,
+      matrix: identity,
+      vehicle: vehicleAt(speed, { yawRate, latG: 1.2, vx: Math.sin(heading) * speed, vz: Math.cos(heading) * speed }),
+    });
+    chase.update(pose(), 0);
+    let worst = 0;
+    for (let i = 0; i < 180; i++) {
+      heading -= yawRate / 60;
+      x += (Math.sin(heading) * speed) / 60;
+      z += (Math.cos(heading) * speed) / 60;
+      chase.update(pose(), 1 / 60);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      worst = Math.max(worst, Math.abs(new THREE.Vector3(x, 0.6, z).project(camera).x));
+    }
+    assert.ok(worst < 0.4, `aspect ${aspect.toFixed(2)}: car ${worst.toFixed(2)} of the half-width off centre`);
+  }
+});
+
+test('a narrow window widens the vertical FOV so the view keeps a usable horizontal angle', () => {
+  const mode = CAMERA_MODES[0];
+  const horizontal = (vertical, aspect) => 2 * Math.atan(Math.tan(((vertical / 2) * Math.PI) / 180) * aspect) * (180 / Math.PI);
+  // A wide window keeps the FOV from the settings untouched.
+  assert.equal(fovFor(42, mode, 0, 0, 16 / 9), 42);
+  // A portrait window would see only ~32 deg across at 42 deg vertical.
+  const portrait = fovFor(42, mode, 0, 0, 0.74);
+  assert.ok(horizontal(portrait, 0.74) >= 54.9, `${horizontal(portrait, 0.74).toFixed(1)} deg across`);
+  assert.ok(fovFor(42, mode, 60, 0, 0.74) > portrait, 'and still widens with speed');
+
+  const camera = new THREE.PerspectiveCamera(42, 0.74, 0.25, 1000);
+  const chase = createChaseCamera(camera, flat);
+  chase.update({ x: 0, y: 0, z: 0, heading: 0, matrix: identity, vehicle: vehicleAt(0) }, 0);
+  assert.ok(Math.abs(camera.fov - portrait) < 1e-9, 'the camera uses the aspect it is given');
 });

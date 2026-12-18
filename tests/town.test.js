@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTrack } from '../src/world/track.js';
-import { TOWN_LAYOUT, createTownFootprint, planTown, rectanglesOverlap } from '../src/world/townPlan.js';
+import { PARKED_CAR, SHUTTER_GAP, TOWN_LAYOUT, createTownFootprint, facadeLayout, planTown, rectanglesOverlap } from '../src/world/townPlan.js';
 
 // One track for every test: building it regenerates the whole landscape.
 const track = createTrack();
@@ -163,4 +163,51 @@ test('rectanglesOverlap separates boxes on any axis', () => {
   // Rotated a quarter turn, the second box is 1 m wide along x: 3.2 m away no longer touches.
   assert.ok(!rectanglesOverlap(box(0, 0, 0), box(3.2, 0, Math.PI / 2), 0));
   assert.ok(rectanglesOverlap(box(0, 0, 0), box(2.8, 0, Math.PI / 2), 0));
+});
+
+test('street-front openings fit their face, floor by floor', () => {
+  for (const b of plan.buildings.filter((building) => building.kind === 'house')) {
+    const layout = facadeLayout(b);
+    const halfBay = layout.bayWidth / 2;
+    for (const w of layout.windows) {
+      const centre = (w.bay + 0.5) * layout.bayWidth;
+      assert.ok(w.u0 >= 0 && w.u1 <= b.width, 'inside the face');
+      assert.ok(w.u1 - w.u0 < layout.bayWidth, 'narrower than its bay');
+      assert.ok(w.v1 <= b.wallTop - 0.45, 'below the cornice');
+      if (w.storey >= 0) {
+        const floor = b.groundHeight + w.storey * b.storeyHeight;
+        assert.ok(w.v0 >= floor && w.v1 <= floor + b.storeyHeight, 'within its storey');
+      }
+      if (w.balcony) assert.equal(w.storey, 0, 'balconies on the first floor only');
+      if (w.shutters === 'open') {
+        const reach = w.u1 - centre + SHUTTER_GAP + (w.u1 - w.u0) / 2;
+        assert.ok(reach <= halfBay, 'open shutters stay in their bay');
+      }
+    }
+    if (b.shop) assert.equal(layout.door, null, 'shops have a shopfront, not a house door');
+    else assert.ok(layout.door, 'every other house has a front door');
+  }
+});
+
+test('the town has shutters, balconies and doors in some variety', () => {
+  const windows = plan.buildings.filter((b) => b.kind === 'house').flatMap((b) => facadeLayout(b).windows);
+  const count = (state) => windows.filter((w) => w.shutters === state).length;
+  assert.ok(count('open') > 50 && count('closed') > 20 && count('none') > 20);
+  assert.ok(windows.filter((w) => w.balcony).length >= 10);
+});
+
+test('parked cars stand on all four wheels', () => {
+  // A tilted plane well above the street, so the ground under every car is that plane.
+  const heightAt = (x, z) => 40 + 0.06 * x - 0.04 * z;
+  const tilted = planTown(track, { heightAt });
+  for (const car of tilted.parkedCars) {
+    for (const l of [-PARKED_CAR.axle, PARKED_CAR.axle]) {
+      for (const w of [-PARKED_CAR.track, PARKED_CAR.track]) {
+        const x = car.cx + car.away.x * l + car.ax.x * w;
+        const z = car.cz + car.away.z * l + car.ax.z * w;
+        const wheel = car.base + car.slope * l + car.roll * w;
+        assert.ok(Math.abs(wheel - (heightAt(x, z) + 0.06)) < 1e-6, `wheel ${wheel} vs ground`);
+      }
+    }
+  }
 });
