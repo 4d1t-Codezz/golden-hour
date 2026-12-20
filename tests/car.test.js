@@ -291,3 +291,49 @@ test('visible damage: bent corners splay their wheel, broken lamps dim, panels g
   setDamage([]);
   assert.equal(trim.uLampHealth.value.x, 1);
 });
+
+test('garage switches bodywork without replacing wheels or duplicating variants', async () => {
+  const car = await loadCar();
+  const body = car.group.getObjectByName('carBody');
+  const stock = [...body.children];
+  const wheel = car.group.getObjectByName('wheelFrontLeft');
+  for (const model of ['sera', 'corsa', 'sera']) {
+    car.setModel(model);
+    assert.equal(body.children.filter(child => child.visible).length, 1);
+    assert.ok(stock.every(mesh => !mesh.visible));
+    assert.equal(car.group.getObjectByName('wheelFrontLeft'), wheel);
+  }
+  car.setModel('gt3');
+  assert.equal(body.children.length, stock.length + 2);
+  assert.ok(stock.every(mesh => mesh.visible));
+});
+
+test('GT3 RS stays centred with a level chase horizon under cornering load', async () => {
+  const { createVehicle, stepVehicle } = await import('../src/game/vehicle.js');
+  const { createChaseCamera } = await import('../src/game/chaseCamera.js');
+  const model = await loadCar();
+  model.setModel('gt3');
+  const camera = new THREE.PerspectiveCamera(42, 16/9, .25, 1000);
+  const chase = createChaseCamera(camera, () => 0);
+  const vehicle = createVehicle(0, 0, 0);
+  let peakRoll = 0, peakOffset = 0, peakG = 0;
+  for (let i = 0; i < 360; i++) {
+    stepVehicle(vehicle, {throttle: i < 180 ? 1 : .28, steer: i < 180 ? 0 : .4}, 1/60);
+    model.group.position.set(vehicle.x, 0, vehicle.z);
+    model.group.rotation.y = vehicle.heading;
+    model.setBodyPose(vehicle.body);
+    model.setWheels(vehicle.steerAngle, i*.2);
+    model.group.updateMatrixWorld(true);
+    chase.update({...vehicle, y:0, vehicle, matrix:model.group.matrixWorld}, 1/60);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+    const centre = model.group.getObjectByName('carBody').localToWorld(new THREE.Vector3(0,.65,0));
+    peakOffset = Math.max(peakOffset, Math.abs(centre.project(camera).x));
+    peakRoll = Math.max(peakRoll, Math.abs(right.y));
+    peakG = Math.max(peakG, Math.abs(vehicle.latG));
+  }
+  assert.ok(peakG > .8, String(peakG));
+  assert.ok(peakRoll < 1e-8, String(peakRoll));
+  assert.ok(peakOffset < .15, String(peakOffset));
+});

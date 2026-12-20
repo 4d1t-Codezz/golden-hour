@@ -14,13 +14,13 @@ export const TAG = { CAR: 0, WORLD: 1 };
  * Uniforms shared by every material. Materials spread these into their own uniforms object, so the
  * uniform objects are shared by reference and one assignment updates every material at once.
  */
-// Morning sun, low enough (about 20 degrees) for long shadows across the road and rim-lit
+// Evening sun, low enough (about 20 degrees) for long shadows across the road and rim-lit
 // leaves, high enough that light through canopy gaps visibly slants down to the ground as beams.
 // Placed ahead of the driver on the start straight (heading -90 deg) and through most of the
 // forest esses (headings -35 to -110 deg), where beams through the canopy read best into the
 // light; the bridge and lakeside then run with the sun behind, lighting what the camera sees.
-const SUN_ELEVATION_DEG = 24;
-const SUN_AZIMUTH_DEG = -70; // atan2(x, z) of the horizontal sun direction
+const SUN_ELEVATION_DEG = 18;
+const SUN_AZIMUTH_DEG = -78; // atan2(x, z) of the horizontal sun direction
 const sunElevation = (SUN_ELEVATION_DEG * Math.PI) / 180;
 const sunAzimuth = (SUN_AZIMUTH_DEG * Math.PI) / 180;
 
@@ -40,11 +40,11 @@ export const sharedUniforms = {
   },
   // Strong, warm low sun over clear air. Its luminance is about ten times the sky's, so a sunlit
   // face reads 4-5x brighter than the same face in shadow even on flat ground (the sun is only
-  // 24 degrees up): the crisp contrast of golden-hour photography rather than an overcast flatness.
+  // 18 degrees up): the crisp contrast of golden-hour photography rather than an overcast flatness.
   // Tinted toward amber rather than noon white, which is what makes the light read as evening.
-  uSunColor: { value: new THREE.Color(3.9, 2.85, 1.65) },
+  uSunColor: { value: new THREE.Color(3.85, 2.96, 1.89) },
   // Clear-sky light: saturated blue, so shadows read cool against the warm sun.
-  uSkyAmbient: { value: new THREE.Color(0.24, 0.355, 0.58) },
+  uSkyAmbient: { value: new THREE.Color(0.22, 0.265, 0.348) },
   // Bounce from sunlit ground and foliage: warm olive.
   uGroundAmbient: { value: new THREE.Color(0.15, 0.135, 0.085) },
   // Aerial perspective away from the sun: the pale blue of clear distant air. Toward the sun
@@ -53,10 +53,10 @@ export const sharedUniforms = {
   uFogColor: { value: new THREE.Color(0.41, 0.47, 0.58) },
   // Fog density at ground level (y = 0); it thins with height, see applyFog(). Light: only
   // distant ridges and the far end of long straights pick up a veil of air.
-  uFogDensity: { value: 1 / 3200 },
+  uFogDensity: { value: 1 / 1950 },
   // Scene-linear multiplier before the tone curve (main pass only). Includes the ACES fit's
   // customary 1/0.6 pre-scale, which places scene mid-grey near display mid-grey.
-  uExposure: { value: 3.2 },
+  uExposure: { value: 2.18 },
   uShadowMap: { value: null },
   uShadowEnabled: { value: 0 },
   // Slot 0 holds the older shadow tile, slot 1 the newer; uShadowFade is the weight of the newer one.

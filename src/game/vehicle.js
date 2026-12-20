@@ -142,9 +142,9 @@ const BRAKE_SMOOTH_SPEED = 0.4;
 const STOP_SPEED = 0.15;
 
 // Steering: road-wheel lock shrinks with speed so a full keyboard input stays usable at 250 km/h.
-const MAX_STEER = 0.55;
+const MAX_STEER = 0.59;
 const STEER_SPEED_REFERENCE = 15;
-const STEER_RESPONSE = 16;
+const STEER_RESPONSE = 24;
 // The assist keeps the front tyres near peak slip and lets go below walking pace.
 const ASSIST_MIN_SPEED = 6;
 const ASSIST_STRENGTH = 0.85;

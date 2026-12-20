@@ -149,7 +149,7 @@ void main() {
   float stoneAverage = 0.2 * 0.17 * (1.0 - stoneFade);
 
   vec3 binder = srgbToLinear(vec3(0.235, 0.235, 0.232)) * (1.0 + 0.08 * age);
-  vec3 asphalt = binder * (1.0 + 0.22 * grain + 0.18 * blotches);
+  vec3 asphalt = binder * (1.0 + 0.34 * grain + 0.24 * blotches);
   asphalt += srgbToLinear(vec3(0.44, 0.43, 0.41)) * (stones * (0.4 + 0.6 * hash21(stoneCell + 5.0)) + stoneAverage) * 0.15;
   asphalt = mix(asphalt, asphalt * 0.72, smoothstep(0.25, 0.7, stains) * 0.5);
   asphalt *= mix(1.0, 0.7, tracks);
@@ -218,6 +218,7 @@ void main() {
   // Speckled loss of paint at close range: the aggregate shows through. Fine (1.25 cm) and only
   // partial, because full-depth 2.5 cm holes read as a blocky checkerboard in the garage close-up.
   wear *= mix(1.0, 0.55 + 0.45 * step(0.3, hash21(floor(world * 80.0))), stoneFade * 0.6);
+  wear *= 0.85 + 0.15 * grain;
   float paint = max(centreLine, edgeLines) * wear * (1.0 - repairPatch * 0.85) * (1.0 - cracks);
   vec3 paintColor = srgbToLinear(vec3(0.78, 0.77, 0.73));
   vec3 albedo = mix(asphalt, paintColor * (0.85 + 0.15 * grain), paint);
@@ -239,20 +240,17 @@ void main() {
   albedo = mix(albedo, leafTint, leafCover);
 
   // --- Water ------------------------------------------------------------------------------------
-  // A dry, sun-warmed road under a clear evening sky. A uniformly damp road reads as wet paint
-  // and contradicts the cloudless light, so only a few low spots along the edges and the wheel
-  // tracks still hold a film of water, with darker soaked rims; everything else is dry asphalt
-  // whose sheen comes from the polished wheel tracks.
-  float puddleField = fbmFiltered(world * 0.09 + 3.0, footprint * 0.09, 4) * 0.8
-    + tracks * 0.45 + edgeZone * 0.3 + cracks * 0.15 - repairPatch * 0.1;
+  // After rain, low spots and worn tyre tracks hold the last standing water.
+  float puddleField = fbmFiltered(world * 0.09 + 3.0, footprint * 0.09, 4) * 0.95
+    + tracks * 0.28 + edgeZone * 0.3 + cracks * 0.15 - repairPatch * 0.1;
   // A narrow edge (in field units, widened to the pixel footprint) keeps puddle rims crisp up
   // close without aliasing far away.
   float puddleEdge = max(0.025, fwidth(puddleField));
-  float puddle = smoothstep(0.84 - puddleEdge, 0.84 + puddleEdge, puddleField) * (1.0 - leafCover * 0.8);
+  float puddle = smoothstep(0.29 - puddleEdge, 0.29 + puddleEdge, puddleField) * (1.0 - leafCover * 0.8);
   // Soaked rim: the asphalt around standing water stays darkest longest.
-  float soaked = smoothstep(0.66, 0.84, puddleField);
+  float soaked = smoothstep(0.12, 0.38, puddleField);
   float dryness = smoothstep(-0.05, 0.3, fbmFiltered(world * 0.035 + 61.0, footprint * 0.035, 3) + 0.25 * blotches - 0.3 * tracks);
-  float damp = clamp(0.12 * smoothstep(-0.4, 0.4, blotches) * (1.0 - dryness) + 0.6 * soaked, 0.0, 1.0);
+  float damp = clamp(0.39 + 0.25 * (1.0 - dryness) + 0.36 * soaked, 0.0, 1.0);
   // Water darkens porous asphalt far more than it darkens paint or leaves.
   albedo *= mix(1.0, mix(0.45, 0.85, max(paint, leafCover)), damp);
   albedo *= mix(1.0, 0.7, puddle);
@@ -261,7 +259,7 @@ void main() {
   // through), so damp asphalt stays fairly rough and blurs what it reflects. Only standing water
   // is a mirror.
   float dryRoughness = clamp(0.82 + 0.1 * grain - 0.12 * tracks - 0.1 * paint + 0.08 * leafCover - 0.2 * sealedCracks, 0.4, 1.0);
-  float roughness = mix(dryRoughness, 0.34 + 0.08 * grain, damp);
+  float roughness = mix(dryRoughness, 0.26 + 0.08 * grain, damp);
   roughness = clamp(mix(roughness, 0.015, puddle), 0.015, 1.0);
 
   // --- Normal ---------------------------------------------------------------------------------
@@ -277,7 +275,7 @@ void main() {
   float NdotV = max(dot(n, viewDir), 1e-3);
   // Water's F0 is 0.02, asphalt binder's about 0.04.
   float f0 = mix(0.04, 0.02, max(puddle, damp * 0.5));
-  float reflectWeight = envBRDF(f0, roughness, NdotV);
+  float reflectWeight = envBRDF(f0, roughness, NdotV) * mix(0.62, 0.85, puddle);
 
   vec3 reflected = reflect(-viewDir, n);
   vec3 reflection = analyticSkyReflection(reflected);
@@ -310,7 +308,7 @@ void main() {
   float visibility = 0.5 / max(lambdaV + lambdaL, 1e-4);
   float sunFresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(halfVector, viewDir), 0.0), 5.0);
   vec3 glint = uSunColor * (distribution * visibility * sunFresnel * NdotL * shadow);
-  glint = compressHighlights(glint, 0.5, 1.8);
+  glint = compressHighlights(glint, 0.055, 0.24);
 
   vec3 diffuse = shadeDiffuse(albedo, n, vWorldPos, 1.0 - 0.3 * cracks);
   vec3 color = diffuse * (1.0 - reflectWeight) + reflection * reflectWeight + glint;

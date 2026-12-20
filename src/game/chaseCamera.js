@@ -5,15 +5,14 @@ import * as THREE from 'three';
 export const CAMERA_MODES = [
   {
     name: 'chase',
-    distance: 5.3,
-    height: 1.4,
-    lookAhead: 7,
-    lookHeight: 0.95,
+    distance: 6.46,
+    height: 1.91,
+    lookAhead: 6,
+    lookHeight: 0.42,
     stiffness: 6,
-    headingStiffness: 5,
-    speedDistance: 1.3,
-    fovBoost: 12,
-    bank: 0.012,
+    headingStiffness: 10,
+    speedDistance: 0.58,
+    fovBoost: 6,
     shake: 1,
   },
   {
@@ -23,10 +22,9 @@ export const CAMERA_MODES = [
     lookAhead: 6,
     lookHeight: 1.0,
     stiffness: 4.5,
-    headingStiffness: 3,
+    headingStiffness: 7,
     speedDistance: 1.6,
     fovBoost: 8,
-    bank: 0.006,
     shake: 0.7,
   },
   { name: 'hood', rigid: true, local: [0, 1.12, 0.8], lookLocal: [0, 0.95, 20.8], fovBoost: 10, shake: 0.6 },
@@ -36,15 +34,15 @@ export const CAMERA_MODES = [
 // Keeps the camera clear of the ground; the near plane is 0.25 m so this needs a margin.
 const MIN_GROUND_CLEARANCE = 0.5;
 // How far ahead in time (s) the chase view aims into a corner, and the most it may turn.
-const LOOK_INTO_CORNER = 0.35;
-const MAX_LOOK_YAW = 0.3;
+const LOOK_INTO_CORNER = 0.11;
+const MAX_LOOK_YAW = 0.12;
 // The heading lag and the look into the corner both push the car toward the outside of the frame;
 // together they may not move it further off centre than this share of the horizontal half-FOV,
 // which in a narrow (portrait) window is only a few degrees.
-const MAX_CAR_FRAME_OFFSET = 0.3;
+const MAX_CAR_FRAME_OFFSET = 0.14;
 // The camera's own inertia: the car's acceleration pulls it back, braking lets it close in.
-const FOLLOW_INERTIA = 1;
-const MAX_OFFSET_ERROR = 2.5;
+const FOLLOW_INERTIA = 0.24;
+const MAX_OFFSET_ERROR = 0.18;
 const UP = new THREE.Vector3(0, 1, 0);
 const SPRING_SUBSTEP = 1 / 120;
 const TOP_SPEED = 85;
@@ -56,7 +54,7 @@ const ACCEL_FILTER = 8;
 const HEIGHT_FOLLOW = 9;
 // In a slide the view swings part of the way toward where the car is travelling, as a camera
 // car following it would, so a drift stays framed.
-const TRAVEL_FOLLOW = 0.45;
+const TRAVEL_FOLLOW = 0.24;
 const MAX_TRAVEL_OFFSET = 0.6;
 // Shake amplitudes in radians: a fine road buzz at top speed, a hard jolt for a big impact.
 const ROAD_SHAKE = 0.0016;
@@ -95,7 +93,7 @@ function verticalFovFor(horizontal, aspect) {
  */
 export function fovFor(baseFov, mode, speed, longG = 0, aspect = Infinity) {
   const base = aspect > 0 ? Math.max(baseFov, verticalFovFor(MIN_HORIZONTAL_FOV, aspect)) : baseFov;
-  return base + mode.fovBoost * smoothstep(12, TOP_SPEED, Math.abs(speed)) + 2.5 * Math.min(1, Math.max(0, longG));
+  return base + mode.fovBoost * smoothstep(12, TOP_SPEED, Math.abs(speed)) + 0.35 * Math.min(1, Math.max(0, longG));
 }
 
 /**
@@ -129,7 +127,6 @@ export function createChaseCamera(camera, heightAt) {
   const carAcceleration = new THREE.Vector3();
   const scratch = new THREE.Vector3();
   const lookTarget = new THREE.Vector3();
-  const up = new THREE.Vector3();
 
   function snap() {
     initialised = false;
@@ -239,9 +236,6 @@ export function createChaseCamera(camera, heightAt) {
     keepCarFramed(carPose);
     camera.up.set(0, 1, 0);
     camera.lookAt(lookTarget);
-    // Lean slightly with the cornering load, as a camera car's body would.
-    const latG = vehicle ? vehicle.latG || 0 : 0;
-    camera.rotateZ(-Math.max(-1.5, Math.min(1.5, latG)) * mode.bank);
   }
 
   /** Swings the look target about the camera so the car sits within MAX_CAR_FRAME_OFFSET of centre. */
@@ -263,9 +257,8 @@ export function createChaseCamera(camera, heightAt) {
     const matrix = carPose.matrix;
     camera.position.fromArray(mode.local).applyMatrix4(matrix);
     lookTarget.fromArray(mode.lookLocal).applyMatrix4(matrix);
-    // Bolted to the body, the view rolls and pitches with it.
-    up.setFromMatrixColumn(matrix, 1).normalize();
-    camera.up.copy(up);
+    // Follow the road grade while keeping the horizon independent of body roll.
+    camera.up.copy(UP);
     camera.lookAt(lookTarget);
   }
 
@@ -286,8 +279,8 @@ export function createChaseCamera(camera, heightAt) {
     if (amplitude < 1e-6) return;
     shakeTime += dt;
     camera.rotateX(shakeNoise(shakeTime, 1) * amplitude);
-    camera.rotateY(shakeNoise(shakeTime, 2) * amplitude * 0.5);
-    camera.rotateZ(shakeNoise(shakeTime, 3) * amplitude * 0.6);
+    camera.rotateOnWorldAxis(UP, shakeNoise(shakeTime, 2) * amplitude * 0.5);
+    if (impactShake > 0) camera.rotateZ(shakeNoise(shakeTime, 3) * IMPACT_SHAKE * impactShake * 0.6);
   }
 
   /**

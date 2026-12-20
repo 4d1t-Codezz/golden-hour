@@ -122,6 +122,26 @@ export function createUI(options = {}) {
   let hudWanted = true;
   const toasts = el('div', { class: 'ui-toasts', role: 'status', 'aria-live': 'polite' });
   root.append(toasts);
+  const toolbar = el('div', {class: 'ui-drive-tools'},
+    button('Camera', event => { event.currentTarget.blur(); call('onCamera'); }, {hint: 'C'}),
+    button('Pause', () => open('pause'), {hint: 'Esc'}));
+  function pedal(label, code) {
+    const control = el('button', {type:'button', text:label, 'data-code':code});
+    control.addEventListener('pointerdown', event => {
+      event.preventDefault();
+      control.setPointerCapture(event.pointerId);
+      call('onTouch', code, true);
+    });
+    control.addEventListener('lostpointercapture', () => call('onTouch', code, false));
+    return control;
+  }
+  const pedals = el('div', {class:'ui-pedals'},
+    el('div', {}, pedal('←','KeyA'), pedal('→','KeyD')),
+    el('div', {}, pedal('Brake','KeyS'), pedal('Gas','KeyW')));
+  root.append(toolbar, pedals);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && mode === 'driving') open('pause');
+  });
 
   function toast(message, { tone = 'info' } = {}) {
     const node = el('div', { class: 'ui-toast', 'data-tone': tone }, el('span', { text: message }));
@@ -166,7 +186,7 @@ export function createUI(options = {}) {
       'div',
       { class: 'ui-title' },
       el('div', { class: 'ui-brand', text: GAME_TITLE }),
-      el('p', { class: 'ui-tagline', text: 'One long road. Forest, mountain, lake and town.' }),
+      el('p', { class: 'ui-tagline', text: 'Forest pass   /   Alpine circuit' }),
       el(
         'nav',
         { class: 'ui-menu', 'aria-label': 'Main menu' },
@@ -197,7 +217,6 @@ export function createUI(options = {}) {
           resume();
           toast('Car reset to track');
         }, { hint: 'R' }),
-        button('Repair car', () => repair()),
         button('Garage', () => open('garage')),
         button('Settings', () => open('settings')),
         button('Controls', () => open('controls')),
@@ -252,12 +271,12 @@ export function createUI(options = {}) {
         el(
           'dl',
           {},
-          el('dt', { text: 'Car model' }),
+          el('dt', { text: 'Adapted model' }),
           el(
             'dd',
             {},
             el('a', { href: 'https://sketchfab.com/3d-models/porsche-911-gt3-rs-73a595bff7d5498fa1891c4a78787d26', target: '_blank', rel: 'noopener', text: '“Porsche 911 GT3 RS”' }),
-            ' by musiss, licensed ',
+            ' by musiss. Modified materials, wing and registration plate. Wheels also used on both Vela variants. Licensed ',
             el('a', { href: 'https://creativecommons.org/licenses/by/4.0/', target: '_blank', rel: 'noopener', text: 'CC BY 4.0' }),
           ),
           el('dt', { text: 'Rendering' }),
@@ -273,6 +292,7 @@ export function createUI(options = {}) {
   const garageView = { yaw: 0, pitch: 0, zoom: 1 };
   const garagePanel = createGaragePanel({
     storage,
+    onModel: model => call('onModel', model),
     onChange: (livery) => call('onLiveryChange', livery),
     onToast: (message) => toast(message),
   });
@@ -285,7 +305,7 @@ export function createUI(options = {}) {
     'garage',
     'is-garage',
     garageStage,
-    el('div', { class: 'ui-panel ui-garage-panel' }, header('Garage', 'Livery editor'), garagePanel.element),
+    el('div', { class: 'ui-panel ui-garage-panel' }, header('Garage', 'Car & livery'), garagePanel.element),
   );
   attachOrbit(garageStage, garageView);
 
@@ -308,6 +328,8 @@ export function createUI(options = {}) {
       node.inert = !on;
     }
     root.dataset.screen = active ?? '';
+    toolbar.hidden = mode !== 'driving' || !hudWanted;
+    pedals.hidden = mode !== 'driving';
     hud.setVisible(mode === 'driving' && hudWanted);
     // The full report repeats what the crash toasts said, and the toasts sit on top of its header.
     if (active === 'pause' || active === 'damage') toasts.replaceChildren();
@@ -428,7 +450,12 @@ export function createUI(options = {}) {
     event.stopPropagation();
     if (event.defaultPrevented) return;
     const typing = event.target instanceof HTMLInputElement && event.target.type === 'text';
-    if (event.code === 'Escape' || (event.code === 'Backspace' && !typing)) {
+    if (event.code === 'KeyR' && topScreen() === 'pause') {
+      call('onResetCar');
+      resume();
+      toast('Car reset to track');
+      event.preventDefault();
+    } else if (event.code === 'Escape' || (event.code === 'Backspace' && !typing)) {
       back();
       event.preventDefault();
     } else if (event.code === 'Tab' && topScreen() === 'damage') {
@@ -628,6 +655,7 @@ export function createUI(options = {}) {
     },
     toggleHud() {
       hudWanted = !hudWanted;
+      toolbar.hidden = !hudWanted;
       hud.setVisible(mode === 'driving' && hudWanted);
     },
     setSetting,
@@ -642,6 +670,7 @@ export function createUI(options = {}) {
     get settings() {
       return settings;
     },
+    get model() { return garagePanel.model; },
     /** The livery to apply at start-up and after leaving the garage. */
     get livery() {
       return garagePanel.livery;

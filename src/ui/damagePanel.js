@@ -81,7 +81,7 @@ export function createDamageReport({ onRepair }) {
   const repair = el(
     'button',
     { type: 'button', class: 'ui-button is-primary ui-damage-repair', title: 'Full repair, small lap-time penalty', onclick: () => onRepair() },
-    el('span', { class: 'ui-button-label', text: 'Repair' }),
+    el('span', { class: 'ui-button-label', text: 'Repair +5 s' }),
   );
 
   const element = el(

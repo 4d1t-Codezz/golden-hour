@@ -1,3 +1,4 @@
+import { berlinetta } from './berlinetta.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -53,6 +54,7 @@ const PART = {
   SEAT: 19,
   CAGE: 20,
   THIRD_BRAKE_LIGHT: 21,
+  PLATE: 22,
 };
 
 // In the paint mesh aPart separates the body from the parts painted in the accent colour.
@@ -328,6 +330,25 @@ function mergeOrThrow(geometries, label) {
 // Race number decal
 
 const DECAL_SIZE = 256;
+
+function registration() {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 116;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#121318';
+  ctx.fillRect(0,0,512,116);
+  ctx.fillStyle = '#162f65';
+  ctx.fillRect(8,8,496,100);
+  ctx.fillStyle = '#e6e2d7';
+  ctx.fillRect(44,8,424,100);
+  ctx.fillStyle = '#15191e';
+  ctx.font = 'bold 87px Arial';
+  ctx.textAlign = 'center';
+  ctx.fillText('GH  047  GT',256,89,395);
+  return new THREE.CanvasTexture(canvas);
+}
 
 /**
  * Draws the race number roundel into a canvas texture. Browsers only: without a DOM (the unit
@@ -895,6 +916,7 @@ ${LIGHTING_GLSL}
 ${CAR_COMMON_GLSL}
 // x brake, y reverse, z headlights (each 0..1).
 uniform vec3 uLights;
+uniform sampler2D uPlate;
 // Working share of the front and rear lamps; a hard hit breaks them.
 uniform vec2 uLampHealth;
 uniform vec3 uWheelColor;
@@ -921,7 +943,10 @@ void main() {
   occlusion = groundOcclusion(vLocalPos.y);
 #endif
 
-  if (part == ${PART.GLOSS_BLACK}) {
+  if (part == ${PART.PLATE}) {
+    albedo = srgbToLinear(texture2D(uPlate, vUv).rgb);
+    roughness = 0.38;
+  } else if (part == ${PART.GLOSS_BLACK}) {
     albedo = vec3(0.008);
     roughness = 0.1;
   } else if (part == ${PART.DARK_CHROME}) {
@@ -953,7 +978,7 @@ void main() {
   } else if (part == ${PART.TAIL_LIGHT}) {
     albedo = vec3(0.3, 0.01, 0.01);
     roughness = 0.2;
-    emission = vec3(2.2, 0.05, 0.03) * mix(0.12, 1.0, rearLamps);
+    emission = vec3(3.2, 0.012, 0.006) * mix(0.12, 1.0, rearLamps);
   } else if (part == ${PART.BRAKE_LIGHT}) {
     // Unlit: a smoked red lens. Lit: bright enough to bloom.
     albedo = vec3(0.06, 0.003, 0.003);
@@ -1054,6 +1079,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
   };
   const rollUniform = { value: 0 };
   const partUniforms = {
+    uPlate: { value: registration() },
     uLights: { value: new THREE.Vector3() },
     uLampHealth: { value: new THREE.Vector2(1, 1) },
     uWheelColor: { value: new THREE.Color() },
@@ -1143,6 +1169,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     applyWheels();
   }
 
+  let setModel = () => {};
   function build(scene) {
     scene.updateMatrixWorld(true);
     const sourceMeshes = [];
@@ -1187,9 +1214,15 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       const map = look === 'carbon' || look === 'crest' || look === 'grille' ? mesh.material.map : null;
       const id = map ? `${look}:${map.uuid}` : look;
       if (!bodyParts.has(id)) bodyParts.set(id, { look, map, geometries: [] });
-      bodyParts.get(id).geometries.push(bakeGeometry(mesh, toCarSpace.clone().multiply(mesh.matrixWorld), part));
+      const baked = bakeGeometry(mesh, toCarSpace.clone().multiply(mesh.matrixWorld), part);
+      // Shorter wing supports and narrower blade for the touring configuration.
+      if (/carbon_Wing|left_leg|right_leg/.test(key)) {
+        baked.translate(0, -0.89, 0).scale(.84, .48, 1).translate(0, .89, 0);
+      }
+      bodyParts.get(id).geometries.push(baked);
     }
-    bodyParts.get('trim').geometries.push(rollCageGeometry(), thirdBrakeLightGeometry());
+    bodyParts.get('trim').geometries.push(rollCageGeometry(), thirdBrakeLightGeometry(),
+      asCarGeometry(new THREE.BoxGeometry(.51,.116,.038).translate(0,.552,-2.266), PART.PLATE));
 
     const paintMaterial = makeMaterial('carPaint', PAINT_FRAGMENT_SHADER, { uniforms: paintUniforms });
     const trimMaterial = makeMaterial('carTrim', PART_FRAGMENT_SHADER, { uniforms: partUniforms });
@@ -1215,6 +1248,19 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       mesh.name = `car_${entry.look}`;
       body.add(mesh);
     }
+
+    const stock = [...body.children];
+    const variants = new Map();
+    setModel = (name) => {
+      if (['sera','corsa'].includes(name) && !variants.has(name)) {
+        const shell = berlinetta(PART, asCarGeometry, mergeOrThrow, paintMaterial, trimMaterial, name === 'corsa');
+        shell.traverse(object => object.layers.enable(LAYER.MIRROR));
+        variants.set(name, shell);
+        body.add(shell);
+      }
+      for (const mesh of stock) mesh.visible = !variants.has(name);
+      for (const [key, shell] of variants) shell.visible = key === name;
+    };
 
     // Wheels. pivot (steers, at the hub) -> spin (rolls) -> one merged mesh in hub space.
     const wheelMaterial = makeMaterial('carWheel', PART_FRAGMENT_SHADER, {
@@ -1310,6 +1356,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     setBodyPose,
     setLights,
     setLivery,
+    setModel: name => setModel(name),
     getLivery: () => ({ ...livery }),
     setDamage,
     setEnvMap,

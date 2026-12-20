@@ -16,9 +16,9 @@ const STEP = 0.25;
 const CURVATURE_RAMP = 26;
 /** Elevation keys are joined linearly, then box filtered twice over this length (vertical curves). */
 const ELEVATION_SMOOTHING = 90;
-/** Superelevation: bank = -curvature * gain, capped. 0.075 rad is ~7.5 % cross fall. */
-const BANK_GAIN = 7;
-const MAX_BANK = 0.075;
+/** Superelevation: bank = -curvature * gain, capped. 0.035 rad is ~3.5 % cross fall. */
+const BANK_GAIN = 3;
+const MAX_BANK = 0.035;
 const BANK_SMOOTHING = 40;
 /** Fraction of the curvature-derived bank each kind of road gets. */
 const BANK_FACTOR = { valley: 1, forest: 1, mountain: 1, tunnel: 0.4, bridge: 0.5, lakeside: 1, town: 0.1 };

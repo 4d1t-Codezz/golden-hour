@@ -5,7 +5,7 @@
 // frameShift (metres, + = car further left on screen) keeps the car clear of the menus: the title
 // menu sits on the left, the garage editor on the right.
 const TITLE = { radius: 7.4, height: 1.7, lookHeight: 0.55, startAngle: 0.6, speed: 0.07, frameShift: -1.7 };
-const GARAGE = { radius: 6.6, height: 1.35, lookHeight: 0.5, startAngle: 0.75, frameShift: 1.5 };
+const GARAGE = { radius: 7.1, height: 1.35, lookHeight: 0.5, startAngle: 0.75, frameShift: 1.5 };
 const MIN_CLEARANCE = 0.6;
 
 /**

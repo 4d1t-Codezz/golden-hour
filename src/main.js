@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { sharedUniforms } from './render/sharedLighting.js';
 import { jitterSequence } from './core/halton.js';
 import { CPU_FALLBACK_TARGET_MS, QUALITY_TIERS, budgetScale, DynamicScale, frameCostSample } from './core/quality.js';
+import { upcomingBend } from './game/bends.js';
 import { createVehicle, resetVehicle, stepVehicle } from './game/vehicle.js';
 import { createInput } from './game/input.js';
 import { createChaseCamera } from './game/chaseCamera.js';
@@ -85,10 +86,13 @@ async function main() {
     getDamageReport: () => damage.report(),
     onDrive: () => startDriving(),
     onResume: () => audio.resume(),
+    onTouch: (code, down) => input.touch(code, down),
+    onCamera: () => cycleCamera(),
     onResetCar: () => resetToRoad(),
     onRepairCar: () => repairCar(),
     onQuitToMenu: () => quitToMenu(),
     onSettingsChange: (settings) => applySettings(settings),
+    onModel: model => { carModel.setModel(model); invalidated = true; },
     onLiveryChange: (livery) => {
       carModel.setLivery(livery);
       // The parked image is converged and no longer re-rendered: the new paint must restart it.
@@ -167,7 +171,8 @@ async function main() {
   let currentTargetIndex = 0;
 
   // ---- The car: simulation, collisions, damage ---------------------------------------------
-  const start = track.startPose;
+  const startS = track.sections.find(section => section.kind === 'forest').start + 22;
+  const start = track.lanePose(startS);
   const car = createVehicle(start.x, start.z, start.heading);
   let rollDistance = 0;
   const collision = createCollision({ track, extraColliders: world.colliders });
@@ -348,7 +353,7 @@ async function main() {
 
   function updateDrivingUi(dt, s) {
     raceTime += dt;
-    lapTimer.update(s, raceTime);
+    lapTimer.update((s - startS + track.length) % track.length, raceTime);
     const events = damage.takeEvents();
     if (events.length) {
       const report = damage.report();
@@ -364,6 +369,7 @@ async function main() {
       redline: car.redline,
       maxRpm: car.maxRpm,
       section: track.sectionAt(s).kind,
+      bend: upcomingBend(track, s, car.speed),
       lap: lapTimer.state(raceTime),
     });
   }
@@ -376,9 +382,18 @@ async function main() {
       view: ui.garageView,
       groundAt: terrain.heightAt,
     });
+    camera.up.set(0, 1, 0);
     camera.position.set(pose.position.x, pose.position.y, pose.position.z);
     camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
-    camera.fov = ui.settings.fov;
+    const narrow = innerWidth <= 860;
+    const garage = ui.screen === 'garage';
+    const stacked = narrow && (garage || innerWidth < 620);
+    // Keep the parked car inside the free area above the editor on small screens.
+    camera.fov = Math.max(42, THREE.MathUtils.radToDeg(2 * Math.atan((stacked ? .41 : .51) / camera.aspect)));
+    if (stacked) {
+      camera.lookAt(car.x, car.y + .55, car.z);
+      camera.setViewOffset(innerWidth, innerHeight, 0, innerHeight * (garage ? .31 : .23), innerWidth, innerHeight);
+    } else if (camera.view?.enabled) camera.clearViewOffset();
   }
 
   function applySettings(settings) {
@@ -405,6 +420,7 @@ async function main() {
   }
 
   function repairCar() {
+    if (!damage.report().length) return;
     clearDamage();
     lapTimer.addPenalty(REPAIR_PENALTY_SECONDS);
     ui.showDamage(damage.report());
@@ -416,12 +432,16 @@ async function main() {
     clearDamage();
     lapTimer.reset();
     raceTime = 0;
-    placeOnRoad(0);
+    placeOnRoad(startS);
   }
 
   function uiModeChanged(mode) {
     // Silence the engine in menus; the render loop keeps running behind them.
-    if (mode === 'driving') chase.snap();
+    if (mode === 'driving') {
+      camera.clearViewOffset();
+      input.reset();
+      chase.snap();
+    }
     else audio.suspend();
     invalidated = true;
   }
@@ -463,10 +483,16 @@ async function main() {
   // While a test script steps the clock, real animation frames must not move the simulation.
   let scriptedClock = false;
 
+  function cycleCamera() {
+    const name = chase.cycleMode();
+    ui.toast(({chase: 'Chase', far: 'Wide chase', hood: 'Hood', bumper: 'Bumper'})[name]);
+    invalidated = true;
+  }
+
   function handlePressedKeys() {
     for (const code of input.takePressed()) {
       if (code === 'KeyR') resetToRoad();
-      else if (code === 'KeyC') chase.cycleMode();
+      else if (code === 'KeyC') cycleCamera();
       else if (code === 'KeyH') ui.toggleHud();
       else if (code.startsWith('Digit')) setTier(TIER_KEYS[Number(code.slice(5)) - 1]);
       if (code !== 'KeyH') invalidated = true;
@@ -761,6 +787,7 @@ async function main() {
 
   ui.setLoadingProgress(0.75, 'Loading car');
   await carModel.ready;
+  carModel.setModel(ui.model);
   ui.setLoadingProgress(1, 'Ready');
   // ?debug skips the menus so scripted checks and screenshots start on the road.
   ui.finishLoading(debugMode ? null : 'title');

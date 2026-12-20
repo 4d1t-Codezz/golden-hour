@@ -5,19 +5,19 @@
   --ui-font: 'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
   --ui-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, monospace;
   --ui-text: #f4f5f7;
-  --ui-muted: rgba(244, 245, 247, 0.62);
-  --ui-faint: rgba(244, 245, 247, 0.38);
+  --ui-muted: rgba(248, 245, 233, 0.76);
+  --ui-faint: rgba(248, 245, 233, 0.62);
   --ui-line: rgba(255, 255, 255, 0.09);
-  --ui-glass: rgba(16, 18, 22, 0.58);
+  --ui-glass: rgba(18, 20, 18, 0.84);
   --ui-glass-strong: rgba(14, 16, 20, 0.78);
   --ui-hover: rgba(255, 255, 255, 0.07);
-  --ui-accent: #4cc2ff;
-  --ui-accent-ink: #04121b;
+  --ui-accent: #ffba63;
+  --ui-accent-ink: #241407;
   --ui-minor: #e9d66b;
   --ui-moderate: #ffad4d;
   --ui-severe: #ff6f45;
   --ui-critical: #ff3d5e;
-  --ui-radius: 16px;
+  --ui-radius: 10px;
   --ui-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ui-fast: 160ms;
   --ui-slow: 240ms;
@@ -299,7 +299,7 @@ body {
   font-weight: 600;
 }
 .ui-button.is-primary:hover {
-  background: #74d1ff;
+  background: #ffd299;
 }
 .ui-button-hint {
   margin-left: auto;
@@ -1183,7 +1183,7 @@ body {
   text-align: left;
 }
 
-/* ---- Model credit (CC BY attribution: always visible) ----------------------------------- */
+/* ---- Model credit (CC BY attribution on menu screens) ----------------------------------- */
 .credit {
   position: fixed;
   left: 12px;
@@ -1229,4 +1229,126 @@ body {
   .ui-hud[data-shift='3'] .ui-hud-gear {
     animation: none;
   }
+}
+
+.ui-title .ui-brand {
+  font: italic 900 clamp(42px, 5.8vw, 84px)/.86 "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: -.065em;
+  max-width: 5em;
+  color: #fff6e4;
+}
+.ui-title .ui-tagline {
+  font: 600 11px/1.4 var(--ui-mono);
+  letter-spacing: .13em;
+  text-transform: uppercase;
+  color: #ffce94;
+}
+.ui-title .ui-button { border-radius: 4px; }
+.ui-title .ui-menu { max-width: 280px; }
+@media (max-height: 550px) {
+  .ui-title .ui-brand { font-size: 36px; max-width: none; }
+  .ui-title .ui-tagline { margin: 8px 0 12px; }
+}
+.ui-bend {
+  position: absolute;
+  right: 16px;
+  bottom: 100%;
+  padding: 6px 12px;
+  background: #131716cc;
+  color: #ffcf92;
+  font: 600 15px var(--ui-mono);
+  white-space: pre;
+  border-left: 3px solid;
+}
+.ui-bend:empty { display: none; }
+.ui-bend.brake { color: #fff; background: #af321e; }
+
+/* Keep the centre of the windscreen clear. */
+.ui:not([data-mode="driving"]) :is(.ui-drive-tools, .ui-pedals) { display:none; }
+body:has(.ui[data-mode="driving"]) .credit { display: none; }
+.ui-drive-tools {
+  position: absolute;
+  top: max(16px, env(safe-area-inset-top));
+  right: 2.4vw;
+  display: flex;
+  gap: 6px;
+  pointer-events: auto;
+}
+.ui-drive-tools .ui-button {
+  height: 34px;
+  background: #101613b8;
+  border-radius: 6px;
+  font-size: 12px;
+  padding: 0 12px;
+}
+.ui-drive-tools .ui-button:hover { background: #101613; }
+.ui-drive-tools .ui-button-hint { color: var(--ui-accent); opacity: 1; }
+.ui-hud {
+  width: 244px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: linear-gradient(120deg, #0e1312a6, #111510db);
+}
+.ui-hud-top { font: 600 10px/1.2 var(--ui-mono); letter-spacing: .1em; }
+.ui-hud-section { color: #ffd095; }
+.ui-hud-times { font-family: var(--ui-mono); }
+.ui-hud-laptime { font-size: 14px; }
+.ui-hud-main { align-items:center; gap:10px; }
+.ui-hud-speed { display:flex; align-items:baseline; gap:8px; }
+.ui-hud-speed-value { font: italic 700 48px/.96 "Helvetica Neue", Arial, sans-serif; letter-spacing:-.045em; }
+.ui-hud-speed-unit { font-size:9px; letter-spacing:.06em; }
+.ui-hud-gear { width:40px; height:46px; border-radius:5px; }
+.ui-hud-gear-value { font-size:26px; margin-top:5px; }
+.ui-hud-lights i { width:4px; height:4px; }
+.ui-silhouette.is-hud:not(.is-damaged) { display:none; }
+.ui-silhouette.is-hud.is-damaged { position:absolute; right:calc(100% + 8px); background:#101613ba; border-radius:6px; }
+@media (pointer:coarse) {
+  .ui-silhouette.is-hud.is-damaged { right:0; top:100%; }
+}
+.ui-pedals { display:none; }
+.ui-title .ui-menu .is-primary { height:48px; font-weight:700; margin-bottom:6px; }
+.ui-title .ui-menu .is-primary:hover { background:#ffcf91; }
+.ui-head h2, .ui-pause-title { font-weight:750; letter-spacing:-.035em; }
+.ui-group-title { color:#ffcf92; }
+@media (pointer:coarse) {
+  .ui-pedals {
+    position:absolute;
+    left:4vw; right:4vw; bottom:max(16px, env(safe-area-inset-bottom));
+    display:flex; justify-content:space-between;
+  }
+  .ui-pedals div { display:flex; gap:8px; }
+  .ui-pedals button {
+    pointer-events:auto; touch-action:none; -webkit-touch-callout:none;
+    width:clamp(54px,14vw,82px); height:clamp(52px,12vh,80px);
+    background:#131917bf; border:1px solid #ffffff45; border-radius:13px;
+    font:700 14px var(--ui-font); color:white;
+  }
+  .ui-pedals div:first-child button { font-size:26px; }
+  .ui-pedals button:active { background:#ffba63; color:#241407; }
+  .ui-drive-tools .ui-button-hint, .ui-head-hint, .ui-menu .ui-button-hint { display:none; }
+  .ui-drive-tools { top:10px; right:12px; }
+  .ui-drive-tools .ui-button { height:40px; }
+  .ui-hud { top:12px; bottom:auto; left:12px; right:auto; transform:scale(.72); transform-origin:top left; }
+  .ui-bend { bottom:auto; top:100%; left:0; right:auto; }
+}
+@media (max-width: 620px) {
+  .ui-screen.is-title { justify-content:center; }
+  .ui-title { margin-bottom:2vh; }
+  .ui-title .ui-brand { max-width:none; font-size:clamp(29px,9vw,45px); }
+  .ui-title .ui-menu { max-width:none; }
+  .ui-title .ui-tagline { margin:8px 0 16px; }
+  .ui-screen { padding:12px; }
+  .ui-screen.is-garage { padding-bottom:26px; }
+  .ui-head, .ui-garage-foot { padding:10px 12px; }
+  .ui-garage-body, .ui-scroll { padding-inline:12px; }
+  .ui-garage-actions .ui-button { padding:0 8px; }
+  .ui-row { flex-wrap:wrap; }
+  .ui-segment { padding-inline:5px; }
+  .ui-title { padding:12px; background:linear-gradient(0deg,#101410a6,transparent); }
+}
+@media (max-height: 500px) {
+  .ui-title .ui-menu .ui-button { height:32px; }
+  .ui-title { margin-bottom:8px; }
+  .ui-screen { padding:12px 20px; }
+  .ui-hud-times { display:none; }
 }

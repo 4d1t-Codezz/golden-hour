@@ -28,9 +28,9 @@ const PAD_ACTIONS = [
 ];
 
 // Keyboard steering is digital: it ramps toward full lock, slower at speed, and recentres faster.
-const KEY_STEER_RATE = 5;
-const KEY_STEER_SPEED_REFERENCE = 25;
-const KEY_STEER_RETURN_RATE = 8;
+const KEY_STEER_RATE = 7.8;
+const KEY_STEER_SPEED_REFERENCE = 32;
+const KEY_STEER_RETURN_RATE = 11;
 // A key press still takes a moment of pedal travel, which keeps a 520 hp car from snapping.
 const KEY_THROTTLE_RISE = 6;
 const KEY_THROTTLE_FALL = 10;
@@ -55,7 +55,7 @@ export function controlsFromKeys(held) {
 export function applyDeadzone(value, deadzone) {
   const magnitude = Math.abs(value);
   if (!(magnitude > deadzone)) return 0;
-  return (Math.sign(value) * Math.min(1, (magnitude - deadzone) / (1 - deadzone)));
+  return Math.sign(value) * Math.min(1, (magnitude - deadzone) / (1 - deadzone));
 }
 
 const buttonValue = (pad, index) => {
@@ -129,6 +129,9 @@ function firstGamepad() {
 
 export function createInput(target = window) {
   const held = new Set();
+  // Preserve direction taps that begin and end between rendered frames.
+  const taps = new Set();
+  const touch = new Set();
   const pressed = [];
   const padButtonsDown = new Set();
   let padControls = null;
@@ -138,6 +141,7 @@ export function createInput(target = window) {
     // Form controls (the HUD quality select) keep their own keyboard behaviour.
     if (event.target instanceof HTMLElement && event.target.closest('select, input, textarea')) return;
     if (DRIVING_KEYS.has(event.code)) {
+      if (!event.repeat && (LEFT_KEYS.includes(event.code) || RIGHT_KEYS.includes(event.code))) taps.add(event.code);
       held.add(event.code);
       event.preventDefault();
     }
@@ -145,7 +149,11 @@ export function createInput(target = window) {
   });
   target.addEventListener('keyup', (event) => held.delete(event.code));
   // Keys released while the page is in the background would otherwise stay held forever.
-  target.addEventListener('blur', () => held.clear());
+  target.addEventListener('blur', () => {
+    held.clear();
+    taps.clear();
+    touch.clear();
+  });
 
   // Gamepads have no events for buttons or axes, so they are sampled whenever input is read.
   function pollGamepad() {
@@ -160,18 +168,29 @@ export function createInput(target = window) {
   }
 
   return {
+    touch(code, down) {
+      if (down) {
+        touch.add(code);
+        if (code === 'KeyA' || code === 'KeyD') taps.add(code);
+      } else touch.delete(code);
+    },
     /**
      * Filtered controls for this frame. `dt` (seconds) drives the keyboard ramps and `speed`
      * (m/s) slows keyboard steering at speed.
      */
     controls(dt = 1 / 60, speed = 0) {
       pollGamepad();
-      const raw = mergeControls(controlsFromKeys(held), padControls);
+      const active = touch.size ? new Set([...held, ...touch]) : held;
+      const keys = controlsFromKeys(active);
+      if (taps.size && !LEFT_KEYS.some((code) => active.has(code)) && !RIGHT_KEYS.some((code) => active.has(code)))
+        keys.steer = controlsFromKeys(taps).steer;
+      taps.clear();
+      const raw = mergeControls(keys, padControls);
       filtered = filterControls(filtered, raw, dt, speed);
       return { ...filtered, handbrake: raw.handbrake };
     },
     /** True while any driving key or gamepad control is held: parked accumulation must wait for hands off. */
-    isDriving: () => held.size > 0 || padControls !== null,
+    isDriving: () => touch.size > 0 || held.size > 0 || padControls !== null,
     /** Returns and clears the one-shot key presses (and mirrored pad buttons) since the last call, in order. */
     takePressed() {
       pollGamepad();
@@ -179,6 +198,8 @@ export function createInput(target = window) {
     },
     /** Zeroes the filtered controls, e.g. after a reset, so a held ramp does not carry over. */
     reset() {
+      touch.clear();
+      taps.clear();
       filtered = { throttle: 0, brake: 0, steer: 0 };
     },
   };

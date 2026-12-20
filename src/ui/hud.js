@@ -29,6 +29,8 @@ function textSetter(node) {
  */
 export function createHud(container, { onTierChange }) {
   // ---- Driving cluster --------------------------------------------------------------------
+  const advisory = el('div', {class: 'ui-bend'});
+  const setAdvisory = textSetter(advisory);
   const section = el('span', { class: 'ui-hud-section' });
   const lapCount = el('span', { class: 'ui-hud-lapcount' });
   const lapTime = el('span', { class: 'ui-hud-laptime' });
@@ -44,6 +46,7 @@ export function createHud(container, { onTierChange }) {
   const cluster = el(
     'div',
     { class: 'ui-hud', 'aria-hidden': 'true' },
+    advisory,
     el('div', { class: 'ui-hud-top' }, section, lapCount),
     el('div', { class: 'ui-hud-times' }, lapTime, bestTime),
     el(
@@ -104,6 +107,10 @@ export function createHud(container, { onTierChange }) {
     }
 
     setSection(sectionLabel(state.section));
+    const bend = state.bend;
+    const entry = bend && Math.round(speedInUnits(bend.target, unitSetting) / 5) * 5;
+    setAdvisory(bend ? `${bend.left ? '↰' : '↱'}  ${bend.brake ? 'BRAKE  ·  ' : ''}${entry} ${unitLabel(unitSetting)}` : '');
+    advisory.classList.toggle('brake', Boolean(bend?.brake));
     if (now - lastLapRefresh >= LAP_TEXT_INTERVAL_MS && state.lap) {
       lastLapRefresh = now;
       const lap = state.lap;

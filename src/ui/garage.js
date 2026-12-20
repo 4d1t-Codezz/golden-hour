@@ -30,14 +30,40 @@ function presetCard(preset, onPick) {
     { type: 'button', class: 'ui-preset', 'data-preset': preset.id, onclick: () => onPick(preset) },
     el(
       'span',
-      { class: 'ui-preset-chip', style: `--paint:${paint};--accent:${accent};--stripe:${stripes === 'none' ? 'transparent' : stripeColor}` },
+      {
+        class: 'ui-preset-chip',
+        style: `--paint:${paint};--accent:${accent};--stripe:${stripes === 'none' ? 'transparent' : stripeColor}`,
+      },
       el('i'),
     ),
     el('span', { class: 'ui-preset-name', text: preset.name }),
   );
 }
 
-export function createGaragePanel({ storage, onChange, onToast }) {
+export function createGaragePanel({ storage, onChange, onModel, onToast }) {
+  let model = 'gt3';
+  try {
+    const value = storage?.getItem('drive.model');
+    if (['sera', 'corsa', 'gt3'].includes(value)) model = value;
+  } catch {}
+  const selector = segmented(
+    [
+      { value: 'sera', label: 'Vela GT' },
+      { value: 'corsa', label: 'Vela Corsa' },
+      { value: 'gt3', label: '911 GT3 RS' },
+    ],
+    model,
+    (next) => {
+      model = next;
+      onModel(next);
+      try {
+        storage?.setItem('drive.model', model);
+      } catch {
+        onToast?.('Car selected for this session');
+      }
+    },
+    'Car',
+  );
   let saved = loadLivery(storage);
   let livery = { ...saved };
 
@@ -101,11 +127,13 @@ export function createGaragePanel({ storage, onChange, onToast }) {
   };
 
   const group = (title, ...rows) => el('div', { class: 'ui-group' }, el('h3', { class: 'ui-group-title', text: title }), ...rows);
-  const stacked = (label, control) => el('div', { class: 'ui-row is-stacked' }, el('div', { class: 'ui-row-label' }, el('span', { text: label })), control);
+  const stacked = (label, control) =>
+    el('div', { class: 'ui-row is-stacked' }, el('div', { class: 'ui-row-label' }, el('span', { text: label })), control);
 
   const body = el(
     'div',
     { class: 'ui-garage-body' },
+    group('Car', selector.element),
     group('Presets', presets),
     group(
       'Paint',
@@ -180,6 +208,9 @@ export function createGaragePanel({ storage, onChange, onToast }) {
   paintStatus();
   return {
     element,
+    get model() {
+      return model;
+    },
     get livery() {
       return livery;
     },

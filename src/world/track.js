@@ -39,6 +39,7 @@ const MIN_BARRIER_RUN = 15;
 function sideKinds(sectionKind, dropOrRise) {
   if (sectionKind === 'tunnel') return 'wall';
   if (sectionKind === 'bridge') return 'parapet';
+  if (sectionKind === 'forest') return 'guardrail';
   if (sectionKind === 'town') return 'curb';
   if (dropOrRise < -DROP_FOR_GUARDRAIL) return 'guardrail';
   if (sectionKind === 'mountain' && dropOrRise > RISE_FOR_WALL) return 'wall';
