@@ -71,7 +71,7 @@ export function absorbShortRuns(kinds, minRun) {
  * it. Everything is deterministic.
  */
 export function createTrack(plan = TRACK_PLAN, freeway = false) {
-  const geometry = buildTrackGeometry(plan);
+  const geometry = Array.isArray(plan) ? buildTrackGeometry(plan) : plan;
   const { length, spacing, count, samplesXZ, tangentsXZ, heights, banking, sections, kinds } = geometry;
   const halfWidth = freeway ? 10.6 : ROAD_HALF_WIDTH;
   const grid = buildSegmentGrid(samplesXZ);

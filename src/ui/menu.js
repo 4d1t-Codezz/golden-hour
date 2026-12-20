@@ -291,7 +291,7 @@ export function createUI(options = {}) {
       el(
         'div',
         { class: 'ui-scroll ui-credits' },
-        el('p', { class: 'ui-credits-lead', text: 'Everything you drive through — terrain, forest, sky, track and engine sound — is generated in your browser when the game loads.' }),
+        el('p', { class: 'ui-credits-lead', text: 'Golden Hour combines generated scenery with mapped Houston buildings and licensed 3D cars.' }),
         el(
           'dl',
           {},
@@ -303,6 +303,12 @@ export function createUI(options = {}) {
             ' by musiss. Modified materials, wing and registration plate. Wheels also used on both Vela variants. Licensed ',
             el('a', { href: 'https://creativecommons.org/licenses/by/4.0/', target: '_blank', rel: 'noopener', text: 'CC BY 4.0' }),
           ),
+          el('dt', { text: 'M4 Competition' }),
+          el('dd', {}, el('a', { href: 'https://sketchfab.com/3d-models/bmw-m4-competition-m-package-5c0a2dafb1ad408d9fc9eeef9aee531b', target: '_blank', rel: 'noopener', text: 'BMW M4 Competition M Package' }), ' by SRT Performance, CC BY 4.0. Adapted materials and wheels.'),
+          el('dt', { text: 'Houston roads' }),
+          el('dd', {}, el('a', { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener', text: '© OpenStreetMap contributors' }), ' under ODbL.'),
+          el('dt', { text: 'Houston buildings' }),
+          el('dd', { text: 'City of Houston, Houston-Galveston Area Council and Harris County GIS.' }),
           el('dt', { text: 'Rendering' }),
           el('dd', {}, el('a', { href: 'https://threejs.org', target: '_blank', rel: 'noopener', text: 'three.js' }), ' (MIT licence)'),
           el('dt', { text: 'Typeface' }),

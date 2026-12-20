@@ -1,6 +1,7 @@
 import { berlinetta } from './berlinetta.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { DEFAULT_LIVERY, finishParams, roundelColor, sanitizeLivery } from '../game/livery.js';
@@ -1251,7 +1252,80 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
 
     const stock = [...body.children];
     const variants = new Map();
-    setModel = (name) => {
+    let bmwLoading;
+    let selectedModel;
+    const stockWheels = [];
+    const bmwWheels = [];
+    async function loadBMW() {
+      const url = new URL('../../assets/car/bmw_m4.glb', import.meta.url).href;
+      const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url);
+      scene.updateMatrixWorld(true);
+      const shell = new THREE.Group();
+      const toCar = new THREE.Matrix4().makeScale(.228, .238, .231)
+        .multiply(new THREE.Matrix4().makeTranslation(.673, 0, -.08));
+      const trim = [];
+      const parts = new Map(WHEEL_NAMES.map(name => [name, []]));
+      scene.traverse(object => {
+        if (!object.isMesh) return;
+        const material = object.material.name.toLowerCase();
+        if (material.includes('livery')) return;
+        const transform = toCar.clone().multiply(object.matrixWorld);
+        if (/rim|caliper/.test(material)) {
+          const part = material.includes('caliper') ? PART.CALIPER
+            : material.includes('rim001') ? PART.TYRE : PART.RIM;
+          const geometry = bakeGeometry(object, transform, part);
+          const vertices = geometry.attributes.position;
+          const indices = new Map(WHEEL_NAMES.map(name => [name, []]));
+          const array = geometry.index.array;
+          const centre = new THREE.Vector3();
+          for (let i = 0; i < array.length; i += 3) {
+            centre.set(vertices.getX(array[i]), 0, vertices.getZ(array[i]));
+            indices.get(wheelName(centre)).push(array[i], array[i + 1], array[i + 2]);
+          }
+          for (const [name, index] of indices) {
+            if (!index.length) continue;
+            const piece = geometry.clone();
+            piece.setIndex(index);
+            parts.get(name).push(piece);
+          }
+          return;
+        }
+        const part = material.includes('redlight') ? PART.TAIL_LIGHT
+          : material.includes('led') ? PART.DRL : material.includes('logo') ? PART.BADGE : PART.SATIN_BLACK;
+        const geometry = bakeGeometry(object, transform, part);
+        if (material.includes('body15')) shell.add(new THREE.Mesh(geometry, paintMaterial));
+        else if (material.includes('windows')) shell.add(new THREE.Mesh(geometry, glassMaterial));
+        else trim.push(geometry);
+      });
+      shell.add(new THREE.Mesh(mergeOrThrow(trim, 'M4 trim'), trimMaterial));
+      for (const name of WHEEL_NAMES) {
+        const isFront = name.includes('Front');
+        const isLeft = name.includes('Left');
+        const centre = new THREE.Vector3(isLeft ? .77 : -.77, .366, isFront ? 1.295 : -1.348);
+        const pivot = new THREE.Group();
+        pivot.position.copy(centre);
+        const spin = new THREE.Group();
+        for (const geometry of parts.get(name)) geometry.translate(-centre.x, -centre.y, -centre.z);
+        spin.add(new THREE.Mesh(mergeOrThrow(parts.get(name), name), wheelMaterial));
+        pivot.add(spin);
+        group.add(pivot);
+        pivot.visible = false;
+        pivot.traverse(object => object.layers.enable(LAYER.MIRROR));
+        bmwWheels.push({ pivot, spin, isFront, isLeft, restY: centre.y });
+      }
+      shell.traverse(object => object.layers.enable(LAYER.MIRROR));
+      shell.visible = false;
+      variants.set('m4', shell);
+      body.add(shell);
+      return shell;
+    }
+    setModel = async (name) => {
+      selectedModel = name;
+      if (name === 'm4' && !variants.has(name)) {
+        bmwLoading ??= loadBMW().catch(error => { bmwLoading = null; throw error; });
+        await bmwLoading;
+        if (selectedModel !== name) return;
+      }
       if (['sera','corsa'].includes(name) && !variants.has(name)) {
         const shell = berlinetta(PART, asCarGeometry, mergeOrThrow, paintMaterial, trimMaterial, name === 'corsa');
         shell.traverse(object => object.layers.enable(LAYER.MIRROR));
@@ -1260,6 +1334,10 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       }
       for (const mesh of stock) mesh.visible = !variants.has(name);
       for (const [key, shell] of variants) shell.visible = key === name;
+      for (const wheel of stockWheels) wheel.pivot.visible = name !== 'm4';
+      for (const wheel of bmwWheels) wheel.pivot.visible = name === 'm4';
+      wheels.splice(0, wheels.length, ...(name === 'm4' ? bmwWheels : stockWheels));
+      applyDamage();
     };
 
     // Wheels. pivot (steers, at the hub) -> spin (rolls) -> one merged mesh in hub space.
@@ -1279,7 +1357,9 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       spin.add(mesh);
       pivot.add(spin);
       group.add(pivot);
-      wheels.push({ pivot, spin, isFront: centre.z > 0, isLeft: centre.x > 0, restY: pivot.position.y });
+      const wheel = { pivot, spin, isFront: centre.z > 0, isLeft: centre.x > 0, restY: pivot.position.y };
+      wheels.push(wheel);
+      stockWheels.push(wheel);
     }
 
     group.traverse((object) => object.layers.enable(LAYER.MIRROR));

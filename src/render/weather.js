@@ -33,17 +33,17 @@ export function houstonLight({ hour, sky }) {
     haze = sky === 'haze';
   light.uSunDir.value.set(Math.cos(phase), Math.max(0.065, 0.98 * altitude), 0.24).normalize();
   light.uSunColor.value
-    .setRGB(0.055 + day * 3.85, 0.074 + day * (1.49 + high * 1.92), 0.135 + day * (0.52 + high * 2.42))
+    .setRGB(0.027 + day * 2.64, 0.033 + day * (1.54 + high * .8), 0.058 + day * (1.08 + high * 1.19))
     .multiplyScalar(mist ? 0.16 : haze ? 0.81 : 1);
-  light.uSkyAmbient.value.setRGB(0.042 + day * 0.18, 0.057 + day * 0.22, 0.11 + day * 0.235);
+  light.uSkyAmbient.value.setRGB(0.032 + day * 0.14, 0.046 + day * 0.19, 0.076 + day * 0.285);
   light.uGroundAmbient.value.setRGB(0.026 + 0.115 * day, 0.029 + 0.104 * day, 0.049 + 0.04 * day);
   const twilight = 1 - Math.min(1, Math.abs(altitude) * 4);
   light.uFogColor.value.setRGB(
-    0.032 + day * 0.37 + 0.25 * twilight,
-    0.032 + day * 0.42 - 0.07 * twilight,
-    0.068 + day * 0.45 - 0.1 * twilight,
+    0.017 + day * 0.25 + 0.094 * twilight,
+    0.025 + day * 0.28 + 0.004 * twilight,
+    0.052 + day * 0.34 - 0.018 * twilight,
   );
-  light.uFogDensity.value = 1 / (mist ? 510 : haze ? 1200 : 1500 + day * 810);
+  light.uFogDensity.value = 1 / (mist ? 510 : haze ? 1200 : 2150 + day * 1350);
   light.uNight.value = 1 - day * (1 - 0.37 * twilight);
   light.uWetness.value = mist ? 1 : 0;
   light.uCloudCoverage.value = mist ? 0.82 : haze ? 0.52 : 0.33;

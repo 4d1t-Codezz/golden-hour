@@ -111,13 +111,16 @@ test('road is the closed track sampled every ~2 m with the start pose in the rig
 });
 
 test('the road ribbon follows the track elevation and banking', () => {
-  const position = road.mesh.geometry.attributes.position;
-  const columns = 7;
-  for (let i = 0; i < track.count; i += 37) {
-    for (let c = 0; c < columns; c++) {
-      const k = i * columns + c;
+  const chunks = road.mesh.children;
+  for (const [index, chunk] of chunks.entries()) {
+    const position = chunk.geometry.attributes.position;
+    for (let k = 0; k < position.count; k += 13) {
       const expected = track.project(position.getX(k), position.getZ(k)).height;
-      assert.ok(Math.abs(position.getY(k) - expected) < 0.02, `ring ${i} column ${c}`);
+      assert.ok(Math.abs(position.getY(k) - expected) < 0.02, `chunk ${index} vertex ${k}`);
+    }
+    if (index > 0) {
+      const previous = chunks[index - 1].geometry.attributes.position;
+      assert.deepEqual(Array.from(previous.array.slice(-6)), Array.from(position.array.slice(0, 6)));
     }
   }
 });

@@ -1,3 +1,4 @@
+import { HOUSTON_START } from './world/houstonTrack.js';
 import {loadSession,saveSession} from './game/session.js';
 import {setWeather,houstonLight} from './render/weather.js';
 import { openGraphics } from './render/context.js';
@@ -86,6 +87,7 @@ function createSceneTarget(width, height) {
 }
 
 async function main() {
+  document.body.classList.toggle('is-houston', new URLSearchParams(location.search).get('mode') === 'houston');
   document.querySelector('#loading .ui-loading-label').textContent = 'Starting graphics';
   const {canvas, context} = await openGraphics(document.getElementById('view'));
   if (!context) {
@@ -129,7 +131,15 @@ async function main() {
     onRepairCar: () => repairCar(),
     onQuitToMenu: () => quitToMenu(),
     onSettingsChange: (settings) => applySettings(settings),
-    onModel: model => { carModel.setModel(model); invalidated = true; },
+    onModel: async model => {
+      try {
+        await carModel.setModel(model);
+        invalidated = true;
+      } catch (error) {
+        console.warn('Could not load the selected car', error);
+        ui.toast('The selected car could not load');
+      }
+    },
     onLiveryChange: (livery) => {
       carModel.setLivery(livery);
       // The parked image is converged and no longer re-rendered: the new paint must restart it.
@@ -212,7 +222,7 @@ async function main() {
   let currentTargetIndex = 0;
 
   // ---- The car: simulation, collisions, damage ---------------------------------------------
-  const startS = freeway ? 20 : track.sections.find(section => section.kind === 'forest').start + 22;
+  const startS = freeway ? HOUSTON_START : track.sections.find(section => section.kind === 'forest').start + 22;
   const start = track.lanePose(startS);
   const car = createVehicle(start.x, start.z, start.heading);
   let traffic=createTraffic(track,startS,freeway,freeway?session:undefined);
@@ -841,7 +851,7 @@ async function main() {
 
   ui.setLoadingProgress(0.75, 'Loading car');
   await carModel.ready;
-  carModel.setModel(ui.model);
+  await carModel.setModel(ui.model).catch(error => console.warn("Could not load saved car", error));
   ui.setLoadingProgress(1, 'Ready');
   // ?debug skips the menus so scripted checks and screenshots start on the road.
   ui.finishLoading(debugMode ? null : 'title');

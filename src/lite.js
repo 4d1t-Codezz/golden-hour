@@ -1,6 +1,6 @@
 // Canvas 2D fallback. Use the same world coordinates, tyre forces and road
 // barriers as the WebGL game. Project metres onto a rotating overhead map.
-import {createHoustonTrack} from './world/houstonTrack.js';
+import {HOUSTON_START, createHoustonTrack} from './world/houstonTrack.js';
 import {createTraffic} from './game/traffic.js';
 import {loadSession,saveSession} from './game/session.js';
 import {freewayPanel} from './ui/freewayPanel.js';
@@ -19,7 +19,7 @@ export function startLite(canvas) {
   const session=loadSession();
   const track = freeway?createHoustonTrack():createTrack();
   const collision = createCollision({ track });
-  const start = freeway?20:track.sections.find((section) => section.kind === 'forest').start + 22;
+  const start = freeway?HOUSTON_START:track.sections.find((section) => section.kind === 'forest').start + 22;
   const pose = track.lanePose(start);
   const car = createVehicle(pose.x, pose.z, pose.heading);
   let traffic=createTraffic(track,start,freeway,freeway?session:undefined);

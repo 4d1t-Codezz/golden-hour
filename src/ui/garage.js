@@ -44,13 +44,14 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
   let model = 'gt3';
   try {
     const value = storage?.getItem('drive.model');
-    if (['sera', 'corsa', 'gt3'].includes(value)) model = value;
+    if (['sera', 'corsa', 'gt3', 'm4'].includes(value)) model = value;
   } catch {}
   const selector = segmented(
     [
       { value: 'sera', label: 'Vela GT' },
       { value: 'corsa', label: 'Vela Corsa' },
       { value: 'gt3', label: '911 GT3 RS' },
+      { value: 'm4', label: 'M4 Competition' },
     ],
     model,
     (next) => {

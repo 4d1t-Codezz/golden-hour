@@ -1,3 +1,4 @@
+import { createHoustonBuildings } from './houstonBuildings.js';
 import * as T from 'three';
 import { createRoad } from './road.js';
 import { createSky } from './sky.js';
@@ -56,10 +57,6 @@ export function createHouston(renderer) {
   const { group, put, finish } = scenery();
   const concrete = 0x918e84,
     steel = 0x54575b;
-  const rand = (i) => {
-    const n = Math.sin(i * 114.1) * 43261;
-    return n - Math.floor(n);
-  };
   function block(s, x, y, w, h, d, col, style = 0) {
     const p = track.lanePose(s, x);
     const pitch = -Math.atan((track.roadHeightAt(s + 2) - track.roadHeightAt(s - 2)) / 4);
@@ -76,56 +73,19 @@ export function createHouston(renderer) {
         block(s, side * 8.26, 11.86, 1.35, 0.12, 0.53, 0xffd590, 3);
       }
     }
+    // The main deck has a continuous underside on elevated stretches.
+    block(s, 0, -1.0, 21.7, 0.7, 8.6, concrete);
+    if (s % 40 === 0) {
+      const p = track.lanePose(s, 0);
+      if (p.y > 3.4) put(0, p.x, p.y / 2, p.z, 2.3, p.y, 4, p.heading, concrete);
+    }
     // Neighbouring carriageway beyond the median.
     block(s, -21.8, -0.64, 21.6, 1.21, 8.85, 0x393a3c);
     block(s, -32, 0.41, 0.52, 1, 8.95, concrete);
-    if (s % 48 === 0) {
-      for (const side of [-1, 1]) {
-        const setback = side * (58 + rand(s + side) * 120);
-        const p = track.lanePose(s, setback);
-        const height = 17 + 105 * rand(s + side + 12) ** 3;
-        const w = 18 + rand(s + 32) * 21;
-        const yaw = (Math.round((p.heading * 2) / Math.PI) * Math.PI) / 2;
-        const palette = [0x425564, 0x97948a, 0x536f78, 0x796e68];
-        const tint = palette[Math.floor(rand(s + side + 23) * 4)];
-        const depth = 20 + rand(s + 1) * 21;
-        const top = height - 10;
-        function tier(y, width, h, d, style = 0, color = steel) {
-          put(style, p.x, y, p.z, width, h, d, yaw, color);
-        }
-        tier(height / 2 - 10, w, height, depth, 1, tint);
-        tier(top, w + 0.5, 0.76, depth + 0.5);
-        tier(top + 1.9, w * 0.51, 3.4, depth * 0.52);
-        if (height > 55) {
-          const crown = rand(s + side + 11) > 0.46;
-          if (crown) {
-            tier(top + 6, w * 0.79, 12, depth * 0.8, 1, tint);
-            tier(top + 12, w * 0.8, 0.37, depth * 0.81, 3, side > 0 ? 0x598db5 : 0xdba35f);
-            tier(top + 14, w * 0.47, 4, depth * 0.52);
-          } else {
-            tier(top + 8, 0.32, 16, 0.32);
-            tier(top + 16, 0.65, 0.68, 0.65, 3, 0xde2014);
-          }
-          for (const sign of [-1, 1]) {
-            put(
-              0,
-              p.x + sign * w * 0.432 * Math.cos(yaw),
-              height * 0.5 - 9,
-              p.z - sign * w * 0.432 * Math.sin(yaw),
-              1.15,
-              height + 2,
-              depth + 0.8,
-              yaw,
-              steel,
-            );
-          }
-        }
-      }
-    }
   }
-  put(0, 0, -11, 0, 6200, 1, 6200, 0, 0x4a5036);
+  put(0, 0, -0.65, 0, 14500, 1, 14500, 0, 0x434337);
   // Crossings and rising curved flyovers, on piers outside the traffic lanes.
-  for (const station of [164, 830, 1830, 2340, 3070, 3890, 4660, 5190, 6130, 7260, 8500, 9120]) {
+  for (const station of [track.length - 920, ...track.sections.slice(1).map((section) => section.start - 760)]) {
     const p = track.lanePose(station, 0);
     for (const tier of [0, 1]) {
       const yaw = p.heading + (tier ? -0.91 : 1.29);
@@ -139,7 +99,7 @@ export function createHouston(renderer) {
         for (const side of [-1, 1])
           put(0, x + side * 6.3 * Math.cos(angle), y + 1, z - side * 6.3 * Math.sin(angle), 0.42, 0.9, 10.4, angle, concrete, -0.014);
         if (i % 4 === 0 && track.project(x, z).distance > 35) {
-          put(0, x, (y - 11) / 2, z, 2.7, y + 10, 3, angle, concrete);
+          put(0, x, y / 2, z, 2.7, y, 3, angle, concrete);
           put(0, x, y - 1.7, z, 10, 2, 3, angle, concrete);
         }
       }
@@ -172,7 +132,7 @@ export function createHouston(renderer) {
     forceUpdate() {},
     instanceCounts: () => ({ trunks: 0, cards: 0, plants: 0, visible: 0, scattered: 0 }),
   };
-  const terrain = { extent: 3000, heightAt: (x, z) => track.project(x, z).height, surfaceGripAt: () => 1 };
+  const terrain = { extent: 8200, heightAt: (x, z) => track.project(x, z).height, surfaceGripAt: () => 1 };
   return {
     sky,
     track,
@@ -181,7 +141,7 @@ export function createHouston(renderer) {
     forest: empty,
     vegetation: empty,
     tunnel: { update: () => 1, tunnelFactorAt: () => 0 },
-    objects: [sky.mesh, road.mesh, finish()],
+    objects: [sky.mesh, road.mesh, finish(), createHoustonBuildings()],
     colliders: [],
   };
 }

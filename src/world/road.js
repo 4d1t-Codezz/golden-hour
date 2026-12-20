@@ -4,7 +4,8 @@ import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 
 import { createTrack } from './track.js';
 
-const CROSS_SEGMENTS = 6;
+const CROSS_SEGMENTS = 1;
+const RINGS_PER_CHUNK = 144;
 const TARGET_DASH_PERIOD = 12;
 
 const roadVertexShader = /* glsl */ `
@@ -23,6 +24,7 @@ const roadFragmentShader = /* glsl */ `
 ${LIGHTING_GLSL}
 ${GROUND_NOISE_GLSL}
 
+uniform sampler2D uAsphalt;
 uniform sampler2D uMirrorMap;
 uniform mat4 uMirrorMatrix;
 uniform float uMirrorEnabled;
@@ -151,10 +153,12 @@ void main() {
   float stoneAverage = 0.2 * 0.17 * (1.0 - stoneFade);
 
   vec3 binder = srgbToLinear(vec3(0.235, 0.235, 0.232)) * (1.0 + 0.08 * age);
-  vec3 asphalt = binder * (1.0 + 0.34 * grain + 0.24 * blotches);
+  vec3 asphalt = binder * (1.0 + 0.24 * grain + 0.13 * blotches);
   asphalt += srgbToLinear(vec3(0.44, 0.43, 0.41)) * (stones * (0.4 + 0.6 * hash21(stoneCell + 5.0)) + stoneAverage) * 0.15;
   asphalt = mix(asphalt, asphalt * 0.72, smoothstep(0.25, 0.7, stains) * 0.5);
-  asphalt *= mix(1.0, 0.7, tracks);
+  asphalt *= mix(1.0, 0.79, tracks);
+  vec3 surface = texture2D(uAsphalt, world * .31).rgb;
+  asphalt *= mix(vec3(.62), vec3(1.62), smoothstep(.012, .12, surface));
 
   // --- Repairs: rectangular patches of newer, blacker asphalt with tar-sealed seams --------------
   float cellLength = 17.0;
@@ -179,7 +183,7 @@ void main() {
   float repairPatch = hasPatch * smoothstep(-patchAA, patchAA, patchEdgeDistance);
   float patchSeam = hasPatch * (1.0 - smoothstep(0.04, 0.04 + patchAA, abs(patchEdgeDistance)));
   vec3 freshAsphalt = srgbToLinear(vec3(0.17, 0.17, 0.175)) * (1.0 + 0.15 * grain);
-  asphalt = mix(asphalt, freshAsphalt, repairPatch);
+  asphalt = mix(asphalt, freshAsphalt, repairPatch * .42);
 
   // --- Cracks ----------------------------------------------------------------------------------
   // Mostly longitudinal cracks (traffic and frost open them along the road) in old, unpatched
@@ -258,7 +262,7 @@ void main() {
   // Soaked rim: the asphalt around standing water stays darkest longest.
   float soaked = smoothstep(0.12, 0.38, puddleField);
   float dryness = smoothstep(-0.05, 0.3, fbmFiltered(world * 0.035 + 61.0, footprint * 0.035, 3) + 0.25 * blotches - 0.3 * tracks);
-  float damp = clamp(0.39 + 0.25 * (1.0 - dryness) + 0.36 * soaked, 0.0, 1.0);
+  float damp = clamp(.12 + .29 * (1.0 - dryness) + .32 * soaked + .30 * uWetness, 0.0, 1.0);
   // Water darkens porous asphalt far more than it darkens paint or leaves.
   albedo *= mix(1.0, mix(0.45, 0.85, max(paint, leafCover)), damp);
   albedo *= mix(1.0, 0.7, puddle);
@@ -327,8 +331,9 @@ void main() {
     float reach = smoothstep(1.,4.,local.z)*(1.-smoothstep(26.,62.,local.z));
     float spread = (abs(local.x)-.72)/max(1.,1.1+.106*local.z);
     float beam = exp(-spread*spread)/(1.+.002*local.z*local.z);
-    float pool = length(vec2(mod(along+28.,56.)-28.,absAcross-8.));
-    color += uNight*albedo*(vec3(.59,.66,.75)*beam*reach+vec3(1.12,.64,.32)*exp(-.006*pool*pool));
+    vec2 lampOffset = vec2((mod(along+28.,56.)-28.) / 13., (absAcross-8.) / 5.5);
+    float pool = exp(-dot(lampOffset,lampOffset));
+    color += uNight*albedo*(vec3(.59,.66,.75)*beam*reach+vec3(1.35,.96,.58)*pool);
   }
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);
@@ -340,9 +345,9 @@ void main() {
  * edge) to +1 (right edge); uv.y is metres along the road. The seam ring is duplicated so uv.y
  * reaches `length` without wrapping back to 0.
  */
-function buildRibbonGeometry(track) {
+function buildRibbonGeometry(track, start, stop) {
   const { count, samplesXZ, tangentsXZ, heights, banking, spacing, length } = track;
-  const rings = count + 1;
+  const rings = stop - start + 1;
   const columns = CROSS_SEGMENTS + 1;
   const positions = new Float32Array(rings * columns * 3);
   const uvs = new Float32Array(rings * columns * 2);
@@ -350,7 +355,7 @@ function buildRibbonGeometry(track) {
   const step = length / count;
 
   for (let r = 0; r < rings; r++) {
-    const i = r % count;
+    const i = (start + r) % count;
     const px = samplesXZ[i * 2];
     const pz = samplesXZ[i * 2 + 1];
     const tx = tangentsXZ[i * 2];
@@ -377,7 +382,7 @@ function buildRibbonGeometry(track) {
       normals[k * 3 + 1] = ny;
       normals[k * 3 + 2] = nz;
       uvs[k * 2] = u;
-      uvs[k * 2 + 1] = r * step;
+      uvs[k * 2 + 1] = (start + r) * step;
     }
   }
 
@@ -416,8 +421,15 @@ function buildRibbonGeometry(track) {
 export function createRoad({ track = createTrack() } = {}) {
   const { length } = track;
 
+  const surface = typeof document === 'undefined'
+    ? new THREE.DataTexture(new Uint8Array([61, 61, 61, 255]), 1, 1)
+    : new THREE.TextureLoader().load(new URL('../../assets/surfaces/asphalt.jpg', import.meta.url).href);
+  surface.wrapS = surface.wrapT = THREE.RepeatWrapping;
+  surface.colorSpace = THREE.SRGBColorSpace;
+  surface.anisotropy = 4;
   const material = new THREE.ShaderMaterial({
     uniforms: withShared({
+      uAsphalt: { value: surface },
       uMirrorMap: { value: null },
       uMirrorMatrix: { value: new THREE.Matrix4() },
       uMirrorEnabled: { value: 0 },
@@ -434,9 +446,13 @@ export function createRoad({ track = createTrack() } = {}) {
     polygonOffsetUnits: -2,
   });
 
-  const mesh = new THREE.Mesh(buildRibbonGeometry(track), material);
+  const mesh = new THREE.Group();
   mesh.name = 'road';
-  mesh.layers.enable(LAYER.PROBE);
+  for (let start = 0; start < track.count; start += RINGS_PER_CHUNK) {
+    const portion = new THREE.Mesh(buildRibbonGeometry(track, start, Math.min(track.count, start + RINGS_PER_CHUNK)), material);
+    portion.layers.enable(LAYER.PROBE);
+    mesh.add(portion);
+  }
 
   function setMirror(texture, textureMatrix) {
     material.uniforms.uMirrorMap.value = texture;

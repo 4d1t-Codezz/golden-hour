@@ -18,7 +18,7 @@ test('Houston defaults to dusk and handles invalid or out of range saved setting
 });
 test('Houston loop uses five through lanes with a clear spawn and an empty-road option', () => {
   assert.equal(track.sections.length, 3);
-  assert.ok(track.length > 9800 && track.length < 9900);
+  assert.ok(track.length > 29500 && track.length < 30100);
   assert.equal(createTraffic(track, 20, true, { density: 0 }).cars.length, 0);
   const fleet = createTraffic(track, 20, true, { density: 100 });
   assert.equal(new Set(fleet.cars.map((c) => c.lane)).size, 5);

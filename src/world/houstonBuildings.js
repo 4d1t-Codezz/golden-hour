@@ -1,0 +1,140 @@
+import * as THREE from 'three';
+import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
+import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
+import { footprints } from './houstonFootprints.js';
+
+const vertexShader = `
+varying vec3 p, n;
+varying vec4 facade;
+attribute vec4 facadeData;
+void main() {
+  p = position;
+  n = normal;
+  facade = facadeData;
+  gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.);
+}`;
+
+const fragmentShader = `
+${LIGHTING_GLSL}
+${GROUND_NOISE_GLSL}
+varying vec3 p, n;
+varying vec4 facade;
+void main() {
+  if (uPass==PASS_SHADOW) { gl_FragColor=vec4(1.); return; }
+  vec3 N=normalize(n), V=normalize(cameraPosition-p);
+  float type=facade.z;
+  float seed=facade.w;
+  float tower=step(3.5,type);
+  float office=max(tower,1.-step(1.5,type));
+  float glassBuilding=step(5.5,type)*(1.-step(6.5,type));
+  float wall=1.-max(0.,N.y);
+  vec3 stone=mix(vec3(.22,.17,.133),vec3(.36,.385,.398),hash21(vec2(seed,15.)));
+  vec3 roof=mix(vec3(.085,.09,.091),vec3(.21,.19,.16),hash21(vec2(seed,9.)));
+  float textureNoise=mix(1.,.75+.48*valueNoise(p.xz*.87 + p.y*.73),1.-smoothstep(60.,300.,length(p-cameraPosition)));
+  vec2 grid=facade.xy/vec2(mix(3.35,1.76,tower),mix(3.35,4.12,tower));
+  vec2 aa=min(vec2(.49),max(fwidth(grid),vec2(.004)));
+  vec2 edge=.5-abs(fract(grid)-.5);
+  vec2 border=mix(vec2(.14,.21),vec2(.067,.11),office);
+  border=mix(border,vec2(.035,.045),glassBuilding);
+  vec2 window=smoothstep(-aa*.5,aa*.5,edge-border);
+  float coverage=window.x*window.y*wall;
+  float lod=smoothstep(.24,.8,max(aa.x,aa.y));
+  coverage=mix(coverage,(1.-2.*border.x)*(1.-2.*border.y)*wall,lod);
+  float storefront=1.-smoothstep(2.8,4.4,facade.y);
+  coverage*=max(office,.27 + .45*storefront*step(type,2.5));
+  vec3 R=reflect(-V,N);
+  vec3 env=mix(hazeColor(R),uSkyAmbient,smoothstep(.03,.55,R.y));
+  vec3 glass=vec3(.018,.028,.035) + env*(.15+.27*pow(1.-max(dot(V,N),0.),3.));
+  float room=hash21(vec2(floor(grid.x/3.)+seed,floor(grid.y)));
+  float suite=hash21(vec2(seed,floor(grid.y/2.)));
+  float lit=smoothstep(.78,.89,room*.68+suite*.32+.10*uNight);
+  lit=mix(lit,.12,lod);
+  vec3 lamp=mix(vec3(1.,.58,.28),vec3(.58,.75,1.),hash21(vec2(seed+7.,floor(grid.x/3.))));
+  vec3 color=shadeDiffuse(mix(roof,stone,wall)*textureNoise,N,p,.91);
+  color=mix(color,glass,coverage);
+  color+=coverage*lamp*lit*uNight*(office*.53+.17)*(.55+.45*smoothstep(.19,.8,fract(grid.y)));
+  color+=coverage*uSunColor*.21*pow(max(0.,dot(R,uSunDir)),82.);
+  color+=wall*.055*stone*uNight*(1.-smoothstep(2.,11.,facade.y));
+  gl_FragColor=finalColor(applyFog(color,p),TAG_WORLD);
+}`;
+
+export function createHoustonBuildings() {
+  const material = new THREE.ShaderMaterial({ uniforms: withShared(), vertexShader, fragmentShader });
+  const group = new THREE.Group();
+  const blocks = new Map();
+  for (const [id, [height, type, ring]] of footprints.entries()) {
+    const cx = ring.reduce((sum, point) => sum + point[0], 0) / ring.length;
+    const cz = ring.reduce((sum, point) => sum + point[1], 0) / ring.length;
+    const key = [Math.floor(cx / 340), Math.floor(cz / 340)].join('/');
+    if (!blocks.has(key)) blocks.set(key, { points: [], faces: [] });
+    const { points, faces } = blocks.get(key);
+    const seed = id % 997;
+    function face(vertices, uv) {
+      for (let i = 0; i < 3; i++) {
+        points.push(...vertices[i]);
+        faces.push(...uv[i], type, seed);
+      }
+    }
+    const plan = ring.map(([x, z]) => new THREE.Vector2(x, z));
+    if (!THREE.ShapeUtils.isClockWise(plan)) plan.reverse();
+    function volume(bottom, top, scale, topScale = scale) {
+      const point = (v, y, s) => [cx + (v.x - cx) * s, y, cz + (v.y - cz) * s];
+      for (const [i, a] of plan.entries()) {
+        const b = plan[(i + 1) % plan.length];
+        const w = a.distanceTo(b) * scale;
+        const A = point(a, bottom, scale),
+          B = point(b, bottom, scale);
+        const C = point(a, top, topScale),
+          D = point(b, top, topScale);
+        face(
+          [A, B, C],
+          [
+            [0, bottom],
+            [w, bottom],
+            [0, top],
+          ],
+        );
+        face(
+          [B, D, C],
+          [
+            [w, bottom],
+            [w, top],
+            [0, top],
+          ],
+        );
+      }
+      for (const tri of THREE.ShapeUtils.triangulateShape(plan, [])) {
+        const roof = tri.map((i) => point(plan[i], top, topScale));
+        face(roof.reverse(), [
+          [0, top],
+          [0, top],
+          [0, top],
+        ]);
+      }
+    }
+    if (type === 4) {
+      volume(-0.4, height * 0.72, 1);
+      volume(height * 0.72, height * 0.94, 0.79);
+      volume(height * 0.94, height, 0.79, 0.28);
+    } else if (type >= 5) {
+      volume(-0.4, height * 0.08, 1);
+      volume(height * 0.08, height * 0.97, 0.89);
+      volume(height * 0.97, height, 0.7);
+    } else {
+      volume(-0.4, height, 1);
+      if (type === 3) volume(height, height + 1.7, 1, 0.34);
+      else if (height > 10) volume(height, height + 1.15, 0.56);
+    }
+  }
+  for (const { points, faces } of blocks.values()) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    geometry.setAttribute('facadeData', new THREE.Float32BufferAttribute(faces, 4));
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.layers.enable(LAYER.MIRROR);
+    mesh.layers.enable(LAYER.PROBE);
+    group.add(mesh);
+  }
+  return group;
+}

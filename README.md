@@ -8,7 +8,9 @@ Two single-player drives built with Three.js. Choose a car in the garage, set th
 
 ## Houston freeway
 
-The five-lane, 9.85 km loop connects interpretations of I-610 West Loop, I-10 Katy Freeway and I-69 Southwest Freeway. The [TxDOT Houston map](https://www.txdot.gov/content/dam/docs/division/trv/city-maps/travel-map-houston.pdf) and [West Loop interchange](https://www.txdot.gov/hou610at69.html) informed the route. Distances are compressed, the skyline is procedural and the crossing flyovers are scenery. Stay on the through lanes for a continuous lap.
+The 29.8 km loop follows mapped sections of I-610 West Loop, I-10 Katy Freeway and I-69 Southwest Freeway around Houston. The drive starts on I-10 with downtown ahead. Lane counts, heights, medians, signals and decorative overpasses are adapted for a continuous five-lane drive. Road geometry comes from [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under ODbL, routed with [OSRM](https://project-osrm.org/).
+
+The city meshes use over 5,500 georeferenced [Houston-area LiDAR footprints](https://geohwp.houstontx.gov/arcgis/rest/services/02_BaseData_Boundaries/Other/MapServer/4), [building height records](https://services6.arcgis.com/2yF1BNcZtu43QAOt/ArcGIS/rest/services/BldgDept3D_ExportFeatu_Merge_v2/FeatureServer/0) and [published landmark locations and heights](https://en.wikipedia.org/wiki/List_of_tallest_buildings_in_Houston). The mesh shapes follow the available survey outlines. Façades, roof details and unrecorded heights are approximated.
 
 Open **Freeway setup** from the title or pause menu and choose **Apply changes**. Your browser remembers your choices.
 
@@ -30,7 +32,7 @@ Start a timed lap in the forest and follow the pass through hairpins, a tunnel, 
 
 ## Cars and handling
 
-The garage offers the GT3 RS and two Vela variants. All three share the same seven-speed automatic drivetrain, tyre and suspension model. Car selection saves automatically. Use **Save** for paint changes. The chase camera follows the car's heading with limited lateral movement. The 3D game includes synthesised engine audio and collision damage reports.
+The garage offers the GT3 RS, BMW M4 Competition and two Vela variants. They share the same seven-speed automatic drivetrain, tyre and suspension model. Car selection saves automatically. Use **Save** for paint changes. The chase camera follows the car's heading with limited lateral movement. The 3D game includes synthesised engine audio and collision damage reports.
 
 ## Run locally
 
@@ -66,13 +68,16 @@ Press a controller button after opening the page so the browser can detect it. T
 
 The renderer combines temporal upscaling, volumetric light shafts, a shadow atlas and wet-road reflections. Sunset and night settings adjust the sky, haze, street lamps, headlights and office lighting. The time stays fixed while you drive. [Sol](https://www.overtake.gg/downloads/sol.24914/) for Assetto Corsa was a lighting reference. All weather runs in Three.js.
 
-Nearby traffic uses four textured GLBs from [Mint's CC0 catalogue](https://github.com/mintdotgg/free-3d-models) in `assets/traffic/`. The models are Silver Sedan Car, Bronze Sedan Car, Black Crossover SUV and Blue Hatchback Car. The renderer uses [instancing](https://threejs.org/docs/pages/InstancedMesh.html) and switches to simpler geometry at 78 m. Distant cars and nearby cars can differ in detail at that transition.
+Traffic uses four simplified textured GLBs from [Mint's CC0 catalogue](https://github.com/mintdotgg/free-3d-models) in `assets/traffic/`. The cars retain the same mesh throughout their visible range and fade near its edge. Texture detail, body paint, lamp emission and contact shadows are rendered separately.
+
+Both roads use the [Asphalt Track surface from Poly Haven](https://polyhaven.com/a/asphalt_track), by Dimitrios Savva, under CC0. Road geometry is split into sections so the camera can skip off-screen stretches. Alpine uses lighter tree trunks and rock meshes.
 
 The stone meshes and split wheel spokes are checked in. To regenerate them, run `python scripts/sculpt.py` in a Python environment with Blender's `bpy` module. Playing and building require no Blender installation.
 
 ## Credits
 
 - Car model: ["Porsche 911 Gt3 Rs"](https://sketchfab.com/3d-models/porsche-911-gt3-rs-73a595bff7d5498fa1891c4a78787d26) by musiss, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its materials were replaced and its meshes merged for this renderer. The touring setup lowers and narrows the wing and adds a registration plate. Both original Vela bodies reuse the wheel assemblies.
+- BMW M4 adapted from [BMW M4 Competition M Package](https://sketchfab.com/3d-models/bmw-m4-competition-m-package-5c0a2dafb1ad408d9fc9eeef9aee531b) by SRT Performance, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Uses the [web-optimized GLB](https://github.com/lukaizj/car-mod-saas/blob/main/public/models/ATTRIBUTION.md) with new materials and wheel rig.
 - [three.js](https://threejs.org/) (MIT).
 
 ## Graphics startup

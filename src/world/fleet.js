@@ -101,15 +101,17 @@ async function loadModel(name, modelIndex) {
     uniforms: withShared({
       tailY: { value: [0.89, 1.06, 1.12, 0.9][modelIndex] },
       bodyMap: { value: material.map },
+      finishTint: { value: new T.Color(['#849aaa', '#3e4550', '#335b7b', '#794547'][modelIndex]) },
       surfaceMap: { value: material.metalnessMap || material.map },
     }),
     vertexShader: `
       attribute float stopLight;
-      varying float brake;
+      attribute float distanceAlong;
+      varying float brake, distanceToDriver;
       varying vec2 v;
       varying vec3 p,n,car;
       void main(){
-        car=position;v=uv;brake=stopLight;
+        car=position;v=uv;brake=stopLight;distanceToDriver=distanceAlong;
         p=(instanceMatrix*vec4(position,1.)).xyz;
         n=mat3(instanceMatrix)*normal;
         gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
@@ -117,37 +119,51 @@ async function loadModel(name, modelIndex) {
     fragmentShader: `
       ${LIGHTING_GLSL}
       uniform float tailY;
+      uniform vec3 finishTint;
       uniform sampler2D bodyMap,surfaceMap;
-      varying float brake;
+      varying float brake, distanceToDriver;
       varying vec2 v;
       varying vec3 p,n,car;
       void main(){
+        float coverage=1.-smoothstep(245.,320.,abs(distanceToDriver));
+        if(coverage < fract(52.9829189 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))) discard;
         if(uPass==PASS_SHADOW){gl_FragColor=vec4(1.);return;}
         vec3 N=normalize(n),V=normalize(cameraPosition-p);
         vec3 base=texture2D(bodyMap,v).rgb;
-        float gloss=1.-texture2D(surfaceMap,v).g;
+        vec3 raw=base;
+        float rawLuma=dot(raw,vec3(.2126,.7152,.0722));
+        float reflectivity=1.-texture2D(surfaceMap,v).g;
+        float panel=smoothstep(.035,.19,rawLuma)*smoothstep(.18,.55,reflectivity);
+        float lensMask=smoothstep(.013,.13,raw.r-1.5*max(raw.g,raw.b));
+        panel*=1.-lensMask;
+        base=mix(mix(vec3(rawLuma),raw,.42),finishTint*(.65+.7*rawLuma),.7*panel);
+        float gloss=max(reflectivity*.64,.27+.5*panel);
         vec3 R=reflect(-V,N);
         vec3 env=mix(uGroundAmbient*.16,mix(hazeColor(R),uSkyAmbient,smoothstep(.0,.5,R.y)),smoothstep(-.09,.08,R.y));
         float fresnel=pow(1.-clamp(dot(N,V),0.,1.),4.);
-        vec3 c=shadeDiffuse(base,N,p,.88);
-        c+=gloss*(.08+.7*fresnel)*env;
-        c+=uSunColor*pow(max(0.,dot(R,uSunDir)),130.)*sunShadow(p)*gloss;
+        vec3 diffuse=shadeDiffuse(base,N,p,.88);
+        float neutral=dot(uSunColor,vec3(.2126,.7152,.0722));
+        vec3 coatLight=mix(uSunColor,vec3(neutral),.47);
+        vec3 c=mix(diffuse,diffuse*.83+base*vec3(.12,.15,.19),panel*.58);
+        c+=gloss*(.14+.64*fresnel)*env;
+        c+=coatLight*pow(max(0.,dot(R,uSunDir)),90.)*sunShadow(p)*gloss*.65;
         // As mipmaps dilute the red lenses, retain the projected lamp area.
         float dist=length(cameraPosition-p);
-        float lens=smoothstep(.012,.092,base.r-1.5*max(base.g,base.b));
+        float lens=lensMask;
         vec2 offset=(vec2(abs(car.x),car.y)-vec2(.68,tailY))/vec2(.27,.087);
         float tail=1.-smoothstep(.7,1.18,length(offset));
-        float rear=step(car.z,-1.76)*max(lens,tail*smoothstep(9.,28.,dist));
+        float rear=step(car.z,-1.76)*max(lens,tail*.52*smoothstep(10.,55.,dist));
         c+=uNight*base*.16*max(N.y,0.);
         c+=uNight*vec3(.38,.09,.03)*tail*step(car.z,-1.76);
-        c+=rear*vec3(1.,.012,.003)*(.4+uNight+brake*4.);
+        c+=rear*vec3(1.,.012,.003)*(.22+uNight*.9+brake*2.7);
         float head=step(1.83,car.z)*step(.45,abs(car.x))*step(.5,car.y)*step(car.y,.89);
         c+=head*smoothstep(.17,.48,base.b)*vec3(.93,.97,1.)*uNight;
-        gl_FragColor=finalColor(applyFog(c,p),TAG_WORLD);
+        gl_FragColor=finalColor(applyFog(c,p),0.5);
       }`,
   });
-  g.setAttribute('stopLight', new T.InstancedBufferAttribute(new Float32Array(48), 1));
-  const mesh = new T.InstancedMesh(g, mat, 48);
+  g.setAttribute('stopLight', new T.InstancedBufferAttribute(new Float32Array(96), 1));
+  g.setAttribute('distanceAlong', new T.InstancedBufferAttribute(new Float32Array(96), 1));
+  const mesh = new T.InstancedMesh(g, mat, 96);
   mesh.frustumCulled = false;
   mesh.layers.enable(LAYER.MIRROR);
   mesh.layers.enable(LAYER.SHADOW_CASTER);
@@ -214,12 +230,42 @@ export async function createFleet() {
     }),
   );
   const all = meshes.concat(models.filter(Boolean));
+  const shadowGeometry = new T.PlaneGeometry(2.8, 5.6).rotateX(-Math.PI / 2);
+  const shadowMaterial = new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: T.CustomBlending,
+    blendSrc: T.SrcAlphaFactor,
+    blendDst: T.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: T.ZeroFactor,
+    blendDstAlpha: T.OneFactor,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    vertexShader: `
+      varying vec2 point;
+      void main() {
+        point = uv * 2. - 1.;
+        gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4(position,1.);
+      }`,
+    fragmentShader: `
+      varying vec2 point;
+      void main() {
+        float body = 1. - smoothstep(.24,.99,length(point));
+        vec2 wheel = abs(point)-vec2(.6,.49);
+        float contact = 1.-smoothstep(.04,.24,length(wheel*vec2(1.1,1.8)));
+        gl_FragColor = vec4(.005,.006,.009,.58*body+.22*contact);
+      }`,
+  });
+  const contacts = new T.InstancedMesh(shadowGeometry, shadowMaterial, 96);
+  contacts.frustumCulled = false;
+  group.add(contacts);
   const dummy = new T.Object3D();
   function update(cars) {
     for (const mesh of all) mesh.count = 0;
+    contacts.count = 0;
     for (const car of cars) {
       const index = (car.id + car.lane) % models.length;
-      const near = Math.abs(car.distance) < 78 && models[index];
+      const near = models[index];
       const mesh = near || meshes[[0, 1, 2, 0][index]];
       if (mesh.count === mesh.instanceMatrix.count) continue;
       const i = mesh.count++;
@@ -227,13 +273,21 @@ export async function createFleet() {
       dummy.rotation.set(car.pitch, car.heading, car.bank, 'YXZ');
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
+      if (Math.abs(car.distance) < 90 && contacts.count < 96) {
+        dummy.position.y += 0.025;
+        dummy.updateMatrix();
+        contacts.setMatrixAt(contacts.count++, dummy.matrix);
+      }
       if (!near) mesh.setColorAt(i, colors[[3, 6, 4, 5][index]]);
       mesh.geometry.attributes.stopLight.setX(i, Number(car.braking));
+      mesh.geometry.attributes.distanceAlong?.setX(i, car.distance);
     }
+    contacts.instanceMatrix.needsUpdate = true;
     for (const mesh of all) {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.geometry.attributes.stopLight.needsUpdate = true;
+      if (mesh.geometry.attributes.distanceAlong) mesh.geometry.attributes.distanceAlong.needsUpdate = true;
     }
   }
   return { group, update };

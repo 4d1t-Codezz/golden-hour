@@ -128,7 +128,9 @@ void main() {
       }
     }
   }
-  bool closestIsCar = texelFetch(tCurrent, closestTexel, 0).a < 0.5;
+  float closestTag = texelFetch(tCurrent, closestTexel, 0).a;
+  bool closestIsCar = closestTag < 0.25;
+  bool trafficPixel = closestTag >= 0.25 && closestTag < 0.75;
 
   vec2 closestUv = (vec2(closestTexel) + 0.5) / uRenderSize;
   vec4 worldH = uInvViewProjJittered * vec4(closestUv * 2.0 - 1.0, closestDepth * 2.0 - 1.0, 1.0);
@@ -197,7 +199,7 @@ void main() {
       currentWeight = mix(currentWeight, max(currentWeight, 0.3), clamp(velocityPixels / 40.0, 0.0, 1.0));
     }
 
-    resolved = mix(history, current, currentWeight);
+    resolved = mix(history, current, trafficPixel ? max(currentWeight, .66) : currentWeight);
   }
 
   gl_FragColor = vec4(clamp(resolved, 0.0, 1.0), currentTag);

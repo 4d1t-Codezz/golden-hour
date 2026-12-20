@@ -24,7 +24,7 @@ for i in range(3):
         q.y+=.087*q.z+.043*sin(q.y*27+i)
         v.co=q
     mod=ob.modifiers.new('Fracture','DECIMATE')
-    mod.ratio=.61
+    mod.ratio=.24
     bpy.context.view_layer.update()
     save('stone'+str(i),ob)
 

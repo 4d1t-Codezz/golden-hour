@@ -1397,3 +1397,10 @@ body:has(.ui[data-mode="driving"]) .credit { display: none; }
 .ui-freeway p { color:var(--ui-muted); max-width:46ch; }
 .ui-freeway .ui-button { width:100%;justify-content:center; }
 .ui-freeway .ui-slider-value { min-width:5ch; }
+
+.map-credit { display:none; }
+.is-houston .map-credit {
+  display:block; position:fixed; bottom:3px; right:7px; z-index:2;
+  font:11px/1.3 system-ui,sans-serif; color:#fff; background:#1119;
+  padding:2px 5px; border-radius:2px;
+}

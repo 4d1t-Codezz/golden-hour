@@ -36,8 +36,8 @@ const PLANT_SELECTION = {
   nearRadius: 40,
   cosHalfAngle: Math.cos((110 * Math.PI) / 180),
 };
-const TRUNK_RADIAL_SEGMENTS = 8;
-const TRUNK_HEIGHT_SEGMENTS = 10;
+const TRUNK_RADIAL_SEGMENTS = 6;
+const TRUNK_HEIGHT_SEGMENTS = 6;
 
 // ---------------------------------------------------------------------------------------------
 // Trunks
