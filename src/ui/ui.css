@@ -1352,3 +1352,18 @@ body:has(.ui[data-mode="driving"]) .credit { display: none; }
   .ui-screen { padding:12px 20px; }
   .ui-hud-times { display:none; }
 }
+
+.lite { display:grid; place-items:center; }
+.lite .lite-menu {
+  pointer-events:auto; position:relative; width:min(390px,92vw); max-height:90dvh;
+  overflow:auto; padding:26px; gap:14px;
+}
+.lite-menu > * { flex-shrink:0; margin:0; }
+.lite-menu .ui-brand { color:var(--ui-accent); }
+.lite-menu p, .lite-menu small { color:var(--ui-muted); }
+.lite-status {
+  position:absolute; top:12px; left:12px; white-space:pre; padding:9px;
+  background:#111b; border-radius:6px; font:600 12px/1.6 var(--ui-mono);
+}
+.lite .ui-drive-tools { top:12px; }
+@media(max-width:380px){ .lite-status {font-size:10px;} }

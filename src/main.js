@@ -1,3 +1,4 @@
+import { openGraphics } from './render/context.js';
 import * as THREE from 'three';
 import { sharedUniforms } from './render/sharedLighting.js';
 import { jitterSequence } from './core/halton.js';
@@ -79,7 +80,12 @@ function createSceneTarget(width, height) {
 }
 
 async function main() {
-  const canvas = document.getElementById('view');
+  document.querySelector('#loading .ui-loading-label').textContent = 'Starting graphics';
+  const {canvas, context} = await openGraphics(document.getElementById('view'));
+  if (!context) {
+    const { startLite } = await import('./lite.js');
+    return startLite(canvas);
+  }
   // Created first so the loading screen reports progress. The callbacks run only after start-up
   // (menus are inert while loading), by which time everything they use exists; see "Session".
   const ui = createUI({
@@ -109,7 +115,7 @@ async function main() {
     antialias: false,
     alpha: false,
     stencil: false,
-    powerPreference: 'high-performance',
+    context,
   });
   renderer.setPixelRatio(1);
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
