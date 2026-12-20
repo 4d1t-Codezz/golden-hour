@@ -414,8 +414,26 @@ export function createCollision({
 
   return {
     /** Pushes the car out of anything it overlaps and returns this step's impacts. */
-    step(car /* , dt */) {
+    step(car, dt, moving = []) {
       const impacts = [];
+      for (const other of moving) {
+        if (Math.abs(other.x-car.x)>6 || Math.abs(other.z-car.z)>6 || Math.abs(other.y-car.y)>3) continue;
+        const contact=boxContact(car,normalizeCollider(other));
+        if (!contact) continue;
+        // Solve the contact in the other car's moving frame.
+        const sin=Math.sin(car.heading), cos=Math.cos(car.heading);
+        const forward=other.vx*sin+other.vz*cos, lateral=-other.vx*cos+other.vz*sin;
+        car.speed-=forward;
+        car.lateralSpeed-=lateral;
+        car.vx-=other.vx;
+        car.vz-=other.vz;
+        resolve(car,contact,impacts);
+        car.speed+=forward;
+        car.lateralSpeed+=lateral;
+        car.vx+=other.vx;
+        car.vz+=other.vz;
+        other.speed*=.75;
+      }
       if (track) barrierContacts(car, impacts);
       obstacleContacts(car, impacts);
       return impacts;

@@ -1,6 +1,7 @@
 // Game UI shell: loading screen, title and pause menus, settings, controls, credits, garage,
 // damage report, toasts and the driving HUD. main.js owns the game; this module only reports
 // what the player asked for through callbacks and shows what main.js pushes in.
+import {freewayPanel} from './freewayPanel.js';
 import { createHud } from './hud.js';
 import { createSettingsPanel } from './settings.js';
 import { createGaragePanel } from './garage.js';
@@ -178,6 +179,15 @@ export function createUI(options = {}) {
       el('span', { class: 'ui-head-hint' }, el('kbd', { text: 'Esc' }), ' Back'),
     );
 
+  if(options.freeway){
+    const panel=freewayPanel(options.session,next=>{
+      call('onFreeway',next);
+      back();
+    });
+    screen('freeway','is-center',el('div',{class:'ui-panel'},header('Houston freeway','West Loop · I-10 · I-69'),el('div',{class:'ui-scroll'},panel.element)));
+    screens.freeway.resetPanel=panel.reset;
+  }
+  const setupButton=()=>button('Freeway setup',()=>{screens.freeway.resetPanel();open('freeway')},{hint:'Time & traffic'});
   // Title
   screen(
     'title',
@@ -186,11 +196,17 @@ export function createUI(options = {}) {
       'div',
       { class: 'ui-title' },
       el('div', { class: 'ui-brand', text: GAME_TITLE }),
-      el('p', { class: 'ui-tagline', text: 'Forest pass   /   Alpine circuit' }),
+      el('p', { class: 'ui-tagline', text: options.freeway?'Houston   /   West Loop':'Forest pass   /   Alpine circuit' }),
       el(
         'nav',
         { class: 'ui-menu', 'aria-label': 'Main menu' },
         button('Drive', () => drive(), { variant: 'is-primary', hint: 'Enter' }),
+        button(options.freeway?'Alpine circuit':'Houston freeway', () => {
+          const url=new URL(location.href);
+          if(options.freeway)url.searchParams.delete('mode');else url.searchParams.set('mode','houston');
+          location.assign(url.href);
+        },{hint:options.freeway?'Mountain':'5 lanes'}),
+        options.freeway?setupButton():button('Weather', () => open('weather'), {hint:({sunset:'Sunset',mist:'After rain'})[options.weather]??'Golden hour'}),
         button('Garage', () => open('garage')),
         button('Settings', () => open('settings')),
         button('Controls', () => open('controls')),
@@ -199,6 +215,13 @@ export function createUI(options = {}) {
     ),
   );
 
+  const skies=[['golden','Golden hour','Warm sun'],['sunset','Sunset','Amber haze'],['mist','After rain','Low cloud']];
+  screen('weather','is-center',el('div',{class:'ui-panel'},header('Weather','Changing the sky reloads the route'),
+    el('nav',{class:'ui-menu'},skies.map(([id,label,hint])=>button(label,()=>{
+      const url=new URL(location.href);
+      url.searchParams.set('weather',id);
+      location.assign(url.href);
+    },{hint,variant:id===(options.weather||'golden')?'is-primary':''})))));
   // Pause: menu on the left, the live damage report on the right.
   const pauseReport = createDamageReport({ onRepair: () => repair() });
   screen(
@@ -212,6 +235,7 @@ export function createUI(options = {}) {
         'nav',
         { class: 'ui-menu', 'aria-label': 'Pause menu' },
         button('Resume', () => resume(), { variant: 'is-primary', hint: 'Esc' }),
+        options.freeway?setupButton():null,
         button('Reset to track', () => {
           call('onResetCar');
           resume();
@@ -605,6 +629,11 @@ export function createUI(options = {}) {
     if (connected) padLoop = requestAnimationFrame(pollPads);
   }
 
+  if (navigator.getGamepads?.().some(pad=>pad?.connected)) padLoop=requestAnimationFrame(pollPads);
+  window.addEventListener('gamepaddisconnected', () => {
+    padHeld.clear();
+    if(mode==='driving')open('pause');
+  });
   window.addEventListener('gamepadconnected', () => {
     if (!padLoop) padLoop = requestAnimationFrame(pollPads);
   });
@@ -614,6 +643,9 @@ export function createUI(options = {}) {
     /** fraction 0..1 (null keeps the bar where it is), label: short status text. */
     setLoadingProgress(fraction, label) {
       if (fraction != null && progressFill) progressFill.style.transform = `scaleX(${Math.min(1, Math.max(0, fraction))})`;
+      loading.setAttribute('aria-valuenow',Math.round(100*fraction));
+      const percent=loading.querySelector('.load-percent');
+      if(percent)percent.textContent=Math.round(100*fraction)+'%';
       if (label && progressLabel) progressLabel.textContent = label;
     },
     /** Fades the loading screen out and shows `screen` (default: the title menu). */

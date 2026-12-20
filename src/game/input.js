@@ -17,10 +17,10 @@ const PAD_B = 1;
 const PAD_Y = 3;
 const PAD_LT = 6;
 const PAD_RT = 7;
-const STICK_DEADZONE = 0.12;
+const STICK_DEADZONE = 0.08;
 const TRIGGER_DEADZONE = 0.04;
 // >1 gives finer control around the centre of the stick, where most driving happens.
-const STICK_EXPONENT = 1.5;
+const STICK_EXPONENT = 1.68;
 // Gamepad buttons that act like one-shot keys.
 const PAD_ACTIONS = [
   [PAD_B, 'KeyR'],

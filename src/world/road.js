@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
-import { ROAD_HALF_WIDTH } from './terrainField.js';
+
 import { createTrack } from './track.js';
 
 const CROSS_SEGMENTS = 6;
@@ -28,6 +28,7 @@ uniform mat4 uMirrorMatrix;
 uniform float uMirrorEnabled;
 uniform float uHalfWidth;
 uniform float uDashPeriod;
+uniform float uWetness;
 
 varying vec3 vWorldPos;
 varying vec2 vUv;
@@ -124,7 +125,8 @@ void main() {
   // --- Layout ---------------------------------------------------------------------------------
   // Wheel tracks sit 0.85 m either side of each lane centre: rubbered darker, polished smoother
   // and slightly sunken, so they are where the water collects.
-  float laneOffset = absAcross - uHalfWidth * 0.5;
+  bool freeway = uHalfWidth > 9.0;
+  float laneOffset = freeway ? mod(across + 1.85, 3.7) - 1.85 : absAcross - uHalfWidth * 0.5;
   float trackOffset = (abs(laneOffset) - 0.85) / 0.3;
   float tracks = exp(-trackOffset * trackOffset) * (0.75 + 0.25 * valueNoise(vec2(along * 0.05, across)));
   float edgeZone = smoothstep(uHalfWidth - 1.2, uHalfWidth, absAcross);
@@ -214,6 +216,10 @@ void main() {
   float dashOn = stripe(dashPhase, 2.25, 2.25, alongFootprint);
   float centreLine = stripe(across, 0.0, 0.07, acrossFootprint) * dashOn;
   float edgeLines = stripe(absAcross, uHalfWidth - 0.3, 0.075, acrossFootprint);
+  if (freeway) {
+    centreLine = stripe(abs(laneOffset), 1.85, .09, acrossFootprint) * dashOn * (1.0-step(8.5,absAcross));
+    edgeLines = stripe(absAcross,9.25,.09,acrossFootprint);
+  }
   float wear = smoothstep(-0.45, 0.35, fbmFiltered(world * 0.9 + 41.0, footprint * 0.9, 4)) * (0.65 + 0.35 * grain);
   // Speckled loss of paint at close range: the aggregate shows through. Fine (1.25 cm) and only
   // partial, because full-depth 2.5 cm holes read as a blocky checkerboard in the garage close-up.
@@ -221,6 +227,7 @@ void main() {
   wear *= 0.85 + 0.15 * grain;
   float paint = max(centreLine, edgeLines) * wear * (1.0 - repairPatch * 0.85) * (1.0 - cracks);
   vec3 paintColor = srgbToLinear(vec3(0.78, 0.77, 0.73));
+  if (freeway && across < -9.0) paintColor = vec3(.95,.52,.04);
   vec3 albedo = mix(asphalt, paintColor * (0.85 + 0.15 * grain), paint);
 
   // --- Leaf litter blown against the edges -------------------------------------------------------
@@ -247,6 +254,7 @@ void main() {
   // close without aliasing far away.
   float puddleEdge = max(0.025, fwidth(puddleField));
   float puddle = smoothstep(0.29 - puddleEdge, 0.29 + puddleEdge, puddleField) * (1.0 - leafCover * 0.8);
+  puddle = mix(puddle * (freeway ? .08 : 1.), smoothstep(.12,.21,puddleField),uWetness);
   // Soaked rim: the asphalt around standing water stays darkest longest.
   float soaked = smoothstep(0.12, 0.38, puddleField);
   float dryness = smoothstep(-0.05, 0.3, fbmFiltered(world * 0.035 + 61.0, footprint * 0.035, 3) + 0.25 * blotches - 0.3 * tracks);
@@ -308,11 +316,20 @@ void main() {
   float visibility = 0.5 / max(lambdaV + lambdaL, 1e-4);
   float sunFresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(halfVector, viewDir), 0.0), 5.0);
   vec3 glint = uSunColor * (distribution * visibility * sunFresnel * NdotL * shadow);
-  glint = compressHighlights(glint, 0.055, 0.24);
+  glint = compressHighlights(glint, 0.055, 0.24) * (1.0 - 0.83 * uNight);
 
   vec3 diffuse = shadeDiffuse(albedo, n, vWorldPos, 1.0 - 0.3 * cracks);
   vec3 color = diffuse * (1.0 - reflectWeight) + reflection * reflectWeight + glint;
 
+  if (freeway && uNight > 0.0) {
+    // Pools under the two rows of lamps and the two dipped beams in chassis space.
+    vec3 local = (uCarMatrixInv * vec4(vWorldPos,1.)).xyz;
+    float reach = smoothstep(1.,4.,local.z)*(1.-smoothstep(26.,62.,local.z));
+    float spread = (abs(local.x)-.72)/max(1.,1.1+.106*local.z);
+    float beam = exp(-spread*spread)/(1.+.002*local.z*local.z);
+    float pool = length(vec2(mod(along+28.,56.)-28.,absAcross-8.));
+    color += uNight*albedo*(vec3(.59,.66,.75)*beam*reach+vec3(1.12,.64,.32)*exp(-.006*pool*pool));
+  }
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);
 }
@@ -351,7 +368,7 @@ function buildRibbonGeometry(track) {
     for (let c = 0; c < columns; c++) {
       const u = (c / CROSS_SEGMENTS) * 2 - 1;
       // + to the right of travel, which is (-tz, tx); banking lowers the right side.
-      const lateral = u * ROAD_HALF_WIDTH;
+      const lateral = u * track.halfWidth;
       const k = r * columns + c;
       positions[k * 3] = px - tz * lateral;
       positions[k * 3 + 1] = heights[i] - lateral * bankTan;
@@ -404,7 +421,7 @@ export function createRoad({ track = createTrack() } = {}) {
       uMirrorMap: { value: null },
       uMirrorMatrix: { value: new THREE.Matrix4() },
       uMirrorEnabled: { value: 0 },
-      uHalfWidth: { value: ROAD_HALF_WIDTH },
+      uHalfWidth: { value: track.halfWidth },
       // A whole number of dash periods per lap so the dashes do not jump at the seam.
       uDashPeriod: { value: length / Math.round(length / TARGET_DASH_PERIOD) },
     }),
@@ -431,7 +448,7 @@ export function createRoad({ track = createTrack() } = {}) {
   return {
     curve: track.curve,
     length,
-    halfWidth: ROAD_HALF_WIDTH,
+    halfWidth: track.halfWidth,
     samplesXZ: track.samplesXZ,
     tangentsXZ: track.tangentsXZ,
     heights: track.heights,

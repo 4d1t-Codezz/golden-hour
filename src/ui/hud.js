@@ -43,10 +43,12 @@ export function createHud(container, { onTierChange }) {
   const lights = el('span', { class: 'ui-hud-lights', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'));
   const silhouette = createSilhouette('is-hud');
 
+  const points=el('div',{class:'ui-points'});
+  const setPoints=textSetter(points);
   const cluster = el(
     'div',
     { class: 'ui-hud', 'aria-hidden': 'true' },
-    advisory,
+    advisory, points,
     el('div', { class: 'ui-hud-top' }, section, lapCount),
     el('div', { class: 'ui-hud-times' }, lapTime, bestTime),
     el(
@@ -107,6 +109,10 @@ export function createHud(container, { onTierChange }) {
     }
 
     setSection(sectionLabel(state.section));
+    if(state.score){
+      const {points:total,chain,remaining}=state.score;
+      setPoints(total.toLocaleString()+' pts'+(chain?'   ×'+chain+'   '+remaining.toFixed(1)+'s':''));
+    }
     const bend = state.bend;
     const entry = bend && Math.round(speedInUnits(bend.target, unitSetting) / 5) * 5;
     setAdvisory(bend ? `${bend.left ? '↰' : '↱'}  ${bend.brake ? 'BRAKE  ·  ' : ''}${entry} ${unitLabel(unitSetting)}` : '');

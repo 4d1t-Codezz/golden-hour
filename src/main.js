@@ -1,3 +1,5 @@
+import {loadSession,saveSession} from './game/session.js';
+import {setWeather,houstonLight} from './render/weather.js';
 import { openGraphics } from './render/context.js';
 import * as THREE from 'three';
 import { sharedUniforms } from './render/sharedLighting.js';
@@ -9,6 +11,10 @@ import { createInput } from './game/input.js';
 import { createChaseCamera } from './game/chaseCamera.js';
 import { createCollision } from './game/collision.js';
 import { createDamage } from './game/damage.js';
+import {createTraffic} from './game/traffic.js';
+import {createFleet} from './world/fleet.js';
+import {createHouston} from './world/houston.js';
+import {cuttings} from './world/roadside.js';
 import { createWorld } from './world/world.js';
 import { BODY_PIVOT_HEIGHT, TRACK_HALF, WHEELBASE_HALF, createCar } from './world/car.js';
 import { createShadowAtlas } from './render/shadows.js';
@@ -88,7 +94,32 @@ async function main() {
   }
   // Created first so the loading screen reports progress. The callbacks run only after start-up
   // (menus are inert while loading), by which time everything they use exists; see "Session".
+  const freeway=new URLSearchParams(location.search).get('mode')==='houston';
+  const weather=new URLSearchParams(location.search).get('weather');
+  const session=loadSession();
+  if(freeway) houstonLight(session);
+  else setWeather(weather,false);
   const ui = createUI({
+    weather,session,
+    onFreeway(next){
+      const newTraffic=next.density!==session.density || next.pace!==session.pace;
+      const newLight=next.hour!==session.hour || next.sky!==session.sky;
+      Object.assign(session,next);
+      saveSession(session);
+      if(newTraffic){
+        traffic=createTraffic(track,track.project(car.x,car.z).s,true,session);
+        fleet.update(traffic.update(0,car));
+        ui.toast('Traffic reset · New scoring run');
+      }
+      if(newLight){
+        houstonLight(session);
+        world.sky.rebake();
+        probe.renderAll(scene,probePosition());
+      }
+      taa.reset();
+      invalidated=true;
+    },
+    freeway,
     getDamageReport: () => damage.report(),
     onDrive: () => startDriving(),
     onResume: () => audio.resume(),
@@ -132,7 +163,9 @@ async function main() {
       if (worldBuilt) ui.setLoadingProgress(0.75 + 0.25 * fraction, 'Loading car');
     },
   });
-  const world = createWorld(renderer);
+  ui.setLoadingProgress(.32,freeway?'Building West Loop':'Planting the forest');
+  await yieldToPaint();
+  const world = freeway?createHouston(renderer):createWorld(renderer);
   worldBuilt = true;
   const { track, road, terrain, tunnel, vegetation, forest } = world;
   // Eye adaptation multiplies the base exposure while the camera is inside a tunnel.
@@ -144,6 +177,8 @@ async function main() {
   const sparks = createSparks({ groundAt: terrain.heightAt });
   scene.add(...world.objects, carModel.group, sparks.mesh);
 
+  ui.setLoadingProgress(.61,'Lighting the road');
+  await yieldToPaint();
   const probe = createReflectionProbe(renderer, PROBE_SIZE_BY_TIER[ui.settings.quality] ?? PROBE_SIZE_BY_TIER.auto);
   carModel.setEnvMap(probe.texture, probe);
   const mirror = createPlanarMirror(renderer);
@@ -177,9 +212,14 @@ async function main() {
   let currentTargetIndex = 0;
 
   // ---- The car: simulation, collisions, damage ---------------------------------------------
-  const startS = track.sections.find(section => section.kind === 'forest').start + 22;
+  const startS = freeway ? 20 : track.sections.find(section => section.kind === 'forest').start + 22;
   const start = track.lanePose(startS);
   const car = createVehicle(start.x, start.z, start.heading);
+  let traffic=createTraffic(track,startS,freeway,freeway?session:undefined);
+  const fleet=await createFleet();
+  fleet.update(traffic.update(0,car));
+  scene.add(fleet.group);
+  if(!freeway)scene.add(cuttings(track));
   let rollDistance = 0;
   const collision = createCollision({ track, extraColliders: world.colliders });
   const damage = createDamage();
@@ -318,6 +358,8 @@ async function main() {
 
   function resetToRoad() {
     placeOnRoad(track.project(car.x, car.z).s);
+    traffic.crash();
+    fleet.update(traffic.update(0,car));
   }
 
   // ---- Per-pass statistics for the HUD -----------------------------------------------------
@@ -374,6 +416,7 @@ async function main() {
       idleRpm: car.idleRpm,
       redline: car.redline,
       maxRpm: car.maxRpm,
+      score:traffic.score(),
       section: track.sectionAt(s).kind,
       bend: upcomingBend(track, s, car.speed),
       lap: lapTimer.state(raceTime),
@@ -436,9 +479,11 @@ async function main() {
   function quitToMenu() {
     // A fresh start: back to the line with a clean car and no lap history.
     clearDamage();
+    traffic=createTraffic(track,startS,freeway,freeway?session:undefined);
     lapTimer.reset();
     raceTime = 0;
     placeOnRoad(startS);
+    fleet.update(traffic.update(0,car));
   }
 
   function uiModeChanged(mode) {
@@ -546,7 +591,10 @@ async function main() {
     }
     let impactSpeed = 0;
     let scrapeSpeed = 0;
-    for (const impact of collision.step(car, dt)) {
+    const moving=traffic.update(dt,car);
+    fleet.update(moving);
+    for (const impact of collision.step(car, dt, moving)) {
+      traffic.crash();
       damage.applyImpact(impact);
       sparks.emit(impact, car, dt);
       impactSpeed = Math.max(impactSpeed, impact.speed);
@@ -562,7 +610,7 @@ async function main() {
     carModel.setLights({
       brake: car.brake,
       reverse: car.gear === -1 ? 1 : 0,
-      headlights: Math.max(DRL_LEVEL, tunnelFactor),
+      headlights: Math.max(DRL_LEVEL, tunnelFactor, sharedUniforms.uNight.value),
     });
     audio.update(
       audioState.update(car, controls, {
@@ -615,7 +663,7 @@ async function main() {
     if (cameraMoved || invalidated) settledSeconds = 0;
     else settledSeconds += dt;
 
-    const wantParked =
+    const wantParked = paused &&
       Math.abs(car.speed) < PARKED_SPEED && !input.isDriving() && settledSeconds >= PARK_SETTLE_SECONDS;
     if (wantParked && !parked) accumulated = ACCUMULATION_START;
     parked = wantParked;
@@ -778,7 +826,7 @@ async function main() {
       collision,
       damage,
       audio,
-      carModel,
+      carModel, get traffic(){return traffic;}, fleet,
       renderer,
       scene,
       camera,

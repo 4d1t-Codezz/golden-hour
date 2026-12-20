@@ -1,5 +1,9 @@
 // Canvas 2D fallback. Use the same world coordinates, tyre forces and road
 // barriers as the WebGL game. Project metres onto a rotating overhead map.
+import {createHoustonTrack} from './world/houstonTrack.js';
+import {createTraffic} from './game/traffic.js';
+import {loadSession,saveSession} from './game/session.js';
+import {freewayPanel} from './ui/freewayPanel.js';
 import { createTrack } from './world/track.js';
 import { createInput } from './game/input.js';
 import { createVehicle, resetVehicle, stepVehicle } from './game/vehicle.js';
@@ -11,11 +15,15 @@ import { el, button } from './ui/widgets.js';
 export function startLite(canvas) {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas unavailable. Try another browser.');
-  const track = createTrack();
+  const freeway=new URLSearchParams(location.search).get('mode')==='houston';
+  const session=loadSession();
+  const track = freeway?createHoustonTrack():createTrack();
   const collision = createCollision({ track });
-  const start = track.sections.find((section) => section.kind === 'forest').start + 22;
+  const start = freeway?20:track.sections.find((section) => section.kind === 'forest').start + 22;
   const pose = track.lanePose(start);
   const car = createVehicle(pose.x, pose.z, pose.heading);
+  let traffic=createTraffic(track,start,freeway,freeway?session:undefined);
+  let visible=traffic.update(0,car);
   const input = createInput(window);
   const timer = createLapTimer(track.length);
   let running = false,
@@ -33,9 +41,25 @@ export function startLite(canvas) {
     el('p', { text: 'WebGL 2 is unavailable. You can drive the circuit in 2D with the same steering and brakes.' }),
     el('p', { text: 'For 3D in Chrome, enable graphics acceleration under Settings → System, then relaunch Chrome.' }),
     play,
+    button(freeway?'Alpine circuit':'Houston freeway',()=>{
+      const url=new URL(location.href);
+      if(freeway)url.searchParams.delete('mode');else url.searchParams.set('mode','houston');
+      location.assign(url.href);
+    }),
     button('Retry 3D', () => location.reload()),
     el('small', { text: 'WASD or arrows to drive · R to reset · Esc to pause' }),
   );
+  if(freeway){
+    const panel=freewayPanel(session,next=>{
+      if(session.density!==next.density||session.pace!==next.pace)traffic=createTraffic(track,track.project(car.x,car.z).s,true,next);
+      Object.assign(session,next);
+      saveSession(next);
+      visible=traffic.update(0,car);
+      resize();
+      pause(false);
+    });
+    menu.append(panel.element);
+  }
   const tools = el(
     'div',
     { class: 'ui-drive-tools' },
@@ -78,6 +102,8 @@ export function startLite(canvas) {
     resetVehicle(car, p.x, p.z, p.heading);
     heading = p.heading;
     collision.reset();
+    traffic.crash();
+    visible=traffic.update(0,car);
     input.reset();
   }
   window.addEventListener('keydown', (e) => {
@@ -91,9 +117,10 @@ export function startLite(canvas) {
   function draw(s) {
     const w = canvas.width,
       h = canvas.height;
-    const zoom = Math.min(w / 23, h / 42) / (1 + Math.min(1, Math.abs(car.speed) / 50) * 0.5);
+    const zoom = Math.min(w / (freeway?33:23), h / (freeway?67:42)) / (1 + Math.min(1, Math.abs(car.speed) / 50) * 0.5);
     const kind = track.sectionAt(s).kind;
-    ctx.fillStyle = kind === 'tunnel' ? '#17191d' : kind === 'lakeside' ? '#355c63' : '#38432d';
+    const night=freeway&&(session.hour<6.5||session.hour>=19);
+    ctx.fillStyle = freeway?(night?'#101627':'#615f5a'):kind === 'tunnel' ? '#17191d' : kind === 'lakeside' ? '#355c63' : '#38432d';
     ctx.fillRect(0, 0, w, h);
     ctx.save();
     ctx.translate(w / 2, h * 0.69);
@@ -106,7 +133,7 @@ export function startLite(canvas) {
     for (let i = from; i <= s + reach; i += 2) {
       const p = track.pointAt(i);
       path.lineTo(p.x, p.z);
-      if (i % 4 === 0 && kind !== 'tunnel') {
+      if (!freeway && i % 4 === 0 && kind !== 'tunnel') {
         for (const sign of [-1, 1]) {
           const seed = Math.sin(i * 348.2 + sign);
           const tree = track.lanePose(i, sign * (track.halfWidth + 5 + seed * 1.8));
@@ -131,7 +158,7 @@ export function startLite(canvas) {
       [width + 2, '#524f43'],
       [width, '#282a2d'],
       [width - 0.55, '#c1bba7'],
-      [width - 0.84, '#35383b'],
+      [width - 0.84, night?'#19202c':'#35383b'],
       [0.13, '#d9d3ba'],
     ]) {
       ctx.strokeStyle = color;
@@ -140,7 +167,26 @@ export function startLite(canvas) {
         ctx.setLineDash([3, 5]);
         ctx.lineDashOffset = from;
       }
-      ctx.stroke(path);
+      if(freeway && size===.13){
+        for(const x of [-5.55,-1.85,1.85,5.55]){
+          const lane=new Path2D();
+          for(let i=from;i<=s+reach;i+=2){
+            const p=track.lanePose(i,x);
+            lane.lineTo(p.x,p.z);
+          }
+          ctx.stroke(lane);
+        }
+      }else ctx.stroke(path);
+    }
+    for(const other of visible){
+      ctx.save();
+      ctx.translate(other.x,other.z);
+      ctx.rotate(-other.heading);
+      rect(-.91,-2.2,1.82,4.4,.36,['#b54632','#aab8be','#437ea8','#bdaf99'][other.id%4]);
+      rect(-.8,-1.26,1.6,2.56,.36,'#1b2835');
+      rect(-.66,-.6,1.32,1.47,.18,'#74818f');
+      rect(-.75,1.93,1.5,.15,.03,other.braking?'#ff3622':'#9c1616');
+      ctx.restore();
     }
     ctx.translate(car.x, car.z);
     ctx.rotate(-car.heading);
@@ -159,6 +205,10 @@ export function startLite(canvas) {
     rect(-0.8, 1.94, 1.6, 0.13, 0.06, car.brake ? '#ff4734' : '#992d23');
     for (const x of [-0.8, 0.43]) rect(x, -2, 0.37, 0.22, 0.1, '#fffbe8');
     ctx.restore();
+    if(freeway&&session.sky!=='clear'){
+      ctx.fillStyle=session.sky==='mist'?'#9ab3d42b':'#ffbd651a';
+      ctx.fillRect(0,0,w,h);
+    }
   }
   function resize() {
     const ratio = Math.min(devicePixelRatio, 1.5);
@@ -169,16 +219,21 @@ export function startLite(canvas) {
   window.addEventListener('resize', resize);
   resize();
   play.focus();
+  let heldStart=false;
   function tick(now) {
     requestAnimationFrame(tick);
     const dt = Math.min(0.05, Math.max(0, (now - previous) / 1000));
     previous = now;
     const pressed = input.takePressed();
+    const down=navigator.getGamepads?.().some(p=>p?.buttons[9]?.pressed);
+    if(down&&!heldStart)pause(running);
+    heldStart=down;
     if (!running) return;
     if (pressed.includes('KeyR')) reset();
     const near = track.project(car.x, car.z);
     stepVehicle(car, input.controls(dt, car.speed), dt, near.distance > track.halfWidth ? 0.55 : 1);
-    collision.step(car, dt);
+    visible=traffic.update(dt,car);
+    if(collision.step(car, dt,visible).length)traffic.crash();
     const point = track.project(car.x, car.z);
     if (point.distance > track.halfWidth + 3) reset();
     const turn = car.heading - heading;
@@ -193,7 +248,7 @@ export function startLite(canvas) {
       ' km/h\nLap ' +
       lap.lap +
       '   ' +
-      formatLapTime(lap.current);
+      formatLapTime(lap.current)+'  ·  '+traffic.score().points+' pts';
     draw(point.s);
   }
   requestAnimationFrame(tick);

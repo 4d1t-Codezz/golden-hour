@@ -1367,3 +1367,33 @@ body:has(.ui[data-mode="driving"]) .credit { display: none; }
 }
 .lite .ui-drive-tools { top:12px; }
 @media(max-width:380px){ .lite-status {font-size:10px;} }
+.ui-points { color:#ffcb87; font:700 14px/1.6 var(--ui-mono); white-space:pre; }
+
+/* Use a locally rendered GT3 RS still while the GPU builds the first scene. */
+.ui-loading { overflow:hidden; place-items:end; padding:7vh 6vw; isolation:isolate; }
+.ui-loading::before {
+  content:''; position:absolute; inset:0; z-index:-2;
+  background:url('../../assets/launch.jpg') 37% 50%/cover;
+  animation: approach 18s ease-in-out infinite alternate;
+}
+.ui-loading::after {
+  content:''; position:absolute; inset:0; z-index:-1;
+  background:linear-gradient(0deg, #080c12e8,transparent 56%),linear-gradient(270deg,#0b111977,transparent 60%);
+}
+.ui-loading-inner { width:min(420px,86vw); gap:14px; }
+.ui-loading .ui-brand {font:italic 900 clamp(38px,5vw,70px)/.9 'Helvetica Neue',Arial,sans-serif; letter-spacing:-.065em;}
+.load-model,.load-readout {font:600 11px var(--ui-mono);letter-spacing:.11em;color:#ffcb87;}
+.load-readout {display:flex;justify-content:space-between;width:100%;}
+.ui-loading .ui-progress {height:4px;background:#ffffff40;}
+.ui-loading .ui-progress-fill {background:repeating-linear-gradient(110deg,#ffbd68 0 18px,transparent 18px 21px);animation:dash 1.4s linear infinite;}
+@keyframes dash {to{background-position:67px 0}}
+@keyframes approach {to{transform:scale(1.09)}}
+@media(prefers-reduced-motion:reduce){.ui-loading::before,.ui-loading .ui-progress-fill{animation:none}}
+.ui-screen.is-title {overflow:auto;}
+.ui-title {max-height:100%;margin-bottom:0;}
+.ui-title .ui-menu .ui-button {height:clamp(33px,5.9vh,49px);}
+@media(max-height:570px){.ui-title .ui-tagline{margin:6px 0 10px}.ui-title .ui-brand{font-size:34px;max-width:none}}
+.ui-freeway { padding: 8px 0 22px; }
+.ui-freeway p { color:var(--ui-muted); max-width:46ch; }
+.ui-freeway .ui-button { width:100%;justify-content:center; }
+.ui-freeway .ui-slider-value { min-width:5ch; }

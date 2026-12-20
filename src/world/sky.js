@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
+import { LAYER, LIGHTING_GLSL, withShared, sharedUniforms } from '../render/sharedLighting.js';
 
 /**
  * Sky: an analytic gradient with sun disk and glow, over a cloud panorama that is ray-marched
@@ -22,7 +22,7 @@ const PANORAMA_HEIGHT = 512;
 // precise anyway.
 const CLOUD_RANGE = 4.0;
 // Fraction of the sky (cumulus slab) that forms cloud; under 0.5 leaves a hazy, broken sky.
-const CLOUD_COVERAGE = 0.42;
+
 // The bake is split into strips, each flushed on its own, so a slow GPU never sees one huge
 // draw that could trip the driver's watchdog.
 const BAKE_STRIPS = 8;
@@ -278,7 +278,7 @@ void main() {
   vec3 skyBody = mix(upperSky, zenith, smoothstep(0.0, 0.7, elevation));
   // The horizon band is thin in clear air: optical depth falls off quickly with elevation.
   float clearAir = 1.0 - exp(-elevation * 9.0);
-  vec3 sky = mix(haze, skyBody, clearAir);
+  vec3 sky = mix(haze, skyBody * mix(vec3(1.),vec3(.045,.062,.11),uNight), clearAir);
   // Warm low-sun scattering that also lingers above the horizon around the sun's azimuth.
   sky += uSunColor * 0.05 * pow(towardSun, 3.0) * (1.0 - 0.6 * clearAir);
 
@@ -340,7 +340,7 @@ function bakeCloudPanorama(renderer, target) {
   const material = new THREE.ShaderMaterial({
     name: 'skyCloudBake',
     uniforms: withShared({
-      uCoverage: { value: CLOUD_COVERAGE },
+      uCoverage: sharedUniforms.uCloudCoverage,
       uCloudRange: { value: CLOUD_RANGE },
     }),
     vertexShader: fullscreenVertexShader,
@@ -414,5 +414,5 @@ export function createSky(renderer) {
   mesh.layers.enable(LAYER.MIRROR);
   mesh.layers.enable(LAYER.PROBE);
 
-  return { mesh, cloudTexture };
+  return { mesh, cloudTexture, rebake:()=>bakeCloudPanorama(renderer,panoramaTarget) };
 }

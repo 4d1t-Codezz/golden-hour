@@ -147,8 +147,8 @@ const STEER_SPEED_REFERENCE = 15;
 const STEER_RESPONSE = 24;
 // The assist keeps the front tyres near peak slip and lets go below walking pace.
 const ASSIST_MIN_SPEED = 6;
-const ASSIST_STRENGTH = 0.85;
-const ASSIST_SLIP_WINDOW = FRONT_PEAK_SLIP * 1.1;
+const ASSIST_STRENGTH = 0.94;
+const ASSIST_SLIP_WINDOW = FRONT_PEAK_SLIP * 0.98;
 // Stability control: once the rear axle slides past this fraction of peak slip it cuts torque and
 // brakes the outside front wheel, which yaws the car back toward its path. The threshold leaves
 // room for a lift-off or trail-braking slide before it steps in.
@@ -705,7 +705,10 @@ function substep(car, pedals, mods, grip, env, h) {
       }
       // Friction circle: whatever the tyre spends on driving or braking it cannot use to corner.
       const lateralLimit = Math.sqrt(Math.max(0, capacity * capacity - fx * fx)) * lateralScale;
-      fy = clamp(lateralPure, -lateralLimit, lateralLimit);
+      // A track compound carries more cornering force on pavement. Keep
+      // braking distances, the combined-slip budget and loose surfaces intact.
+      const lateralGain = 1 + (wheel.front ? 0.075 : 0.145) * smoothstep(0.72, 1, grip);
+      fy = lateralGain * clamp(lateralPure, -lateralLimit, lateralLimit);
       slip = Math.max(lateralSlip, longSlip);
     }
     car.wheelSlip[i] = slip * smoothstep(0.5, 3, Math.hypot(vxWheel, vyWheel));

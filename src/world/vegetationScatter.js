@@ -266,7 +266,7 @@ export function scatterForestTrees({
   roadDistanceAt,
   roadHalfWidth = ROAD_HALF_WIDTH,
   seed = 31337,
-  treesPerMetre = 0.6,
+  treesPerMetre = 0.92,
   exclude = null,
 }) {
   const { innerGap, outerGap } = FOREST_CORRIDOR;
@@ -296,7 +296,7 @@ export function scatterForestTrees({
         if (roadDistanceAt(x, z) < roadHalfWidth + innerGap * 0.75) continue;
         if (exclude && exclude(x, z)) continue;
 
-        const coniferShare = 0.25 + 0.5 * valueNoise2(arc / 260, side * 3.1, seed + 7);
+        const coniferShare = 0.18 + 0.4 * valueNoise2(arc / 260, side * 3.1, seed + 7);
         const pick = rng();
         const species = pick < coniferShare ? TREE_SPECIES.CONIFER
           : pick < coniferShare + (1 - coniferShare) * 0.3 ? TREE_SPECIES.BIRCH : TREE_SPECIES.BEECH;
@@ -322,7 +322,7 @@ export function scatterForestTrees({
         spacingGrid.add(x, z, clearance);
 
         const nearness = 1 - smoothstep(0, 10, gap);
-        let leanFraction = 0.015 + 0.08 * nearness * rng();
+        let leanFraction = 0.02 + 0.13 * nearness * rng();
         if (rng() < 0.07) leanFraction = 0.1 + 0.12 * rng();
         // Lean toward the road near it, in any direction deep in the forest.
         const leanAngle = Math.atan2(-nz, -nx) + (rng() - 0.5) * (1.2 + 3 * (1 - nearness));
@@ -457,8 +457,8 @@ export function buildCanopyCards(trees, { seed = 4711 } = {}) {
       const isBeech = species === TREE_SPECIES.BEECH;
       // Crowns fill the upper half of the tree: a small ball at the very top on a long bare
       // trunk reads as a lollipop (or a palm) rather than a forest canopy.
-      const crownRadius = (isBeech ? 0.27 : 0.19) * height * (0.8 + 0.4 * rng());
-      trunkPointAt(trees, i, isBeech ? 0.7 : 0.7, point);
+      const crownRadius = (isBeech ? 0.31 : 0.23) * height * (0.8 + 0.4 * rng());
+      trunkPointAt(trees, i, isBeech ? 0.61 : 0.66, point);
       const crownX = point[0] + towardRoadX * crownRadius * 0.45 * nearness;
       const crownY = point[1];
       const crownZ = point[2] + towardRoadZ * crownRadius * 0.45 * nearness;
@@ -482,7 +482,7 @@ export function buildCanopyCards(trees, { seed = 4711 } = {}) {
       // Edge trees keep low branches on the side facing the open road, where the light is. Without
       // them a chase camera only sees the bare lower half of each trunk and the corridor reads as
       // rows of poles; with them the forest wall closes from head height up.
-      const edgeClusters = Math.round((isBeech ? 6 : 4) * nearness * (0.6 + 0.4 * rng()));
+      const edgeClusters = Math.round((isBeech ? 9 : 6) * nearness * (0.6 + 0.4 * rng()));
       for (let k = 0; k < edgeClusters; k++) {
         trunkPointAt(trees, i, 0.3 + 0.25 * rng(), point);
         const spread = (rng() - 0.5) * 2.2;
@@ -523,7 +523,7 @@ export function scatterUndergrowth({
   kinds,
   roadHalfWidth = ROAD_HALF_WIDTH,
   seed = 5150,
-  plantsPerMetre = 7,
+  plantsPerMetre = 10,
   exclude = null,
 }) {
   const rng = createRng(seed);
@@ -542,7 +542,7 @@ export function scatterUndergrowth({
       let attempts = Math.floor(plantsPerMetre * spacing + rng());
       for (; attempts > 0 && count < capacity; attempts--) {
         // Biased toward the verge, where the eye passes closest and a thin scatter reads as bare.
-        const gap = 1.2 + 22 * rng() ** 2.2;
+        const gap = 2.05 + 20 * rng() ** 2.4;
         const along = (rng() - 0.5) * spacing;
         const x = px + nx * (roadHalfWidth + gap) + tx * along;
         const z = pz + nz * (roadHalfWidth + gap) + tz * along;

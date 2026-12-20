@@ -1,13 +1,36 @@
 # Golden Hour
 
-A browser driving game built with Three.js on WebGL2. You drive one long closed circuit from a forest pass through mountain hairpins, a tunnel, a bridge over a river gorge, a lakeside, a small town and a valley in evening light. The timed lap starts in the forest.
+[Drive Houston](https://4d1t-codezz.github.io/golden-hour/?mode=houston) · [Drive the Alpine circuit](https://4d1t-codezz.github.io/golden-hour/)
 
-The world is generated procedurally. The renderer is custom: shader materials, TAA upscaling, volumetric light shafts, an amortised shadow atlas and planar reflections on the wet road. The game also includes:
-- driving physics with an automatic 7-speed gearbox and suspension
-- engine sound synthesised with the Web Audio API
-- collision damage with reports on what broke
-- a garage with the GT3 RS and two versions of the Vela coupe. All three use the same handling and engine model. The garage remembers the selected car automatically. Save stores the paint scheme.
-- bend indicators showing direction and estimated entry speed. A red warning suggests braking. The driver stays in control.
+Two single-player drives built with Three.js. Choose a car in the garage, set the conditions and drive with a keyboard, controller or touchscreen.
+
+![West Loop at dusk in the chase camera](screenshots/houston-dusk.jpg)
+
+## Houston freeway
+
+The five-lane, 9.85 km loop connects interpretations of I-610 West Loop, I-10 Katy Freeway and I-69 Southwest Freeway. The [TxDOT Houston map](https://www.txdot.gov/content/dam/docs/division/trv/city-maps/travel-map-houston.pdf) and [West Loop interchange](https://www.txdot.gov/hou610at69.html) informed the route. Distances are compressed, the skyline is procedural and the crossing flyovers are scenery. Stay on the through lanes for a continuous lap.
+
+Open **Freeway setup** from the title or pause menu and choose **Apply changes**. Your browser remembers your choices.
+
+| Setting | Options |
+| --- | --- |
+| Lighting | Sunset at 18:30, Dusk at 19:00 (default), Night at 22:00 |
+| Time of day | Any half hour from 00:00 to 23:30 |
+| Weather | Clear, Haze or After rain |
+| Traffic density | 0–100%. Set it to zero for an empty road. |
+| Traffic speed | 60–140% of each lane's normal pace |
+
+Pass close to a slower car to score. Make another pass within six seconds to increase the multiplier up to 10×. Contact breaks the streak. Changing density or pace starts a fresh scoring run. Changing the time or weather preserves the score. Traffic follows fixed lanes and brakes for slower vehicles.
+
+![Houston freeway at night](screenshots/houston-night.jpg)
+
+## Alpine circuit
+
+Start a timed lap in the forest and follow the pass through hairpins, a tunnel, a river gorge, a lakeside town and a valley. Watch for oncoming traffic. Bend indicators suggest entry speeds and turn red when you need to slow down. The road alternates between guardrails and exposed rock cuts.
+
+## Cars and handling
+
+The garage offers the GT3 RS and two Vela variants. All three share the same seven-speed automatic drivetrain, tyre and suspension model. Car selection saves automatically. Use **Save** for paint changes. The chase camera follows the car's heading with limited lateral movement. The 3D game includes synthesised engine audio and collision damage reports.
 
 ## Run locally
 
@@ -23,19 +46,29 @@ npm run build   # static site in dist/ (what GitHub Pages serves)
 
 ## Controls
 
-| Action | Keys |
-| --- | --- |
-| Drive | WASD or the arrow keys |
-| Handbrake | Space |
-| Reset to the track | R |
-| Change camera | C |
-| Pause | Esc |
-| Damage report | Tab |
-| Toggle the driving HUD | H |
-| Performance stats | F3 |
-| Graphics quality | 1–4 |
+| Action | Keyboard | Standard controller |
+| --- | --- | --- |
+| Steer | A / D or left / right | Left stick |
+| Throttle / brake | W / S or up / down | RT / LT |
+| Handbrake | Space | A |
+| Reset to the track | R | B |
+| Change camera | C | Y |
+| Pause / resume | Esc | Start |
+| Damage report | Tab | View / Select |
+| Menu navigation | Arrows, Enter, Esc | D-pad, A, B |
+| Toggle driving HUD | H | |
+| Performance stats | F3 | |
+| Graphics quality | 1–4 | |
 
-Gamepads are supported. On a touchscreen, hold an arrow with one thumb and Gas or Brake with the other. The brake engages reverse after a stop. Camera and Pause are available at the top of the screen.
+Press a controller button after opening the page so the browser can detect it. Touch controls support steering and pedals simultaneously. Hold the brake after stopping to reverse.
+
+## Rendering and assets
+
+The renderer combines temporal upscaling, volumetric light shafts, a shadow atlas and wet-road reflections. Sunset and night settings adjust the sky, haze, street lamps, headlights and office lighting. The time stays fixed while you drive. [Sol](https://www.overtake.gg/downloads/sol.24914/) for Assetto Corsa was a lighting reference. All weather runs in Three.js.
+
+Nearby traffic uses four textured GLBs from [Mint's CC0 catalogue](https://github.com/mintdotgg/free-3d-models) in `assets/traffic/`. The models are Silver Sedan Car, Bronze Sedan Car, Black Crossover SUV and Blue Hatchback Car. The renderer uses [instancing](https://threejs.org/docs/pages/InstancedMesh.html) and switches to simpler geometry at 78 m. Distant cars and nearby cars can differ in detail at that transition.
+
+The stone meshes and split wheel spokes are checked in. To regenerate them, run `python scripts/sculpt.py` in a Python environment with Blender's `bpy` module. Playing and building require no Blender installation.
 
 ## Credits
 

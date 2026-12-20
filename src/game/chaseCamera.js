@@ -10,10 +10,10 @@ export const CAMERA_MODES = [
     lookAhead: 6,
     lookHeight: 0.42,
     stiffness: 6,
-    headingStiffness: 10,
+    headingStiffness: 14,
     speedDistance: 0.58,
     fovBoost: 6,
-    shake: 1,
+    shake: 0.15,
   },
   {
     name: 'far',
@@ -22,10 +22,10 @@ export const CAMERA_MODES = [
     lookAhead: 6,
     lookHeight: 1.0,
     stiffness: 4.5,
-    headingStiffness: 7,
+    headingStiffness: 14,
     speedDistance: 1.6,
     fovBoost: 8,
-    shake: 0.7,
+    shake: 0.15,
   },
   { name: 'hood', rigid: true, local: [0, 1.12, 0.8], lookLocal: [0, 0.95, 20.8], fovBoost: 10, shake: 0.6 },
   { name: 'bumper', rigid: true, local: [0, 0.62, 2.45], lookLocal: [0, 0.62, 22.45], fovBoost: 10, shake: 1 },
@@ -34,12 +34,12 @@ export const CAMERA_MODES = [
 // Keeps the camera clear of the ground; the near plane is 0.25 m so this needs a margin.
 const MIN_GROUND_CLEARANCE = 0.5;
 // How far ahead in time (s) the chase view aims into a corner, and the most it may turn.
-const LOOK_INTO_CORNER = 0.11;
-const MAX_LOOK_YAW = 0.12;
+const LOOK_INTO_CORNER = 0.045;
+const MAX_LOOK_YAW = 0.033;
 // The heading lag and the look into the corner both push the car toward the outside of the frame;
 // together they may not move it further off centre than this share of the horizontal half-FOV,
 // which in a narrow (portrait) window is only a few degrees.
-const MAX_CAR_FRAME_OFFSET = 0.14;
+const MAX_CAR_FRAME_OFFSET = 0.032;
 // The camera's own inertia: the car's acceleration pulls it back, braking lets it close in.
 const FOLLOW_INERTIA = 0.24;
 const MAX_OFFSET_ERROR = 0.18;
@@ -54,7 +54,7 @@ const ACCEL_FILTER = 8;
 const HEIGHT_FOLLOW = 9;
 // In a slide the view swings part of the way toward where the car is travelling, as a camera
 // car following it would, so a drift stays framed.
-const TRAVEL_FOLLOW = 0.24;
+const TRAVEL_FOLLOW = 0.035;
 const MAX_TRAVEL_OFFSET = 0.6;
 // Shake amplitudes in radians: a fine road buzz at top speed, a hard jolt for a big impact.
 const ROAD_SHAKE = 0.0016;
@@ -213,7 +213,12 @@ export function createChaseCamera(camera, heightAt) {
       }
       if (offsetError.length() > MAX_OFFSET_ERROR) offsetError.setLength(MAX_OFFSET_ERROR);
     }
-    offset.addVectors(desiredOffset, offsetError);
+    // Only longitudinal inertia changes the boom length. A lateral spring swings
+    // across the car when countersteering and makes the driver chase the picture.
+    const along = offsetError.x * Math.sin(followHeading) + offsetError.z * Math.cos(followHeading);
+    offset.copy(desiredOffset);
+    offset.x += along * Math.sin(followHeading);
+    offset.z += along * Math.cos(followHeading);
 
     camera.position.copy(carPosition).add(offset);
     // Height from the smoothed follow, so the view glides over crests and road ripples.
@@ -227,7 +232,7 @@ export function createChaseCamera(camera, heightAt) {
 
     // Aim where the car is about to be heading: positive yaw rate turns right (heading decreases).
     const yawRate = vehicle ? vehicle.yawRate || 0 : 0;
-    const lookYaw = carPose.heading - Math.max(-MAX_LOOK_YAW, Math.min(MAX_LOOK_YAW, yawRate * LOOK_INTO_CORNER));
+    const lookYaw = followHeading - Math.max(-MAX_LOOK_YAW, Math.min(MAX_LOOK_YAW, yawRate * LOOK_INTO_CORNER));
     lookTarget.set(
       carPose.x + Math.sin(lookYaw) * mode.lookAhead,
       followY + mode.lookHeight,

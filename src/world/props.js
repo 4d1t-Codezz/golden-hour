@@ -408,10 +408,10 @@ void main() {
   if (part == ${PART.RAIL}) {
     // Weathered galvanised steel: dull, mottled, with rust-brown runs below the bolts and splices.
     float mottle = 0.5 + 0.5 * grime;
-    albedo = srgbToLinear(vec3(0.5, 0.51, 0.5)) * (0.75 + 0.3 * mottle);
+    albedo = srgbToLinear(vec3(0.36, 0.38, 0.39)) * (0.75 + 0.3 * mottle);
     float runs = smoothstep(0.55, 0.9, valueNoise(vec2(world.x * 3.0 + world.y * 3.0, vWorldPos.y * 0.6)) + splash * 0.3);
     albedo = mix(albedo, srgbToLinear(vec3(0.33, 0.25, 0.18)), runs * 0.45);
-    f0 = 0.35;
+    f0 = 0.23;
     roughness = 0.42 + 0.2 * mottle + 0.2 * runs;
     // The valley of the W sits in its own shadow from sky light.
     occlusion = 0.75 + 0.25 * smoothstep(0.02, 0.07, vLocalPos.z);
@@ -481,7 +481,7 @@ void main() {
   float denom = NdotH * NdotH * (alpha2 - 1.0) + 1.0;
   float distribution = alpha2 / (PI * denom * denom);
   float visibility = 0.25 / max(NdotL * NdotV, 0.05);
-  vec3 sunSpecular = uSunColor * min(distribution * visibility * fresnel * NdotL, 12.0) * shadow;
+  vec3 sunSpecular = uSunColor * min(distribution * visibility * fresnel * NdotL, 1.5) * shadow;
 
   // Metals have little diffuse; the share they reflect comes from the environment instead.
   vec3 diffuse = shadeDiffuse(albedo * (1.0 - f0), n, vWorldPos, occlusion);

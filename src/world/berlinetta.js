@@ -2,7 +2,7 @@ import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 // Cross sections run from tail to nose. Clockwise contours viewed from behind.
-function loft(sections) {
+export function loft(sections) {
   const g = new T.BufferGeometry();
   const vertices = [],
     indices = [],

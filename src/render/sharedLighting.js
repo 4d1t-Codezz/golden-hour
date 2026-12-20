@@ -30,6 +30,9 @@ const sunAzimuth = (SUN_AZIMUTH_DEG * Math.PI) / 180;
  */
 export const sharedUniforms = {
   uPass: { value: PASS.MAIN },
+  uCloudCoverage:{value:.42},
+  uNight:{value:0},
+  uWetness:{value:0},
   uTime: { value: 0 },
   uSunDir: {
     value: new THREE.Vector3(
@@ -195,6 +198,7 @@ export const LIGHTING_GLSL = /* glsl */ `
 
 uniform int uPass;
 uniform float uTime;
+uniform float uNight;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uSkyAmbient;

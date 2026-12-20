@@ -70,12 +70,12 @@ export function absorbShortRuns(kinds, minRun) {
  * Builds the circuit (see trackLayout.js for the plan and conventions) and the landscape around
  * it. Everything is deterministic.
  */
-export function createTrack(plan = TRACK_PLAN) {
+export function createTrack(plan = TRACK_PLAN, freeway = false) {
   const geometry = buildTrackGeometry(plan);
   const { length, spacing, count, samplesXZ, tangentsXZ, heights, banking, sections, kinds } = geometry;
-  const halfWidth = ROAD_HALF_WIDTH;
+  const halfWidth = freeway ? 10.6 : ROAD_HALF_WIDTH;
   const grid = buildSegmentGrid(samplesXZ);
-  const landscape = designLandscape(geometry, WORLD_EXTENT);
+  const landscape = freeway ? {water:[]} : designLandscape(geometry, WORLD_EXTENT);
 
   function sectionAt(s) {
     return sections[sectionIndexAt(sections, wrapS(s, length))];
@@ -147,6 +147,10 @@ export function createTrack(plan = TRACK_PLAN) {
   const rawLeft = new Array(count);
   const rawRight = new Array(count);
   for (let i = 0; i < count; i++) {
+    if (freeway) {
+      rawLeft[i] = rawRight[i] = 'parapet';
+      continue;
+    }
     const x = xs[i];
     const z = zs[i];
     const rightX = -tzs[i];
@@ -159,6 +163,11 @@ export function createTrack(plan = TRACK_PLAN) {
       ) - heights[i];
     rawLeft[i] = sideKinds(kinds[i], land(-1));
     rawRight[i] = sideKinds(kinds[i], land(1));
+    if (kinds[i] === 'forest') {
+      const along = i * spacing - sections.find(section => section.kind === 'forest').start;
+      if (Math.sin(along / 39 + 0.3) > .22) rawRight[i] = 'wall';
+      if (Math.sin(along / 57 - 1.8) > .46) rawLeft[i] = 'wall';
+    }
   }
   const leftKinds = absorbShortRuns(rawLeft, MIN_BARRIER_RUN);
   const rightKinds = absorbShortRuns(rawRight, MIN_BARRIER_RUN);
@@ -170,6 +179,8 @@ export function createTrack(plan = TRACK_PLAN) {
   }
 
   function offsetFor(kind, sectionKind) {
+    if (freeway) return halfWidth;
+    if (sectionKind === 'forest' && kind === 'wall') return halfWidth + 1.3;
     return sectionKind === 'tunnel' ? TUNNEL_PROFILE.halfWidth : BARRIER_OFFSET[kind];
   }
 
@@ -199,7 +210,7 @@ export function createTrack(plan = TRACK_PLAN) {
   curve.arcLengthDivisions = count * 2;
 
   /** A car pose at arc length s, `lateral` metres right of the centre-line (default: the right-hand lane). */
-  function lanePose(s, lateral = halfWidth / 2) {
+  function lanePose(s, lateral = freeway ? 0 : halfWidth / 2) {
     const point = pointAtS(s);
     const tangent = tangentAt(s);
     // Right of travel is (-tz, tx).

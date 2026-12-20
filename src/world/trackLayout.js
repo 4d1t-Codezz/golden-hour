@@ -325,7 +325,7 @@ export function buildTrackGeometry(sourcePlan = TRACK_PLAN) {
   const rawBank = new Float64Array(count);
   for (let i = 0; i < count; i++) {
     const bank = Math.max(-MAX_BANK, Math.min(MAX_BANK, -curvature[i] * BANK_GAIN));
-    rawBank[i] = bank * BANK_FACTOR[kinds[i]];
+    rawBank[i] = bank * (BANK_FACTOR[kinds[i]] ?? 0);
   }
   const banking = Float32Array.from(circularBoxFilter(rawBank, BANK_SMOOTHING / spacing));
 
