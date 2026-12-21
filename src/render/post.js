@@ -28,11 +28,14 @@ const BRIGHT_PASS_GLSL = /* glsl */ `
 uniform sampler2D tColor;
 uniform sampler2D tDepth;
 uniform vec2 uSourceTexel;
+uniform float uNight;
 varying vec2 vUv;
 ${BLOOM_ENCODING_GLSL}
 
 // Display-referred (already tone-mapped) values: the curve maps scene white ~1.5 to about 0.75.
-const float THRESHOLD = 0.6;
+// Lamps are the brightest thing in a night frame but map far lower than a sunlit cloud.
+const float DAY_THRESHOLD = 0.6;
+const float NIGHT_THRESHOLD = 0.4;
 const float KNEE = 0.25;
 // A small share of ALL light also blooms: the veiling glare of hazy air and a diffusion filter.
 // It softens edges against bright sky and lifts shadows next to highlights, which a pure
@@ -42,10 +45,11 @@ const float DIFFUSION = 0.015;
 vec3 brightTap(vec2 uv, out float weight, out float shaftSource) {
   vec3 linearColor = pow(texture(tColor, uv).rgb, vec3(2.2));
   float brightness = max(linearColor.r, max(linearColor.g, linearColor.b));
+  float threshold = mix(DAY_THRESHOLD, NIGHT_THRESHOLD, uNight);
   // Soft knee so highlights fade into the bloom instead of popping in at the threshold.
-  float soft = clamp(brightness - THRESHOLD + KNEE, 0.0, 2.0 * KNEE);
+  float soft = clamp(brightness - threshold + KNEE, 0.0, 2.0 * KNEE);
   soft = soft * soft / (4.0 * KNEE + 1e-5);
-  float contribution = max(soft, brightness - THRESHOLD) / max(brightness, 1e-5) + DIFFUSION;
+  float contribution = max(soft, brightness - threshold) / max(brightness, 1e-5) + DIFFUSION;
   float luminance = dot(linearColor, vec3(0.2126, 0.7152, 0.0722));
   // Karis weighting stops single bright pixels (sun glints) from flickering as large blobs.
   weight = 1.0 / (1.0 + luminance);
@@ -128,6 +132,7 @@ uniform float uSunVisible;
 uniform float uTime;
 uniform float uMotionBlur;
 uniform float uGrain;
+uniform float uNight;
 varying vec2 vUv;
 ${BLOOM_ENCODING_GLSL}
 ${VOLUMETRIC_UPSAMPLE_GLSL}
@@ -136,10 +141,12 @@ const int MOTION_TAPS = 8;
 const float MAX_BLUR_UV = 0.035;
 const int SHAFT_STEPS = 28;
 const float SHARPEN_AMOUNT = 0.3;
-const float BLOOM_STRENGTH = 0.25;
+const float DAY_BLOOM = 0.25;
+const float NIGHT_BLOOM = 0.55;
 const float VIBRANCE = 0.04;
 // Display-space S-curve strength: midtone punch on top of the tone curve's own toe.
-const float CONTRAST = 0.2;
+const float DAY_CONTRAST = 0.2;
+const float NIGHT_CONTRAST = 0.42;
 const float VIGNETTE = 0.3;
 // Warm, slightly desaturated sunlight colour of the shafts (display-referred).
 const vec3 SHAFT_COLOR = vec3(1.0, 0.86, 0.66);
@@ -310,9 +317,9 @@ void main() {
   // canopy. Added before bloom so the brightest beams glow a little.
   float depth = texture(tDepth, vUv).r;
   float pixelDistance = depth >= 0.99999 ? ${(VOLUMETRIC.maxDistance * 4).toFixed(1)} : viewDistance(depth);
-  linearColor += volumetricLight(vUv, pixelDistance);
+  if (uVolumetricColor.r > 0.0) linearColor += volumetricLight(vUv, pixelDistance);
 
-  linearColor += (bloomCore * 0.6 + bloomWide * 0.5 + bloomVeryWide * 0.4) * BLOOM_STRENGTH;
+  linearColor += (bloomCore * 0.6 + bloomWide * 0.5 + bloomVeryWide * 0.4) * mix(DAY_BLOOM, NIGHT_BLOOM, uNight);
 
   // Shafts are light added by the air: screen-like so they lift dark areas more than bright ones.
   vec3 shafts = sunShafts(noise, depth);
@@ -327,7 +334,7 @@ void main() {
   vec3 display = pow(graded, vec3(1.0 / 2.2));
   // S-curve in display space for punch in the mid-tones.
   display = clamp(display, 0.0, 1.0);
-  display = mix(display, display * display * (3.0 - 2.0 * display), CONTRAST);
+  display = mix(display, display * display * (3.0 - 2.0 * display), mix(DAY_CONTRAST, NIGHT_CONTRAST, uNight));
 
   // Luminance-shaped grain, strongest in the mid-tones like real film; plus a 1/255 dither that
   // hides 8-bit banding in the sky gradient and bloom.
@@ -368,6 +375,7 @@ export function createPost(renderer, fullscreen) {
       tColor: { value: null },
       tDepth: { value: null },
       uSourceTexel: { value: new THREE.Vector2(1, 1) },
+      uNight: sharedUniforms.uNight,
     },
   });
 
@@ -394,6 +402,7 @@ export function createPost(renderer, fullscreen) {
     uTime: { value: 0 },
     uMotionBlur: { value: 0 },
     uGrain: { value: 0 },
+    uNight: sharedUniforms.uNight,
     tVolumetric: { value: null },
     uVolumetricTexel: { value: new THREE.Vector2(1, 1) },
     uVolumetricColor: { value: new THREE.Color() },
@@ -466,19 +475,21 @@ export function createPost(renderer, fullscreen) {
     fullscreen.render(renderer, blurVerticalMaterial, bloomA);
     meter(params.colorTexture, params.meterSync);
 
-    developUniforms.tVolumetric.value = volumetrics.render(params);
+    // Moonlight is too faint to draw visible beams, so night skips the march.
+    const sunBeams = sharedUniforms.uNight.value < 0.99;
+    if (sunBeams) developUniforms.tVolumetric.value = volumetrics.render(params);
     // The march returns light as a fraction of the sun's colour, scene-linear: bring it to the
     // same exposure the materials use before adding it to display-referred colour.
     developUniforms.uVolumetricColor.value
       .copy(sharedUniforms.uSunColor.value)
-      .multiplyScalar(sharedUniforms.uExposure.value * VOLUMETRIC_STRENGTH);
+      .multiplyScalar(sunBeams ? sharedUniforms.uExposure.value * VOLUMETRIC_STRENGTH : 0);
 
     developUniforms.tColor.value = params.colorTexture;
     developUniforms.tDepth.value = params.depthTexture;
     developUniforms.uInvViewProj.value.copy(params.invViewProj);
     developUniforms.uPrevViewProj.value.copy(params.prevViewProj);
     developUniforms.uSunUv.value.copy(params.sunUv);
-    developUniforms.uSunVisible.value = params.sunVisible;
+    developUniforms.uSunVisible.value = sunBeams ? params.sunVisible : 0;
     developUniforms.uTime.value = params.time;
     developUniforms.uMotionBlur.value = params.motionBlur;
     developUniforms.uGrain.value = params.grain;

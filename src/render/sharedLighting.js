@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LAMP_COUNT } from './nightLights.js';
 import { TUNNEL_GLSL, tunnelUniforms } from './tunnelGlsl.js';
 
 /** Which pass is drawing. Materials branch on uPass, e.g. to skip shading in the shadow pass. */
@@ -33,6 +34,8 @@ export const sharedUniforms = {
   uCloudCoverage:{value:.42},
   uNight:{value:0},
   uWetness:{value:0},
+  // Street lamps nearest the car: world position, and a weight that fades as lamps swap.
+  uStreetLamps: { value: Array.from({ length: LAMP_COUNT }, () => new THREE.Vector4()) },
   uTime: { value: 0 },
   uSunDir: {
     value: new THREE.Vector3(
@@ -199,6 +202,7 @@ export const LIGHTING_GLSL = /* glsl */ `
 uniform int uPass;
 uniform float uTime;
 uniform float uNight;
+uniform vec4 uStreetLamps[${LAMP_COUNT}];
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uSkyAmbient;
@@ -270,7 +274,8 @@ float terrainSunVisibility(vec3 worldPos, vec3 viewer) {
 }
 
 float sunShadow(vec3 worldPos) {
-  if (uPass == PASS_SHADOW) return 1.0;
+  // Moonlight is too faint for its shadows to show, and the filter is one of the costliest lookups.
+  if (uPass == PASS_SHADOW || uNight > 0.99) return 1.0;
   float analytic = tunnelSunVisibility(worldPos) * terrainSunVisibility(worldPos, cameraPosition);
   if (uShadowEnabled < 0.5) return analytic;
   return analytic * mix(shadowTile(0, worldPos), shadowTile(1, worldPos), uShadowFade);
@@ -320,6 +325,7 @@ float carSlabDistance(vec2 q, vec2 centre, vec2 halfSize) {
 // from the car and its penumbra widens with distance, which grounds the car far better than the
 // box under it did; using the box for the sun term too drew a hard-cornered dark slab around it.
 float carSunShadow(vec3 worldPos) {
+  if (uNight > 0.99) return 1.0;
   vec3 p = (uCarMatrixInv * vec4(worldPos, 1.0)).xyz;
   if (p.y > 1.3 || p.y < -1.0 || dot(p.xz, p.xz) > 144.0) return 1.0;
   vec3 d = mat3(uCarMatrixInv) * uSunDir;
@@ -382,13 +388,35 @@ vec3 applyFog(vec3 color, vec3 worldPos) {
   return mix(color, air, fogAmount(cameraPosition, worldPos));
 }
 
+// The player's dipped beams, 0..1, at a point in the car's own frame. The near field stays dim so
+// the pavement in front of the bumper does not wash out.
+float headlightBeam(vec3 local) {
+  if (local.z < 1.0 || local.z > 110.0) return 0.0;
+  float reach = smoothstep(1.0, 9.0, local.z) * (1.0 - smoothstep(48.0, 110.0, local.z));
+  float spread = (abs(local.x) - 0.72) / (1.1 + 0.115 * local.z);
+  return exp(-spread * spread) * reach / (1.0 + 0.0011 * local.z * local.z);
+}
+
+// Headlights on anything standing in the beams: traffic, barriers, signs, trees.
+vec3 headlightDiffuse(vec3 n, vec3 worldPos) {
+  if (uNight <= 0.0) return vec3(0.0);
+  vec3 local = (uCarMatrixInv * vec4(worldPos, 1.0)).xyz;
+  float beam = headlightBeam(local);
+  if (beam <= 0.0) return vec3(0.0);
+  float facing = max(dot(mat3(uCarMatrixInv) * n, normalize(vec3(0.0, 0.65, 2.0) - local)), 0.0);
+  // The dipped cut-off: little light above bonnet height.
+  float cutoff = mix(0.06, 1.0, 1.0 - smoothstep(0.75, 1.7, local.y));
+  return vec3(1.45, 1.6, 1.8) * beam * facing * cutoff * uNight;
+}
+
 // Diffuse sun + ambient, with atlas shadow and the car's shadows. sunAccess scales the direct
 // sun only, for surfaces that know they sit under foliage the shadow atlas cannot resolve.
 vec3 shadeDiffuseSunScaled(vec3 albedo, vec3 n, vec3 worldPos, float occlusion, float sunAccess) {
   float ndl = max(dot(n, uSunDir), 0.0);
   float shadow = ndl > 0.0 ? sunShadow(worldPos) * carSunShadow(worldPos) : 1.0;
   float contact = carContactShadow(worldPos);
-  return albedo * (ambientLightAt(n, worldPos) * occlusion * mix(1.0, contact, 0.7) + uSunColor * ndl * shadow * sunAccess);
+  return albedo * (ambientLightAt(n, worldPos) * occlusion * mix(1.0, contact, 0.7) + uSunColor * ndl * shadow * sunAccess
+    + headlightDiffuse(n, worldPos));
 }
 
 vec3 shadeDiffuse(vec3 albedo, vec3 n, vec3 worldPos, float occlusion) {

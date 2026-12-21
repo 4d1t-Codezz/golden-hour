@@ -55,6 +55,7 @@ export function houstonLight({ hour, sky }) {
   );
   light.uFogDensity.value = 1 / (mist ? 970 : haze ? 1600 : 2350 + day * 1350);
   light.uNight.value = 1 - day * (1 - 0.37 * twilight);
-  light.uWetness.value = mist ? 1 : 0;
+  // Night air leaves the road slightly damp, so lamps and tail lights streak along it.
+  light.uWetness.value = mist ? 1 : 0.4 * Math.max(0, (light.uNight.value - 0.8) * 5);
   light.uCloudCoverage.value = mist ? 0.82 : haze ? 0.52 : 0.33;
 }

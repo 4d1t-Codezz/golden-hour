@@ -67,11 +67,13 @@ void main() {
   vec3 reflected = env*tint*(.16+.58*reflectionBand)*(.78+.22*pane);
   glass = mix(glass,reflected,office*(.38+.55*glassBuilding));
   glass *= .73+.27*heightFade;
-  float room=hash21(vec2(floor(grid.x/3.)+seed,floor(grid.y)));
+  // Offices are two panes wide and shift from floor to floor, so lit rooms do not line up in blocks.
+  float suiteColumn=floor(grid.x*.5+hash21(vec2(floor(grid.y),seed+3.)));
+  float room=hash21(vec2(suiteColumn+seed,floor(grid.y)));
   float suite=hash21(vec2(seed,floor(grid.y/2.)));
   float lit=smoothstep(.70,.81,room*.68+suite*.32+.09*uNight-.13*glazing);
   lit=mix(lit,.12,lod);
-  vec3 lamp=mix(vec3(1.,.58,.28),vec3(.58,.75,1.),hash21(vec2(seed+7.,floor(grid.x/3.))));
+  vec3 lamp=mix(vec3(1.,.58,.28),vec3(.58,.75,1.),hash21(vec2(seed+7.+floor(grid.y),suiteColumn)));
   float sill=smoothstep(.0,.08,abs(fract(grid.y)-.19));
   float joints=smoothstep(.009,.026,abs(fract(grid.x*.5)-.5));
   float floorShift=hash21(vec2(seed,floor(grid.y * .5)));
@@ -80,7 +82,10 @@ void main() {
   vec3 color=shadeDiffuse(mix(roof,wallMaterial,wall)*textureNoise,N,p,.91);
   color=mix(color,glass,coverage);
   float blinds = smoothstep(.22,.52,fract(grid.y))*mix(.26,1.,hash21(floor(grid)+seed));
-  color+=coverage*lamp*lit*uNight*(office*.45+.15)*(.40+.60*blinds);
+  // A few rooms are much brighter than the rest, which reads as depth behind the glass.
+  float brightness=hash21(vec2(suiteColumn-seed,floor(grid.y)+9.));
+  brightness=mix(.35+1.75*brightness*brightness*brightness,.75,lod);
+  color+=coverage*lamp*lit*uNight*(office*.55+.15)*brightness*(.40+.60*blinds);
   color+=coverage*uSunColor*.21*pow(max(0.,dot(R,uSunDir)),82.);
   color+=wall*.055*stone*uNight*(1.-smoothstep(2.,11.,facade.y));
   float fin = smoothstep(.018,.062,edge.x);

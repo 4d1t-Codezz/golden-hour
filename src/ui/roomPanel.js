@@ -1,3 +1,4 @@
+import { inviteUrl } from './invite.js';
 import { button, el } from './widgets.js';
 
 export function createRoomPanel({ create, join, leave }) {
@@ -36,11 +37,7 @@ export function createRoomPanel({ create, join, leave }) {
       status.dataset.last = state.status;
       count.textContent = state.active ? `${state.drivers} / 6 drivers  ·  ${state.code}` : '';
       if (!state.active) return;
-      const url = new URL(location.href);
-      url.searchParams.set('mode', 'houston');
-      url.searchParams.set('room', state.code);
-      url.searchParams.delete('debug');
-      invite.value = url.href;
+      invite.value = inviteUrl(location.href, state.code);
     },
   };
 }

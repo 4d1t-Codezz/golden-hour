@@ -320,7 +320,9 @@ void main() {
   sunset += disk * .54 * (1.-night);
   color = mix(color,sunset,dusk*.91*smoothstep(-.05,.09,dir.y));
 
-  color += vec3(.025,.014,.008) * smoothstep(.75,1.,uNight) * exp(-elevation*13.) * (.35+.65*max(0.,dot(dir.xz,vec2(.63,.78))));
+  // City glow: sodium light low on the horizon, violet where it thins out into the clouds.
+  float towardCity = .45+.55*max(0.,dot(dir.xz,vec2(.63,.78)));
+  color += (vec3(.052,.026,.013)*exp(-elevation*11.) + vec3(.013,.009,.021)*exp(-elevation*3.2)) * night * towardCity;
   gl_FragColor = finalColor(color, TAG_WORLD);
   // Sub-LSB dither (varies per frame so TAA averages it away) prevents 8-bit gradient banding.
   float frame = floor(mod(uTime * 60.0, 64.0));

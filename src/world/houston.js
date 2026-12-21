@@ -77,9 +77,10 @@ function lampHalos(positions) {
       varying float fade;
       void main() {
         vec4 centre = viewMatrix * vec4(lamp, 1.);
-        fade = 1. - smoothstep(170., 370., -centre.z);
+        // Lamps keep a minimum size on screen, so the rows run on to the horizon.
+        fade = 1. - smoothstep(500., 1100., -centre.z);
         uvLamp = position.xy * 2.;
-        centre.xy += position.xy * vec2(6., 4.) * fade;
+        centre.xy += position.xy * vec2(11., 7.5) * max(1., -centre.z / 260.);
         gl_Position = projectionMatrix * centre;
       }`,
     fragmentShader: `
@@ -88,12 +89,13 @@ function lampHalos(positions) {
       varying float fade;
       void main() {
         float r = length(uvLamp);
-        float glow = .24 * exp(-r*5.) + .62 * exp(-r*r*55.);
-        gl_FragColor = vec4(vec3(1.,.65,.28)*glow*fade*uNight,0.);
+        float glow = max(0., .34 * exp(-r*4.6) - .0035) + 1.5 * exp(-r*r*130.);
+        gl_FragColor = vec4(vec3(1.,.67,.33)*glow*fade*uNight,0.);
       }`,
   });
   const halos = new T.Mesh(geometry, material);
   halos.frustumCulled = false;
+  halos.layers.enable(LAYER.MIRROR);
   return halos;
 }
 
@@ -258,6 +260,7 @@ export async function createHouston(renderer) {
     tunnel: { update: () => 1, tunnelFactorAt: () => 0 },
     objects: [sky.mesh, road.mesh, models, ...(verge ? [verge] : []), finish(), lampHalos(lamps), createSideRoads(track), createHoustonBuildings()],
     colliders: [],
+    lamps,
   };
 }
 

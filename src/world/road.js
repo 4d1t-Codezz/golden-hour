@@ -10,10 +10,13 @@ const RINGS_PER_CHUNK = 144;
 const TARGET_DASH_PERIOD = 12;
 
 const roadVertexShader = /* glsl */ `
+attribute vec2 travel;
 varying vec3 vWorldPos;
 varying vec2 vUv;
+varying vec2 vTravel;
 
 void main() {
+  vTravel = travel;
   vec4 worldPos = modelMatrix * vec4(position, 1.0);
   vWorldPos = worldPos.xyz;
   vUv = uv;
@@ -26,6 +29,7 @@ ${LIGHTING_GLSL}
 ${GROUND_NOISE_GLSL}
 
 uniform sampler2D uAsphalt, uAsphaltNormal;
+varying vec2 vTravel;
 uniform sampler2D uMirrorMap;
 uniform mat4 uMirrorMatrix;
 uniform float uMirrorEnabled;
@@ -109,6 +113,39 @@ float envBRDF(float f0, float roughness, float ndv) {
   float a004 = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;
   vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
   return f0 * ab.x + ab.y;
+}
+
+const vec3 LAMP_COLOR = vec3(1.0, 0.74, 0.44);
+// Street lamps stand every 56 m, 8.26 m either side of the centre line (see houston.js).
+const float LAMP_SPACING = 56.0;
+const float LAMP_LATERAL = 8.26;
+const float LAMP_HEIGHT = 11.75;
+const int LAMPS_AHEAD = 5;
+
+// The lamps beyond this point mirrored in the asphalt. Rough tarmac smears each one into a long
+// streak toward the camera, which the blurred planar mirror is far too soft to show.
+vec3 lampStreaks(vec3 n, vec3 viewDir, float along, float across, float roughness, float f0) {
+  vec2 right = vec2(-vTravel.y, vTravel.x);
+  float heading = dot(viewDir.xz, vTravel) > 0.0 ? -1.0 : 1.0;
+  float toNext = LAMP_SPACING - mod(along * heading, LAMP_SPACING);
+  float a2 = pow(roughness, 4.0);
+  float ndv = max(dot(n, viewDir), 0.02);
+  float sum = 0.0;
+  for (int k = 0; k < LAMPS_AHEAD; k++) {
+    for (float side = -1.0; side <= 1.0; side += 2.0) {
+      vec2 flatOffset = vTravel * heading * (toNext + LAMP_SPACING * float(k)) + right * (side * LAMP_LATERAL - across);
+      vec3 toLamp = vec3(flatOffset.x, LAMP_HEIGHT, flatOffset.y);
+      float distanceSquared = dot(toLamp, toLamp);
+      vec3 l = toLamp / sqrt(distanceSquared);
+      vec3 h = normalize(l + viewDir);
+      float ndh = max(dot(n, h), 0.0);
+      float d = ndh * ndh * (a2 - 1.0) + 1.0;
+      float ndl = max(dot(n, l), 0.0);
+      float fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, viewDir), 0.0), 5.0);
+      sum += a2 / (PI * d * d) * fresnel * ndl / (4.0 * max(ndl, ndv) * ndv + 0.02) * 46.0 / (distanceSquared + 300.0);
+    }
+  }
+  return LAMP_COLOR * sum / (1.0 + 2.2 * sum);
 }
 
 void main() {
@@ -341,17 +378,16 @@ void main() {
   if (uNight > 0.0) {
     // Pools under the two rows of lamps and the two dipped beams in chassis space.
     vec3 local = (uCarMatrixInv * vec4(vWorldPos,1.)).xyz;
-    float reach = smoothstep(1.,4.,local.z)*(1.-smoothstep(26.,62.,local.z));
-    float spread = (abs(local.x)-.72)/max(1.,1.1+.106*local.z);
-    float beam = exp(-spread*spread)/(1.+.002*local.z*local.z);
+    float beam = headlightBeam(local);
     vec2 lampOffset = vec2((mod(along+28.,56.)-28.) / 13., (absAcross-8.) / 5.5);
     float pool = exp(-dot(lampOffset,lampOffset))*(.72+.28*valueNoise(vec2(along*.071,across*.12)));
-    vec3 light = vec3(1.36,1.54,1.8)*beam*reach + vec3(2.5,1.65,.81)*pool*float(freeway);
+    vec3 light = vec3(1.6,1.72,1.86)*beam + LAMP_COLOR*2.4*pool*float(freeway);
     // Retroreflective studs between lane stripes catch the dipped beams.
     float studs = stripe(abs(laneOffset),1.85,.087,acrossFootprint)
       * stripe(dashPhase,6.4,.115,alongFootprint)*(1.-step(8.5,absAcross));
-    color += vec3(.84,.89,.96)*studs*reach*uNight;
+    color += vec3(.84,.89,.96)*studs*beam*2.2*uNight;
     color += uNight*(albedo*light + light*.021*(.12 + .88*(1.-roughness))*(.25 + .75*puddle));
+    if (freeway && uPass == PASS_MAIN) color += lampStreaks(n, viewDir, along, across, mix(.42,.26,max(damp,puddle)), f0) * uNight * (1.-.7*leafCover);
   }
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);
@@ -370,6 +406,7 @@ function buildRibbonGeometry(track, start, stop) {
   const positions = new Float32Array(rings * columns * 3);
   const uvs = new Float32Array(rings * columns * 2);
   const normals = new Float32Array(rings * columns * 3);
+  const travel = new Float32Array(rings * columns * 2);
   const step = length / count;
 
   for (let r = 0; r < rings; r++) {
@@ -399,6 +436,8 @@ function buildRibbonGeometry(track, start, stop) {
       normals[k * 3] = nx;
       normals[k * 3 + 1] = ny;
       normals[k * 3 + 2] = nz;
+      travel[k * 2] = tx;
+      travel[k * 2 + 1] = tz;
       uvs[k * 2] = u;
       uvs[k * 2 + 1] = (start + r) * step;
     }
@@ -425,6 +464,7 @@ function buildRibbonGeometry(track, start, stop) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geometry.setAttribute('travel', new THREE.BufferAttribute(travel, 2));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeBoundingSphere();

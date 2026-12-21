@@ -28,6 +28,20 @@ const SECTION_LABELS = {
   valley: 'Valley',
 };
 
+/** "12,340 pts · ×8 · 112 mph avg · 3.2 mi · 1:42" */
+export function runSummary(run, units) {
+  const metric = unitLabel(units) !== 'mph';
+  const distance = metric ? `${(run.distance / 1000).toFixed(1)} km` : `${(run.distance / 1609.344).toFixed(1)} mi`;
+  const seconds = Math.floor(run.time);
+  return [
+    `${run.points.toLocaleString('en-US')} pts`,
+    `×${run.combo}`,
+    `${Math.round(speedInUnits(run.averageSpeed, units))} ${unitLabel(units)} avg`,
+    distance,
+    `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`,
+  ].join(' · ');
+}
+
 export function sectionLabel(kind) {
   if (!kind) return '';
   return SECTION_LABELS[kind] ?? kind[0].toUpperCase() + kind.slice(1);

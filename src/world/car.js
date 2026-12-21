@@ -585,6 +585,30 @@ vec3 hash33(vec3 p) {
   return fract((p.xxy + p.yxx) * p.zyx);
 }
 
+// Street lamps passing overhead: soft light plus a streak that slides along the panels.
+vec3 streetLampLight(vec3 albedo, vec3 n, vec3 v, float alpha, vec3 f0) {
+  vec3 sum = vec3(0.0);
+  if (uNight <= 0.0) return sum;
+  // A lamp head is an area light, so even mirror-smooth clearcoat shows it as a broad streak.
+  float a = max(alpha, 0.045);
+  float a2 = a * a;
+  for (int i = 0; i < uStreetLamps.length(); i++) {
+    vec3 toLamp = uStreetLamps[i].xyz - vWorldPos;
+    float distanceSquared = dot(toLamp, toLamp);
+    vec3 l = toLamp / sqrt(distanceSquared);
+    float ndl = dot(n, l);
+    if (ndl <= 0.0) continue;
+    // Lamps throw their light down in a cone.
+    float falloff = uStreetLamps[i].w * smoothstep(0.12, 0.75, l.y) * 330.0 / (distanceSquared + 60.0);
+    vec3 h = normalize(v + l);
+    float ndh = max(dot(n, h), 0.0);
+    float d = ndh * ndh * (a2 - 1.0) + 1.0;
+    vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+    sum += (albedo * 0.62 + fresnel * min(a2 / (d * d) * 0.25 / a, 9.0)) * ndl * falloff;
+  }
+  return sum * vec3(1.0, 0.68, 0.35) * uNight;
+}
+
 // Dielectric or metal surface: diffuse, prefiltered environment reflection and the sun.
 vec3 shadeSurface(vec3 albedo, float metallic, float roughness, vec3 n, vec3 v, float occlusion, float shadow) {
   float alpha = specularAlpha(n, roughness);
@@ -592,7 +616,8 @@ vec3 shadeSurface(vec3 albedo, float metallic, float roughness, vec3 n, vec3 v, 
   vec3 f0 = mix(vec3(0.04), albedo, metallic);
   vec3 color = carDiffuse(albedo * (1.0 - metallic), n, occlusion, shadow);
   vec3 reflected = envSpecular(n, n, v, roughness) * specularOcclusion(ndv, occlusion, roughness) * envBRDF(f0, roughness, ndv);
-  return color + reflected + sunSpecular(n, v, alpha, f0, shadow);
+  return color + reflected + sunSpecular(n, v, alpha, f0, shadow)
+    + streetLampLight(albedo * (1.0 - metallic), n, v, alpha, f0) * occlusion;
 }
 
 vec4 carOutput(vec3 color) {

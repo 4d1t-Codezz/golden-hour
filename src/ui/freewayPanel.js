@@ -1,4 +1,5 @@
 import { el, slider, segmented, button, row } from './widgets.js';
+import { runSummary } from './format.js';
 import { clockLabel } from '../game/session.js';
 
 export function freewayPanel(settings, apply) {
@@ -56,6 +57,7 @@ export function freewayPanel(settings, apply) {
     (v) => (next.sky = v),
     'Weather',
   );
+  const runs = el('ol', { class: 'ui-runs' });
   const element = el(
     'div',
     { class: 'ui-settings ui-freeway' },
@@ -64,8 +66,10 @@ export function freewayPanel(settings, apply) {
     row('Weather', sky.element),
     row('Traffic density', density.element, '0% clears the freeway'),
     row('Traffic speed', pace.element, 'Relative to normal lane speeds'),
-    el('p', { text: 'Pass within six seconds to build a streak. Switch sides within 2.5 seconds for a weave bonus. Contact breaks the streak.' }),
+    el('p', { text: 'Pass within six seconds to build a streak. Switch sides within 2.5 seconds for a weave bonus. Any contact ends the run.' }),
     button('Apply changes', () => apply({ ...next }), { variant: 'is-primary' }),
+    el('h3', { text: 'Best runs' }),
+    runs,
   );
   function reset() {
     next = { ...settings };
@@ -75,5 +79,12 @@ export function freewayPanel(settings, apply) {
     pace.set(next.pace);
     sky.set(next.sky);
   }
-  return { element, reset };
+  function setRuns(list, units) {
+    runs.replaceChildren(
+      ...(list.length
+        ? list.map((run) => el('li', { text: runSummary(run, units) }))
+        : [el('li', { class: 'is-empty', text: 'Pass a car to start your first run.' })]),
+    );
+  }
+  return { element, reset, setRuns };
 }

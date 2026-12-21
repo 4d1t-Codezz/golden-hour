@@ -241,8 +241,9 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
     update,
     reset,
     recoveryPose,
+    /** Contact ends the run: the score starts again from zero. */
     crash() {
-      chain = remaining = 0;
+      points = chain = remaining = 0;
       lastPass = null;
     },
     get lastPass() {

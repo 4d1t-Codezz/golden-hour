@@ -1,10 +1,56 @@
 # Golden Hour
 
-[Drive Houston](https://4d1t-codezz.github.io/golden-hour/)
+[Play in your browser](https://4d1t-codezz.github.io/golden-hour/) or [install the desktop app](#install-the-desktop-app).
 
 Golden Hour is a Three.js freeway driving game for keyboard, controller and touchscreen. Start from rest with **Drive** or enter traffic at 50 mph with **Rolling start**. Drive solo or join up to five friends in a private room.
 
 ![Houston freeway at dusk in the chase camera](screenshots/houston-dusk-1.5.jpg)
+
+## Install the desktop app
+
+The app stores the whole game on your computer, so it skips the website's large first download. It uses the same graphics engine as Chrome, so expect about the same frame rate. Solo driving works offline. Multiplayer needs a connection.
+
+| Computer | Download |
+| --- | --- |
+| Mac with an M-series chip | [Golden-Hour-mac-arm64.dmg](https://github.com/4d1t-Codezz/golden-hour/releases/latest/download/Golden-Hour-mac-arm64.dmg) |
+| Mac with an Intel chip | [Golden-Hour-mac-x64.dmg](https://github.com/4d1t-Codezz/golden-hour/releases/latest/download/Golden-Hour-mac-x64.dmg) |
+| Windows (64-bit) | [Golden-Hour-win-x64.exe](https://github.com/4d1t-Codezz/golden-hour/releases/latest/download/Golden-Hour-win-x64.exe) |
+| Linux (64-bit) | [Golden-Hour-linux-x86_64.AppImage](https://github.com/4d1t-Codezz/golden-hour/releases/latest/download/Golden-Hour-linux-x86_64.AppImage) |
+
+To check which Mac you have, open **Apple menu → About This Mac**. The app has no paid developer certificate, so Mac and Windows show a warning the first time you open it. Only continue if you downloaded it from this repository.
+
+### Mac
+
+1. Open the `.dmg` file and drag **Golden Hour** into **Applications**.
+2. Open **Golden Hour** from Applications. When macOS says it cannot verify the app, click **Done**.
+3. Open **System Settings → Privacy & Security**, scroll down to the message about Golden Hour and click **Open Anyway**.
+4. Confirm with your password or Touch ID. After this, the app opens normally.
+
+### Windows
+
+1. Run the `.exe` file.
+2. If you see **Windows protected your PC**, click **More info → Run anyway**.
+3. The game installs and opens. Start it later from the Start menu.
+
+### Linux
+
+1. Make the download executable:
+
+   ```bash
+   chmod +x Golden-Hour-linux-x86_64.AppImage
+   ```
+
+2. Run it:
+
+   ```bash
+   ./Golden-Hour-linux-x86_64.AppImage
+   ```
+
+If it reports a missing `libfuse.so.2`, install your distribution's FUSE 2 package (`libfuse2` on Ubuntu 22.04, `libfuse2t64` on 24.04).
+
+### Update or remove
+
+The app does not update itself. To update, download the [latest release](https://github.com/4d1t-Codezz/golden-hour/releases/latest) and install it over the old one. Your settings stay. To remove it, drag the app to the Trash on Mac, use **Settings → Apps** on Windows, or delete the AppImage on Linux.
 
 ## Houston freeway
 
@@ -22,11 +68,11 @@ Open **Freeway setup** from the title or pause menu and choose **Apply changes**
 | Traffic density | 0–100%. Set it to zero for an empty road. |
 | Traffic speed | 60–140% of each lane's normal pace |
 
-Pass close to a slower car to score. Make another pass within six seconds to increase the multiplier up to 10×. Contact breaks the streak. Changing density or pace starts a fresh scoring run. Changing the time or weather preserves the score. A near miss earns extra points. For a weave bonus, move at least 1.8 metres across the road and pass on the opposite side within 2.5 seconds. Listen for the passing car on your left or right.
+Pass close to a slower car to score. Make another pass within six seconds to increase the multiplier up to 10×. Any contact ends the run: the score goes back to zero, and a summary shows points, best combo, average speed, distance and time. The five best runs are saved on your device and listed under Houston freeway in the menu. Changing density or pace starts a fresh scoring run. Changing the time or weather preserves the score. A near miss earns extra points. For a weave bonus, move at least 1.8 metres across the road and pass on the opposite side within 2.5 seconds. Listen for the passing car on your left or right.
 
 Solo traffic brakes for slower vehicles and signals during lane changes. Room traffic keeps a fixed lane and follows a shared clock. Oncoming traffic travels beyond the median. New players start with 70% traffic density.
 
-![Houston freeway at night](screenshots/houston-night-1.6.jpg)
+![Houston freeway at night](screenshots/houston-night-1.7.jpg)
 
 ## Multiplayer
 
@@ -52,7 +98,11 @@ npm run serve   # http://localhost:5173
 ```bash
 npm test        # unit tests
 npm run build   # static site in dist/ (what GitHub Pages serves)
+npm run desktop # desktop app from source
+npm run package # installer for this computer, in release/
 ```
+
+To publish installers, set the same version in `package.json` and `src/ui/release.js`, then push a matching tag such as `v1.7.0`. GitHub Actions builds every platform and creates the release.
 
 ## Controls
 

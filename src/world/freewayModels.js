@@ -4,6 +4,15 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { exitWidthAt } from './houstonExits.js';
+import { largestParts, thinLeaves } from './treeLod.js';
+
+const CHUNK_LENGTH = 240;
+// Measured to a chunk's centre, so the closest simplified tree is about 130 m away.
+const FAR_TREE_DISTANCE = 250;
+const FAR_LEAF_STEP = 4;
+const FAR_BRANCHES = 12;
+// Parts smaller than this are pavement grates, invisible from a distance.
+const FAR_MIN_TRIANGLES = 60;
 
 const models = [
   'concrete-overpass',
@@ -120,7 +129,7 @@ export function freewayModels(track, assets, crossings) {
     transform.rotation.y = p.heading + yaw;
     transform.scale.set(scaleX, scaleY, scaleZ);
     transform.updateMatrix();
-    const key = name + '/' + Math.floor(station / 240);
+    const key = name + '/' + Math.floor(station / CHUNK_LENGTH);
     if (!placements.has(key)) placements.set(key, { name, matrices: [] });
     placements.get(key).matrices.push(transform.matrix.clone());
   }
@@ -178,17 +187,70 @@ export function freewayModels(track, assets, crossings) {
     });
     prototypes.set(name, parts);
   }
-  const matrix = new THREE.Matrix4();
+  const farTrees = new Map(
+    [...prototypes].filter(([name]) => name.endsWith('-tree')).map(([name, parts]) => [name, farTreeParts(parts)]),
+  );
   for (const { name, matrices } of placements.values()) {
-    for (const part of prototypes.get(name)) {
-      const mesh = new THREE.InstancedMesh(part.geometry, part.material, matrices.length);
-      mesh.name = name;
-      matrices.forEach((placement, index) => mesh.setMatrixAt(index, matrix.multiplyMatrices(placement, part.matrix)));
+    if (farTrees.has(name)) {
+      group.add(treeChunk(name, prototypes.get(name), farTrees.get(name), matrices));
+      continue;
+    }
+    for (const mesh of instancedParts(name, prototypes.get(name), matrices)) {
       mesh.layers.enable(LAYER.MIRROR);
       mesh.layers.enable(LAYER.PROBE);
-      if (!name.endsWith('-tree') && name !== 'helsinki') mesh.layers.enable(LAYER.SHADOW_CASTER);
+      if (name !== 'helsinki') mesh.layers.enable(LAYER.SHADOW_CASTER);
       group.add(mesh);
     }
   }
   return group;
+}
+
+function instancedParts(name, parts, matrices) {
+  const matrix = new THREE.Matrix4();
+  return parts.map((part) => {
+    const mesh = new THREE.InstancedMesh(part.geometry, part.material, matrices.length);
+    mesh.name = name;
+    matrices.forEach((placement, index) => mesh.setMatrixAt(index, matrix.multiplyMatrices(placement, part.matrix)));
+    return mesh;
+  });
+}
+
+function farTreeParts(parts) {
+  return parts
+    .filter(({ geometry }) => geometry.index.count / 3 >= FAR_MIN_TRIANGLES)
+    .map((part) => {
+      // Only leaves are cut out of their texture; bark is solid.
+      const leaves = part.material.uniforms.alphaCutoff.value > 0.1;
+      const geometry = leaves ? thinLeaves(part.geometry, FAR_LEAF_STEP) : largestParts(part.geometry, FAR_BRANCHES);
+      return { ...part, geometry };
+    });
+}
+
+/** Trees along one stretch of road: detailed up close, simplified far away and in every reflection. */
+function treeChunk(name, nearParts, farParts, matrices) {
+  const centre = new THREE.Vector3();
+  const point = new THREE.Vector3();
+  for (const matrix of matrices) centre.add(point.setFromMatrixPosition(matrix));
+  centre.divideScalar(matrices.length);
+  const toChunk = new THREE.Matrix4().makeTranslation(-centre.x, -centre.y, -centre.z);
+  const local = matrices.map((matrix) => new THREE.Matrix4().multiplyMatrices(toChunk, matrix));
+
+  const near = new THREE.Group();
+  near.add(...instancedParts(name, nearParts, local));
+  for (const mesh of instancedParts(name, farParts, local)) {
+    mesh.layers.set(LAYER.MIRROR);
+    mesh.layers.enable(LAYER.PROBE);
+    near.add(mesh);
+  }
+  const far = new THREE.Group();
+  for (const mesh of instancedParts(name, farParts, local)) {
+    mesh.layers.enable(LAYER.MIRROR);
+    mesh.layers.enable(LAYER.PROBE);
+    far.add(mesh);
+  }
+  const chunk = new THREE.LOD();
+  chunk.position.copy(centre);
+  chunk.addLevel(near, 0);
+  chunk.addLevel(far, FAR_TREE_DISTANCE);
+  return chunk;
 }

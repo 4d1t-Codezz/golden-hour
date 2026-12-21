@@ -1,7 +1,7 @@
 import { QUALITY_TIERS } from '../core/quality.js';
 import { el } from './widgets.js';
 import { createSilhouette } from './damagePanel.js';
-import { formatLapTime, revFraction, sectionLabel, shiftLightLevel, speedInUnits, unitLabel } from './format.js';
+import { formatLapTime, runSummary, revFraction, sectionLabel, shiftLightLevel, speedInUnits, unitLabel } from './format.js';
 
 // Lap clock text refresh interval: hundredths flicker unreadably at 60 Hz anyway.
 const LAP_TEXT_INTERVAL_MS = 50;
@@ -49,15 +49,25 @@ export function createHud(container, { onTierChange }) {
   const chainLabel = el('span', { class: 'ui-chain' });
   const streak = el('div', { class: 'ui-streak' });
   const pass = el('div', { class: 'ui-pass' });
+  const best = el('span', { class: 'ui-run-best' });
+  const setRunBest = textSetter(best);
+  const result = el('div', { class: 'ui-run-result' });
+  result.hidden = true;
+  let resultTimer;
+  // Score sits top centre, where the eyes already are when threading traffic.
+  const runPanel = el(
+    'div',
+    { class: 'ui-run', 'aria-hidden': 'true' },
+    el('div', { class: 'ui-score-row' }, points, chainLabel),
+    streak, best, pass, result,
+  );
   const setChain = textSetter(chainLabel);
   const setPass = textSetter(pass);
   let previousPass;
   const cluster = el(
     'div',
     { class: 'ui-hud', 'aria-hidden': 'true' },
-    advisory, pass,
-    el('div', {class: 'ui-score-row'}, points, chainLabel),
-    streak, boostBar,
+    advisory, boostBar,
     el('div', { class: 'ui-hud-top' }, section, lapCount),
     el('div', { class: 'ui-hud-times' }, lapTime, bestTime),
     el(
@@ -121,7 +131,7 @@ export function createHud(container, { onTierChange }) {
     setSection(sectionLabel(state.section));
     if (state.score) {
       const {points: total, chain, remaining, lastPass} = state.score;
-      setPoints(total.toLocaleString() + ' pts');
+      setPoints(total.toLocaleString());
       setChain(chain ? '×' + chain : '');
       streak.style.transform = 'scaleX(' + remaining / 6 + ')';
       if (previousPass !== lastPass) {
@@ -196,7 +206,11 @@ export function createHud(container, { onTierChange }) {
     passes.innerHTML = `<tr><th>pass</th><th>target</th><th>draws</th><th>tris</th></tr>${rows}`;
   }
 
-  container.append(cluster, statsPanel);
+  function setVisible(visible) {
+    cluster.hidden = runPanel.hidden = !visible;
+  }
+
+  container.append(runPanel, cluster, statsPanel);
 
   return {
     element: cluster,
@@ -209,11 +223,19 @@ export function createHud(container, { onTierChange }) {
     setTier(key) {
       tierSelect.value = key;
     },
-    setVisible(visible) {
-      cluster.hidden = !visible;
+    setVisible,
+    toggle: () => setVisible(cluster.hidden),
+    setBest(points) {
+      setRunBest(points ? `Best ${points.toLocaleString()}` : '');
     },
-    toggle() {
-      cluster.hidden = !cluster.hidden;
+    showRun(run, isBest) {
+      result.replaceChildren(
+        el('strong', { text: isBest ? 'New best' : 'Run over' }),
+        el('span', { text: runSummary(run, unitSetting) }),
+      );
+      result.hidden = false;
+      clearTimeout(resultTimer);
+      resultTimer = setTimeout(() => (result.hidden = true), 6000);
     },
     setStatsVisible(visible) {
       statsPanel.hidden = !visible;

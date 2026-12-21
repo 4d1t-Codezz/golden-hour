@@ -27,7 +27,7 @@ test('Houston loop uses five through lanes with a clear spawn and an empty-road 
     assert.ok(Math.abs(c.s - 20) > 15);
   }
 });
-test('a close pass scores once and a collision ends the chain', () => {
+test('a close pass scores once and a collision ends the run', () => {
   const fleet = createTraffic(track, 20, true);
   const c = fleet.cars.find((c) => c.lane === 2);
   const player = { ...track.lanePose(c.s - 1, 3.7), speed: 40 };
@@ -41,6 +41,7 @@ test('a close pass scores once and a collision ends the chain', () => {
   assert.equal(fleet.score().points, score.points);
   fleet.crash();
   assert.equal(fleet.score().chain, 0);
+  assert.equal(fleet.score().points, 0);
 });
 test('rear-end impact responds to relative speed', () => {
   const collision = createCollision({ applyImpulse: reflectVelocity });

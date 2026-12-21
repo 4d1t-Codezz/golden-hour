@@ -20,6 +20,8 @@ import {createHouston} from './world/houston.js';
 import { BODY_PIVOT_HEIGHT, TRACK_HALF, WHEELBASE_HALF, createCar } from './world/car.js';
 import { createShadowAtlas } from './render/shadows.js';
 import { PROBE_FACES_PER_FRAME_BY_TIER, PROBE_SIZE_BY_TIER, createReflectionProbe } from './render/probe.js';
+import { nearestLamps } from './render/nightLights.js';
+import { createRun, loadRuns, rankRuns, saveRuns } from './game/run.js';
 import { MIRROR_SCALE_BY_TIER, createPlanarMirror } from './render/mirror.js';
 import { createFullscreen } from './render/fullscreen.js';
 import { createTAA } from './render/taa.js';
@@ -121,6 +123,7 @@ async function main() {
     Object.assign(session, next);
     if (save) saveSession(session);
     if (newTraffic || !save) {
+      endRun();
       traffic = createTraffic(track, rooms?.active || !save ? startS : track.project(car.x,car.z).s, true, session);
       fleet.update(traffic.update(0,car));
     }
@@ -361,6 +364,7 @@ async function main() {
     carModel.setWheels(car.steerAngle, rollDistance);
     group.updateMatrixWorld(true);
     // Shaders use the chassis for the car's contact shadow on the road.
+    nearestLamps(world.lamps, car.x, car.z, sharedUniforms.uStreetLamps.value);
     sharedUniforms.uCarMatrixInv.value.copy(group.matrixWorld).invert();
     bodyFrame.multiplyMatrices(bodyPivot.matrixWorld, unpivot);
     bodyFrameInverse.copy(bodyFrame).invert();
@@ -390,10 +394,26 @@ async function main() {
     taa.reset();
   }
 
+  const run = createRun();
+  let bestRuns = loadRuns();
+  ui.setBestRuns(bestRuns);
+
+  /** Contact, recovery or leaving for the menu ends the scored run and files it on the board. */
+  function endRun() {
+    traffic.crash();
+    const summary = run.finish();
+    if (!summary) return;
+    const isBest = summary.points > (bestRuns[0]?.points ?? 0);
+    bestRuns = rankRuns(bestRuns, [summary]);
+    saveRuns(bestRuns);
+    ui.setBestRuns(bestRuns);
+    ui.showRun(summary, isBest);
+  }
+
   function resetToRoad() {
     const s = track.project(car.x, car.z).s;
     placeOnRoad(s, traffic.recoveryPose(s), RECOVERY_SPEED);
-    traffic.crash();
+    endRun();
     fleet.update(traffic.update(0, car, rooms.active ? rooms.seconds() : null));
   }
 
@@ -521,6 +541,7 @@ async function main() {
   function quitToMenu() {
     // A fresh start: back to the line with a clean car and no lap history.
     clearDamage();
+    endRun();
     traffic=createTraffic(track,startS,true,session);
     lapTimer.reset();
     raceTime = 0;
@@ -535,7 +556,11 @@ async function main() {
       input.reset();
       chase.snap();
     }
-    else audio.suspend();
+    else {
+      audio.suspend();
+      // Driving skips cars behind the camera; menu cameras look around, so bring them back.
+      fleet.update(traffic.update(0, car, rooms.active ? rooms.seconds() : null));
+    }
     invalidated = true;
   }
 
@@ -635,9 +660,10 @@ async function main() {
     let scrapeSpeed = 0;
     const previousPass = traffic.lastPass;
     const moving = traffic.update(dt, car, rooms?.active ? rooms.seconds() : null);
-    fleet.update([...moving, ...friends]);
+    fleet.update([...moving, ...friends], camera);
+    run.update(dt, car.speed, traffic.score());
     for (const impact of collision.step(car, dt, moving.filter(vehicle => vehicle.kind === 'traffic'))) {
-      traffic.crash();
+      endRun();
       damage.applyImpact(impact);
       sparks.emit(impact, car, dt);
       impactSpeed = Math.max(impactSpeed, impact.speed);

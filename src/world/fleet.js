@@ -188,12 +188,12 @@ void main() {
   if(k<5) color+=(base*.31+sky*.27)*vec3(1.,.74,.46)*uNight*max(0.,N.y+.27)*pool;
   if(k==5) {
     float lens=.73+.27*smoothstep(.35,.64,fract(local.y*21.));
-    color=vec3(.53,.013,.007)*lens*(.42+.90*uNight+3.*brake)+sky*.07;
+    color=vec3(.53,.013,.007)*lens*(.42+2.1*uNight+4.*brake)+sky*.07;
   }
   if(k==6) color=vec3(.72,.80,.9)*(.22+uNight*1.22)+sky*.15;
   if(k==7) color=vec3(.56,.19,.026)*(.25+.55*uNight);
 
-  color+=scanLens*vec3(.69,.025,.015)*(.23+uNight+brake*2.8);
+  color+=scanLens*vec3(.69,.025,.015)*(.23+2.2*uNight+brake*3.6);
   if (signalSide*local.x>.46 && (k==5 || scanLens>.25 || k==7)) color=vec3(2.6,.62,.02);
   color*=mix(.61,1.,smoothstep(.06,.67,local.y));
   gl_FragColor=finalColor(applyFog(color,world),.5);
@@ -258,8 +258,9 @@ export async function createFleet(probeTexture) {
       void main() {
         offset = position.xy * 2.;
         vec4 p = viewMatrix * instanceMatrix[3];
-        intensity = instanceColor * (1.-smoothstep(100.,240.,-p.z));
-        p.xy += position.xy*vec2(1.45,.84);
+        intensity = instanceColor * (1.-smoothstep(230.,315.,-p.z));
+        // Distant lamps stay a visible point: the stream of red and white is what shows traffic ahead.
+        p.xy += position.xy*vec2(2.1,1.3)*max(1.,-p.z/70.);
         gl_Position = projectionMatrix*p;
       }`,
     fragmentShader: `
@@ -268,15 +269,16 @@ export async function createFleet(probeTexture) {
       varying vec3 intensity;
       void main() {
         float r=length(offset);
-        float glow=.21*exp(-5.*r)+.72*exp(-62.*r*r);
+        float glow=max(0.,.3*exp(-5.*r)-.002)+1.05*exp(-70.*r*r);
         gl_FragColor=vec4(intensity*glow*uNight,0.);
       }`,
   });
   const glows = new T.InstancedMesh(glowGeometry, glowMaterial, CAPACITY * 2);
   glows.frustumCulled = false;
+  glows.layers.enable(LAYER.MIRROR);
   const beam = new T.Color(0.94, 1, 1.18);
-  const rear = new T.Color(0.78, 0.022, 0.006);
-  const stop = new T.Color(1.8, 0.043, 0.012);
+  const rear = new T.Color(1.35, 0.045, 0.014);
+  const stop = new T.Color(3.2, 0.12, 0.035);
   const lightPosition = new T.Vector3();
   const transform = new T.Matrix4();
   glows.setColorAt(0, beam);
@@ -316,7 +318,7 @@ export async function createFleet(probeTexture) {
         float contact = 1.-smoothstep(.04,.24,length(wheel*vec2(1.1,1.8)));
         float shadow = .58*body + .22*contact;
         vec2 tail = vec2((abs(point.x)-.68)/.46, (point.y+2.65)/(1.1+uWetness));
-        float red = exp(-dot(tail,tail))*(.1*uNight+.23*brakeLevel)*(.62+uWetness);
+        float red = exp(-dot(tail,tail))*(.26*uNight+.3*brakeLevel)*(.62+uWetness);
         vec2 beam = vec2(point.x/1.55, (point.y-4.6)/2.35);
         float head = exp(-dot(beam,beam))*.13*uNight;
         float alpha = shadow + red + head;
@@ -346,14 +348,23 @@ export async function createFleet(probeTexture) {
     return sprite;
   });
   const dummy = new T.Object3D();
-  function update(cars) {
+  const toCar = new T.Vector3();
+  const forward = new T.Vector3();
+  // Traffic models are heavy and each is drawn again in the road reflection, so cars behind the
+  // camera are skipped. Close ones stay: their shadows can still reach into view.
+  function outOfView(car, camera) {
+    toCar.set(car.x, car.y, car.z).sub(camera.position);
+    return toCar.lengthSq() > 35 * 35 && toCar.dot(camera.getWorldDirection(forward)) < 0;
+  }
+  /** Without a camera every car is placed, for menus that orbit the scene. */
+  function update(cars, camera = null) {
     for (const mesh of models) mesh.count = 0;
     contacts.count = 0;
     glows.count = 0;
     let markerCount = 0;
     for (const sprite of markers) sprite.visible = false;
     for (const car of cars) {
-      if (Math.abs(car.distance) > 320) continue;
+      if (Math.abs(car.distance) > 320 || (camera && outOfView(car, camera))) continue;
       if (car.friend && car.distance < 110 && markerCount < markers.length) {
         const sprite = markers[markerCount++];
         sprite.visible = true;
@@ -370,7 +381,7 @@ export async function createFleet(probeTexture) {
       dummy.rotation.set(car.pitch, car.heading, car.bank, 'YXZ');
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
-      if (car.distance > 0 && car.distance < 240 && glows.count < CAPACITY * 2) {
+      if (car.distance > 0 && car.distance < 315 && glows.count < CAPACITY * 2) {
         const front = car.dir < 0;
         const k = front ? 3 : 0;
         const offsets = lamps[index];

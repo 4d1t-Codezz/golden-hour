@@ -27,7 +27,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # The website does not need the desktop packaging tools.
+      - run: npm ci --omit=dev
       - run: npm test
       - run: node scripts/build.mjs
       - uses: actions/configure-pages@v5

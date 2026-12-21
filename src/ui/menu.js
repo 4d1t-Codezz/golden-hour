@@ -185,6 +185,8 @@ export function createUI(options = {}) {
       el('span', { class: 'ui-head-hint' }, el('kbd', { text: 'Esc' }), ' Back'),
     );
 
+  let freewayRuns;
+  let bestRuns = [];
   {
     const panel=freewayPanel(options.session,next=>{
       call('onFreeway',next);
@@ -192,6 +194,7 @@ export function createUI(options = {}) {
     });
     screen('freeway','is-center',el('div',{class:'ui-panel'},header('Houston freeway','West Loop · I-10 · I-69'),el('div',{class:'ui-scroll'},panel.element)));
     screens.freeway.resetPanel=panel.reset;
+    freewayRuns=panel.setRuns;
   }
   let visited;
   try { visited = storage?.getItem('drive.release'); } catch {}
@@ -481,6 +484,7 @@ export function createUI(options = {}) {
     saveSettings(storage, settings);
     settingsPanel.refresh(settings);
     hud.setUnits(settings.units);
+    freewayRuns(bestRuns, settings.units);
     hud.setTier(settings.quality);
     hud.setStatsVisible(settings.showStats);
     call('onSettingsChange', settings, key);
@@ -706,6 +710,12 @@ export function createUI(options = {}) {
     setBoost(active) { root.classList.toggle('is-boosting', active); },
     back,
     toast,
+    setBestRuns(runs) {
+      bestRuns = runs;
+      hud.setBest(runs[0]?.points);
+      freewayRuns(runs, settings.units);
+    },
+    showRun: (run, isBest) => hud.showRun(run, isBest),
     /** Per-frame driving state; see hud.js updateDriving. Ignored while a menu is open. */
     updateHud(state) {
       if (mode === 'driving') hud.updateDriving(state);
