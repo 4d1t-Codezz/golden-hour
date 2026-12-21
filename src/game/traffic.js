@@ -1,3 +1,5 @@
+import { CAR_HALF_LENGTH, TRAFFIC_TYPES, trafficModel } from './trafficTypes.js';
+
 // Distances along a closed carriageway. Negative direction is opposing traffic.
 export function createTraffic(track, start, freeway, { density = 55, pace = 100 } = {}) {
   const lanes = freeway ? [-7.4, -3.7, 0, 3.7, 7.4] : [2, -2];
@@ -22,8 +24,11 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
         dir * ((i * track.length) / count + 22 * Math.sin(i * 7.1 + lane) * Number(i > 0));
       const initial = wrap(start + offset);
       if (freeway && Math.abs(gap(initial - start)) < 16) continue;
+      const model = trafficModel(id, lane);
+      const { halfX, halfZ } = TRAFFIC_TYPES[model];
       const other = {
         id,
+        model,
         lane,
         homeLane: lane,
         lateral,
@@ -32,8 +37,8 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
         s: initial,
         speed: cruise,
         cruise,
-        halfX: 0.91,
-        halfZ: 2.23,
+        halfX,
+        halfZ,
         kind: 'traffic',
       };
       group.push(other);
@@ -44,6 +49,8 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
   // Two opposite-direction streams on the depressed roadway beyond the median.
   // Compute only the slots in view, using the same clock on all room clients.
   let elapsed = 0;
+  // Only two opposing lanes are drawn, so both carry the full mix, trucks included.
+  const FIRST_SHARED_LANE = 2;
   function opposingTraffic(s, visible) {
     const slots = Math.floor((track.length * density) / 8200);
     if (!slots) return;
@@ -64,6 +71,7 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
           y: Math.max(0.05, track.roadHeightAt(station) * 0.15),
           s: station,
           id: 50000 + 2 * slot + lane,
+          model: trafficModel(50000 + 2 * slot + lane, FIRST_SHARED_LANE),
           dir: -1,
           lane,
           distance,
@@ -98,7 +106,7 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
   const duration = 3.2;
   function planMerge(c, ahead, near, player) {
     const distance = gap(c.s - near.s);
-    if (c.merge || c.cooldown > 0 || distance < 22 || distance > 255) return;
+    if (c.model === 'truck' || c.merge || c.cooldown > 0 || distance < 22 || distance > 255) return;
     if (wrap(ahead.s - c.s) > 65 || c.cruise - ahead.speed < 1.2) return;
     for (const lane of [c.lane - 1, c.lane + 1]) {
       if (!groups[lane]) continue;
@@ -159,6 +167,8 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
     }
     return lane;
   }
+  // Following distances are between centres of ordinary cars; vans and trucks need this much more.
+  const extraLength = (a, b) => a.halfZ + b.halfZ - 2 * CAR_HALF_LENGTH;
   function update(dt, player, roomSeconds = null) {
     const near = track.project(player.x, player.z);
     const visible = [];
@@ -175,8 +185,9 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
           c.s = wrap(c.initial + c.speed * roomSeconds);
         }
         let clearance = ahead === c ? track.length : wrap((ahead.s - c.s) * c.dir);
+        if (ahead !== c) clearance -= extraLength(c, ahead);
         if (c.merge) {
-          for (const other of groups[c.merge.lane]) clearance = Math.min(clearance, wrap(other.s - c.s));
+          for (const other of groups[c.merge.lane]) clearance = Math.min(clearance, wrap(other.s - c.s) - extraLength(c, other));
         }
         const delta = gap(c.s - near.s);
         const lateral = Math.abs(near.lateral - c.lateral);
@@ -188,7 +199,7 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
             target = Math.min(target, Math.sqrt(4.7 / Math.max(k, 0.001)));
           }
           if (delta * c.dir < 0 && lateral < 1.97)
-            target = Math.min(target, Math.max(0, (-delta * c.dir - 5) / Math.max(1.35, c.speed / 15)));
+            target = Math.min(target, Math.max(0, (-delta * c.dir - 5 - (c.halfZ - CAR_HALF_LENGTH)) / Math.max(1.35, c.speed / 15)));
           c.braking = target < c.speed - 1;
           c.speed += Math.max(-9 * dt, Math.min(dt * 2.6, target - c.speed));
           c.s = wrap(c.s + c.dir * Math.min(c.speed * dt, Math.max(0, clearance - 5)));

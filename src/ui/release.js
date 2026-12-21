@@ -1,8 +1,9 @@
 export const release = {
-  version: '1.9.0',
-  title: 'Full Send',
+  version: '1.10.0',
+  title: 'Tunnel Runs',
   notes: [
-    'Boost is loud now: the screen zooms and blurs at the edges, colours split, a cyan rim pulses, the camera kicks wider and shudders, and fireballs burst from the exhaust.',
-    'Boost has its own sound: a whoosh and thump when it fires, a nitrous hiss while it runs, and a blow-off when you let go.',
+    'Four long tunnels now cover parts of the loop, with amber strip lamps that streak along the road, tiled walls and jet fans. The exhaust echoes inside.',
+    'Cargo vans and box trucks join the traffic. They are longer, so leave more room. Trucks stay out of the two fast lanes.',
+    'Traffic keeps a longer gap behind vans and trucks, and contact matches their real size.',
   ],
 };

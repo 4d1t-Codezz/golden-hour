@@ -1,6 +1,7 @@
 import { freewayModels, loadFreewayModels } from './freewayModels.js';
 import { freewayVerge } from './freewayVerge.js';
 import { EXIT_LENGTH, HOUSTON_EXITS, exitWidthAt } from './houstonExits.js';
+import { FREEWAY_TUNNELS, createFreewayTunnels, tunnelNear } from './freewayTunnels.js';
 import { surfaceTexture } from './surfaceTexture.js';
 import { createHoustonBuildings } from './houstonBuildings.js';
 import * as T from 'three';
@@ -10,7 +11,7 @@ import { createHoustonTrack } from './houstonTrack.js';
 import { scenery } from './roadside.js';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 
-function guide(group, pose, route, city, direction, exit = false) {
+function guide(group, pose, route, city, direction, exit = false, height = exit ? 4.9 : 7.55) {
   const c = document.createElement('canvas');
   c.width = 1024;
   c.height = 256;
@@ -48,7 +49,7 @@ function guide(group, pose, route, city, direction, exit = false) {
     void main(){vec3 color=pow(texture2D(signTex,v).rgb,vec3(2.2));gl_FragColor=finalColor(applyFog(color*(.44+.47*uNight),p),TAG_WORLD);}`,
     }),
   );
-  mesh.position.set(pose.x, pose.y + (exit ? 4.9 : 7.55), pose.z);
+  mesh.position.set(pose.x, pose.y + height, pose.z);
   mesh.rotation.y = pose.heading + Math.PI;
   mesh.layers.enable(LAYER.MIRROR);
   group.add(mesh);
@@ -119,7 +120,7 @@ export async function createHouston(renderer) {
       block(s, side * 10.84 + shoulder, 0.39, 0.5, 1.04, 8.34, concrete);
       block(s, side * 10.73 + shoulder, 0.13, 0.91, 0.32, 8.34, 0x706e65);
       if (s % 24 === 0) block(s, side * 10.565 + shoulder, 0.66, 0.04, 0.13, 0.21, side < 0 ? 0xffa22d : 0xf9efcf, 3);
-      if (s % 56 === 0) {
+      if (s % 56 === 0 && !tunnelNear(s, 4)) {
         block(s, side * 10.88 + shoulder, 6, 0.17, 12, 0.17, steel);
         block(s, side * 9.38 + shoulder, 12, 3.2, 0.15, 0.18, steel);
         const lamp = track.lanePose(s, side * 8.26 + shoulder);
@@ -168,7 +169,7 @@ export async function createHouston(renderer) {
   // Keep supports beyond both the through lanes and ramp envelope.
   const crossings = [13200];
   for (let s = 440; s < track.length; s += 730) {
-    if (Math.abs(s - 13200) > 360) crossings.push(s);
+    if (Math.abs(s - 13200) > 360 && !tunnelNear(s, 25)) crossings.push(s);
   }
   for (const station of assets.has('concrete-overpass') ? [] : crossings) {
     const p = track.lanePose(station);
@@ -197,6 +198,11 @@ export async function createHouston(renderer) {
     }
     for(const z of [-8,0,8]) span(0,6.33,z,1.3,.11,.38,0xffce87,3);
   }
+  const tunnel = createFreewayTunnels(track, block);
+  for (const { start } of FREEWAY_TUNNELS) {
+    const route = track.sectionAt(start).kind.match(/\d+/)[0];
+    guide(group, track.lanePose(start - 1.7, 0), route, 'Lights On', 'TUNNEL', false, 8.6);
+  }
   const verge = assets.has('plane-tree') && assets.has('ginkgo-tree') ? null : freewayVerge(track, put);
   if (assets.has('concrete-overpass')) {
     for (const station of crossings) {
@@ -217,7 +223,8 @@ export async function createHouston(renderer) {
     const stations = [section.start + 110, section.end - 540];
     for (let s=section.start+1220; s<section.end-940; s+=1350) stations.push(s);
     if (i===1) stations.push(13087);
-    for (const s of stations) {
+    // Portals carry their own sign, so gantries keep a clear view of them.
+    for (const s of stations.filter((station) => !tunnelNear(station, 140))) {
       const support = 11.35 + exitWidthAt(s);
       block(s, support, 4, .31, 9.3, .31, steel);
       block(s, -11.35, 4, .31, 9.3, .31, steel);
@@ -257,7 +264,7 @@ export async function createHouston(renderer) {
     terrain,
     forest: empty,
     vegetation: empty,
-    tunnel: { update: () => 1, tunnelFactorAt: () => 0 },
+    tunnel,
     objects: [sky.mesh, road.mesh, models, ...(verge ? [verge] : []), finish(), lampHalos(lamps), createSideRoads(track), createHoustonBuildings()],
     colliders: [],
     lamps,

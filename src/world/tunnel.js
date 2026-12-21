@@ -654,6 +654,31 @@ export function planTunnelFittings(tunnel) {
  * @returns {{ group: THREE.Group, tunnels: object[], tunnelFactorAt: (x, y, z) => number,
  *   update: (cameraPosition: {x, y, z}, dt: number) => number }}
  */
+/** Points the lighting uniforms, shared by reference with every material, at `described`. */
+export function setTunnelUniforms(described) {
+  sharedUniforms.uTunnelCount.value = described.length;
+  described.forEach((tunnel, i) => {
+    sharedUniforms.uTunnelFrom.value[i].set(tunnel.from.x, tunnel.from.y, tunnel.from.z, tunnel.halfWidth);
+    sharedUniforms.uTunnelAxis.value[i].set(tunnel.axisX, tunnel.axisZ, tunnel.length, tunnel.grade);
+    sharedUniforms.uTunnelHeight.value[i] = tunnel.height;
+  });
+}
+
+/** What the CPU needs to know about being inside `described` tunnels. */
+export function createTunnelAdaptation(described) {
+  /** 0 in the open, rising to 1 deep inside a tunnel: for reverb and exposure. */
+  function tunnelFactorAt(x, y, z) {
+    return 1 - tunnelSkyVisibility(described, x, y, z);
+  }
+  let adapted = 0;
+  /** Advances the eye adaptation for a camera at `position`; returns the exposure multiplier. */
+  function update(position, dt) {
+    adapted = adaptTowards(adapted, tunnelFactorAt(position.x, position.y, position.z), dt);
+    return 1 + TUNNEL_ADAPTATION.gain * adapted;
+  }
+  return { tunnelFactorAt, update };
+}
+
 export function createTunnel({ track, heightAt }) {
   const group = new THREE.Group();
   group.name = 'tunnels';
@@ -661,13 +686,7 @@ export function createTunnel({ track, heightAt }) {
   const lit = track.tunnels.slice(0, MAX_TUNNELS);
   const described = lit.map(describeTunnel);
 
-  // Lighting uniforms: shared by reference with every material.
-  sharedUniforms.uTunnelCount.value = described.length;
-  described.forEach((tunnel, i) => {
-    sharedUniforms.uTunnelFrom.value[i].set(tunnel.from.x, tunnel.from.y, tunnel.from.z, tunnel.halfWidth);
-    sharedUniforms.uTunnelAxis.value[i].set(tunnel.axisX, tunnel.axisZ, tunnel.length, tunnel.grade);
-    sharedUniforms.uTunnelHeight.value[i] = tunnel.height;
-  });
+  setTunnelUniforms(described);
 
   const lampMatrices = [];
   const fanMatrices = [];
@@ -715,11 +734,6 @@ export function createTunnel({ track, heightAt }) {
   structure.layers.enable(LAYER.SHADOW_CASTER);
   group.add(structure, lamps, fans, ...signs);
 
-  /** 0 in the open, rising to 1 deep inside a tunnel: for reverb and exposure. */
-  function tunnelFactorAt(x, y, z) {
-    return 1 - tunnelSkyVisibility(described, x, y, z);
-  }
-
   /**
    * Whether (x, z) lies over a tube or its approach cutting, where the ground height reported
    * is the road's: nothing should be planted there or it would stand inside the tunnel.
@@ -735,12 +749,5 @@ export function createTunnel({ track, heightAt }) {
     });
   }
 
-  let adapted = 0;
-  /** Advances the eye adaptation for a camera at `position`; returns the exposure multiplier. */
-  function update(position, dt) {
-    adapted = adaptTowards(adapted, tunnelFactorAt(position.x, position.y, position.z), dt);
-    return 1 + TUNNEL_ADAPTATION.gain * adapted;
-  }
-
-  return { group, tunnels: described, portals, tunnelFactorAt, keepsClear, update };
+  return { group, tunnels: described, portals, keepsClear, ...createTunnelAdaptation(described) };
 }

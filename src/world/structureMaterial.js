@@ -147,7 +147,7 @@ vec3 tunnelLampGlint(vec3 p, vec3 r, float roughness) {
   float halfWidth = uTunnelFrom[i].w;
   float tubeHeight = uTunnelHeight[i];
   vec3 rl = vec3(dot(r.xz, axis.xy), r.z * axis.x - r.x * axis.y, r.y);
-  float x = TUNNEL_LAMP_LATERAL / halfWidth;
+  float x = uTunnelLampLateral / halfWidth;
   float mount = tubeHeight * 0.5 + tubeHeight * 0.5 * sqrt(1.0 - x * x) - TUNNEL_LAMP_DROP;
   float rise = mount - local.z;
   if (rl.z < 0.02 || rise <= 0.0) return vec3(0.0);
@@ -155,7 +155,7 @@ vec3 tunnelLampGlint(vec3 p, vec3 r, float roughness) {
   vec2 hit = local.xy + rl.xy * travel;
   if (hit.x < 0.0 || hit.x > axis.z) return vec3(0.0);
   float blur = 0.03 + roughness * roughness * travel * 0.5;
-  float row = 1.0 - smoothstep(0.11, 0.11 + blur, abs(abs(hit.y) - TUNNEL_LAMP_LATERAL));
+  float row = 1.0 - smoothstep(0.11, 0.11 + blur, abs(abs(hit.y) - uTunnelLampLateral));
   float fromLamp = abs(fract(hit.x / TUNNEL_LAMP_SPACING) - 0.5) * TUNNEL_LAMP_SPACING;
   float lens = 1.0 - smoothstep(0.63, 0.63 + blur, fromLamp);
   // Spreading a lens over a wider area dims it in proportion.

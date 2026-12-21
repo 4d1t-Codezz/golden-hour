@@ -62,6 +62,8 @@ export const tunnelUniforms = {
   // x: inner height to the crown.
   uTunnelHeight: { value: [0, 0] },
   uTunnelLampColor: { value: new THREE.Color(...TUNNEL_LIGHTING.lampColor) },
+  // Distance (m) of each lamp row from the centre line; wide freeway tubes hang them further out.
+  uTunnelLampLateral: { value: TUNNEL_LIGHTING.lampRowLateral },
 };
 
 /**
@@ -74,10 +76,10 @@ uniform vec4 uTunnelFrom[MAX_TUNNELS];
 uniform vec4 uTunnelAxis[MAX_TUNNELS];
 uniform float uTunnelHeight[MAX_TUNNELS];
 uniform vec3 uTunnelLampColor;
+uniform float uTunnelLampLateral;
 
 const float TUNNEL_SKY_FALLOFF = ${TUNNEL_LIGHTING.skyFalloff.toFixed(3)};
 const float TUNNEL_LAMP_SPACING = ${TUNNEL_LIGHTING.lampSpacing.toFixed(3)};
-const float TUNNEL_LAMP_LATERAL = ${TUNNEL_LIGHTING.lampRowLateral.toFixed(3)};
 const float TUNNEL_LAMP_DROP = ${TUNNEL_LIGHTING.lampDrop.toFixed(3)};
 const float TUNNEL_LAMP_INTENSITY = ${TUNNEL_LIGHTING.lampIntensity.toFixed(3)};
 const float TUNNEL_BOUNCE = ${TUNNEL_LIGHTING.bounce.toFixed(4)};
@@ -174,7 +176,7 @@ vec3 tunnelLampLight(vec3 p, vec3 n) {
   float tubeHeight = uTunnelHeight[i];
   // The normal in the tunnel frame (along, lateral, up).
   vec3 nl = vec3(dot(n.xz, axis.xy), n.z * axis.x - n.x * axis.y, n.y);
-  float x = TUNNEL_LAMP_LATERAL / halfWidth;
+  float x = uTunnelLampLateral / halfWidth;
   float mount = tubeHeight * 0.5 + tubeHeight * 0.5 * sqrt(1.0 - x * x) - TUNNEL_LAMP_DROP;
   float k = floor(local.x / TUNNEL_LAMP_SPACING - 0.5);
   float sum = 0.0;
@@ -182,7 +184,7 @@ vec3 tunnelLampLight(vec3 p, vec3 n) {
     float lampAlong = (k + float(j) + 0.5) * TUNNEL_LAMP_SPACING;
     if (lampAlong < 0.0 || lampAlong > axis.z) continue;
     for (int side = 0; side < 2; side++) {
-      vec3 toLamp = vec3(lampAlong - local.x, (side == 0 ? TUNNEL_LAMP_LATERAL : -TUNNEL_LAMP_LATERAL) - local.y, mount - local.z);
+      vec3 toLamp = vec3(lampAlong - local.x, (side == 0 ? uTunnelLampLateral : -uTunnelLampLateral) - local.y, mount - local.z);
       float distSq = dot(toLamp, toLamp);
       vec3 dir = toLamp * inversesqrt(distSq);
       // Downward-beam luminaires: little light goes sideways and none up onto the vault.

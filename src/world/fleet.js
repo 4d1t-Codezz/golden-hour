@@ -2,6 +2,8 @@ import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { CAR_HALF_LENGTH, TRAFFIC_TYPES, trafficSeed } from '../game/trafficTypes.js';
+import { COMMERCIAL_LAMPS, createTruckGeometry, createVanGeometry } from './commercialVehicles.js';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 
 // The coupe shares the drivable M4's source model: a decimated copy lost panels and mixed paint
@@ -13,15 +15,29 @@ const m4Role = (material) =>
   : /led/.test(material) ? 6
   : /chrome|rim/.test(material) ? 4
   : 2;
+// `lamps`: glow positions in model space, tail lamps [x, y, z] and then headlamps [x, y, z].
 const MODELS = [
-  { name: 'suv' },
-  { name: 'electric' },
-  { name: 'm4-coupe', url: '../../assets/car/bmw_m4.glb', length: 4.79, role: m4Role, skip: /engine|dash/ },
+  { name: 'suv', lamps: [0.72, 1.12, -2.27, 0.71, 0.94, 2.29] },
+  { name: 'electric', lamps: [0.66, 0.88, -2.31, 0.69, 0.72, 2.23] },
+  {
+    name: 'm4-coupe',
+    url: '../../assets/car/bmw_m4.glb',
+    length: 4.79,
+    role: m4Role,
+    skip: /engine|dash/,
+    lamps: [0.69, 0.88, -2.22, 0.68, 0.66, 2.17],
+  },
+  { name: 'van', create: createVanGeometry, lamps: COMMERCIAL_LAMPS.van },
+  { name: 'truck', create: createTruckGeometry, lamps: COMMERCIAL_LAMPS.truck },
 ];
-const COUPE = MODELS.length - 1;
+const MODEL_INDEX = new Map(MODELS.map(({ name }, index) => [name, index]));
 const CAPACITY = 96;
 // Common factory finishes: white, silver, black and greys dominate real traffic.
 const paintColors = ['#d8dbdc', '#8d949b', '#0c0e11', '#1d3559', '#7b1518', '#3b4046', '#21392e', '#a99b80'].map(
+  (hex) => new T.Color(hex),
+);
+// Work vehicles are mostly plain white, with the odd company colour.
+const workColors = ['#dadcdb', '#d3d6d6', '#dadcdb', '#1b3a63', '#c9ccca', '#8a1a1a', '#a5793c', '#2b3034'].map(
   (hex) => new T.Color(hex),
 );
 const partFor = (material) => {
@@ -163,6 +179,15 @@ void main() {
   if(k==3) base=vec3(.014,.015,.016)*(1.+.19*sin(73.*local.x));
   if(k==4) base=vec3(.31,.34,.36);
   if(k==8) base=vec3(.039,.036,.031);
+  if(k==9) {
+    // Cargo box: white panels with a seam every 1.2 m, and the slats of the roll-up rear door.
+    float door=step(.7,abs(normalize(normalWorld).y)<.5 && local.z<-3.86 ? 1. : 0.);
+    float at=mix(local.z/1.2,local.y*3.6,door);
+    float width=max(fwidth(at)*1.2,mix(.012,.05,door));
+    float seam=1.-smoothstep(width*.5,width,abs(fract(at)-.5));
+    base=vec3(.56,.57,.56)*(1.-.45*seam*clamp(.3/width,0.,1.));
+    base*=.86+.14*smoothstep(1.,1.9,local.y);
+  }
   if(k==10) base=vec3(.61,.65,.68);
   vec3 color=shadeDiffuse(base,N,world,.93);
   float coat=k==1?.21:k==4?.31:k==0?.11+.1*paint.g:.017;
@@ -189,7 +214,7 @@ export async function createFleet(probeTexture) {
   const enabled = { value: Number(Boolean(probeTexture)) };
   const models = await Promise.all(
     MODELS.map(async (model) => {
-      const geometry = await loadGeometry(model);
+      const geometry = model.create ? model.create() : await loadGeometry(model);
       const material = new T.ShaderMaterial({
         uniforms: withShared({
           fleetEnv: environment,
@@ -216,13 +241,7 @@ export async function createFleet(probeTexture) {
     }),
   );
 
-  // One instanced draw for both headlight and tail-light glow. Offsets are
-  // measured from the normalized fleet meshes, in model space.
-  const lamps = [
-    [0.72, 1.12, -2.27, 0.71, 0.94, 2.29],
-    [0.66, 0.88, -2.31, 0.69, 0.72, 2.23],
-    [0.69, 0.88, -2.22, 0.68, 0.66, 2.17],
-  ];
+  // One instanced draw for both headlight and tail-light glow.
   const glowGeometry = new T.PlaneGeometry(1, 1);
   const glowMaterial = new T.ShaderMaterial({
     uniforms: withShared(),
@@ -351,10 +370,10 @@ export async function createFleet(probeTexture) {
         sprite.visible = true;
         sprite.position.set(car.x, car.y + 2.22, car.z);
       }
-      // Hash the stable ID so adjacent lanes do not repeat the same car at certain densities.
-      const hash = Math.imul(car.id + 1, 0x9e3779b1);
-      const seed = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b) >>> 0;
-      const index = car.friend || car.id % 11 === 0 ? COUPE : (seed >>> 24) % COUPE;
+      const seed = trafficSeed(car.id);
+      const name = car.friend ? 'm4-coupe' : car.model;
+      const index = MODEL_INDEX.get(name);
+      const { halfX, halfZ, wheelRadius } = TRAFFIC_TYPES[name];
       const mesh = models[index];
       if (mesh.count === CAPACITY) continue;
       const i = mesh.count++;
@@ -365,7 +384,7 @@ export async function createFleet(probeTexture) {
       if (car.distance > 0 && car.distance < 315 && glows.count < CAPACITY * 2) {
         const front = car.dir < 0;
         const k = front ? 3 : 0;
-        const offsets = lamps[index];
+        const offsets = MODELS[index].lamps;
         for (const side of [-1, 1]) {
           lightPosition.set(side * offsets[k], offsets[k + 1], offsets[k + 2]).applyMatrix4(dummy.matrix);
           transform.setPosition(lightPosition);
@@ -373,16 +392,20 @@ export async function createFleet(probeTexture) {
           glows.setMatrixAt(glows.count++, transform);
         }
       }
-      mesh.setColorAt(i, paintColors[car.friend ? 3 : (seed >>> 16) % paintColors.length]);
+      const palette = MODELS[index].create ? workColors : paintColors;
+      mesh.setColorAt(i, palette[car.friend ? 3 : (seed >>> 16) % palette.length]);
       const a = mesh.geometry.attributes;
       a.stopLight.setX(i, car.friend ? 0.12 : Number(Boolean(car.braking)));
       const flash = car.merge && car.merge.time % 0.76 < 0.39;
       a.indicator.setX(i, flash ? Math.sign(car.lane - car.merge.lane) : 0);
       a.distanceAlong.setX(i, car.distance);
-      a.wheelAngle.setX(i, ((-(car.s || 0) * (car.dir || 1)) / 0.34) % (Math.PI * 2));
+      a.wheelAngle.setX(i, ((-(car.s || 0) * (car.dir || 1)) / wheelRadius) % (Math.PI * 2));
       if (Math.abs(car.distance) < 90 && contacts.count < CAPACITY) {
         dummy.position.y += 0.025;
+        // The contact shadow is drawn for a car and stretched to longer vehicles.
+        dummy.scale.set(halfX / TRAFFIC_TYPES.suv.halfX, 1, halfZ / CAR_HALF_LENGTH);
         dummy.updateMatrix();
+        dummy.scale.setScalar(1);
         braking.setX(contacts.count, Number(Boolean(car.braking)));
         contacts.setMatrixAt(contacts.count++, dummy.matrix);
       }

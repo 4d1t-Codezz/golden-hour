@@ -122,3 +122,25 @@ test('a solo merge moves progressively and reset restores the original lanes', (
   fleet.reset();
   assert.deepEqual(fleet.cars.map(c => c.lateral), initial);
 });
+
+test('box trucks keep out of the fast lanes and vans and trucks carry their own size', () => {
+  const { cars } = createTraffic(track, 13000, true, { density: 100 });
+  const trucks = cars.filter((c) => c.model === 'truck');
+  const vans = cars.filter((c) => c.model === 'van');
+  assert.ok(trucks.length > 20 && vans.length > 20);
+  assert.ok(trucks.every((c) => c.lane >= 2));
+  assert.ok(trucks.every((c) => c.halfZ > 3.5) && vans.every((c) => c.halfZ > 2.7 && c.halfZ < 3.5));
+});
+
+test('traffic never drives into the back of a longer vehicle', () => {
+  const fleet = createTraffic(track, 13000, true, { density: 100 });
+  const player = { ...track.lanePose(13000, 0), speed: 20 };
+  for (let i = 0; i < 60 * 40; i++) fleet.update(1 / 60, player);
+  for (const lane of [0, 1, 2, 3, 4]) {
+    const row = fleet.cars.filter((c) => c.lane === lane && !c.merge).sort((a, b) => a.s - b.s);
+    for (let i = 1; i < row.length; i++) {
+      const space = row[i].s - row[i - 1].s - row[i].halfZ - row[i - 1].halfZ;
+      assert.ok(space > 0.4, `lane ${lane}: ${row[i - 1].model} is ${space.toFixed(2)} m behind a ${row[i].model}`);
+    }
+  }
+});

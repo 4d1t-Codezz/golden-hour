@@ -67,6 +67,9 @@ export function scenery() {
           color=mix(color,vec3(.053,.071,.023),moss)*(.74+.4*grain+.6*vein);
         #elif STYLE==3
           emission=tint*(.12+uNight*4.);
+        #elif STYLE==4
+          // Lamps that burn day and night, inside tunnels.
+          emission=tint*2.1;
         #else
           color*=.8+.25*grain+.13*valueNoise(coord*.6);
           // Vertical concrete faces show formwork seams and grime along the footing.
@@ -122,7 +125,7 @@ export function scenery() {
       });
       mesh.layers.enable(LAYER.MIRROR);
       mesh.layers.enable(LAYER.PROBE);
-      if (style !== 3) mesh.layers.enable(LAYER.SHADOW_CASTER);
+      if (style < 3) mesh.layers.enable(LAYER.SHADOW_CASTER);
       group.add(mesh);
     }
     return group;

@@ -121,20 +121,22 @@ const float LAMP_SPACING = 56.0;
 const float LAMP_LATERAL = 8.26;
 const float LAMP_HEIGHT = 11.75;
 const int LAMPS_AHEAD = 5;
+// Tunnel strip lamps are nearly continuous; sampled this far apart their streaks run together.
+const float STRIP_SPACING = 17.0;
 
-// The lamps beyond this point mirrored in the asphalt. Rough tarmac smears each one into a long
+// Two rows of lamps beyond this point (row = spacing, distance from the centre line, height) mirrored in the asphalt. Rough tarmac smears each one into a long
 // streak toward the camera, which the blurred planar mirror is far too soft to show.
-vec3 lampStreaks(vec3 n, vec3 viewDir, float along, float across, float roughness, float f0) {
+vec3 lampStreaks(vec3 row, vec3 lampColor, vec3 n, vec3 viewDir, float along, float across, float roughness, float f0) {
   vec2 right = vec2(-vTravel.y, vTravel.x);
   float heading = dot(viewDir.xz, vTravel) > 0.0 ? -1.0 : 1.0;
-  float toNext = LAMP_SPACING - mod(along * heading, LAMP_SPACING);
+  float toNext = row.x - mod(along * heading, row.x);
   float a2 = pow(roughness, 4.0);
   float ndv = max(dot(n, viewDir), 0.02);
   float sum = 0.0;
   for (int k = 0; k < LAMPS_AHEAD; k++) {
     for (float side = -1.0; side <= 1.0; side += 2.0) {
-      vec2 flatOffset = vTravel * heading * (toNext + LAMP_SPACING * float(k)) + right * (side * LAMP_LATERAL - across);
-      vec3 toLamp = vec3(flatOffset.x, LAMP_HEIGHT, flatOffset.y);
+      vec2 flatOffset = vTravel * heading * (toNext + row.x * float(k)) + right * (side * row.y - across);
+      vec3 toLamp = vec3(flatOffset.x, row.z, flatOffset.y);
       float distanceSquared = dot(toLamp, toLamp);
       vec3 l = toLamp / sqrt(distanceSquared);
       vec3 h = normalize(l + viewDir);
@@ -145,7 +147,7 @@ vec3 lampStreaks(vec3 n, vec3 viewDir, float along, float across, float roughnes
       sum += a2 / (PI * d * d) * fresnel * ndl / (4.0 * max(ndl, ndv) * ndv + 0.02) * 46.0 / (distanceSquared + 300.0);
     }
   }
-  return LAMP_COLOR * sum / (1.0 + 2.2 * sum);
+  return lampColor * sum / (1.0 + 2.2 * sum);
 }
 
 void main() {
@@ -375,19 +377,27 @@ void main() {
   vec3 diffuse = shadeDiffuse(albedo, n, vWorldPos, 1.0 - 0.3 * cracks);
   vec3 color = diffuse * (1.0 - reflectWeight) + reflection * reflectWeight + glint;
 
+  float streakRoughness = mix(.42, .26, max(damp, puddle));
+  float insideTunnel = freeway && uPass == PASS_MAIN ? 1.0 - tunnelSkyVisibility(vWorldPos) : 0.0;
+  if (insideTunnel > 0.0) {
+    vec3 strips = vec3(STRIP_SPACING, uTunnelLampLateral, 6.0);
+    color += lampStreaks(strips, uTunnelLampColor * .55, n, viewDir, along, across, streakRoughness, f0) * insideTunnel * (1.-.7*leafCover);
+  }
   if (uNight > 0.0) {
     // Pools under the two rows of lamps and the two dipped beams in chassis space.
     vec3 local = (uCarMatrixInv * vec4(vWorldPos,1.)).xyz;
     float beam = headlightBeam(local);
     vec2 lampOffset = vec2((mod(along+28.,56.)-28.) / 13., (absAcross-8.) / 5.5);
     float pool = exp(-dot(lampOffset,lampOffset))*(.72+.28*valueNoise(vec2(along*.071,across*.12)));
-    vec3 light = vec3(1.6,1.72,1.86)*beam + LAMP_COLOR*2.4*pool*float(freeway);
+    // Street lamps stop at a tunnel portal; the tunnel's own rows are in the diffuse light.
+    float street = float(freeway)*tunnelSkyVisibility(vWorldPos);
+    vec3 light = vec3(1.6,1.72,1.86)*beam + LAMP_COLOR*2.4*pool*street;
     // Retroreflective studs between lane stripes catch the dipped beams.
     float studs = stripe(abs(laneOffset),1.85,.087,acrossFootprint)
       * stripe(dashPhase,6.4,.115,alongFootprint)*(1.-step(8.5,absAcross));
     color += vec3(.84,.89,.96)*studs*beam*2.2*uNight;
     color += uNight*(albedo*light + light*.021*(.12 + .88*(1.-roughness))*(.25 + .75*puddle));
-    if (freeway && uPass == PASS_MAIN) color += lampStreaks(n, viewDir, along, across, mix(.42,.26,max(damp,puddle)), f0) * uNight * (1.-.7*leafCover);
+    if (freeway && uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), LAMP_COLOR, n, viewDir, along, across, streakRoughness, f0) * uNight * street * (1.-.7*leafCover);
   }
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);
