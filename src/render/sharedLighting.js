@@ -34,6 +34,8 @@ export const sharedUniforms = {
   uCloudCoverage:{value:.42},
   uNight:{value:0},
   uWetness:{value:0},
+  // 1 while rain is falling (the road is then fully wet as well).
+  uRain:{value:0},
   // Street lamps nearest the car: world position, and a weight that fades as lamps swap.
   uStreetLamps: { value: Array.from({ length: LAMP_COUNT }, () => new THREE.Vector4()) },
   uTime: { value: 0 },

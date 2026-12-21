@@ -36,6 +36,7 @@ uniform float uMirrorEnabled;
 uniform float uHalfWidth;
 uniform float uDashPeriod;
 uniform float uWetness;
+uniform float uRain;
 
 varying vec3 vWorldPos;
 varying vec2 vUv;
@@ -148,6 +149,19 @@ vec3 lampStreaks(vec3 row, vec3 lampColor, vec3 n, vec3 viewDir, float along, fl
     }
   }
   return lampColor * sum / (1.0 + 2.2 * sum);
+}
+
+// One raindrop per lattice cell, each on its own clock: a ring that spreads from a jittered centre
+// and fades. Returns the surface slope the ring adds.
+vec2 rainRipples(vec2 p, float time) {
+  vec2 cell = floor(p);
+  float age = fract(time * 1.4 + hash21(cell) * 9.0);
+  vec2 centre = 0.5 + (vec2(hash21(cell + 11.0), hash21(cell + 23.0)) - 0.5) * 0.5;
+  vec2 offset = fract(p) - centre;
+  float radius = length(offset);
+  float front = age * 0.42;
+  float ring = sin((radius - front) * 55.0) * smoothstep(0.07, 0.0, abs(radius - front)) * (1.0 - age);
+  return offset / max(radius, 1e-3) * ring;
 }
 
 void main() {
@@ -311,7 +325,7 @@ void main() {
   float puddleEdge = max(0.025, fwidth(puddleField));
   float puddle = smoothstep(0.29 - puddleEdge, 0.29 + puddleEdge, puddleField) * (1.0 - leafCover * 0.8);
   float pooled = smoothstep(.18,.55,puddleField);
-  puddle = mix(puddle * (freeway ? .08 : .29), freeway ? pooled * .60 : smoothstep(.12,.21,puddleField), uWetness);
+  puddle = mix(puddle * (freeway ? .08 : .29), freeway ? pooled * (.60 + .22 * uRain) : smoothstep(.12,.21,puddleField), uWetness);
   // Soaked rim: the asphalt around standing water stays darkest longest.
   float soaked = smoothstep(0.12, 0.38, puddleField);
   float dryness = smoothstep(-0.05, 0.3, fbmFiltered(world * 0.035 + 61.0, footprint * 0.035, 3) + 0.25 * blotches - 0.3 * tracks);
@@ -327,7 +341,8 @@ void main() {
   // is a mirror.
   float dryRoughness = clamp(0.82 + 0.1 * grain - 0.12 * tracks - 0.1 * paint + 0.08 * leafCover - 0.2 * sealedCracks, 0.4, 1.0);
   float roughness = mix(dryRoughness, 0.26 + 0.08 * grain, damp);
-  roughness = clamp(mix(roughness, 0.015, puddle), 0.015, 1.0);
+  // Falling rain keeps standing water moving, so it smears the lights it reflects a little.
+  roughness = clamp(mix(roughness, 0.015 + 0.03 * uRain, puddle), 0.015, 1.0);
 
   // --- Normal ---------------------------------------------------------------------------------
   float bumpFade = 1.0 - smoothstep(0.1, 0.4, footprint * 2.0);
@@ -336,6 +351,12 @@ void main() {
   vec2 bumpGrad = valueNoiseGrad(world * 2.0).yz * 2.0 * 0.035 + valueNoiseGrad(world * 9.0).yz * 9.0 * 0.005;
   vec2 asphaltGrain = texture2D(uAsphaltNormal,world*.31).rg*2.-1.;
   vec2 slope = (bumpGrad*(freeway ? .3 : .72) + .14*asphaltGrain) * bumpFade * (1.0-puddle);
+  // Rain: every drop rings the water film. Sub-pixel in the distance, where the rougher water
+  // above stands in for it; none under a tunnel roof.
+  if (uRain > 0.0) {
+    float rippleFade = (1.0 - smoothstep(0.02, 0.09, footprint)) * uRain * tunnelSkyVisibility(vWorldPos);
+    slope += rainRipples(world * 2.7, uTime) * (0.06 + 0.2 * puddle) * rippleFade;
+  }
   vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
 
   // --- Lighting -------------------------------------------------------------------------------
@@ -381,7 +402,8 @@ void main() {
   vec3 diffuse = shadeDiffuse(albedo, n, vWorldPos, 1.0 - 0.3 * cracks);
   vec3 color = diffuse * (1.0 - reflectWeight) + reflection * reflectWeight + glint;
 
-  float streakRoughness = mix(.42, .26, max(damp, puddle));
+  // Rain lays an unbroken film, which draws the lamps out into long, sharp streaks.
+  float streakRoughness = mix(.42, .26, max(damp, puddle)) - .08 * uRain;
   float insideTunnel = freeway && uPass == PASS_MAIN ? 1.0 - tunnelSkyVisibility(vWorldPos) : 0.0;
   if (insideTunnel > 0.0) {
     vec3 strips = vec3(STRIP_SPACING, uTunnelLampLateral, 6.0);
@@ -395,13 +417,14 @@ void main() {
     float pool = exp(-dot(lampOffset,lampOffset))*(.72+.28*valueNoise(vec2(along*.071,across*.12)));
     // Street lamps stop at a tunnel portal; the tunnel's own rows are in the diffuse light.
     float street = float(freeway)*tunnelSkyVisibility(vWorldPos);
-    vec3 light = vec3(1.6,1.72,1.86)*beam + LAMP_COLOR*2.4*pool*street;
+    // A wet road throws the dipped beams forward, away from the driver, so their pool looks dimmer.
+    vec3 light = vec3(1.6,1.72,1.86)*beam*(1.-.35*uRain) + LAMP_COLOR*2.4*pool*street;
     // Retroreflective studs between lane stripes catch the dipped beams.
     float studs = stripe(abs(laneOffset),1.85,.087,acrossFootprint)
       * stripe(dashPhase,6.4,.115,alongFootprint)*(1.-step(8.5,absAcross));
     color += vec3(.84,.89,.96)*studs*beam*2.2*uNight;
     color += uNight*(albedo*light + light*.021*(.12 + .88*(1.-roughness))*(.25 + .75*puddle));
-    if (freeway && uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), LAMP_COLOR, n, viewDir, along, across, streakRoughness, f0) * uNight * street * (1.-.7*leafCover);
+    if (freeway && uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), LAMP_COLOR, n, viewDir, along, across, streakRoughness, f0) * uNight * street * (1. + 1.5 * uRain) * (1.-.7*leafCover);
   }
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);

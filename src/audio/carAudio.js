@@ -9,6 +9,7 @@ import { createEngineControl } from './engineControl.js';
 import {
   rollingNoise,
   windNoise,
+  rainNoise,
   tyreSqueal,
   tunnelMix,
   generateImpulseResponse,
@@ -180,6 +181,10 @@ function buildGraph(context, engineNode) {
   const windGain = g(0);
   windSource.connect(windBand).connect(windGain).connect(effectsBus);
 
+  // Rain on the bodywork and road: a broad, bright hiss.
+  const rainGain = g(0);
+  noiseSource(noise, 1.3).connect(filter('bandpass', 4800, 0.35)).connect(rainGain).connect(effectsBus);
+
   // Bodywork grinding along a barrier: two resonant bands of the same noise, so it rasps
   // rather than hisses.
   const scrapeSource = noiseSource(noise, 2.4);
@@ -209,6 +214,7 @@ function buildGraph(context, engineNode) {
     gravelClickGain,
     windBand,
     windGain,
+    rainGain,
     scrapeGain,
     scrapeLow,
     scrapeHigh,
@@ -484,6 +490,7 @@ export function createCarAudio() {
     // Slow gusts so a steady cruise does not sound like a fan.
     const gust = 1 + 0.22 * Math.sin(clock * 0.71) * Math.sin(clock * 0.23 + 1);
     set(nodes.windGain.gain, wind.gain * 0.5 * gust * tunnel.wind * perspective.wind, SLOW);
+    set(nodes.rainGain.gain, rainNoise(state.rain ?? 0, state.tunnel ?? 0) * 0.1, SLOW);
 
     // ---- Scraping along a barrier ----
     if ((state.scrape ?? 0) > 0) {

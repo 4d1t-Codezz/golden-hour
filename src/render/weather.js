@@ -38,13 +38,14 @@ export function houstonLight({ hour, sky }) {
   const altitude = Math.sin(phase);
   const day = Math.min(1, Math.max(0, (altitude + 0.1) * 4.4));
   const high = Math.min(1, Math.max(0, altitude * 1.55));
-  const mist = sky === 'mist',
+  const rain = sky === 'rain',
+    mist = sky === 'mist',
     haze = sky === 'haze';
   // Align the sunset with the brightest part of the cloud panorama.
   light.uSunDir.value.set(-.18*Math.cos(phase), Math.max(.055, .98*altitude), -Math.cos(phase)).normalize();
   light.uSunColor.value
     .setRGB(0.027 + day * 2.64, 0.033 + day * (1.54 + high * .8), 0.058 + day * (1.08 + high * 1.19))
-    .multiplyScalar(mist ? 0.16 : haze ? 0.81 : 1);
+    .multiplyScalar(rain ? 0.1 : mist ? 0.16 : haze ? 0.81 : 1);
   light.uSkyAmbient.value.setRGB(0.029 + day * 0.14, 0.034 + day * 0.19, 0.047 + day * 0.285);
   light.uGroundAmbient.value.setRGB(0.022 + 0.115 * day, 0.023 + 0.104 * day, 0.027 + 0.04 * day);
   const twilight = 1 - Math.min(1, Math.abs(altitude) * 4);
@@ -53,9 +54,10 @@ export function houstonLight({ hour, sky }) {
     0.011 + day * 0.21 + 0.021 * twilight,
     0.018 + day * 0.28 - 0.009 * twilight,
   );
-  light.uFogDensity.value = 1 / (mist ? 970 : haze ? 1600 : 2350 + day * 1350);
+  light.uFogDensity.value = 1 / (rain ? 720 : mist ? 970 : haze ? 1600 : 2350 + day * 1350);
   light.uNight.value = 1 - day * (1 - 0.37 * twilight);
   // Night air leaves the road slightly damp, so lamps and tail lights streak along it.
-  light.uWetness.value = mist ? 1 : 0.4 * Math.max(0, (light.uNight.value - 0.8) * 5);
-  light.uCloudCoverage.value = mist ? 0.82 : haze ? 0.52 : 0.33;
+  light.uRain.value = rain ? 1 : 0;
+  light.uWetness.value = rain || mist ? 1 : 0.4 * Math.max(0, (light.uNight.value - 0.8) * 5);
+  light.uCloudCoverage.value = rain ? 0.93 : mist ? 0.82 : haze ? 0.52 : 0.33;
 }

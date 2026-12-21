@@ -52,6 +52,7 @@ export function freewayPanel(settings, apply) {
       { value: 'clear', label: 'Clear' },
       { value: 'haze', label: 'Haze' },
       { value: 'mist', label: 'After rain' },
+      { value: 'rain', label: 'Rain' },
     ],
     next.sky,
     (v) => (next.sky = v),

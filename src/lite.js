@@ -207,7 +207,7 @@ export function startLite(canvas) {
     for (const x of [-0.8, 0.43]) rect(x, -2, 0.37, 0.22, 0.1, '#fffbe8');
     ctx.restore();
     if(session.sky!=='clear'){
-      ctx.fillStyle=session.sky==='mist'?'#9ab3d42b':'#ffbd651a';
+      ctx.fillStyle=session.sky!=='haze'?'#9ab3d42b':'#ffbd651a';
       ctx.fillRect(0,0,w,h);
     }
   }

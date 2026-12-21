@@ -26,6 +26,11 @@ export function rollingNoise(speed, surface) {
   return layers;
 }
 
+/** Rain drumming on the car and road: 0 when dry, muffled to a distant hiss under a tunnel roof. */
+export function rainNoise(rain, tunnel) {
+  return clamp01(rain) * (1 - 0.85 * clamp01(tunnel));
+}
+
 /** Wind rush: aerodynamic noise power grows steeply with speed. */
 export function windNoise(speed) {
   const pace = clamp01(Math.abs(speed) / 75);

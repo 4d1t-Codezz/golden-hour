@@ -64,7 +64,7 @@ Open **Freeway setup** from the title or pause menu and choose **Apply changes**
 | --- | --- |
 | Lighting | Sunset at 18:30, Dusk at 19:00 (default), Night at 22:00 |
 | Time of day | Any half hour from 00:00 to 23:30 |
-| Weather | Clear, Haze or After rain |
+| Weather | Clear, Haze, After rain or Rain |
 | Traffic density | 0–100%. Set it to zero for an empty road. |
 | Traffic speed | 60–140% of each lane's normal pace |
 

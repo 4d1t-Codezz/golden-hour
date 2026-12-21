@@ -1,4 +1,5 @@
 import { createExhaust } from './render/exhaust.js';
+import { createSpray } from './render/spray.js';
 import { createRooms } from './game/rooms.js';
 import { HOUSTON_START } from './world/houstonTrack.js';
 import {loadSession,saveSession,sessionSettings} from './game/session.js';
@@ -256,6 +257,8 @@ async function main() {
   const fleet = await createFleet(probe.texture);
   const exhaust = createExhaust();
   carModel.group.add(exhaust.group);
+  const spray = createSpray();
+  carModel.group.add(spray.group);
   fleet.update(traffic.update(0,car));
   scene.add(fleet.group);
 
@@ -275,6 +278,9 @@ async function main() {
   let motionBlurAmount = 1;
   // Eases the boost screen effect in and out instead of snapping it on.
   let boostEffect = 0;
+  // Rain the camera sees (none under a tunnel roof) and how far it streams at the screen with speed.
+  let rainFall = 0;
+  let rainRush = 0;
   let dynamicScale = null;
   let lastGpuSample = null;
   let smoothedFrameMs = 16.7;
@@ -699,6 +705,9 @@ async function main() {
     boostEffect += ((car.boostActive ? 1 : 0) - boostEffect) * (1 - Math.exp(-(car.boostActive ? 9 : 5) * dt));
 
     const tunnelFactor = tunnel.tunnelFactorAt(car.x, car.y + 1, car.z);
+    rainFall = sharedUniforms.uRain.value * (1 - tunnelFactor);
+    rainRush = Math.min(1, Math.max(0, (Math.abs(car.speed) - 6) / 30));
+    spray.update(sharedUniforms.uWetness.value, car.speed, raceTime);
     carModel.setLights({
       brake: car.brake,
       reverse: car.gear === -1 ? 1 : 0,
@@ -708,6 +717,7 @@ async function main() {
       audioState.update(car, controls, {
         grip,
         tunnel: tunnelFactor,
+        rain: sharedUniforms.uRain.value,
         impact: Math.min(1, impactSpeed / IMPACT_FULL_SPEED),
         scrape: scrapeSpeed,
         view: chase.modeName(),
@@ -880,6 +890,8 @@ async function main() {
         motionBlur: parked ? 0 : motionBlurAmount,
         grain: GRAIN_AMOUNT,
         boost: parked ? 0 : boostEffect,
+        rain: rainFall,
+        rainRush: parked ? 0 : rainRush,
         meterSync: scriptedClock,
       }),
     );

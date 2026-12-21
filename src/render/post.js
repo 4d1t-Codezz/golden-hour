@@ -134,6 +134,8 @@ uniform float uMotionBlur;
 uniform float uGrain;
 uniform float uNight;
 uniform float uBoost;
+uniform float uRain;
+uniform float uRainRush;
 varying vec2 vUv;
 ${BLOOM_ENCODING_GLSL}
 ${VOLUMETRIC_UPSAMPLE_GLSL}
@@ -307,6 +309,37 @@ vec3 boostWarp(vec3 col, float noise) {
   return col;
 }
 
+// Streaks of one rain layer on a grid whose x picks the streak and whose y runs along its fall:
+// each column carries drops at its own pace, and only some cells hold one.
+float rainStreaks(vec2 grid, float seed) {
+  float column = floor(grid.x);
+  float lane = hash(vec2(column, seed));
+  float along = grid.y * (0.75 + 0.5 * lane) + lane * 53.0;
+  float drop = floor(along);
+  float present = step(0.68, hash(vec2(column + seed * 17.0, drop)));
+  float across = abs(fract(grid.x) - 0.5 - (hash(vec2(drop, column)) - 0.5) * 0.6);
+  float t = fract(along);
+  return present * smoothstep(0.1, 0.0, across) * smoothstep(0.0, 0.3, t) * smoothstep(1.0, 0.6, t);
+}
+
+// Falling rain as the camera sees it. Parked, drops fall down the screen; at speed they stream
+// out from the point the car is heading for, the way rain rushes at a windscreen.
+float rainfall(vec2 uv) {
+  vec2 p = (uv - 0.5) * vec2(uAspect, 1.0);
+  float radius = length(p);
+  float rain = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float layer = float(i);
+    float density = 44.0 + 30.0 * layer;
+    vec2 fallGrid = vec2((p.x + p.y * 0.1) * density, p.y * density * 0.07 + uTime * (7.0 + 2.5 * layer));
+    vec2 rushGrid = vec2(atan(p.y, p.x) * density * 0.9, log(radius + 1e-3) * density * 0.16 - uTime * (5.0 + 2.0 * layer));
+    float falling = rainStreaks(fallGrid, layer);
+    float rushing = rainStreaks(rushGrid, layer + 7.0) * smoothstep(0.05, 0.4, radius);
+    rain += mix(falling, rushing, uRainRush) * (1.0 - 0.25 * layer);
+  }
+  return rain;
+}
+
 void main() {
   vec2 pixel = gl_FragCoord.xy;
   float noise = gradientNoise(pixel + fract(uTime * 7.31) * 113.0);
@@ -340,6 +373,9 @@ void main() {
   if (uVolumetricColor.r > 0.0) linearColor += volumetricLight(vUv, pixelDistance);
 
   linearColor += (bloomCore * 0.6 + bloomWide * 0.5 + bloomVeryWide * 0.4) * mix(DAY_BLOOM, NIGHT_BLOOM, uNight);
+  // Raindrops only show where light catches them: against lamps and headlights at night. Against
+  // a grey daytime sky they are faint.
+  if (uRain > 0.0) linearColor += rainfall(vUv) * uRain * (0.4 * mix(0.3, 1.0, uNight) * linearColor + 1.3 * bloomWide + vec3(0.006, 0.007, 0.009));
   // Anamorphic streak: lamps and headlights at night smear sideways, as through a real lens.
   if (uNight > 0.0) {
     vec3 streak = vec3(0.0);
@@ -434,6 +470,8 @@ export function createPost(renderer, fullscreen) {
     uSunUv: { value: new THREE.Vector2(0.5, 0.5) },
     uSunVisible: { value: 0 },
     uTime: { value: 0 },
+    uRain: { value: 0 },
+    uRainRush: { value: 0 },
     uMotionBlur: { value: 0 },
     uGrain: { value: 0 },
     uBoost: { value: 0 },
@@ -529,6 +567,8 @@ export function createPost(renderer, fullscreen) {
     developUniforms.uMotionBlur.value = params.motionBlur;
     developUniforms.uGrain.value = params.grain;
     developUniforms.uBoost.value = params.boost ?? 0;
+    developUniforms.uRain.value = params.rain ?? 0;
+    developUniforms.uRainRush.value = params.rainRush ?? 0;
     fullscreen.render(renderer, developMaterial, null);
   }
 

@@ -1311,8 +1311,11 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       },
       '720s': {
         file: 'road-720s.glb', scale: [1,1,1], shift:[0,0,0],
-        roles: name => name === 'paint' || name === 'accent' || name === 'glass' ? name
-          : ({tail: PART.TAIL_LIGHT, drl: PART.DRL, alloy: PART.DARK_CHROME, exhaust: PART.EXHAUST})[name] ?? PART.SATIN_BLACK,
+        // The model has no cabin, so clear glass shows an empty shell: its canopy is dark tinted
+        // glass instead, as on the real car, and the roof panel under it is left out.
+        roles: name => name === 'paint' ? name
+          : ({glass: PART.GLOSS_BLACK, tail: PART.TAIL_LIGHT, drl: PART.DRL, alloy: PART.DARK_CHROME, exhaust: PART.EXHAUST})[name] ?? PART.SATIN_BLACK,
+        skip: /^accent$/,
       },
     };
     async function loadImported(name) {
