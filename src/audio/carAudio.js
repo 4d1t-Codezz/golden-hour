@@ -288,6 +288,26 @@ export function createCarAudio() {
     return starting;
   }
 
+  function passBy(side, kind) {
+    if (!nodes || context.state !== 'running') return;
+    const now = context.currentTime;
+    const wind = context.createBufferSource();
+    wind.buffer = nodes.noise;
+    const filter = context.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1350, now);
+    filter.frequency.exponentialRampToValueAtTime(235, now + .35);
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(kind === 'Pass' ? .16 : .29, now + .045);
+    gain.gain.exponentialRampToValueAtTime(.001, now + .43);
+    const pan = context.createStereoPanner();
+    pan.pan.value = .82 * side;
+    wind.connect(filter).connect(gain).connect(pan).connect(nodes.effectsBus);
+    wind.start(now, Math.random());
+    wind.stop(now + .45);
+  }
+
   function triggerImpact(strength) {
     const now = context.currentTime;
     // Low body thump: a sine that drops in pitch as the panels absorb the hit.
@@ -410,6 +430,7 @@ export function createCarAudio() {
   return {
     start,
     update,
+    passBy,
     setVolume({ master, engine, effects } = {}) {
       const clamp = (x, fallback) => (typeof x === 'number' && Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : fallback);
       volume.master = clamp(master, volume.master);

@@ -1,3 +1,4 @@
+import { surfaceTexture } from './surfaceTexture.js';
 import * as THREE from 'three';
 import { LAYER, LIGHTING_GLSL, withShared, sharedUniforms } from '../render/sharedLighting.js';
 
@@ -246,6 +247,8 @@ void main() {
 const skyFragmentShader = /* glsl */ `
 ${LIGHTING_GLSL}
 varying vec3 vDirection;
+uniform sampler2D uSunset;
+uniform float uPhotoReady, uCloudCoverage;
 uniform sampler2D uCloudMap;
 uniform float uCloudRange;
 uniform float uCloudDriftPeriod;
@@ -303,6 +306,19 @@ void main() {
   const float GLOW_IN_FRONT = 0.65;
   vec3 color = (sky + glow * (1.0 - GLOW_IN_FRONT) + disk) * (1.0 - clouds.a) + clouds.rgb;
   color += glow * GLOW_IN_FRONT;
+
+  // Use the photographed cloud layers around twilight and retain the analytic
+  // atmosphere at noon, in mist and below the horizon.
+  float twilight = 1.-smoothstep(.09,.5,uSunDir.y);
+  float clearWeather = 1.-smoothstep(.45,.85,uCloudCoverage);
+  float dusk = twilight * clearWeather * uPhotoReady;
+  vec2 photoUV = vec2(.63-atan(dir.x,dir.z)/(2.*PI), .5+asin(elevation)/PI);
+  vec3 photo = textureLod(uSunset,photoUV,0.).rgb;
+  float night = smoothstep(.8,1.,uNight);
+  vec3 sunset = photo * mix(vec3(1.21,.93,.79),vec3(.024,.038,.079),night);
+  sunset += uSunColor * pow(towardSun, 64.) * .29 * (1.-night);
+  sunset += disk * .54 * (1.-night);
+  color = mix(color,sunset,dusk*.91*smoothstep(-.05,.09,dir.y));
 
   gl_FragColor = finalColor(color, TAG_WORLD);
   // Sub-LSB dither (varies per frame so TAA averages it away) prevents 8-bit gradient banding.
@@ -392,6 +408,8 @@ export function createSky(renderer) {
   const material = new THREE.ShaderMaterial({
     name: 'sky',
     uniforms: withShared({
+      uSunset: { value: surfaceTexture('belfast-sunset.jpg') },
+      uPhotoReady: { value: 0 },
       uCloudMap: { value: cloudTexture },
       uCloudRange: { value: CLOUD_RANGE },
       uCloudDriftPeriod: { value: CLOUD_DRIFT_PERIOD_SECONDS },
@@ -408,6 +426,9 @@ export function createSky(renderer) {
   // across a flat face is exact, so no tessellation is needed.
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), material);
   mesh.name = 'sky';
+  mesh.onBeforeRender = () => {
+    material.uniforms.uPhotoReady.value = Number(Boolean(material.uniforms.uSunset.value.image));
+  };
   mesh.frustumCulled = false;
   mesh.renderOrder = -1000;
   mesh.matrixAutoUpdate = false;

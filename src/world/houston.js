@@ -1,3 +1,4 @@
+import { freewayVerge } from './freewayVerge.js';
 import { EXIT_LENGTH, HOUSTON_EXITS, exitWidthAt } from './houstonExits.js';
 import { surfaceTexture } from './surfaceTexture.js';
 import { createHoustonBuildings } from './houstonBuildings.js';
@@ -43,7 +44,7 @@ function guide(group, pose, route, city, direction, exit = false) {
       vertexShader: `varying vec2 v; varying vec3 p; void main(){v=uv;p=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
       fragmentShader: `${LIGHTING_GLSL}
     uniform sampler2D signTex;varying vec2 v;varying vec3 p;
-    void main(){vec3 color=pow(texture2D(signTex,v).rgb,vec3(2.2));gl_FragColor=finalColor(applyFog(color*.62,p),TAG_WORLD);}`,
+    void main(){vec3 color=pow(texture2D(signTex,v).rgb,vec3(2.2));gl_FragColor=finalColor(applyFog(color*(.44+.47*uNight),p),TAG_WORLD);}`,
     }),
   );
   mesh.position.set(pose.x, pose.y + (exit ? 4.9 : 7.55), pose.z);
@@ -52,11 +53,55 @@ function guide(group, pose, route, city, direction, exit = false) {
   group.add(mesh);
 }
 
+// Billboard halos share a single draw call. Depth testing hides lamps behind bridges.
+function lampHalos(positions) {
+  const geometry = new T.InstancedBufferGeometry();
+  const quad = new T.PlaneGeometry(1, 1);
+  geometry.setIndex(quad.index);
+  geometry.setAttribute('position', quad.attributes.position);
+  geometry.setAttribute('lamp', new T.InstancedBufferAttribute(new Float32Array(positions), 3));
+  geometry.instanceCount = positions.length / 3;
+  const material = new T.ShaderMaterial({
+    uniforms: withShared(),
+    transparent: true,
+    depthWrite: false,
+    blending: T.CustomBlending,
+    blendSrc: T.OneFactor,
+    blendDst: T.OneFactor,
+    blendSrcAlpha: T.ZeroFactor,
+    blendDstAlpha: T.OneFactor,
+    vertexShader: `
+      attribute vec3 lamp;
+      varying vec2 uvLamp;
+      varying float fade;
+      void main() {
+        vec4 centre = viewMatrix * vec4(lamp, 1.);
+        fade = 1. - smoothstep(170., 370., -centre.z);
+        uvLamp = position.xy * 2.;
+        centre.xy += position.xy * vec2(6., 4.) * fade;
+        gl_Position = projectionMatrix * centre;
+      }`,
+    fragmentShader: `
+      uniform float uNight;
+      varying vec2 uvLamp;
+      varying float fade;
+      void main() {
+        float r = length(uvLamp);
+        float glow = .24 * exp(-r*5.) + .62 * exp(-r*r*55.);
+        gl_FragColor = vec4(vec3(1.,.65,.28)*glow*fade*uNight,0.);
+      }`,
+  });
+  const halos = new T.Mesh(geometry, material);
+  halos.frustumCulled = false;
+  return halos;
+}
+
 export function createHouston(renderer) {
   const sky = createSky(renderer),
     track = createHoustonTrack(),
     road = createRoad({ track });
   const { group, put, finish } = scenery();
+  const lamps = [];
   const concrete = 0x918e84,
     steel = 0x54575b;
   function block(s, x, y, w, h, d, col, style = 0) {
@@ -73,6 +118,8 @@ export function createHouston(renderer) {
       if (s % 56 === 0) {
         block(s, side * 10.88 + shoulder, 6, 0.17, 12, 0.17, steel);
         block(s, side * 9.38 + shoulder, 12, 3.2, 0.15, 0.18, steel);
+        const lamp = track.lanePose(s, side * 8.26 + shoulder);
+        lamps.push(lamp.x, lamp.y + 11.75, lamp.z);
         block(s, side * 8.26 + shoulder, 11.86, 1.35, 0.12, 0.53, 0xffd590, 3);
       }
     }
@@ -113,15 +160,63 @@ export function createHouston(renderer) {
       }
     }
   }
+  // Local cross streets use prestressed girders and separate deck parapets.
+  // Keep supports beyond both the through lanes and ramp envelope.
+  const crossings = [13200];
+  for (let s = 440; s < track.length; s += 730) {
+    if (Math.abs(s - 13200) > 360) crossings.push(s);
+  }
+  for (const station of crossings) {
+    const p = track.lanePose(station);
+    const yaw = p.heading + Math.PI/2 + .16*Math.sin(station);
+    function span(x,y,z,w,h,d,color,style=0) {
+      put(style,p.x+x*Math.cos(yaw)+z*Math.sin(yaw),p.y+y,p.z-x*Math.sin(yaw)+z*Math.cos(yaw),w,h,d,yaw,color);
+    }
+    span(0,7.9,0,14,.65,132,0x999688);
+    for (const x of [-6,-3,0,3,6]) {
+      span(x,7,0,.48,1.24,130,0x635e54);
+      span(x,6.48,0,1.16,.24,130,0x898579);
+    }
+    const rightPier = 14 + Math.max(exitWidthAt(station-12),exitWidthAt(station),exitWidthAt(station+12));
+    for(const z of [-51,-rightPier,13.5,33,48]){
+      span(0,5.8,z,14,1.06,2,concrete);
+      for(const x of [-4,4]) span(x,1.9,z,1.6,7.4,1.6,concrete);
+    }
+    for(const x of [-6.9,6.9]) {
+      span(x,8.61,0,.32,.94,132,0xb7b0a0);
+      for(let z=-64;z<=64;z+=4) span(x,9.58,z,.075,1.16,.075,steel);
+      for(const y of [9.43,10.11]) span(x,y,0,.09,.09,132,steel);
+      for(const z of [-21,21]){
+        span(x,12.35,z,.17,8.3,.17,steel);
+        span(x,16.45,z,1.45,.17,.48,0xffdda4,3);
+      }
+    }
+    for(const z of [-8,0,8]) span(0,6.33,z,1.3,.11,.38,0xffce87,3);
+  }
+  const verge = freewayVerge(track,put);
   for (const [i, section] of track.sections.entries()) {
     const info = [
       ['610', 'West Loop', 'NORTH'],
       ['10', 'Downtown', 'EAST'],
       ['69', 'Southwest Fwy', 'SOUTH'],
     ][i];
-    for (const s of [section.start + 110, section.start + 1220, section.end - 540]) {
-      for (const side of [-1, 1]) block(s, side * 11.35, 4, 0.31, 9.3, 0.31, steel);
-      for (const y of [6.44, 8.64]) block(s, 0, y, 23, 0.21, 0.29, steel);
+    const stations = [section.start + 110, section.end - 540];
+    for (let s=section.start+1220; s<section.end-940; s+=1350) stations.push(s);
+    if (i===1) stations.push(13087);
+    for (const s of stations) {
+      const support = 11.35 + exitWidthAt(s);
+      block(s, support, 4, .31, 9.3, .31, steel);
+      block(s, -11.35, 4, .31, 9.3, .31, steel);
+      const length = support+11.35;
+      const bays = Math.ceil(length/2.5);
+      const width = length/bays;
+      for (let j=0;j<bays;j++) {
+        const x = -11.35+(j+.5)*width;
+        const p = track.lanePose(s,x);
+        put(0,p.x,p.y+7.54,p.z,.115,Math.hypot(width,2.2),.125,p.heading,steel,0,(j%2?1:-1)*Math.atan(width/2.2));
+      }
+      for (const y of [6.44,8.64]) block(s, (support-11.35)/2, y, length+.3, .21, .29, steel);
+
       guide(
         group,
         track.lanePose(s - 0.2, 0),
@@ -149,7 +244,7 @@ export function createHouston(renderer) {
     forest: empty,
     vegetation: empty,
     tunnel: { update: () => 1, tunnelFactorAt: () => 0 },
-    objects: [sky.mesh, road.mesh, finish(), createSideRoads(track), createHoustonBuildings()],
+    objects: [sky.mesh, road.mesh, verge, finish(), lampHalos(lamps), createSideRoads(track), createHoustonBuildings()],
     colliders: [],
   };
 }

@@ -1,16 +1,16 @@
 # Golden Hour
 
-[Drive Houston](https://4d1t-codezz.github.io/golden-hour/?mode=houston) · [Drive the Alpine circuit](https://4d1t-codezz.github.io/golden-hour/)
+[Drive Houston](https://4d1t-codezz.github.io/golden-hour/)
 
-Two drives built with Three.js, including private multiplayer rooms in Houston. Choose a car in the garage, set the conditions and drive with a keyboard, controller or touchscreen.
+Golden Hour is a Three.js freeway driving game for keyboard, controller and touchscreen. Start from rest with **Drive** or enter traffic at 50 mph with **Rolling start**. Drive solo or join up to five friends in a private room.
 
-![Houston freeway at dusk in the chase camera](screenshots/houston-dusk-1.4.jpg)
+![Houston freeway at dusk in the chase camera](screenshots/houston-dusk-1.5.jpg)
 
 ## Houston freeway
 
 The 18.5-mile loop follows mapped sections of I-610 West Loop, I-10 Katy Freeway and I-69 Southwest Freeway around Houston. The drive starts on I-10 with downtown ahead. The main lanes run near grade outside the interchanges. Six signed access lanes peel away on the right and merge back into the freeway. Parallel carriageways, frontage roads and the center median fill out the corridor. Exit locations and the road network beyond each ramp are simplified. Road geometry comes from [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under ODbL, routed with [OSRM](https://project-osrm.org/).
 
-The city meshes use over 5,500 georeferenced [Houston-area LiDAR footprints](https://geohwp.houstontx.gov/arcgis/rest/services/02_BaseData_Boundaries/Other/MapServer/4), [building height records](https://services6.arcgis.com/2yF1BNcZtu43QAOt/ArcGIS/rest/services/BldgDept3D_ExportFeatu_Merge_v2/FeatureServer/0) and [published landmark locations and heights](https://en.wikipedia.org/wiki/List_of_tallest_buildings_in_Houston). The mesh shapes follow the available survey outlines. Façades, roof details and unrecorded heights are approximated.
+The city meshes use over 5,500 georeferenced [Houston-area LiDAR footprints](https://geohwp.houstontx.gov/arcgis/rest/services/02_BaseData_Boundaries/Other/MapServer/4), [building height records](https://services6.arcgis.com/2yF1BNcZtu43QAOt/ArcGIS/rest/services/BldgDept3D_ExportFeatu_Merge_v2/FeatureServer/0) and [published landmark locations and heights](https://en.wikipedia.org/wiki/List_of_tallest_buildings_in_Houston). The mesh shapes follow the available survey outlines. The overpasses, planting, trusses and sign placements are artistic approximations. Façades, roof details and unrecorded heights are approximated.
 
 Open **Freeway setup** from the title or pause menu and choose **Apply changes**. Your browser remembers your choices.
 
@@ -22,9 +22,11 @@ Open **Freeway setup** from the title or pause menu and choose **Apply changes**
 | Traffic density | 0–100%. Set it to zero for an empty road. |
 | Traffic speed | 60–140% of each lane's normal pace |
 
-Pass close to a slower car to score. Make another pass within six seconds to increase the multiplier up to 10×. Contact breaks the streak. Changing density or pace starts a fresh scoring run. Changing the time or weather preserves the score. Traffic follows fixed lanes and brakes for slower vehicles.
+Pass close to a slower car to score. Make another pass within six seconds to increase the multiplier up to 10×. Contact breaks the streak. Changing density or pace starts a fresh scoring run. Changing the time or weather preserves the score. A near miss earns extra points. For a weave bonus, move at least 1.8 metres across the road and pass on the opposite side within 2.5 seconds. Listen for the passing car on your left or right.
 
-![Houston freeway at night](screenshots/houston-night-1.4.jpg)
+Solo traffic brakes for slower vehicles and signals during lane changes. Room traffic keeps a fixed lane and follows a shared clock. Oncoming traffic travels beyond the median. New players start with 70% traffic density.
+
+![Houston freeway at night](screenshots/houston-night-1.5.jpg)
 
 ## Multiplayer
 
@@ -33,12 +35,6 @@ Pass close to a slower car to score. Make another pass within six seconds to inc
 3. Join the room and drive. Guests spawn near the host, and room cars are labeled in the scene.
 
 Rooms support six drivers including the host. The host chooses the weather and traffic settings. Players see the same AI traffic and can pass through each other's cars. Each driver keeps a local score. Rooms close when the host leaves. Connections use WebRTC and [PeerServer Cloud](https://peerjs.com/server/cloud) for signaling. Some networks can block peer connections.
-
-## Alpine circuit
-
-Start a timed lap in the forest and follow the pass through hairpins, a tunnel, a river gorge, a lakeside town and a valley. Watch for oncoming traffic. Bend indicators suggest entry speeds and turn red when you need to slow down. The road alternates between guardrails and exposed rock cuts. Alpine has a stickier tarmac setup and a more gradual gravel transition.
-
-![Alpine forest road](screenshots/alpine-1.4.jpg)
 
 ## Cars and handling
 
@@ -85,7 +81,7 @@ The renderer combines temporal upscaling, volumetric light shafts, a shadow atla
 
 Traffic uses Blender-optimized models of an Accord, CR-V and Model 3, a double-cab pickup and an M4. Body paint, windows, wheel materials and running lights have separate shading. The Accord retains its scan texture. Traffic uses local reflections and contact shadows, retains the same geometry while in view and fades at the far end of the render range. Houston façades use mapped footprints with procedural masonry, window reveals and interior lighting.
 
-Surface photos are CC0 from Poly Haven. The roads use [Asphalt Track](https://polyhaven.com/a/asphalt_track), Alpine uses [Forest Ground 01](https://polyhaven.com/a/forrest_ground_01) and [Rock 01](https://polyhaven.com/a/rock_01), with layered rock cuts using [Boulder 01](https://polyhaven.com/a/boulder_01) and foliage and bark derived from [Fir Tree 01](https://polyhaven.com/a/fir_tree_01) and [Tree Small 02](https://polyhaven.com/a/tree_small_02), and Houston uses [Concrete Wall 009](https://polyhaven.com/a/concrete_wall_009) and [Brick Wall 02](https://polyhaven.com/a/brick_wall_02). Road geometry is split into sections so the camera can skip off-screen stretches. Alpine uses lighter tree trunks and rock meshes.
+The freeway uses Poly Haven’s CC0 [Belfast Sunset panorama](https://polyhaven.com/a/belfast_sunset_puresky), [Asphalt Track](https://polyhaven.com/a/asphalt_track), [Concrete Wall 009](https://polyhaven.com/a/concrete_wall_009), [Brick Wall 02](https://polyhaven.com/a/brick_wall_02) and [Tree Small 02](https://polyhaven.com/a/tree_small_02). Road segments and groups of trees are culled independently. The environment combines computed sun lighting with a photographic cloud layer, headlight spill, reflective studs and wet-road reflections.
 
 The stone meshes and split wheel spokes are checked in. To regenerate them, run `python scripts/sculpt.py` in a Python environment with Blender's `bpy` module. The 720S body is generated by `scripts/model-720s.py`. The original Honda and Tesla glTFs for `scripts/bake-street-traffic.py` are mirrored in [Open Source Driving Simulator](https://github.com/simcruisegame/osds/tree/main/data/art/traffic). Playing and building require no Blender installation.
 

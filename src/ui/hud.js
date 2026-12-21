@@ -45,11 +45,19 @@ export function createHud(container, { onTierChange }) {
 
   const boostBar = el('progress', {class:'ui-boost-bar', max:1, value:1, 'aria-label':'Boost charge'});
   const points=el('div',{class:'ui-points'});
-  const setPoints=textSetter(points);
+  const setPoints = textSetter(points);
+  const chainLabel = el('span', { class: 'ui-chain' });
+  const streak = el('div', { class: 'ui-streak' });
+  const pass = el('div', { class: 'ui-pass' });
+  const setChain = textSetter(chainLabel);
+  const setPass = textSetter(pass);
+  let previousPass;
   const cluster = el(
     'div',
     { class: 'ui-hud', 'aria-hidden': 'true' },
-    advisory, points, boostBar,
+    advisory, pass,
+    el('div', {class: 'ui-score-row'}, points, chainLabel),
+    streak, boostBar,
     el('div', { class: 'ui-hud-top' }, section, lapCount),
     el('div', { class: 'ui-hud-times' }, lapTime, bestTime),
     el(
@@ -111,9 +119,19 @@ export function createHud(container, { onTierChange }) {
     }
 
     setSection(sectionLabel(state.section));
-    if(state.score){
-      const {points:total,chain,remaining}=state.score;
-      setPoints(total.toLocaleString()+' pts'+(chain?'   ×'+chain+'   '+remaining.toFixed(1)+'s':''));
+    if (state.score) {
+      const {points: total, chain, remaining, lastPass} = state.score;
+      setPoints(total.toLocaleString() + ' pts');
+      setChain(chain ? '×' + chain : '');
+      streak.style.transform = 'scaleX(' + remaining / 6 + ')';
+      if (previousPass !== lastPass) {
+        previousPass = lastPass;
+        setPass(lastPass ? lastPass.kind + '  +' + lastPass.earned.toLocaleString() : '');
+        if (lastPass && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          pass.animate([{transform:'translateY(5px)'}, {transform:'translateY(0)'}], {duration:170, easing:'ease-out'});
+        }
+      }
+      pass.hidden = remaining < 4.35;
     }
     const bend = state.bend;
     const entry = bend && Math.round(speedInUnits(bend.target, unitSetting) / 5) * 5;

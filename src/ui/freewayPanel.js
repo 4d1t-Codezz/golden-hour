@@ -64,7 +64,7 @@ export function freewayPanel(settings, apply) {
     row('Weather', sky.element),
     row('Traffic density', density.element, '0% clears the freeway'),
     row('Traffic speed', pace.element, 'Relative to normal lane speeds'),
-    el('p', { text: 'Pass close to traffic to score. Chain passes within six seconds. Contact breaks the streak.' }),
+    el('p', { text: 'Pass within six seconds to build a streak. Switch sides within 2.5 seconds for a weave bonus. Contact breaks the streak.' }),
     button('Apply changes', () => apply({ ...next }), { variant: 'is-primary' }),
   );
   function reset() {

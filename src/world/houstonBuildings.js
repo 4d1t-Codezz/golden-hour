@@ -28,7 +28,8 @@ void main() {
   float seed=facade.w;
   float tower=step(3.5,type);
   float office=max(tower,1.-step(1.5,type));
-  float glassBuilding=step(5.5,type)*(1.-step(6.5,type));
+  float glassBuilding=max(step(5.5,type)*(1.-step(6.5,type)), tower*step(.49,hash21(vec2(seed,57.))));
+  float ribs=step(.71,hash21(vec2(seed,11.)))*office;
   float wall=1.-max(0.,N.y);
   vec3 stone=mix(vec3(.22,.17,.133),vec3(.36,.385,.398),hash21(vec2(seed,15.)));
   vec3 roof=mix(vec3(.085,.09,.091),vec3(.21,.19,.16),hash21(vec2(seed,9.)));
@@ -47,6 +48,8 @@ void main() {
   vec2 edge=.5-abs(fract(grid)-.5);
   vec2 border=mix(vec2(.14,.21),vec2(.067,.11),office);
   border=mix(border,vec2(.035,.045),glassBuilding);
+  border.x += ribs*.098;
+  border.y += .085*step(.63,glazing)*office;
   vec2 window=smoothstep(-aa*.5,aa*.5,edge-border);
   float coverage=window.x*window.y*wall;
   float lod=smoothstep(.24,.8,max(aa.x,aa.y));
@@ -56,9 +59,17 @@ void main() {
   vec3 R=reflect(-V,N);
   vec3 env=mix(hazeColor(R),uSkyAmbient,smoothstep(.03,.55,R.y));
   vec3 glass=mix(vec3(.016,.025,.031),vec3(.029,.021,.017),glazing) + env*(.10+.24*pow(1.-max(dot(V,N),0.),3.));
+  // Venetian blinds, cool curtain wall glazing and warm bronze office blocks.
+  float heightFade = smoothstep(8.,145.,p.y);
+  float pane = hash21(floor(grid)+seed);
+  float reflectionBand = smoothstep(.04,.23,R.y+.035*valueNoise(R.xz*9.));
+  vec3 tint = mix(vec3(.34,.6,.78),vec3(.85,.52,.32),smoothstep(.54,.85,glazing));
+  vec3 reflected = env*tint*(.16+.58*reflectionBand)*(.78+.22*pane);
+  glass = mix(glass,reflected,office*(.38+.55*glassBuilding));
+  glass *= .73+.27*heightFade;
   float room=hash21(vec2(floor(grid.x/3.)+seed,floor(grid.y)));
   float suite=hash21(vec2(seed,floor(grid.y/2.)));
-  float lit=smoothstep(.78,.89,room*.68+suite*.32+.10*uNight);
+  float lit=smoothstep(.70,.81,room*.68+suite*.32+.09*uNight-.13*glazing);
   lit=mix(lit,.12,lod);
   vec3 lamp=mix(vec3(1.,.58,.28),vec3(.58,.75,1.),hash21(vec2(seed+7.,floor(grid.x/3.))));
   float sill=smoothstep(.0,.08,abs(fract(grid.y)-.19));
@@ -72,6 +83,11 @@ void main() {
   color+=coverage*lamp*lit*uNight*(office*.45+.15)*(.40+.60*blinds);
   color+=coverage*uSunColor*.21*pow(max(0.,dot(R,uSunDir)),82.);
   color+=wall*.055*stone*uNight*(1.-smoothstep(2.,11.,facade.y));
+  float fin = smoothstep(.018,.062,edge.x);
+  color *= mix(1.,.56+.44*fin, ribs*(1.-lod));
+  float ribbon = smoothstep(.89,.98,fract(grid.y))*step(.55,hash21(vec2(seed,1.)));
+  color += (1.-lod)*wall*ribbon*lamp*.15*uNight*storefront;
+  color *= .65+.35*smoothstep(.0,7.,facade.y);
   gl_FragColor=finalColor(applyFog(color,p),TAG_WORLD);
 }`;
 
@@ -140,6 +156,12 @@ export function createHoustonBuildings() {
       volume(-0.4, height * 0.72, 1);
       volume(height * 0.72, height * 0.94, 0.79);
       volume(height * 0.94, height, 0.79, 0.28);
+    } else if (type >= 5 && id % 3 === 0) {
+      volume(-.4, height*.13, 1);
+      volume(height*.13, height*.78, .92);
+      volume(height*.78, height*.914, .82);
+      volume(height*.914, height*.98, .7);
+      volume(height*.98, height, .52);
     } else if (type >= 5) {
       volume(-0.4, height * 0.08, 1);
       volume(height * 0.08, height * 0.97, 0.89);
@@ -147,7 +169,10 @@ export function createHoustonBuildings() {
     } else {
       volume(-0.4, height, 1);
       if (type === 3) volume(height, height + 1.7, 1, 0.34);
-      else if (height > 10) volume(height, height + 1.15, 0.56);
+      else if (height > 10) {
+        volume(height, height + .45, 1.012);
+        volume(height + .45, height + 1.5 + (id%4)*.57, .31 + (id%3)*.11);
+      }
     }
   }
   for (const { points, faces } of blocks.values()) {

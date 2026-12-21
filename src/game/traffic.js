@@ -8,6 +8,8 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
   let points = 0,
     chain = 0,
     remaining = 0;
+  let decisionTimer = 0;
+  let lastPass = null;
   const count = Math.floor(track.length * (freeway ? density / 6200 : 1 / 168));
   for (const [lane, lateral] of lanes.entries()) {
     const dir = !freeway && lane === 1 ? -1 : 1;
@@ -20,19 +22,147 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
         dir * ((i * track.length) / count + 22 * Math.sin(i * 7.1 + lane) * Number(i > 0));
       const initial = wrap(start + offset);
       if (freeway && Math.abs(gap(initial - start)) < 16) continue;
-      const other = { id, lane, lateral, dir, initial, s: initial, speed: cruise, cruise, halfX: 0.91, halfZ: 2.23, kind: 'traffic' };
+      const other = {
+        id,
+        lane,
+        homeLane: lane,
+        lateral,
+        dir,
+        initial,
+        s: initial,
+        speed: cruise,
+        cruise,
+        halfX: 0.91,
+        halfZ: 2.23,
+        kind: 'traffic',
+      };
       group.push(other);
       cars.push(other);
     }
     groups.push(group);
   }
+  // Two opposite-direction streams on the depressed roadway beyond the median.
+  // Compute only the slots in view, using the same clock on all room clients.
+  let elapsed = 0;
+  function opposingTraffic(s, visible) {
+    const slots = Math.floor((track.length * density) / 8200);
+    if (!slots) return;
+    const spacing = track.length / slots;
+    for (const [lane, lateral] of [-19.5, -26.5].entries()) {
+      const speed = ((28 - 4 * lane) * pace) / 100;
+      const origin = start + lane * 44 - ((elapsed * speed) % track.length);
+      const first = Math.ceil((s - 340 - origin) / spacing);
+      for (let i = first; origin + i * spacing < s + 340; i++) {
+        const slot = ((i % slots) + slots) % slots;
+        const station = wrap(origin + i * spacing + 14 * Math.sin(slot * 7.9));
+        const distance = gap(station - s);
+        if (Math.abs(distance) > 320) continue;
+        const pose = track.lanePose(station, lateral);
+        visible.push({
+          ...pose,
+          heading: pose.heading + Math.PI,
+          y: Math.max(0.05, track.roadHeightAt(station) * 0.15),
+          s: station,
+          id: 50000 + 2 * slot + lane,
+          dir: -1,
+          lane,
+          distance,
+          pitch: 0,
+          bank: 0,
+          kind: 'opposing',
+        });
+      }
+    }
+  }
+
   function reset() {
-    points = chain = remaining = 0;
-    for (const c of cars) Object.assign(c, { s: c.initial, speed: c.cruise, previous: null });
+    elapsed = 0;
+    points = chain = remaining = decisionTimer = 0;
+    lastPass = null;
+    for (const group of groups) group.length = 0;
+    for (const c of cars) {
+      Object.assign(c, {
+        s: c.initial,
+        speed: c.cruise,
+        previous: null,
+        lane: c.homeLane,
+        lateral: lanes[c.homeLane],
+        merge: null,
+        cooldown: 0,
+      });
+      groups[c.lane].push(c);
+    }
+  }
+
+  // Reserve a gap through the whole crossing, including space for a fast car coming up behind.
+  const duration = 3.2;
+  function planMerge(c, ahead, near, player) {
+    const distance = gap(c.s - near.s);
+    if (c.merge || c.cooldown > 0 || distance < 22 || distance > 255) return;
+    if (wrap(ahead.s - c.s) > 65 || c.cruise - ahead.speed < 1.2) return;
+    for (const lane of [c.lane - 1, c.lane + 1]) {
+      if (!groups[lane]) continue;
+      const closing = Math.max(0, player.speed - c.speed);
+      if (Math.abs(near.lateral - lanes[lane]) < 3 && distance < 17 + closing * duration) continue;
+      const blocked = groups[lane].some((other) => {
+        const d = gap(other.s - c.s);
+        const end = d + (other.speed - c.speed) * duration;
+        return d < 0 ? Math.max(d, end) > -25 : Math.min(d, end) < 31;
+      });
+      if (blocked || cars.some((other) => other.merge?.lane === lane && Math.abs(gap(other.s - c.s)) < 60)) continue;
+      c.merge = { lane, time: 0 };
+      return;
+    }
+  }
+
+  function advanceMerges(dt, near, player) {
+    decisionTimer -= dt;
+    for (const group of groups) {
+      for (let i = group.length - 1; i >= 0; i--) {
+        const c = group[i];
+        c.cooldown = Math.max(0, (c.cooldown || 0) - dt);
+        if (decisionTimer <= 0) planMerge(c, group[(i + 1) % group.length], near, player);
+        if (!c.merge) continue;
+        const target = c.merge.lane;
+        c.merge.time += dt;
+        const t = Math.min(1, c.merge.time / duration);
+        const shift = lanes[target] - lanes[c.lane];
+        c.lateral = lanes[c.lane] + shift * t * t * (3 - 2 * t);
+        c.crossSpeed = (shift * 6 * t * (1 - t)) / duration;
+        if (t < 1) continue;
+        group.splice(i, 1);
+        c.lane = target;
+        c.cooldown = 10;
+        c.merge = null;
+        groups[target].push(c);
+        groups[target].sort((a, b) => a.s - b.s);
+      }
+    }
+    if (decisionTimer <= 0) decisionTimer = 0.45;
+  }
+
+  function recoveryPose(s) {
+    let best = -Infinity;
+    let lane = 0;
+    for (const lateral of lanes) {
+      let space = 60;
+      for (const c of cars) {
+        if (Math.abs(c.lateral - lateral) > 2.3 && lanes[c.merge?.lane] !== lateral) continue;
+        const d = gap(c.s - s);
+        space = Math.min(space, Math.abs(d) * (d < 0 ? 0.6 : 1));
+      }
+      const value = space - Math.abs(lateral) * 0.35;
+      if (value > best) {
+        best = value;
+        lane = lateral;
+      }
+    }
+    return lane;
   }
   function update(dt, player, roomSeconds = null) {
     const near = track.project(player.x, player.z);
     const visible = [];
+    if (freeway && dt > 0 && roomSeconds === null) advanceMerges(dt, near, player);
     remaining = Math.max(0, remaining - dt);
     if (!remaining) chain = 0;
     for (const group of groups) {
@@ -41,10 +171,13 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
         const ahead = group[(i + 1) % group.length];
         if (roomSeconds !== null) {
           // Equal speed within each lane keeps the shared stream deterministic and collision-free.
-          c.speed = (28 - c.lane * 2.7) * pace / 100;
+          c.speed = ((28 - c.lane * 2.7) * pace) / 100;
           c.s = wrap(c.initial + c.speed * roomSeconds);
         }
-        const clearance = wrap((ahead.s - c.s) * c.dir);
+        let clearance = ahead === c ? track.length : wrap((ahead.s - c.s) * c.dir);
+        if (c.merge) {
+          for (const other of groups[c.merge.lane]) clearance = Math.min(clearance, wrap(other.s - c.s));
+        }
         const delta = gap(c.s - near.s);
         const lateral = Math.abs(near.lateral - c.lateral);
         c.braking = false;
@@ -66,6 +199,7 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
         }
         const p = track.lanePose(c.s, c.lateral);
         Object.assign(c, p);
+        if (c.merge) c.heading -= Math.atan2(c.crossSpeed, Math.max(5, c.speed));
         if (c.dir < 0) c.heading += Math.PI;
         c.vx = Math.sin(c.heading) * c.speed;
         c.vz = Math.cos(c.heading) * c.speed;
@@ -86,21 +220,34 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
           Math.cos(player.heading - c.heading) > 0.75
         ) {
           chain = Math.min(10, chain + 1);
+          const side = Math.sign(c.lateral - near.lateral);
+          const weave = lastPass && lastPass.side !== side && remaining > 3.5 && Math.abs(lastPass.lateral - near.lateral) > 1.8;
+          const tight = lateral < 2.7;
+          const bonus = weave ? 100 : tight ? 60 : 0;
+          const earned = chain * Math.round((4.6 - lateral) * 50 + player.speed + bonus);
+          points += earned;
           remaining = 6;
-          points += chain * Math.round((4.6 - lateral) * 50 + player.speed);
+          lastPass = { side, lateral: near.lateral, earned, kind: weave ? 'Weave' : tight ? 'Near miss' : 'Pass' };
         }
         c.previous = delta;
       }
     }
+    elapsed = roomSeconds ?? elapsed + dt;
+    if (freeway) opposingTraffic(near.s, visible);
     return visible;
   }
   return {
     cars,
     update,
     reset,
+    recoveryPose,
     crash() {
       chain = remaining = 0;
+      lastPass = null;
     },
-    score: () => ({ points, chain, remaining }),
+    get lastPass() {
+      return lastPass;
+    },
+    score: () => ({ points, chain, remaining, lastPass }),
   };
 }

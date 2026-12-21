@@ -32,7 +32,7 @@ const DRIVING_KEYS = [
   ['Steer', 'A D', '← →'],
   ['Handbrake', 'Space'],
   ['Boost', 'Shift'],
-  ['Reset to track', 'R'],
+  ['Rejoin freeway', 'R'],
   ['Change camera', 'C'],
   ['Pause', 'Esc'],
   ['Damage report', 'Tab'],
@@ -47,7 +47,7 @@ const PAD_KEYS = [
   ['Brake / reverse', 'LT'],
   ['Handbrake', 'A'],
   ['Boost', 'RB'],
-  ['Reset to track', 'B'],
+  ['Rejoin freeway', 'B'],
   ['Change camera', 'Y'],
   ['Pause', 'Start'],
   ['Damage report', 'View'],
@@ -74,7 +74,7 @@ function keyTable(title, rows) {
  * @param {HTMLElement} [options.root=document.body]
  * @param {Storage} [options.storage=localStorage]
  * @param {() => Array} [options.getDamageReport] fresh damage.report() whenever a report is shown
- * @param {() => void} [options.onDrive] title menu "Drive" (call audio.start() here: it is a user gesture)
+ * @param {(rolling:boolean) => void} [options.onDrive] title menu "Drive" (call audio.start() here: it is a user gesture)
  * @param {() => void} [options.onResume]
  * @param {() => void} [options.onResetCar]
  * @param {() => void} [options.onRepairCar]
@@ -185,7 +185,7 @@ export function createUI(options = {}) {
       el('span', { class: 'ui-head-hint' }, el('kbd', { text: 'Esc' }), ' Back'),
     );
 
-  if(options.freeway){
+  {
     const panel=freewayPanel(options.session,next=>{
       call('onFreeway',next);
       back();
@@ -200,7 +200,7 @@ export function createUI(options = {}) {
     header(release.title, 'Update ' + release.version),
     el('ul', {}, release.notes.map(text => el('li', {text}))),
     button('Continue', back, {variant:'is-primary'})));
-  const roomPanel = options.freeway && createRoomPanel({
+  const roomPanel = createRoomPanel({
     create: () => call('onRoomConnect', ''),
     join: code => call('onRoomConnect', code),
     leave: () => call('onRoomLeave'),
@@ -217,17 +217,13 @@ export function createUI(options = {}) {
       'div',
       { class: 'ui-title' },
       el('div', { class: 'ui-brand', text: GAME_TITLE }),
-      el('p', { class: 'ui-tagline', text: options.freeway?'Houston   /   West Loop':'Forest pass   /   Alpine circuit' }),
+      el('p', { class: 'ui-tagline', text: 'Houston   /   I-10 • I-610 • I-69' }),
       el(
         'nav',
         { class: 'ui-menu', 'aria-label': 'Main menu' },
         button('Drive', () => drive(), { variant: 'is-primary', hint: 'Enter' }),
-        button(options.freeway?'Alpine circuit':'Houston freeway', () => {
-          const url=new URL(location.href);
-          if(options.freeway)url.searchParams.delete('mode');else url.searchParams.set('mode','houston');
-          location.assign(url.href);
-        },{hint:options.freeway?'Mountain':'5 lanes'}),
-        options.freeway?setupButton():button('Weather', () => open('weather'), {hint:({sunset:'Sunset',mist:'After rain'})[options.weather]??'Golden hour'}),
+        button('Rolling start', () => drive(true)),
+        setupButton(),
         roomPanel ? roomButton() : null,
         button('Garage', () => open('garage')),
         button('Settings', () => open('settings')),
@@ -239,13 +235,6 @@ export function createUI(options = {}) {
   screen('help', 'is-center', el('div',{class:'ui-panel'},header('Help & updates'),
     el('nav',{class:'ui-menu'},button('Controls',()=>open('controls')),releaseButton(),button('Credits',()=>open('credits')))));
 
-  const skies=[['golden','Golden hour','Warm sun'],['sunset','Sunset','Amber haze'],['mist','After rain','Low cloud']];
-  screen('weather','is-center',el('div',{class:'ui-panel'},header('Weather','Changing the sky reloads the route'),
-    el('nav',{class:'ui-menu'},skies.map(([id,label,hint])=>button(label,()=>{
-      const url=new URL(location.href);
-      url.searchParams.set('weather',id);
-      location.assign(url.href);
-    },{hint,variant:id===(options.weather||'golden')?'is-primary':''})))));
   // Pause: menu on the left, the live damage report on the right.
   const pauseReport = createDamageReport({ onRepair: () => repair() });
   screen(
@@ -259,11 +248,11 @@ export function createUI(options = {}) {
         'nav',
         { class: 'ui-menu', 'aria-label': 'Pause menu' },
         button('Resume', () => resume(), { variant: 'is-primary', hint: 'Esc' }),
-        options.freeway?setupButton():null,
-        button('Reset to track', () => {
+        setupButton(),
+        button('Rejoin freeway', () => {
           call('onResetCar');
           resume();
-          toast('Car reset to track');
+          toast('Back on the freeway');
         }, { hint: 'R' }),
         roomPanel ? roomButton() : null,
         button('Garage', () => open('garage')),
@@ -461,9 +450,9 @@ export function createUI(options = {}) {
     });
   }
 
-  function drive() {
+  function drive(rolling = false) {
     hideMenus();
-    call('onDrive');
+    call('onDrive', rolling);
   }
 
   function resume() {
@@ -518,7 +507,7 @@ export function createUI(options = {}) {
     if (event.code === 'KeyR' && topScreen() === 'pause') {
       call('onResetCar');
       resume();
-      toast('Car reset to track');
+      toast('Back on the freeway');
       event.preventDefault();
     } else if (event.code === 'Escape' || (event.code === 'Backspace' && !typing)) {
       back();

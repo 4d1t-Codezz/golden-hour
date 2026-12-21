@@ -6,7 +6,6 @@ import {HOUSTON_START, createHoustonTrack} from './world/houstonTrack.js';
 import {createTraffic} from './game/traffic.js';
 import {loadSession,saveSession} from './game/session.js';
 import {freewayPanel} from './ui/freewayPanel.js';
-import { createTrack } from './world/track.js';
 import { createInput } from './game/input.js';
 import { createVehicle, resetVehicle, stepVehicle, RECOVERY_SPEED } from './game/vehicle.js';
 import { createCollision } from './game/collision.js';
@@ -17,14 +16,13 @@ import { el, button } from './ui/widgets.js';
 export function startLite(canvas) {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas unavailable. Try another browser.');
-  const freeway=new URLSearchParams(location.search).get('mode')==='houston';
   const session=loadSession();
-  const track = freeway?createHoustonTrack():createTrack();
+  const track = createHoustonTrack();
   const collision = createCollision({ track });
-  const start = freeway?HOUSTON_START:track.sections.find((section) => section.kind === 'forest').start + 22;
+  const start = HOUSTON_START;
   const pose = track.lanePose(start);
   const car = createVehicle(pose.x, pose.z, pose.heading);
-  let traffic=createTraffic(track,start,freeway,freeway?session:undefined);
+  let traffic=createTraffic(track,start,true,session);
   let visible=traffic.update(0,car);
   const input = createInput(window);
   const timer = createLapTimer(track.length);
@@ -41,14 +39,9 @@ export function startLite(canvas) {
     { class: 'ui-panel lite-menu' },
     el('div', { class: 'ui-brand', text: 'Golden Hour' }),
     el('h2', { text: 'Overhead drive' }),
-    el('p', { text: 'WebGL 2 is unavailable. You can drive the circuit in 2D with the same steering and brakes.' }),
+    el('p', { text: 'WebGL 2 is unavailable. You can drive the freeway in 2D with the same steering and brakes.' }),
     el('p', { text: 'For 3D in Chrome, enable graphics acceleration under Settings → System, then relaunch Chrome.' }),
     play,
-    button(freeway?'Alpine circuit':'Houston freeway',()=>{
-      const url=new URL(location.href);
-      if(freeway)url.searchParams.delete('mode');else url.searchParams.set('mode','houston');
-      location.assign(url.href);
-    }),
     button('Retry 3D', () => location.reload()),
     el('small', { text: 'WASD or arrows to drive · R to reset · Esc to pause' }),
   );
@@ -60,7 +53,7 @@ export function startLite(canvas) {
     releaseNotes.open = localStorage.getItem('drive.release') !== release.version;
     if (releaseNotes.open) localStorage.setItem('drive.release', release.version);
   } catch { releaseNotes.open = true; }
-  if(freeway){
+  {
     const panel=freewayPanel(session,next=>{
       if(session.density!==next.density||session.pace!==next.pace)traffic=createTraffic(track,track.project(car.x,car.z).s,true,next);
       Object.assign(session,next);
@@ -109,7 +102,8 @@ export function startLite(canvas) {
     }
   }
   function reset(speed = RECOVERY_SPEED) {
-    const p = track.lanePose(track.project(car.x, car.z).s);
+    const s = track.project(car.x, car.z).s;
+    const p = track.lanePose(s, traffic.recoveryPose(s));
     resetVehicle(car, p.x, p.z, p.heading, speed);
     heading = p.heading;
     collision.reset();
@@ -128,10 +122,9 @@ export function startLite(canvas) {
   function draw(s) {
     const w = canvas.width,
       h = canvas.height;
-    const zoom = Math.min(w / (freeway?33:23), h / (freeway?67:42)) / (1 + Math.min(1, Math.abs(car.speed) / 50) * 0.5);
-    const kind = track.sectionAt(s).kind;
-    const night=freeway&&(session.hour<6.5||session.hour>=19);
-    ctx.fillStyle = freeway?(night?'#101627':'#615f5a'):kind === 'tunnel' ? '#17191d' : kind === 'lakeside' ? '#355c63' : '#38432d';
+    const zoom = Math.min(w / 33, h / 67) / (1 + Math.min(1, Math.abs(car.speed) / 50) * 0.5);
+    const night = session.hour < 6.5 || session.hour >= 19;
+    ctx.fillStyle = night ? '#101627' : '#615f5a';
     ctx.fillRect(0, 0, w, h);
     ctx.save();
     ctx.translate(w / 2, h * 0.69);
@@ -144,25 +137,8 @@ export function startLite(canvas) {
     for (let i = from; i <= s + reach; i += 2) {
       const p = track.pointAt(i);
       path.lineTo(p.x, p.z);
-      if (!freeway && i % 4 === 0 && kind !== 'tunnel') {
-        for (const sign of [-1, 1]) {
-          const seed = Math.sin(i * 348.2 + sign);
-          const tree = track.lanePose(i, sign * (track.halfWidth + 5 + seed * 1.8));
-          for (const [dx, dz, r, color] of [
-            [1.5, 2, 3.7, '#131a1980'],
-            [0, 0, 3.5, '#1e3128'],
-            [-0.4, -0.4, 2.9, '#344e32'],
-            [-1, -1, 2, '#566337'],
-          ]) {
-            ctx.fillStyle = color;
-            ctx.beginPath();
-            ctx.arc(tree.x + dx, tree.z + dz, r + seed * 0.45, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-      }
     }
-    if (freeway) {
+    {
       const ramp = new Path2D();
       for (let i=from;i<=s+reach;i+=2) {
         const p=track.lanePose(i, track.boundsAt(i).right);
@@ -192,7 +168,7 @@ export function startLite(canvas) {
         ctx.setLineDash([3, 5]);
         ctx.lineDashOffset = from;
       }
-      if(freeway && size===.13){
+      if(size===.13){
         for(const x of [-5.55,-1.85,1.85,5.55]){
           const lane=new Path2D();
           for(let i=from;i<=s+reach;i+=2){
@@ -230,7 +206,7 @@ export function startLite(canvas) {
     rect(-0.8, 1.94, 1.6, 0.13, 0.06, car.brake ? '#ff4734' : '#992d23');
     for (const x of [-0.8, 0.43]) rect(x, -2, 0.37, 0.22, 0.1, '#fffbe8');
     ctx.restore();
-    if(freeway&&session.sky!=='clear'){
+    if(session.sky!=='clear'){
       ctx.fillStyle=session.sky==='mist'?'#9ab3d42b':'#ffbd651a';
       ctx.fillRect(0,0,w,h);
     }
@@ -257,12 +233,12 @@ export function startLite(canvas) {
     if (pressed.includes('KeyR')) reset();
     const near = track.project(car.x, car.z);
     const bound = track.boundsAt(near.s);
-    const grip = freeway && near.lateral >= -bound.left && near.lateral <= bound.right
+    const grip = near.lateral >= -bound.left && near.lateral <= bound.right
       ? 1 : surfaceGripForDistance(near.distance, track.halfWidth);
-    stepVehicle(car, input.controls(dt, car.speed), dt, grip, {tarmacGrip:freeway ? 1 : 1.09});
+    stepVehicle(car, input.controls(dt, car.speed), dt, grip, {tarmacGrip:1});
     root.classList.toggle('is-boosting',car.boostActive);
     visible=traffic.update(dt,car);
-    if(collision.step(car, dt,visible).length)traffic.crash();
+    if(collision.step(car, dt, visible.filter(vehicle => vehicle.kind === 'traffic')).length)traffic.crash();
     const point = track.project(car.x, car.z);
     const range = track.boundsAt(point.s);
     if (point.lateral > range.right + 3 || point.lateral < -range.left - 3) reset();
@@ -278,7 +254,7 @@ export function startLite(canvas) {
       ' mph\nLap ' +
       lap.lap +
       '   ' +
-      formatLapTime(lap.current)+'  ·  '+traffic.score().points+' pts';
+      formatLapTime(lap.current)+'  ·  '+traffic.score().points+' pts  ×'+Math.max(1,traffic.score().chain);
     draw(point.s);
   }
   requestAnimationFrame(tick);

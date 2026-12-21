@@ -69,6 +69,12 @@ export function scenery() {
           emission=tint*(.12+uNight*4.);
         #else
           color*=.8+.25*grain+.13*valueNoise(coord*.6);
+          // Vertical concrete faces show formwork seams and grime along the footing.
+          float edge = 1.-smoothstep(.003,.011+fwidth(local.z),.5-abs(local.z));
+          float streak = valueNoise(vec2(dot(p.xz, vec2(.81,1.13))*5.,p.y*.75));
+          color *= mix(.53,1.,smoothstep(-.44,.17,local.y))*(1.-edge*.41);
+          color *= .9+.18*streak;
+          emission += color*vec3(.27,.17,.075)*uNight*pow(.5+.5*sin(dot(p.xz,vec2(.07,.092))),4.);
         #endif
         #if STYLE==2 || STYLE==0
           vec3 weights=pow(abs(N),vec3(5.));

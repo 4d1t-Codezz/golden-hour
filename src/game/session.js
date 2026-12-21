@@ -6,7 +6,7 @@ export function sessionSettings(input = {}) {
   };
   return {
     hour: value('hour', 19, 0, 23.5, 0.5),
-    density: value('density', 55, 0, 100, 5),
+    density: value('density', 70, 0, 100, 5),
     pace: value('pace', 100, 60, 140, 5),
     sky: ['clear', 'haze', 'mist'].includes(input?.sky) ? input.sky : 'clear',
   };

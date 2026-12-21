@@ -2,7 +2,7 @@ import { createExhaust } from './render/exhaust.js';
 import { createRooms } from './game/rooms.js';
 import { HOUSTON_START } from './world/houstonTrack.js';
 import {loadSession,saveSession,sessionSettings} from './game/session.js';
-import {setWeather,houstonLight} from './render/weather.js';
+import {houstonLight} from './render/weather.js';
 import { openGraphics } from './render/context.js';
 import * as THREE from 'three';
 import { sharedUniforms } from './render/sharedLighting.js';
@@ -17,8 +17,6 @@ import { createDamage } from './game/damage.js';
 import {createTraffic} from './game/traffic.js';
 import {createFleet} from './world/fleet.js';
 import {createHouston} from './world/houston.js';
-import {cuttings} from './world/roadside.js';
-import { createWorld } from './world/world.js';
 import { BODY_PIVOT_HEIGHT, TRACK_HALF, WHEELBASE_HALF, createCar } from './world/car.js';
 import { createShadowAtlas } from './render/shadows.js';
 import { PROBE_FACES_PER_FRAME_BY_TIER, PROBE_SIZE_BY_TIER, createReflectionProbe } from './render/probe.js';
@@ -89,7 +87,7 @@ function createSceneTarget(width, height) {
 }
 
 async function main() {
-  document.body.classList.toggle('is-houston', new URLSearchParams(location.search).get('mode') === 'houston');
+  document.body.classList.add('is-houston');
   document.querySelector('#loading .ui-loading-label').textContent = 'Starting graphics';
   const {canvas, context} = await openGraphics(document.getElementById('view'));
   if (!context) {
@@ -98,14 +96,11 @@ async function main() {
   }
   // Created first so the loading screen reports progress. The callbacks run only after start-up
   // (menus are inert while loading), by which time everything they use exists; see "Session".
-  const freeway=new URLSearchParams(location.search).get('mode')==='houston';
-  const weather=new URLSearchParams(location.search).get('weather');
-  const session=loadSession();
-  if(freeway) houstonLight(session);
-  else setWeather(weather,false);
+  const session = loadSession();
+  houstonLight(session);
   let friends = [];
   let wasInRoom = false;
-  const rooms = freeway ? createRooms(
+  const rooms = createRooms(
     state => {
       ui.updateRoom(state);
       if (wasInRoom && !state.active) applyFreeway(loadSession(), false);
@@ -118,7 +113,7 @@ async function main() {
         placeOnRoad(near.s - 16, near.lateral > 2 ? 0 : 3.7);
       }
     },
-  ) : null;
+  );
 
   function applyFreeway(next, save) {
     const newTraffic = next.density !== session.density || next.pace !== session.pace;
@@ -138,7 +133,7 @@ async function main() {
     invalidated = true;
   }
   const ui = createUI({
-    weather,session,
+    session,
     onFreeway(next) {
       if (rooms?.active && !rooms.hosting) {
         ui.toast('The host controls traffic and weather.');
@@ -149,9 +144,8 @@ async function main() {
     },
     onRoomConnect: code => rooms.connect(code, {...session}),
     onRoomLeave: () => rooms.leave(),
-    freeway,
     getDamageReport: () => damage.report(),
-    onDrive: () => startDriving(),
+    onDrive: startDriving,
     onResume: () => audio.resume(),
     onTouch: (code, down) => input.touch(code, down),
     onCamera: () => cycleCamera(),
@@ -201,9 +195,9 @@ async function main() {
       if (worldBuilt) ui.setLoadingProgress(0.75 + 0.25 * fraction, 'Loading car');
     },
   });
-  ui.setLoadingProgress(.32,freeway?'Building West Loop':'Planting the forest');
+  ui.setLoadingProgress(.32,'Building West Loop');
   await yieldToPaint();
-  const world = freeway?createHouston(renderer):createWorld(renderer);
+  const world = createHouston(renderer);
   worldBuilt = true;
   const { track, road, terrain, tunnel, vegetation, forest } = world;
   // Eye adaptation multiplies the base exposure while the camera is inside a tunnel.
@@ -250,16 +244,16 @@ async function main() {
   let currentTargetIndex = 0;
 
   // ---- The car: simulation, collisions, damage ---------------------------------------------
-  const startS = freeway ? HOUSTON_START : track.sections.find(section => section.kind === 'forest').start + 22;
+  const startS = HOUSTON_START;
   const start = track.lanePose(startS);
   const car = createVehicle(start.x, start.z, start.heading);
-  let traffic=createTraffic(track,startS,freeway,freeway?session:undefined);
+  let traffic=createTraffic(track,startS,true,session);
   const fleet = await createFleet(probe.texture);
   const exhaust = createExhaust();
   carModel.group.add(exhaust.group);
   fleet.update(traffic.update(0,car));
   scene.add(fleet.group);
-  if(!freeway)scene.add(cuttings(track));
+
   let rollDistance = 0;
   const collision = createCollision({ track, extraColliders: world.colliders });
   const damage = createDamage();
@@ -326,7 +320,7 @@ async function main() {
   }
 
   // ---- Car placement ------------------------------------------------------------------------
-  const carGround = { slope: 0, bank: 0, height: undefined, tarmacGrip: freeway ? 1 : 1.09 };
+  const carGround = { slope: 0, bank: 0, height: undefined, tarmacGrip: 1 };
   // The body hangs from a pivot above the chassis. bodyFrame is the body's own frame with the
   // pivot height taken back out, so offsets in car space (rigid cameras, TAA) stay valid.
   const bodyPivot = carModel.group.getObjectByName('carBodyPivot');
@@ -397,9 +391,10 @@ async function main() {
   }
 
   function resetToRoad() {
-    placeOnRoad(track.project(car.x, car.z).s, undefined, RECOVERY_SPEED);
+    const s = track.project(car.x, car.z).s;
+    placeOnRoad(s, traffic.recoveryPose(s), RECOVERY_SPEED);
     traffic.crash();
-    fleet.update(traffic.update(0,car));
+    fleet.update(traffic.update(0, car, rooms.active ? rooms.seconds() : null));
   }
 
   // ---- Per-pass statistics for the HUD -----------------------------------------------------
@@ -495,10 +490,15 @@ async function main() {
     invalidated = true;
   }
 
-  function startDriving() {
+  function startDriving(rolling) {
     // Called from the Drive button's click: a user gesture, so the AudioContext may start.
     audio.start();
     audio.resume();
+    if (rolling) {
+      const s = track.project(car.x, car.z).s;
+      placeOnRoad(s, traffic.recoveryPose(s), 50 * .44704);
+      fleet.update(traffic.update(0, car, rooms.active ? rooms.seconds() : null));
+    }
     input.reset();
     chase.snap();
   }
@@ -521,11 +521,11 @@ async function main() {
   function quitToMenu() {
     // A fresh start: back to the line with a clean car and no lap history.
     clearDamage();
-    traffic=createTraffic(track,startS,freeway,freeway?session:undefined);
+    traffic=createTraffic(track,startS,true,session);
     lapTimer.reset();
     raceTime = 0;
     placeOnRoad(startS);
-    fleet.update(traffic.update(0,car));
+    fleet.update(traffic.update(0,car, rooms.active ? rooms.seconds() : null));
   }
 
   function uiModeChanged(mode) {
@@ -633,15 +633,18 @@ async function main() {
     }
     let impactSpeed = 0;
     let scrapeSpeed = 0;
+    const previousPass = traffic.lastPass;
     const moving = traffic.update(dt, car, rooms?.active ? rooms.seconds() : null);
     fleet.update([...moving, ...friends]);
-    for (const impact of collision.step(car, dt, moving)) {
+    for (const impact of collision.step(car, dt, moving.filter(vehicle => vehicle.kind === 'traffic'))) {
       traffic.crash();
       damage.applyImpact(impact);
       sparks.emit(impact, car, dt);
       impactSpeed = Math.max(impactSpeed, impact.speed);
       scrapeSpeed = Math.max(scrapeSpeed, impact.slideSpeed ?? 0);
     }
+    const pass = traffic.lastPass;
+    if (pass && pass !== previousPass) audio.passBy(pass.side, pass.kind);
     sparks.update(dt, size.renderHeight);
     damage.update(dt);
     car.modifiers = damage.modifiers();

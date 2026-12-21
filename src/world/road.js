@@ -161,6 +161,15 @@ void main() {
   vec3 surface = texture2D(uAsphalt, world * .31).rgb;
   asphalt *= mix(vec3(.62), vec3(1.62), smoothstep(.012, .12, surface));
 
+  if (freeway) {
+    // Lane pours, darker sealing compound and expansion joints across the deck.
+    float joint = abs(fract(along/6.1+.035*floor(across/3.7+.5))-.5)*6.1;
+    float seal = 1.-smoothstep(.008,.023+footprint*.6,joint);
+    float seam = smoothstep(1.8,1.85,abs(laneOffset));
+    float slab = hash21(vec2(floor((across+1.85)/3.7),floor(along/67.)));
+    asphalt *= (.97+.19*slab)*(1.-.33*seal*detailFade-.19*seam);
+    asphalt += vec3(.012,.013,.014)*(.4+.6*grain);
+  }
   // --- Repairs: rectangular patches of newer, blacker asphalt with tar-sealed seams --------------
   float cellLength = 17.0;
   float cellIndex = floor(along / cellLength);
@@ -230,6 +239,7 @@ void main() {
   // partial, because full-depth 2.5 cm holes read as a blocky checkerboard in the garage close-up.
   wear *= mix(1.0, 0.55 + 0.45 * step(0.3, hash21(floor(world * 80.0))), stoneFade * 0.6);
   wear *= 0.85 + 0.15 * grain;
+  if (freeway) wear = .48 + .52*wear;
   float paint = max(centreLine, edgeLines) * wear * (1.0 - repairPatch * 0.85) * (1.0 - cracks);
   vec3 paintColor = srgbToLinear(vec3(0.78, 0.77, 0.73));
   if (freeway && across < -9.0) paintColor = vec3(.95,.52,.04);
@@ -335,7 +345,11 @@ void main() {
     float beam = exp(-spread*spread)/(1.+.002*local.z*local.z);
     vec2 lampOffset = vec2((mod(along+28.,56.)-28.) / 13., (absAcross-8.) / 5.5);
     float pool = exp(-dot(lampOffset,lampOffset));
-    vec3 light = vec3(.91,1.01,1.13)*beam*reach + vec3(2.26,1.44,.72)*pool*float(freeway);
+    vec3 light = vec3(1.36,1.54,1.8)*beam*reach + vec3(2.65,1.75,.96)*pool*float(freeway);
+    // Retroreflective studs between lane stripes catch the dipped beams.
+    float studs = stripe(abs(laneOffset),1.85,.087,acrossFootprint)
+      * stripe(dashPhase,6.4,.115,alongFootprint)*(1.-step(8.5,absAcross));
+    color += vec3(.84,.89,.96)*studs*reach*uNight;
     color += uNight*(albedo*light + light*.021*(.12 + .88*(1.-roughness))*(.25 + .75*puddle));
   }
   color = applyFog(color, vWorldPos);

@@ -79,3 +79,45 @@ test('room traffic agrees across clients regardless of their local position and 
     assert.equal(other.z, car.z);
   }
 });
+
+test('opposite traffic stays beyond the median and respects zero density', () => {
+  const player = { ...track.lanePose(13000), speed: 25 };
+  const stream = createTraffic(track, 13000, true).update(.02, player);
+  const opposing = stream.filter(c => c.kind === 'opposing');
+  assert.ok(opposing.length > 0);
+  assert.ok(opposing.every(c => track.project(c.x, c.z).lateral < -15));
+  assert.deepEqual(createTraffic(track, 13000, true, {density:0}).update(.02, player), []);
+});
+
+test('a quick change of sides after moving across the road earns the weave bonus', () => {
+  const fleet = createTraffic(track, 13000, true);
+  const car = fleet.cars.find(c => c.lane === 2);
+  function pass(other, lateral) {
+    fleet.update(0, {...track.lanePose(other.s - 1, lateral), speed: 43});
+    fleet.update(.016, {...track.lanePose(other.s + 1, lateral), speed: 43});
+  }
+  pass(car, -2.4);
+  assert.equal(fleet.lastPass.kind, 'Near miss');
+  pass(fleet.cars.find(c => c.lane === 1), .1);
+  assert.equal(fleet.lastPass.kind, 'Weave');
+  assert.equal(fleet.score().chain, 2);
+  fleet.crash();
+  assert.equal(fleet.lastPass, null);
+  assert.notEqual(fleet.recoveryPose(car.s), 0);
+});
+
+test('a solo merge moves progressively and reset restores the original lanes', () => {
+  const fleet = createTraffic(track, 13000, true, {density:85});
+  const initial = fleet.cars.map(c => c.lateral);
+  let merging;
+  for (let i = 0; i < 300 && !merging; i++) {
+    fleet.update(.05, {...track.lanePose(13000 + i * 2.3), speed:46});
+    merging = fleet.cars.find(c => c.merge);
+  }
+  assert.ok(merging);
+  const before = merging.lateral;
+  fleet.update(.05, {...track.lanePose(13000), speed:46});
+  assert.ok(Math.abs(merging.lateral - before) > 0 && Math.abs(merging.lateral - before) < .1);
+  fleet.reset();
+  assert.deepEqual(fleet.cars.map(c => c.lateral), initial);
+});
