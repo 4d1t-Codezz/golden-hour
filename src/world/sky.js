@@ -281,7 +281,7 @@ void main() {
   vec3 skyBody = mix(upperSky, zenith, smoothstep(0.0, 0.7, elevation));
   // The horizon band is thin in clear air: optical depth falls off quickly with elevation.
   float clearAir = 1.0 - exp(-elevation * 9.0);
-  vec3 sky = mix(haze, skyBody * mix(vec3(1.),vec3(.045,.062,.11),uNight), clearAir);
+  vec3 sky = mix(haze, skyBody * mix(vec3(1.),vec3(.012,.014,.022),uNight), clearAir);
   // Warm low-sun scattering that also lingers above the horizon around the sun's azimuth.
   sky += uSunColor * 0.05 * pow(towardSun, 3.0) * (1.0 - 0.6 * clearAir);
 
@@ -298,6 +298,8 @@ void main() {
     float horizonFade = smoothstep(0.0, 0.07, dir.y);
     clouds *= horizonFade;
     clouds.rgb = mix(clouds.rgb, haze * clouds.a, 0.35 * (1.0 - clearAir));
+    // Night clouds are only lit from below by the city, so they stay near black like the sky.
+    clouds.rgb *= 1.0 - 0.7 * uNight;
   }
 
   // Most of the aureole is scattered by the haze BELOW the cloud deck, i.e. in front of the
@@ -315,14 +317,14 @@ void main() {
   vec2 photoUV = vec2(.63-atan(dir.x,dir.z)/(2.*PI), .5+asin(elevation)/PI);
   vec3 photo = textureLod(uSunset,photoUV,0.).rgb;
   float night = smoothstep(.8,1.,uNight);
-  vec3 sunset = photo * mix(vec3(1.21,.93,.79),vec3(.018,.021,.029),night);
+  vec3 sunset = photo * mix(vec3(1.21,.93,.79),vec3(.006,.0065,.008),night);
   sunset += uSunColor * pow(towardSun, 64.) * .29 * (1.-night);
   sunset += disk * .54 * (1.-night);
   color = mix(color,sunset,dusk*.91*smoothstep(-.05,.09,dir.y));
 
   // City glow: sodium light low on the horizon, violet where it thins out into the clouds.
   float towardCity = .45+.55*max(0.,dot(dir.xz,vec2(.63,.78)));
-  color += (vec3(.052,.026,.013)*exp(-elevation*11.) + vec3(.013,.009,.021)*exp(-elevation*3.2)) * night * towardCity;
+  color += (vec3(.052,.026,.013)*exp(-elevation*11.) + vec3(.006,.0045,.006)*exp(-elevation*3.2)) * night * towardCity;
   gl_FragColor = finalColor(color, TAG_WORLD);
   // Sub-LSB dither (varies per frame so TAA averages it away) prevents 8-bit gradient banding.
   float frame = floor(mod(uTime * 60.0, 64.0));

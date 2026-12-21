@@ -1,17 +1,32 @@
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 
-const MODELS = ['saloon', 'suv', 'pickup', 'electric', 'm4-coupe'];
+// The coupe shares the drivable M4's source model: a decimated copy lost panels and mixed paint
+// with trim. Its materials are mapped to the same roles the player car uses.
+const m4Role = (material) =>
+  /body15|zx1|livery/.test(material) ? 0
+  : /windows|headlight/.test(material) ? 1
+  : /redlight/.test(material) ? 5
+  : /led/.test(material) ? 6
+  : /chrome|rim/.test(material) ? 4
+  : 2;
+const MODELS = [
+  { name: 'suv' },
+  { name: 'electric' },
+  { name: 'm4-coupe', url: '../../assets/car/bmw_m4.glb', length: 4.79, role: m4Role, skip: /engine|dash/ },
+];
+const COUPE = MODELS.length - 1;
 const CAPACITY = 96;
-const paintColors = ['#b0bcc4', '#e4dbca', '#384753', '#496477', '#833d31', '#56604e', '#c9bb97', '#25282e'].map(
+// Common factory finishes: white, silver, black and greys dominate real traffic.
+const paintColors = ['#d8dbdc', '#8d949b', '#0c0e11', '#1d3559', '#7b1518', '#3b4046', '#21392e', '#a99b80'].map(
   (hex) => new T.Color(hex),
 );
 const partFor = (material) => {
   const name = material.replace(/\.\d+$/, '');
   if (name.startsWith('paint')) return 0;
-  if (name === 'scan') return 9;
   if (name === 'plate') return 10;
   return (
     { glass: 1, trim: 2, rubber: 3, alloy: 4, lightRed: 5, tail: 5, lightWhite: 6, lamps: 6, lightAmber: 7, interior: 8 }[name] ??
@@ -33,30 +48,23 @@ function floating(attr) {
   return new T.BufferAttribute(result, attr.itemSize);
 }
 
-async function loadGeometry(name) {
-  const url = new URL('../../assets/traffic/' + name + '.glb', import.meta.url);
-  const { scene } = await new GLTFLoader().loadAsync(url.href);
+async function loadGeometry({ name, url = '../../assets/traffic/' + name + '.glb', length, role: roleOf = partFor, skip }) {
+  const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(new URL(url, import.meta.url).href);
   scene.updateMatrixWorld(true);
   const box = new T.Box3().setFromObject(scene, true);
   const center = box.getCenter(new T.Vector3());
   const size = box.getSize(new T.Vector3());
-  const scale = name === 'm4-coupe' ? 4.57 / size.z : 1;
+  const scale = length ? length / size.z : 1;
   const basis = new T.Matrix4()
     .makeScale(scale, scale, scale)
     .multiply(new T.Matrix4().makeTranslation(-center.x, -box.min.y, -center.z));
   const parts = [];
-  let colorTexture;
+  const rollingWithoutHub = [];
   scene.traverse((mesh) => {
-    if (!mesh.isMesh) return;
+    if (!mesh.isMesh || skip?.test(mesh.material.name)) return;
     const src = mesh.geometry;
     const g = new T.BufferGeometry();
     g.setAttribute('position', floating(src.attributes.position));
-    g.setAttribute(
-      'uv',
-      src.attributes.uv
-        ? floating(src.attributes.uv)
-        : new T.Float32BufferAttribute(new Float32Array(src.attributes.position.count * 2), 2),
-    );
     if (src.attributes.normal) g.setAttribute('normal', floating(src.attributes.normal));
     if (src.index) g.setIndex(src.index.clone());
     if (!src.attributes.normal) g.computeVertexNormals();
@@ -64,53 +72,46 @@ async function loadGeometry(name) {
     const transform = basis.clone().multiply(mesh.matrixWorld);
     full.applyMatrix4(transform);
     const count = full.attributes.position.count;
-    const role = partFor(mesh.material.name);
-    if (role === 9) colorTexture = mesh.material.map;
-    if (colorTexture) colorTexture.anisotropy = 4;
+    const role = roleOf(mesh.material.name);
     const wheel = wheelNode(mesh);
     // The kit models name each wheel's hub pivot. Body vertices carry a zero wheel flag.
     const pivot = wheel ? wheel.getWorldPosition(new T.Vector3()).applyMatrix4(basis) : new T.Vector3();
     full.setAttribute('role', new T.Float32BufferAttribute(new Float32Array(count).fill(role === 2 && wheel ? 3 : role), 1));
     const axle = new Float32Array(count * 3);
     if (wheel) for (let i = 0; i < count; i++) axle.set([pivot.y, pivot.z, 1], i * 3);
-    const rolling = role === 3 || (role === 4 && /rim/i.test(mesh.name));
-    const sourceWheels = name === 'suv' || name === 'electric';
-    if (!wheel && rolling && sourceWheels) {
-      const pos = full.attributes.position;
-      const front = name === 'suv' ? 1.365 : 1.54;
-      const rear = name === 'suv' ? -1.37 : -1.41;
-      for (let i = 0; i < count; i += 3) {
-        const along = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3;
-        for (let j = 0; j < 3; j++) axle.set([0.36, along > 0 ? front : rear, 1], (i + j) * 3);
-      }
-    }
+    const rolling = role === 3 || (role === 4 && /rim/i.test(mesh.name + ' ' + mesh.material.name));
     full.setAttribute('axle', new T.Float32BufferAttribute(axle, 3));
+    if (!wheel && rolling) rollingWithoutHub.push(full);
     parts.push(full);
   });
-  if (name === 'pickup') {
-    // The source truck has a blank tailgate and an open rear cabin.
-    function trim(x, y, z, w, h, d, role) {
-      const box = new T.BoxGeometry(w, h, d).translate(x, y, z).toNonIndexed();
-      const count = box.attributes.position.count;
-      box.setAttribute('role', new T.Float32BufferAttribute(new Float32Array(count).fill(role), 1));
-      box.setAttribute('axle', new T.Float32BufferAttribute(new Float32Array(count * 3), 3));
-      parts.push(box);
+  setAxlesFromRims(rollingWithoutHub);
+  return mergeGeometries(parts);
+}
+
+/**
+ * Models without named wheel pivots: each axle's hub is the centre of the rim and tyre triangles
+ * on that half of the car, which spin about it.
+ */
+function setAxlesFromRims(geometries) {
+  for (const front of [true, false]) {
+    const bounds = new T.Box3();
+    const point = new T.Vector3();
+    const halfOf = (pos, i) => (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2) > 0) === front;
+    for (const g of geometries) {
+      const pos = g.attributes.position;
+      for (let i = 0; i < pos.count; i += 3) {
+        if (halfOf(pos, i)) for (let j = 0; j < 3; j++) bounds.expandByPoint(point.fromBufferAttribute(pos, i + j));
+      }
     }
-    trim(0, 1.35, -0.625, 1.67, 0.72, 0.045, 1);
-    trim(0, 1.714, -0.657, 0.43, 0.045, 0.04, 5);
-    trim(0, 0.88, -2.68, 1.85, 0.05, 0.065, 2);
-    trim(0, 0.772, -2.693, 0.34, 0.078, 0.04, 2);
-    trim(0, 0.76, -2.715, 0.22, 0.021, 0.025, 4);
-    trim(0, 0.314, -2.71, 1.93, 0.16, 0.21, 4);
-    trim(0, 0.39, -2.755, 1.93, 0.044, 0.18, 2);
-    trim(0, 0.33, -2.827, 0.41, 0.165, 0.02, 10);
-    for (const side of [-1, 1]) {
-      trim(side * 0.836, 0.665, -2.686, 0.147, 0.32, 0.06, 5);
-      trim(side * 0.836, 0.619, -2.721, 0.142, 0.04, 0.018, 4);
-      trim(side * 0.738, 0.643, -2.688, 0.016, 0.42, 0.016, 2);
+    if (bounds.isEmpty()) continue;
+    const hub = bounds.getCenter(point);
+    for (const g of geometries) {
+      const pos = g.attributes.position;
+      for (let i = 0; i < pos.count; i += 3) {
+        if (halfOf(pos, i)) for (let j = 0; j < 3; j++) g.attributes.axle.setXYZ(i + j, hub.y, hub.z, 1);
+      }
     }
   }
-  return { geometry: mergeGeometries(parts), colorTexture };
 }
 
 const vertex = `
@@ -118,7 +119,6 @@ attribute float role, stopLight, distanceAlong, wheelAngle, indicator;
 attribute vec3 axle;
 varying float part, brake, distanceToDriver, signalSide;
 varying vec3 paint, world, normalWorld, local;
-varying vec2 materialUv;
 void main() {
   vec3 p=position, n=normal;
   if(axle.z>.5) {
@@ -127,7 +127,7 @@ void main() {
     p.yz=rot*(p.yz-axle.xy)+axle.xy;
     n.yz=rot*n.yz;
   }
-  materialUv=uv; local=p; world=(instanceMatrix*vec4(p,1.)).xyz;
+  local=p; world=(instanceMatrix*vec4(p,1.)).xyz;
   normalWorld=mat3(instanceMatrix)*n;
   signalSide=indicator;
   paint=instanceColor;part=role;brake=stopLight;distanceToDriver=distanceAlong;
@@ -137,11 +137,9 @@ void main() {
 const fragment = `
 ${LIGHTING_GLSL}
 uniform samplerCube fleetEnv;
-uniform sampler2D scanMap;
 uniform float envEnabled;
 varying float part, brake, distanceToDriver, signalSide;
 varying vec3 paint, world, normalWorld, local;
-varying vec2 materialUv;
 void main() {
   float range=1.-smoothstep(245.,320.,abs(distanceToDriver));
   if(range < fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))) discard;
@@ -153,36 +151,23 @@ void main() {
   vec3 sky=mix(uGroundAmbient*.35,uSkyAmbient*1.7,smoothstep(-.13,.25,R.y));
   sky+=uSkyAmbient*op*.38;
   int k=int(part+.5);
-  float rough=k==1?.23:k==4?.36:k==0?.38:.88;
+  float rough=k==1?.12:k==4?.3:k==0?.17:.88;
   if(envEnabled>.5 && k<=4) {
     vec3 rg=textureLod(fleetEnv,vec3(-R.x,R.y,R.z),rough*5.5).rgb;
-    sky=mix(sky, min(rg,vec3(1.3)), .52);
+    sky=mix(sky, min(rg,vec3(1.6)), .7);
   }
-  vec3 base=paint;
+  // Metallic-flake paint: a darker base lets the clear coat's reflection carry the colour.
+  vec3 base=paint*.82;
   if(k==1) base=vec3(.009,.015,.019);
   if(k==2) base=vec3(.021,.023,.025);
   if(k==3) base=vec3(.014,.015,.016)*(1.+.19*sin(73.*local.x));
   if(k==4) base=vec3(.31,.34,.36);
   if(k==8) base=vec3(.039,.036,.031);
-  float scanLens = 0.;
-  if(k==9) {
-    base=texture2D(scanMap,materialUv).rgb;
-    scanLens=smoothstep(.024,.082,base.r-max(base.g,base.b)*1.48)
-      *step(.25,abs(local.x))*step(local.z,-1.6);
-    float brightness=dot(base,vec3(.2126,.7152,.0722));
-    float panel=smoothstep(.025,.25,brightness)*(1.-scanLens);
-    float door=step(.88,abs(local.x))*smoothstep(.38,.61,local.y)
-      *(1.-smoothstep(.91,1.02,local.y))*(1.-smoothstep(.72,1.1,abs(local.z)));
-    panel=max(panel,door);
-    base=mix(base,paint*(.79+.21*brightness),panel);
-    rough=mix(.72,.34,panel);
-  }
   if(k==10) base=vec3(.61,.65,.68);
   vec3 color=shadeDiffuse(base,N,world,.93);
-  float coat=k==1?.21:k==4?.31:k==0?.16:.017;
-  if(k==9) coat=.14;
-  color+=sky*(coat+fresnel*(k<=1?.84:.28));
-  if(k<=1 || k==4 || k==9) color+=min(vec3(.46),uSunColor*pow(max(0.,dot(R,uSunDir)),mix(110.,14.,rough))*.3)*sunShadow(world);
+  float coat=k==1?.21:k==4?.31:k==0?.11+.1*paint.g:.017;
+  color+=sky*(coat+fresnel*(k<=1?.9:.28))*(k==0?mix(vec3(1.),paint*1.6+.25,.35):vec3(1.));
+  if(k<=1 || k==4) color+=min(vec3(.46),uSunColor*pow(max(0.,dot(R,uSunDir)),mix(260.,14.,rough))*.55)*sunShadow(world);
   // Local warm street light reads on roof, hood, sides and glass as a vehicle crosses each pool.
   float pool=pow(.5+.5*sin(world.x*.078+world.z*.090),5.);
   if(k<5) color+=(base*.31+sky*.27)*vec3(1.,.74,.46)*uNight*max(0.,N.y+.27)*pool;
@@ -193,8 +178,7 @@ void main() {
   if(k==6) color=vec3(.72,.80,.9)*(.22+uNight*1.22)+sky*.15;
   if(k==7) color=vec3(.56,.19,.026)*(.25+.55*uNight);
 
-  color+=scanLens*vec3(.69,.025,.015)*(.23+2.2*uNight+brake*3.6);
-  if (signalSide*local.x>.46 && (k==5 || scanLens>.25 || k==7)) color=vec3(2.6,.62,.02);
+  if (signalSide*local.x>.46 && (k==5 || k==7)) color=vec3(2.6,.62,.02);
   color*=mix(.61,1.,smoothstep(.06,.67,local.y));
   gl_FragColor=finalColor(applyFog(color,world),.5);
 }`;
@@ -204,13 +188,12 @@ export async function createFleet(probeTexture) {
   const environment = { value: probeTexture };
   const enabled = { value: Number(Boolean(probeTexture)) };
   const models = await Promise.all(
-    MODELS.map(async (name) => {
-      const { geometry, colorTexture } = await loadGeometry(name);
+    MODELS.map(async (model) => {
+      const geometry = await loadGeometry(model);
       const material = new T.ShaderMaterial({
         uniforms: withShared({
           fleetEnv: environment,
           envEnabled: enabled,
-          scanMap: { value: colorTexture || null },
         }),
         vertexShader: vertex,
         fragmentShader: fragment,
@@ -222,7 +205,7 @@ export async function createFleet(probeTexture) {
         );
       }
       const mesh = new T.InstancedMesh(geometry, material, CAPACITY);
-      mesh.name = 'Traffic ' + name;
+      mesh.name = 'Traffic ' + model.name;
       mesh.count = 0;
       mesh.frustumCulled = false;
       mesh.layers.enable(LAYER.MIRROR);
@@ -236,11 +219,9 @@ export async function createFleet(probeTexture) {
   // One instanced draw for both headlight and tail-light glow. Offsets are
   // measured from the normalized fleet meshes, in model space.
   const lamps = [
-    [0.68, 0.8, -2.38, 0.68, 0.72, 2.35],
     [0.72, 1.12, -2.27, 0.71, 0.94, 2.29],
-    [0.83, 0.68, -2.74, 0.61, 0.78, 2.72],
     [0.66, 0.88, -2.31, 0.69, 0.72, 2.23],
-    [0.68, 0.84, -2.23, 0.68, 0.65, 2.14],
+    [0.69, 0.88, -2.22, 0.68, 0.66, 2.17],
   ];
   const glowGeometry = new T.PlaneGeometry(1, 1);
   const glowMaterial = new T.ShaderMaterial({
@@ -373,7 +354,7 @@ export async function createFleet(probeTexture) {
       // Hash the stable ID so adjacent lanes do not repeat the same car at certain densities.
       const hash = Math.imul(car.id + 1, 0x9e3779b1);
       const seed = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b) >>> 0;
-      const index = car.friend || car.id % 11 === 0 ? 4 : seed >>> 30;
+      const index = car.friend || car.id % 11 === 0 ? COUPE : (seed >>> 24) % COUPE;
       const mesh = models[index];
       if (mesh.count === CAPACITY) continue;
       const i = mesh.count++;

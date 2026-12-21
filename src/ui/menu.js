@@ -32,7 +32,7 @@ const DRIVING_KEYS = [
   ['Steer', 'A D', '← →'],
   ['Handbrake', 'Space'],
   ['Boost', 'Shift'],
-  ['Rejoin freeway', 'R'],
+  ['Rejoin freeway and repair', 'R'],
   ['Change camera', 'C'],
   ['Pause', 'Esc'],
   ['Damage report', 'Tab'],
@@ -47,7 +47,7 @@ const PAD_KEYS = [
   ['Brake / reverse', 'LT'],
   ['Handbrake', 'A'],
   ['Boost', 'RB'],
-  ['Rejoin freeway', 'B'],
+  ['Rejoin freeway and repair', 'B'],
   ['Change camera', 'Y'],
   ['Pause', 'Start'],
   ['Damage report', 'View'],
@@ -252,10 +252,9 @@ export function createUI(options = {}) {
         { class: 'ui-menu', 'aria-label': 'Pause menu' },
         button('Resume', () => resume(), { variant: 'is-primary', hint: 'Esc' }),
         setupButton(),
-        button('Rejoin freeway', () => {
+        button('Rejoin and repair', () => {
           call('onResetCar');
           resume();
-          toast('Back on the freeway');
         }, { hint: 'R' }),
         roomPanel ? roomButton() : null,
         button('Garage', () => open('garage')),
@@ -326,11 +325,9 @@ export function createUI(options = {}) {
           el('dd', {}, el('a', {href:'https://sketchfab.com/3d-models/aventador-svj-black-ghosttm-412e5ba4c1264a4fab97660ebc0695a4',target:'_blank',rel:'noopener',text:'Aventador SVJ Black-Ghost'}), ' by SDC Performance, cleaned up by BlackCube. Adapted materials and wheels, CC BY-NC 4.0.'),
           el('dt', { text: 'Traffic' }),
           el('dd', {},
-            el('a', { href: 'https://sketchfab.com/3d-models/2018-honda-accord-54c227442c4b42dfbaa25e474ad9d736', target: '_blank', rel: 'noopener', text: 'Honda Accord' }), ' by roflowhale, ',
             el('a', { href: 'https://sketchfab.com/3d-models/2025-honda-cr-v-15-vtec-turbo-cvt-91c6673859444597bf006a0ef8570005', target: '_blank', rel: 'noopener', text: 'Honda CR-V' }), ' by Palma123 JAAT, ',
-            el('a', { href: 'https://sketchfab.com/3d-models/tesla-m3-model-3a602469d7874d1397efa67182198705', target: '_blank', rel: 'noopener', text: 'Tesla Model 3' }), ' by wintrez. Adapted for the game, CC BY 4.0.',
+            el('a', { href: 'https://sketchfab.com/3d-models/tesla-m3-model-3a602469d7874d1397efa67182198705', target: '_blank', rel: 'noopener', text: 'Tesla Model 3' }), ' by wintrez. Adapted for the game, CC BY 4.0. The traffic M4 uses the garage M4 model.',
           ),
-          el('dd', {}, el('a', {href:'https://3dassets.dev/packs/car-park-and-road-vehicle-fleet',target:'_blank',rel:'noopener',text:'3DAssets.dev double-cab pickup'}), ' with adapted materials and geometry, CC0.'),
           el('dt', { text: 'Houston roads' }),
           el('dd', {}, el('a', { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener', text: '© OpenStreetMap contributors' }), ' under ODbL.'),
           el('dt', { text: 'Houston buildings' }),
@@ -511,7 +508,6 @@ export function createUI(options = {}) {
     if (event.code === 'KeyR' && topScreen() === 'pause') {
       call('onResetCar');
       resume();
-      toast('Back on the freeway');
       event.preventDefault();
     } else if (event.code === 'Escape' || (event.code === 'Backspace' && !typing)) {
       back();
@@ -677,6 +673,7 @@ export function createUI(options = {}) {
     if(mode==='driving')open('pause');
   });
   window.addEventListener('gamepadconnected', () => {
+    toast('Controller connected · Start pauses, B rejoins and repairs');
     if (!padLoop) padLoop = requestAnimationFrame(pollPads);
   });
 

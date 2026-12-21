@@ -111,7 +111,9 @@ To publish installers, set the same version in `package.json` and `src/ui/releas
 | Steer | A / D or left / right | Left stick |
 | Throttle / brake | W / S or up / down | RT / LT |
 | Handbrake | Space | A |
-| Rejoin the track at 20 mph | R | B |
+| Rejoin the track at 20 mph and repair the car | R | B |
+
+Controllers rumble on crashes and scrapes where the pad and browser support it.
 | Boost | Shift | RB / R1 |
 | Change camera | C | Y |
 | Pause / resume | Esc | Start |
@@ -129,7 +131,7 @@ Press a controller button after opening the page so the browser can detect it. T
 
 The renderer combines temporal upscaling, volumetric light shafts, a shadow atlas and wet-road reflections. Sunset and night settings adjust the sky, haze, street lamps, headlights and office lighting. The time stays fixed while you drive. [Sol](https://www.overtake.gg/downloads/sol.24914/) for Assetto Corsa was a lighting reference. All weather runs in Three.js.
 
-Traffic uses Blender-optimized models of an Accord, CR-V and Model 3, a double-cab pickup and an M4. Body paint, windows, wheel materials and running lights have separate shading. The Accord retains its scan texture. Traffic uses local reflections and contact shadows, retains the same geometry while in view and fades at the far end of the render range. Houston façades use mapped footprints with procedural masonry, window reveals and interior lighting.
+Traffic uses Blender-optimized models of a CR-V and a Model 3, plus the garage M4. Body paint, windows, wheel materials and running lights have separate shading. Traffic uses local reflections and contact shadows, retains the same geometry while in view and fades at the far end of the render range. Houston façades use mapped footprints with procedural masonry, window reveals and interior lighting.
 
 The freeway uses Poly Haven’s CC0 [Belfast Sunset panorama](https://polyhaven.com/a/belfast_sunset_puresky), [Asphalt Track](https://polyhaven.com/a/asphalt_track), [Concrete Wall 009](https://polyhaven.com/a/concrete_wall_009), [Brick Wall 02](https://polyhaven.com/a/brick_wall_02) and [Tree Small 02](https://polyhaven.com/a/tree_small_02). Road segments and groups of trees are culled independently. The environment combines computed sun lighting with a photographic cloud layer, headlight spill, reflective studs and wet-road reflections.
 
@@ -144,8 +146,7 @@ The stone meshes and split wheel spokes are checked in. To regenerate them, run 
 - BMW M4 adapted from [BMW M4 Competition M Package](https://sketchfab.com/3d-models/bmw-m4-competition-m-package-5c0a2dafb1ad408d9fc9eeef9aee531b) by SRT Performance, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Uses the [web-optimized GLB](https://github.com/lukaizj/car-mod-saas/blob/main/public/models/ATTRIBUTION.md) with new materials and wheel rig.
 - Aventador SVJ adapted from [Aventador SVJ Black-Ghost](https://sketchfab.com/3d-models/aventador-svj-black-ghosttm-412e5ba4c1264a4fab97660ebc0695a4) by SDC Performance via [BlackCube’s revision](https://sketchfab.com/3d-models/lamborghini-aventador-2263b49846d840618046538012720c59). Golden Hour adapts the materials and wheel rig. The original model is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) and this asset is for noncommercial use.
 - The 720S uses an original Blender body based on [McLaren 720s](https://commons.wikimedia.org/wiki/File:McLaren_720s.jpg) by Iorisrandombses5001 (CC0) as a visual reference. It shares the GT3 wheel assemblies and physics.
-- [2018 Honda Accord](https://sketchfab.com/3d-models/2018-honda-accord-54c227442c4b42dfbaa25e474ad9d736) by roflowhale, [2025 Honda CR-V](https://sketchfab.com/3d-models/2025-honda-cr-v-15-vtec-turbo-cvt-91c6673859444597bf006a0ef8570005) by Palma123 JAAT and [Tesla Model 3](https://sketchfab.com/3d-models/tesla-m3-model-3a602469d7874d1397efa67182198705) by wintrez are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Geometry, scale, textures or materials were adapted for the fleet.
-- [Double-cab pickup](https://3dassets.dev/assets/car-park-and-road-vehicle-fleet-double-cab-pickup-5198b9ad) from 3DAssets.dev (CC0), with adapted surfaces and geometry.
+- [2025 Honda CR-V](https://sketchfab.com/3d-models/2025-honda-cr-v-15-vtec-turbo-cvt-91c6673859444597bf006a0ef8570005) by Palma123 JAAT and [Tesla Model 3](https://sketchfab.com/3d-models/tesla-m3-model-3a602469d7874d1397efa67182198705) by wintrez are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Geometry, scale or materials were adapted for the fleet.
 - [three.js](https://threejs.org/) (MIT).
 
 ## Graphics startup

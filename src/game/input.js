@@ -122,6 +122,24 @@ export function filterControls(previous, raw, dt, speed = 0) {
   };
 }
 
+// Below these speeds (m/s) a contact is resting or brushing, not worth a buzz.
+const RUMBLE_IMPACT_MIN = 1;
+const RUMBLE_IMPACT_FULL = 14;
+const RUMBLE_SCRAPE_MIN = 1.5;
+const RUMBLE_SCRAPE_FULL = 20;
+
+/** Pad vibration for one step's worst impact and scrape speeds (m/s), or null for none. */
+export function rumbleFor(impactSpeed, scrapeSpeed) {
+  if (impactSpeed > RUMBLE_IMPACT_MIN) {
+    const strength = clamp(impactSpeed / RUMBLE_IMPACT_FULL, 0.2, 1);
+    return { strong: strength, weak: strength, duration: 160 + 220 * strength };
+  }
+  if (scrapeSpeed > RUMBLE_SCRAPE_MIN) {
+    return { strong: 0, weak: clamp(scrapeSpeed / RUMBLE_SCRAPE_FULL, 0.15, 0.7), duration: 90 };
+  }
+  return null;
+}
+
 function firstGamepad() {
   const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
   for (const pad of pads || []) if (pad && pad.connected) return pad;
@@ -198,6 +216,16 @@ export function createInput(target = window) {
     takePressed() {
       pollGamepad();
       return pressed.splice(0, pressed.length);
+    },
+    /** Vibrates the active pad for an impact or scrape; pads without rumble ignore it. */
+    rumble(impactSpeed, scrapeSpeed) {
+      const effect = rumbleFor(impactSpeed, scrapeSpeed);
+      const actuator = effect && firstGamepad()?.vibrationActuator;
+      actuator?.playEffect?.('dual-rumble', {
+        duration: effect.duration,
+        strongMagnitude: effect.strong,
+        weakMagnitude: effect.weak,
+      }).catch(() => {});
     },
     /** Zeroes the filtered controls, e.g. after a reset, so a held ramp does not carry over. */
     reset() {

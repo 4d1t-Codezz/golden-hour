@@ -413,6 +413,11 @@ async function main() {
   function resetToRoad() {
     const s = track.project(car.x, car.z).s;
     placeOnRoad(s, traffic.recoveryPose(s), RECOVERY_SPEED);
+    // Rejoining is the recovery from a wreck, so it also fixes the car (the run already ends).
+    const wasDamaged = damage.report().length > 0;
+    clearDamage();
+    ui.showDamage(damage.report());
+    ui.toast(wasDamaged ? 'Back on the freeway · car repaired' : 'Back on the freeway');
     endRun();
     fleet.update(traffic.update(0, car, rooms.active ? rooms.seconds() : null));
   }
@@ -669,6 +674,7 @@ async function main() {
       impactSpeed = Math.max(impactSpeed, impact.speed);
       scrapeSpeed = Math.max(scrapeSpeed, impact.slideSpeed ?? 0);
     }
+    input.rumble(impactSpeed, scrapeSpeed);
     const pass = traffic.lastPass;
     if (pass && pass !== previousPass) audio.passBy(pass.side, pass.kind);
     sparks.update(dt, size.renderHeight);

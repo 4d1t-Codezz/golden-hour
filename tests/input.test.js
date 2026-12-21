@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyDeadzone, controlsFromGamepad, controlsFromKeys, filterControls, mergeControls } from '../src/game/input.js';
+import { applyDeadzone, controlsFromGamepad, controlsFromKeys, filterControls, mergeControls, rumbleFor } from '../src/game/input.js';
 
 test('no keys held means no controls', () => {
   assert.deepEqual(controlsFromKeys(new Set()), { throttle: 0, brake: 0, steer: 0, handbrake: false });
@@ -83,4 +83,18 @@ test('keyboard pedals take a short ramp; analogue stick is lightly smoothed', ()
   const stick = { throttle: 0, brake: 0, steer: 0.5, handbrake: false, analogSteer: true };
   const smoothed = settle(stick, 0.3);
   assert.ok(Math.abs(smoothed.steer - 0.5) < 0.01);
+});
+
+test('rumble: nothing when the car is clean, a strong kick for a crash, a light buzz for a scrape', () => {
+  assert.equal(rumbleFor(0, 0), null);
+  assert.equal(rumbleFor(0.3, 0.2), null, 'contact noise stays silent');
+  const crash = rumbleFor(20, 0);
+  assert.equal(crash.strong, 1);
+  assert.ok(crash.duration >= 150);
+  const tap = rumbleFor(4, 0);
+  assert.ok(tap.strong > 0 && tap.strong < crash.strong);
+  const scrape = rumbleFor(0, 12);
+  assert.equal(scrape.strong, 0);
+  assert.ok(scrape.weak > 0 && scrape.weak <= 1);
+  assert.ok(scrape.duration < crash.duration);
 });
