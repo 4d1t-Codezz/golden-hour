@@ -67,6 +67,7 @@ for (const file of collectThreeFiles(sourceFiles)) {
   mkdirSync(dirname(target), { recursive: true });
   cpSync(file, target);
 }
+cpSync(join(threeRoot, 'examples/jsm/libs/basis'), join(dist, 'vendor/three/examples/jsm/libs/basis'), { recursive: true });
 cpSync(join(threeRoot, 'LICENSE'), join(dist, 'vendor', 'three', 'LICENSE'));
 
 const peerDist = join(dist, 'node_modules', 'peerjs', 'dist');

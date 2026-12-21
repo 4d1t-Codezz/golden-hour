@@ -1,10 +1,9 @@
 export const release = {
-  version: '1.5.0',
-  title: 'Houston Freeway',
+  version: '1.6.0',
+  title: 'Freeway After Dark',
   notes: [
-    'Start from rest or roll into Houston at 50 mph. Set lighting and traffic in Freeway setup.',
-    'Solo drivers can change lanes to pass slower traffic.',
-    'Pass on alternating sides within 2.5 seconds for a weave bonus. Keep the streak going for up to 10× points.',
-    'Press R or B to rejoin at 20 mph in a lane with more room.',
+    'The freeway has textured bridge and building models, plus real 3D tree meshes.',
+    'Part of the I-10 backdrop uses a city mesh captured by aerial photography.',
+    'Night and After rain have darker skies, clearer light pools, and more restrained road reflections.',
   ],
 };

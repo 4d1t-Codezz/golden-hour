@@ -1,3 +1,4 @@
+import { freewayModels, loadFreewayModels } from './freewayModels.js';
 import { freewayVerge } from './freewayVerge.js';
 import { EXIT_LENGTH, HOUSTON_EXITS, exitWidthAt } from './houstonExits.js';
 import { surfaceTexture } from './surfaceTexture.js';
@@ -96,7 +97,8 @@ function lampHalos(positions) {
   return halos;
 }
 
-export function createHouston(renderer) {
+export async function createHouston(renderer) {
+  const assets = await loadFreewayModels(renderer);
   const sky = createSky(renderer),
     track = createHoustonTrack(),
     road = createRoad({ track });
@@ -166,7 +168,7 @@ export function createHouston(renderer) {
   for (let s = 440; s < track.length; s += 730) {
     if (Math.abs(s - 13200) > 360) crossings.push(s);
   }
-  for (const station of crossings) {
+  for (const station of assets.has('concrete-overpass') ? [] : crossings) {
     const p = track.lanePose(station);
     const yaw = p.heading + Math.PI/2 + .16*Math.sin(station);
     function span(x,y,z,w,h,d,color,style=0) {
@@ -193,7 +195,17 @@ export function createHouston(renderer) {
     }
     for(const z of [-8,0,8]) span(0,6.33,z,1.3,.11,.38,0xffce87,3);
   }
-  const verge = freewayVerge(track,put);
+  const verge = assets.has('plane-tree') && assets.has('ginkgo-tree') ? null : freewayVerge(track, put);
+  if (assets.has('concrete-overpass')) {
+    for (const station of crossings) {
+      for (const lateral of [-7.4, 0, 7.4]) {
+        const position = track.lanePose(station, lateral);
+        lamps.push(position.x, position.y + 6.38, position.z);
+        block(station, lateral, 6.42, .86, .09, .32, 0xffd4a5, 3);
+      }
+    }
+  }
+  const models = freewayModels(track, assets, crossings);
   for (const [i, section] of track.sections.entries()) {
     const info = [
       ['610', 'West Loop', 'NORTH'],
@@ -244,7 +256,7 @@ export function createHouston(renderer) {
     forest: empty,
     vegetation: empty,
     tunnel: { update: () => 1, tunnelFactorAt: () => 0 },
-    objects: [sky.mesh, road.mesh, verge, finish(), lampHalos(lamps), createSideRoads(track), createHoustonBuildings()],
+    objects: [sky.mesh, road.mesh, models, ...(verge ? [verge] : []), finish(), lampHalos(lamps), createSideRoads(track), createHoustonBuildings()],
     colliders: [],
   };
 }

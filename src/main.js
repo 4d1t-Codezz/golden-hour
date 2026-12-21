@@ -197,7 +197,7 @@ async function main() {
   });
   ui.setLoadingProgress(.32,'Building West Loop');
   await yieldToPaint();
-  const world = createHouston(renderer);
+  const world = await createHouston(renderer);
   worldBuilt = true;
   const { track, road, terrain, tunnel, vegetation, forest } = world;
   // Eye adaptation multiplies the base exposure while the camera is inside a tunnel.

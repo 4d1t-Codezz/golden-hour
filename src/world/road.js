@@ -269,7 +269,8 @@ void main() {
   // close without aliasing far away.
   float puddleEdge = max(0.025, fwidth(puddleField));
   float puddle = smoothstep(0.29 - puddleEdge, 0.29 + puddleEdge, puddleField) * (1.0 - leafCover * 0.8);
-  puddle = mix(puddle * (freeway ? .08 : .29), smoothstep(.12,.21,puddleField),uWetness);
+  float pooled = smoothstep(.18,.55,puddleField);
+  puddle = mix(puddle * (freeway ? .08 : .29), freeway ? pooled * .60 : smoothstep(.12,.21,puddleField), uWetness);
   // Soaked rim: the asphalt around standing water stays darkest longest.
   float soaked = smoothstep(0.12, 0.38, puddleField);
   float dryness = smoothstep(-0.05, 0.3, fbmFiltered(world * 0.035 + 61.0, footprint * 0.035, 3) + 0.25 * blotches - 0.3 * tracks);
@@ -344,8 +345,8 @@ void main() {
     float spread = (abs(local.x)-.72)/max(1.,1.1+.106*local.z);
     float beam = exp(-spread*spread)/(1.+.002*local.z*local.z);
     vec2 lampOffset = vec2((mod(along+28.,56.)-28.) / 13., (absAcross-8.) / 5.5);
-    float pool = exp(-dot(lampOffset,lampOffset));
-    vec3 light = vec3(1.36,1.54,1.8)*beam*reach + vec3(2.65,1.75,.96)*pool*float(freeway);
+    float pool = exp(-dot(lampOffset,lampOffset))*(.72+.28*valueNoise(vec2(along*.071,across*.12)));
+    vec3 light = vec3(1.36,1.54,1.8)*beam*reach + vec3(2.5,1.65,.81)*pool*float(freeway);
     // Retroreflective studs between lane stripes catch the dipped beams.
     float studs = stripe(abs(laneOffset),1.85,.087,acrossFootprint)
       * stripe(dashPhase,6.4,.115,alongFootprint)*(1.-step(8.5,absAcross));

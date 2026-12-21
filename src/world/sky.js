@@ -315,11 +315,12 @@ void main() {
   vec2 photoUV = vec2(.63-atan(dir.x,dir.z)/(2.*PI), .5+asin(elevation)/PI);
   vec3 photo = textureLod(uSunset,photoUV,0.).rgb;
   float night = smoothstep(.8,1.,uNight);
-  vec3 sunset = photo * mix(vec3(1.21,.93,.79),vec3(.024,.038,.079),night);
+  vec3 sunset = photo * mix(vec3(1.21,.93,.79),vec3(.018,.021,.029),night);
   sunset += uSunColor * pow(towardSun, 64.) * .29 * (1.-night);
   sunset += disk * .54 * (1.-night);
   color = mix(color,sunset,dusk*.91*smoothstep(-.05,.09,dir.y));
 
+  color += vec3(.025,.014,.008) * smoothstep(.75,1.,uNight) * exp(-elevation*13.) * (.35+.65*max(0.,dot(dir.xz,vec2(.63,.78))));
   gl_FragColor = finalColor(color, TAG_WORLD);
   // Sub-LSB dither (varies per frame so TAA averages it away) prevents 8-bit gradient banding.
   float frame = floor(mod(uTime * 60.0, 64.0));
