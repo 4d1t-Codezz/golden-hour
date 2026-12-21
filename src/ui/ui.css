@@ -1421,7 +1421,7 @@ body:has(.ui[data-mode="driving"]) .credit { display: none; }
   mask-image:radial-gradient(ellipse at 50% 51%,transparent 0 63%,#0004 77%,#000 100%);
   transition:opacity 180ms;
 }
-.ui[data-mode=driving].is-boosting .ui-boost-lines { opacity:.34; animation:boost-sweep .34s infinite linear alternate; }
+.ui[data-mode=driving].is-boosting .ui-boost-lines { opacity:.6; animation:boost-sweep .22s infinite linear alternate; }
 @keyframes boost-sweep { from {transform:scale(.91) rotate(-1deg)} to {transform:scale(1.14) rotate(1deg)} }
 @media(prefers-reduced-motion:reduce) { .ui[data-mode=driving].is-boosting .ui-boost-lines { animation:none; opacity:.15; } }
 .ui-boost-bar { width:100%; height:4px; display:block; accent-color:#64b9f9; margin-bottom:6px; }

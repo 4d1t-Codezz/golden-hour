@@ -340,6 +340,67 @@ export function createCarAudio() {
     crunch.stop(now + 0.9);
   }
 
+  let boosting = false;
+  let boostHiss = null;
+
+  /** One shaped noise burst into the effects bus: a filter sweep from `from` to `to` Hz. */
+  function noiseSweep(from, to, seconds, peak, type = 'bandpass', q = 1.2) {
+    const now = context.currentTime;
+    const source = context.createBufferSource();
+    source.buffer = nodes.noise;
+    const filter = context.createBiquadFilter();
+    filter.type = type;
+    filter.Q.value = q;
+    filter.frequency.setValueAtTime(from, now);
+    filter.frequency.exponentialRampToValueAtTime(to, now + seconds);
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + seconds);
+    source.connect(filter).connect(gain).connect(nodes.effectsBus);
+    source.start(now, Math.random() * 2);
+    source.stop(now + seconds + 0.05);
+  }
+
+  /**
+   * Boost sound: a rising whoosh and a low thump when it fires, a steady nitrous hiss while it
+   * runs, and a blow-off "pssh" when it is released.
+   */
+  function setBoost(active) {
+    if (!nodes || context.state !== 'running' || active === boosting) return;
+    boosting = active;
+    const now = context.currentTime;
+    if (active) {
+      noiseSweep(300, 4200, 0.55, 0.42, 'bandpass', 0.9);
+      const kick = context.createOscillator();
+      kick.frequency.setValueAtTime(70, now);
+      kick.frequency.exponentialRampToValueAtTime(32, now + 0.35);
+      const kickGain = context.createGain();
+      kickGain.gain.setValueAtTime(0.55, now);
+      kickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+      kick.connect(kickGain).connect(nodes.effectsBus);
+      kick.start(now);
+      kick.stop(now + 0.45);
+      if (!boostHiss) {
+        const source = context.createBufferSource();
+        source.buffer = nodes.noise;
+        source.loop = true;
+        const filter = context.createBiquadFilter();
+        filter.type = 'highpass';
+        filter.frequency.value = 2600;
+        const gain = context.createGain();
+        gain.gain.value = 0;
+        source.connect(filter).connect(gain).connect(nodes.effectsBus);
+        source.start();
+        boostHiss = gain;
+      }
+      boostHiss.gain.setTargetAtTime(0.13, now, 0.08);
+    } else {
+      boostHiss?.gain.setTargetAtTime(0, now, 0.05);
+      noiseSweep(3200, 900, 0.38, 0.3, 'bandpass', 1.6);
+    }
+  }
+
   function update(state, dt) {
     if (!nodes || context.state !== 'running') return;
     clock += dt;
@@ -428,6 +489,7 @@ export function createCarAudio() {
   }
 
   return {
+    setBoost,
     start,
     update,
     passBy,

@@ -44,6 +44,11 @@ test('FOV widens with speed and hard acceleration', () => {
   assert.ok(fovFor(42, mode, 40, 0.8) > fovFor(42, mode, 40, 0));
 });
 
+test('boost kicks the FOV wider', () => {
+  const mode = CAMERA_MODES[0];
+  assert.ok(fovFor(42, mode, 40, 0, Infinity, true) >= fovFor(42, mode, 40, 0, Infinity, false) + 5);
+});
+
 test('a parked car gives a perfectly still camera', () => {
   const { camera, chase } = rig();
   const pose = { x: 0, y: 0, z: 0, heading: 0, matrix: identity, vehicle: vehicleAt(0) };

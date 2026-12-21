@@ -133,6 +133,7 @@ uniform float uTime;
 uniform float uMotionBlur;
 uniform float uGrain;
 uniform float uNight;
+uniform float uBoost;
 varying vec2 vUv;
 ${BLOOM_ENCODING_GLSL}
 ${VOLUMETRIC_UPSAMPLE_GLSL}
@@ -288,6 +289,24 @@ vec3 grade(vec3 col) {
   return max(col, vec3(0.0));
 }
 
+// Boost: a zoom blur toward the screen centre and red/blue fringes that both grow toward the
+// edges, so the middle of the road stays sharp while the sides rush past.
+vec3 boostWarp(vec3 col, float noise) {
+  vec2 toCenter = vUv - 0.5;
+  float edge = smoothstep(0.08, 0.6, length(toCenter * vec2(uAspect, 1.0)));
+  float reach = 0.075 * uBoost * edge;
+  vec3 sum = col;
+  for (int i = 1; i <= 6; i++) {
+    float t = (float(i) + noise - 0.5) / 6.0;
+    sum += texture(tColor, vUv - toCenter * reach * t).rgb;
+  }
+  col = sum / 7.0;
+  vec2 shift = toCenter * 0.012 * uBoost * edge;
+  col.r = mix(col.r, texture(tColor, vUv + shift).r, 0.8 * edge);
+  col.b = mix(col.b, texture(tColor, vUv - shift).b, 0.8 * edge);
+  return col;
+}
+
 void main() {
   vec2 pixel = gl_FragCoord.xy;
   float noise = gradientNoise(pixel + fract(uTime * 7.31) * 113.0);
@@ -295,6 +314,7 @@ void main() {
   vec4 source = texture(tColor, vUv);
   vec3 center = sharpen(source.rgb);
   vec3 col = motionBlur(center, cameraVelocity(source.a), noise);
+  if (uBoost > 0.001) col = boostWarp(col, noise);
 
   vec3 linearColor = pow(col, vec3(2.2));
 
@@ -330,6 +350,10 @@ void main() {
   vec2 fromCenter = (vUv - 0.5) * vec2(uAspect, 1.0);
   float vignette = mix(1.0, smoothstep(1.25, 0.25, length(fromCenter)), VIGNETTE);
   graded *= vignette;
+  // Boost: a pulsing cyan rim pulls the eye to the centre of the screen.
+  float rim = smoothstep(0.35, 1.05, length(fromCenter));
+  float pulse = 0.75 + 0.25 * sin(uTime * 22.0);
+  graded = mix(graded, graded * 0.55 + vec3(0.05, 0.32, 0.6) * pulse, rim * uBoost * 0.55);
 
   vec3 display = pow(graded, vec3(1.0 / 2.2));
   // S-curve in display space for punch in the mid-tones.
@@ -402,6 +426,7 @@ export function createPost(renderer, fullscreen) {
     uTime: { value: 0 },
     uMotionBlur: { value: 0 },
     uGrain: { value: 0 },
+    uBoost: { value: 0 },
     uNight: sharedUniforms.uNight,
     tVolumetric: { value: null },
     uVolumetricTexel: { value: new THREE.Vector2(1, 1) },
@@ -493,6 +518,7 @@ export function createPost(renderer, fullscreen) {
     developUniforms.uTime.value = params.time;
     developUniforms.uMotionBlur.value = params.motionBlur;
     developUniforms.uGrain.value = params.grain;
+    developUniforms.uBoost.value = params.boost ?? 0;
     fullscreen.render(renderer, developMaterial, null);
   }
 

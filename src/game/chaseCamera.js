@@ -47,6 +47,9 @@ const UP = new THREE.Vector3(0, 1, 0);
 const SPRING_SUBSTEP = 1 / 120;
 const TOP_SPEED = 85;
 const FOV_RESPONSE = 3;
+// Boost widens the view by this many degrees and adds a high-speed shudder.
+const BOOST_FOV = 7;
+const BOOST_SHAKE = 0.0016;
 const MIN_HORIZONTAL_FOV = 55;
 const ACCEL_FILTER = 8;
 // The camera rides its own vertical spring, so crests, dips and bumps reach it smoothly instead of
@@ -91,9 +94,10 @@ function verticalFovFor(horizontal, aspect) {
  * A narrow (portrait) view widens the base FOV so it still shows MIN_HORIZONTAL_FOV across;
  * otherwise the car would fill the frame and the road ahead would be cut off at the sides.
  */
-export function fovFor(baseFov, mode, speed, longG = 0, aspect = Infinity) {
+export function fovFor(baseFov, mode, speed, longG = 0, aspect = Infinity, boosting = false) {
   const base = aspect > 0 ? Math.max(baseFov, verticalFovFor(MIN_HORIZONTAL_FOV, aspect)) : baseFov;
-  return base + mode.fovBoost * smoothstep(12, TOP_SPEED, Math.abs(speed)) + 0.35 * Math.min(1, Math.max(0, longG));
+  return base + mode.fovBoost * smoothstep(12, TOP_SPEED, Math.abs(speed)) + 0.35 * Math.min(1, Math.max(0, longG)) +
+    (boosting ? BOOST_FOV : 0);
 }
 
 /**
@@ -279,7 +283,8 @@ export function createChaseCamera(camera, heightAt) {
     const speedFactor = Math.min(1, speed / TOP_SPEED);
     const amplitude =
       mode.shake * (ROAD_SHAKE * speedFactor * speedFactor + SLIP_SHAKE * slip * Math.min(1, speed / 10)) +
-      IMPACT_SHAKE * impactShake;
+      IMPACT_SHAKE * impactShake +
+      (vehicle?.boostActive ? BOOST_SHAKE : 0);
     // No shake at a standstill: the parked view must be perfectly still to accumulate.
     if (amplitude < 1e-6) return;
     shakeTime += dt;
@@ -302,7 +307,7 @@ export function createChaseCamera(camera, heightAt) {
     else updateFollow(mode, carPose, vehicle, speed, dt);
     applyShake(mode, vehicle, speed, dt);
 
-    const targetFov = fovFor(baseFov, mode, speed, vehicle ? vehicle.longG : 0, camera.aspect);
+    const targetFov = fovFor(baseFov, mode, speed, vehicle ? vehicle.longG : 0, camera.aspect, Boolean(vehicle?.boostActive));
     fov = initialised ? fov + (targetFov - fov) * (1 - Math.exp(-FOV_RESPONSE * dt)) : targetFov;
     // Land exactly on the target so a parked view stops changing and can accumulate.
     if (Math.abs(targetFov - fov) < 0.01) fov = targetFov;

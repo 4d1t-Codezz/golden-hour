@@ -271,6 +271,8 @@ async function main() {
   });
   let tierKey = ui.settings.quality;
   let motionBlurAmount = 1;
+  // Eases the boost screen effect in and out instead of snapping it on.
+  let boostEffect = 0;
   let dynamicScale = null;
   let lastGpuSample = null;
   let smoothedFrameMs = 16.7;
@@ -684,6 +686,8 @@ async function main() {
     placeCar();
     exhaust.update(car.boostActive, raceTime, ui.model);
     ui.setBoost(car.boostActive);
+    audio.setBoost(car.boostActive);
+    boostEffect += ((car.boostActive ? 1 : 0) - boostEffect) * (1 - Math.exp(-(car.boostActive ? 9 : 5) * dt));
 
     const tunnelFactor = tunnel.tunnelFactorAt(car.x, car.y + 1, car.z);
     carModel.setLights({
@@ -866,6 +870,7 @@ async function main() {
         time: sharedUniforms.uTime.value,
         motionBlur: parked ? 0 : motionBlurAmount,
         grain: GRAIN_AMOUNT,
+        boost: parked ? 0 : boostEffect,
         meterSync: scriptedClock,
       }),
     );

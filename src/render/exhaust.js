@@ -31,6 +31,46 @@ export function createExhaust() {
       }
     `,
   });
+  // The flame planes point straight back, so from the chase camera they are nearly edge-on. A
+  // camera-facing fireball at each tip is what the player actually sees from behind.
+  const ball = new T.PlaneGeometry(1, 1);
+  const glow = new T.ShaderMaterial({
+    uniforms: withShared({ burst:{value:0}, age:{value:0}, size:{value:.5} }),
+    transparent:true, depthWrite:false, blending:T.CustomBlending,
+    blendSrc:T.SrcAlphaFactor, blendDst:T.OneFactor,
+    blendSrcAlpha:T.ZeroFactor, blendDstAlpha:T.OneFactor,
+    vertexShader:`
+      uniform float size;
+      varying vec2 ballUv;
+      void main(){
+        ballUv=uv-.5;
+        vec4 view=modelViewMatrix*vec4(0.,0.,0.,1.);
+        // Pull toward the camera so the bumper does not clip the fireball.
+        view.xyz+=normalize(-view.xyz)*.35;
+        gl_Position=projectionMatrix*(view+vec4(position.xy*size,0.,0.));
+      }
+    `,
+    fragmentShader:`
+      ${LIGHTING_GLSL}
+      varying vec2 ballUv;
+      uniform float burst,age;
+      void main(){
+        float r=length(ballUv)*2.;
+        float flicker=.8+.2*sin(age*71.+ballUv.x*9.)*sin(age*43.+ballUv.y*7.);
+        float core=exp(-r*r*9.);
+        float halo=exp(-r*r*2.6)*(1.-smoothstep(.7,1.,r));
+        vec3 c=vec3(2.6,.75,.12)*halo+vec3(1.4,2.2,4.2)*core;
+        gl_FragColor=vec4(finalColor(c*flicker,1.).rgb,clamp((halo*.85+core)*burst,0.,1.));
+      }
+    `,
+  });
+  for (const side of [-1,1]) {
+    const fireball = new T.Mesh(ball, glow);
+    fireball.userData.side = side;
+    fireball.userData.fireball = true;
+    fireball.frustumCulled = false;
+    group.add(fireball);
+  }
   for (let side of [-1,1]) {
     for (let angle of [0, Math.PI/2, Math.PI/4]) {
       const mesh = new T.Mesh(geometry, light);
@@ -39,16 +79,25 @@ export function createExhaust() {
       group.add(mesh);
     }
   }
+  // Seconds since boost fired: the flames burst long for a moment, then settle into a roar.
+  let firedAt = -1;
   return {
     group,
     update(active, age, model) {
+      if (!active) firedAt = -1;
+      else if (firedAt < 0) firedAt = age;
+      const burst = active ? Math.exp(-(age - firedAt) * 6) : 0;
       group.visible = active;
       light.uniforms.age.value=age;
-      light.uniforms.burst.value=active ? .9 : 0;
+      light.uniforms.burst.value=active ? 1 : 0;
+      glow.uniforms.age.value=age;
+      glow.uniforms.burst.value=active ? 1 : 0;
+      glow.uniforms.size.value=.42+.38*burst+.06*Math.sin(age*37.);
       for (const mesh of group.children) {
         const x = ({m4:.53,gt3:.125,svj:.21,'720s':.29})[model] ?? .34;
         mesh.position.set(mesh.userData.side*x, ({svj:.49,'720s':.64})[model] ?? .25, model==='m4' ? -2.2 : -2.26);
-        mesh.scale.z = .8 + .22*Math.sin(age*23+mesh.userData.side);
+        mesh.scale.z = 1.25 + .3*Math.sin(age*23+mesh.userData.side) + 1.1*burst;
+        mesh.scale.x = 1.2 + .5*burst;
       }
     },
   };
