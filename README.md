@@ -77,6 +77,8 @@ npm run build   # static site in dist/ (what GitHub Pages serves)
 
 Press a controller button after opening the page so the browser can detect it. Touch controls support steering and pedals simultaneously. Hold the brake after stopping to reverse. Speeds are shown in mph. Boost consumes the HUD reserve and recharges when released. In 3D, boost adds exhaust flames and motion lines at the sides of the screen.
 
+![BMW M4 during a boost on I-10](screenshots/m4-boost-1.4.jpg)
+
 ## Rendering and assets
 
 The renderer combines temporal upscaling, volumetric light shafts, a shadow atlas and wet-road reflections. Sunset and night settings adjust the sky, haze, street lamps, headlights and office lighting. The time stays fixed while you drive. [Sol](https://www.overtake.gg/downloads/sol.24914/) for Assetto Corsa was a lighting reference. All weather runs in Three.js.

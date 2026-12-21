@@ -1261,14 +1261,13 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
         file: 'bmw_m4.glb', wheelSpan: [.77,.366,1.295,-1.348],
         scale: [.228,.238,.231], shift: [.673,0,-.08],
         wheel: /rim|caliper/,
-        roles: name => (/body15|zx1/.test(name)) ? 'paint'
+        roles: name => (/body15|zx1|livery/.test(name)) ? 'paint'
           : name.includes('windows') ? 'glass'
           : name.includes('redlight') ? PART.TAIL_LIGHT
           : name.includes('led') ? PART.DRL
           : name.includes('headlight') ? 'lens'
           : name.includes('logo') ? PART.BADGE
           : name.includes('chrome') ? PART.DARK_CHROME : PART.SATIN_BLACK,
-        skip: /livery/,
       },
       svj: {
         file: 'aventador-svj.glb', wheelSpan: [.89,.345,1.25,-1.25],

@@ -12,11 +12,11 @@ for obj in list(bpy.context.scene.objects):
     if obj.type != 'MESH':
         continue
     source = obj.active_material.name.lower()
-    if any(name in source for name in ('livery','engine','dash')):
+    if any(name in source for name in ('engine','dash')):
         bpy.data.objects.remove(obj, do_unlink=True)
         continue
     role = 'trim'
-    for fragment,name in [('body15','paint'),('windows','glass'),('rim001','rubber'),
+    for fragment,name in [('body15','paint'),('livery','paint'),('zx1','paint'),('windows','glass'),('rim001','rubber'),
                           ('rim1','alloy'),('redlight','tail'),('led','lamps'),('logo','alloy')]:
         if fragment in source:
             role = name
@@ -27,9 +27,10 @@ for obj in list(bpy.context.scene.objects):
     bpy.ops.object.select_all(action='DESELECT')
     obj.select_set(True)
     triangles = sum(len(p.vertices)-2 for p in obj.data.polygons)
-    if triangles > 320:
+    target = 2200 if role == 'paint' else 320
+    if triangles > target:
         decimate = obj.modifiers.new('Traffic triangle budget','DECIMATE')
-        decimate.ratio = max(.032, min(.65, 320 / triangles))
+        decimate.ratio = max(.032, target / triangles)
         bpy.ops.object.modifier_apply(modifier=decimate.name)
 
 bpy.ops.export_scene.gltf(filepath=str(Path(sys.argv[2]).resolve()),export_format='GLB')
