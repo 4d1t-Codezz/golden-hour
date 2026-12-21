@@ -20,7 +20,7 @@ const CORNERS = [
   { key: 'RR', name: 'Rear-right', side: 'right', x: 0.77, z: -1.228, front: false },
 ];
 
-// Energy reference: an impact at this normal speed (m/s, ~58 km/h) above a zone's threshold adds
+// Energy reference: an impact at this normal speed (m/s, ~36 mph) above a zone's threshold adds
 // one "unit" of damage, which the exponential accumulation turns into ~63% severity.
 const REFERENCE_SPEED = 16;
 // Contacts influence a wheel corner within roughly a wheel's diameter.
@@ -110,7 +110,7 @@ export function createDamage() {
 
   function reset() {
     zones.clear();
-    for (const spec of ZONES) zones.set(spec.zone, { severity: 0, worstGain: 0, worstKmh: 0, worstKind: null, label: null });
+    for (const spec of ZONES) zones.set(spec.zone, { severity: 0, worstGain: 0, worstMph: 0, worstKind: null, label: null });
     coolantTemp = COOLANT_NORMAL;
   }
   reset();
@@ -194,7 +194,7 @@ export function createDamage() {
     if (speed === 0) return;
     const [normalX, normalZ] = localNormal(impact);
     const weights = zoneWeights(impact.localX ?? 0, impact.localZ ?? 0, normalX, normalZ);
-    const kmh = speed * 3.6;
+    const mph = speed / .44704;
     const hit = [];
     for (const spec of ZONES) {
       const weight = weights[spec.zone];
@@ -208,13 +208,13 @@ export function createDamage() {
       // The text names the hit that did the most harm to this zone, not merely the fastest one.
       if (gain >= state.worstGain) {
         state.worstGain = gain;
-        state.worstKmh = kmh;
+        state.worstMph = mph;
         state.worstKind = impact.kind ?? null;
       }
       hit.push(spec.zone);
     }
     if (speed >= IMPACT_EVENT_MIN_SPEED) {
-      events.push({ type: 'impact', speedKmh: Math.round(kmh), kind: impact.kind ?? null, zones: hit });
+      events.push({ type: 'impact', speedKmh: Math.round(speed * 3.6), speedMph: Math.round(mph), kind: impact.kind ?? null, zones: hit });
     }
     for (const zone of hit) {
       const state = zones.get(zone);
@@ -237,27 +237,27 @@ export function createDamage() {
   function cause(zone) {
     const state = zones.get(zone);
     const what = KIND_PHRASES[state.worstKind] ?? 'an obstacle';
-    return { kmh: Math.round(state.worstKmh), what };
+    return { mph: Math.round(state.worstMph), what };
   }
 
   function describe(zone) {
     const sev = severity(zone);
     const band = severityLabel(sev);
-    const { kmh, what } = cause(zone);
-    if (zone === 'front') return describeFront(sev, band, kmh, what);
-    if (zone === 'rear') return describeRear(sev, band, kmh, what);
-    if (zone === 'bodyLeft' || zone === 'bodyRight') return describePanels(zone, sev, band, kmh, what);
-    if (zone === 'engine') return describeEngine(sev, band, kmh, what);
+    const { mph, what } = cause(zone);
+    if (zone === 'front') return describeFront(sev, band, mph, what);
+    if (zone === 'rear') return describeRear(sev, band, mph, what);
+    if (zone === 'bodyLeft' || zone === 'bodyRight') return describePanels(zone, sev, band, mph, what);
+    if (zone === 'engine') return describeEngine(sev, band, mph, what);
     const corner = CORNERS.find((candidate) => zone.endsWith(candidate.key));
-    if (zone.startsWith('suspension')) return describeSuspension(corner, band, kmh, what);
-    return describeTyre(corner, band, kmh, what);
+    if (zone.startsWith('suspension')) return describeSuspension(corner, band, mph, what);
+    return describeTyre(corner, band, mph, what);
   }
 
-  function describeFront(sev, band, kmh, what) {
+  function describeFront(sev, band, mph, what) {
     if (band === 'Minor') {
       return {
         title: 'Front bumper scuffed',
-        detail: `Scraped ${what} at ${kmh} km/h: paint and splitter marks only, no effect on performance.`,
+        detail: `Scraped ${what} at ${mph} mph: paint and splitter marks only, no effect on performance.`,
         fix: FIX_COSMETIC,
       };
     }
@@ -265,7 +265,7 @@ export function createDamage() {
     if (coolantLeak() === 0) {
       return {
         title: 'Front bumper cracked, radiators dented',
-        detail: `Hit ${what} at ${kmh} km/h: less air reaches the front radiators, so the engine runs hot; power -${power}%.`,
+        detail: `Hit ${what} at ${mph} mph: less air reaches the front radiators, so the engine runs hot; power -${power}%.`,
         fix: FIX_MECHANICAL,
       };
     }
@@ -276,16 +276,16 @@ export function createDamage() {
         : `coolant at ${temp} °C and rising: the engine will overheat if you keep pushing`;
     return {
       title: band === 'Critical' ? 'Radiators destroyed' : 'Radiator punctured',
-      detail: `Coolant leaking after a ${kmh} km/h impact with ${what}; power -${power}%, ${heat}.`,
+      detail: `Coolant leaking after a ${mph} mph impact with ${what}; power -${power}%, ${heat}.`,
       fix: coolantTemp >= COOLANT_OVERHEAT ? FIX_OVERHEAT : FIX_MECHANICAL,
     };
   }
 
-  function describeRear(sev, band, kmh, what) {
+  function describeRear(sev, band, mph, what) {
     if (band === 'Minor') {
       return {
         title: 'Rear bumper scuffed',
-        detail: `Touched ${what} at ${kmh} km/h: cosmetic marks only, no effect on performance.`,
+        detail: `Touched ${what} at ${mph} mph: cosmetic marks only, no effect on performance.`,
         fix: FIX_COSMETIC,
       };
     }
@@ -294,29 +294,29 @@ export function createDamage() {
     if (exhaust > 0) parts.push(`crushed exhaust, power ${loss(exhaust)}`);
     return {
       title: exhaust > 0 ? 'Rear diffuser and exhaust damaged' : 'Rear diffuser damaged',
-      detail: `${kmh} km/h impact with ${what}: ${parts.join('; ')}. The rear will step out sooner in fast corners.`,
+      detail: `${mph} mph impact with ${what}: ${parts.join('; ')}. The rear will step out sooner in fast corners.`,
       fix: FIX_MECHANICAL,
     };
   }
 
-  function describePanels(zone, sev, band, kmh, what) {
+  function describePanels(zone, sev, band, mph, what) {
     const side = zone === 'bodyLeft' ? 'Left' : 'Right';
     const drag = percent(panelDrag(zone));
     if (band === 'Minor' || drag === 0) {
       return {
         title: `${side}-side panels scratched`,
-        detail: `Scraped ${what} at ${kmh} km/h: cosmetic only, no effect on handling.`,
+        detail: `Scraped ${what} at ${mph} mph: cosmetic only, no effect on handling.`,
         fix: FIX_COSMETIC,
       };
     }
     return {
       title: band === 'Moderate' ? `${side}-side panels dented` : `${side} doors and sill crushed`,
-      detail: `${kmh} km/h impact with ${what}: bent bodywork adds drag, top speed -${drag}%. Handling is unaffected.`,
+      detail: `${mph} mph impact with ${what}: bent bodywork adds drag, top speed -${drag}%. Handling is unaffected.`,
       fix: FIX_BODYWORK,
     };
   }
 
-  function describeSuspension(corner, band, kmh, what) {
+  function describeSuspension(corner, band, mph, what) {
     const grip = loss(suspensionGripLoss(corner.key));
     const toe = corner.front ? 'Toe-out' : 'Rear toe-in lost';
     const behaviour =
@@ -334,30 +334,30 @@ export function createDamage() {
     const opening = band === 'Minor' ? 'Slight alignment change' : toe;
     return {
       title: titles[band],
-      detail: `${opening} after a ${kmh} km/h impact with ${what}: ${behaviour}; grip ${grip} on that corner.`,
+      detail: `${opening} after a ${mph} mph impact with ${what}: ${behaviour}; grip ${grip} on that corner.`,
       fix: FIX_MECHANICAL,
     };
   }
 
-  function describeTyre(corner, band, kmh, what) {
+  function describeTyre(corner, band, mph, what) {
     const grip = loss(tyreGripLoss(corner.key));
     const lower = corner.name.toLowerCase();
     if (band === 'Minor') {
       return {
         title: `${corner.name} rim scraped`,
-        detail: `Scraped the ${lower} rim on ${what} at ${kmh} km/h: the tyre bead is leaking air slowly; grip ${grip} on that corner.`,
+        detail: `Scraped the ${lower} rim on ${what} at ${mph} mph: the tyre bead is leaking air slowly; grip ${grip} on that corner.`,
         fix: FIX_TYRE,
       };
     }
     const flat = band === 'Severe' || band === 'Critical';
     return {
       title: flat ? `${corner.name} tyre flat` : `${corner.name} tyre punctured`,
-      detail: `${kmh} km/h impact with ${what} ${flat ? 'burst' : 'cut'} the ${lower} tyre: grip ${grip} on that corner, the car pulls ${corner.side} and brakes longer.`,
+      detail: `${mph} mph impact with ${what} ${flat ? 'burst' : 'cut'} the ${lower} tyre: grip ${grip} on that corner, the car pulls ${corner.side} and brakes longer.`,
       fix: FIX_TYRE,
     };
   }
 
-  function describeEngine(sev, band, kmh, what) {
+  function describeEngine(sev, band, mph, what) {
     const power = percent(engineLoss());
     const misfire = sev >= MISFIRE_SEVERITY;
     const titles = {
@@ -369,7 +369,7 @@ export function createDamage() {
     const symptom = misfire ? 'ignition damage makes it misfire' : 'the engine runs rough';
     return {
       title: titles[band],
-      detail: `The ${kmh} km/h impact with ${what} jolted the engine: ${symptom}; power -${power}%.`,
+      detail: `The ${mph} mph impact with ${what} jolted the engine: ${symptom}; power -${power}%.`,
       fix: FIX_MECHANICAL,
     };
   }

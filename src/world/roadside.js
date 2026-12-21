@@ -12,9 +12,12 @@ export function scenery() {
   const materials = new Map();
   function material(style) {
     if (materials.has(style)) return materials.get(style);
+    const normalTexture = style === 2 ? surfaceTexture('boulder-normal.jpg') : null;
+    if (normalTexture) normalTexture.colorSpace=T.NoColorSpace;
     const mat = new T.ShaderMaterial({
       uniforms: withShared({
-        finishMap: { value: surfaceTexture(style === 2 ? 'limestone.jpg' : 'concrete.jpg') },
+        rockNormal: { value: normalTexture },
+        finishMap: { value: surfaceTexture(style === 2 ? 'boulder.jpg' : 'concrete.jpg') },
       }),
       defines: { STYLE: style },
       vertexShader: `
@@ -29,7 +32,7 @@ export function scenery() {
       ${LIGHTING_GLSL}
       ${GROUND_NOISE_GLSL}
       varying vec3 p,n,tint,local;
-      uniform sampler2D finishMap;
+      uniform sampler2D finishMap, rockNormal;
       void main(){
         if(uPass==PASS_SHADOW){gl_FragColor=vec4(1.);return;}
         vec3 N=normalize(n), color=tint, emission=vec3(0.);
@@ -68,8 +71,18 @@ export function scenery() {
           color*=.8+.25*grain+.13*valueNoise(coord*.6);
         #endif
         #if STYLE==2 || STYLE==0
-          vec2 uv=abs(N.y)>.6?p.xz:vec2(abs(N.z)>.63?p.x:p.z,p.y);
+          vec3 weights=pow(abs(N),vec3(5.));
+          weights/=max(.001,weights.x+weights.y+weights.z);
+          vec2 sideUv=vec2(p.z,p.y)*.58, endUv=vec2(p.x,p.y)*.58, topUv=p.xz*.58;
+          vec2 uv=abs(N.y)>.6?topUv:abs(N.z)>.63?endUv:sideUv;
           vec3 photo=texture2D(finishMap,uv*.54).rgb;
+          #if STYLE==2
+            photo=texture2D(finishMap,sideUv).rgb*weights.x + texture2D(finishMap,topUv).rgb*weights.y
+              +texture2D(finishMap,endUv).rgb*weights.z;
+            vec3 remap=texture2D(rockNormal,uv).xyz*2.-1.;
+            vec3 tangent=normalize(cross(N,abs(N.y)>.96?vec3(1.,0.,0.):vec3(0.,1.,0.)));
+            N=normalize(N+(tangent*remap.x+cross(N,tangent)*remap.y)*.43);
+          #endif
           color=mix(color,color*(.34+photo*2.4),.67*(1.-smoothstep(40.,230.,distance(cameraPosition,p))));
         #endif
         vec3 c=shadeDiffuse(color,N,p,.8)+emission;
@@ -113,7 +126,7 @@ export function scenery() {
 
 export function cuttings(track) {
   const { put, finish } = scenery();
-  for (let s = 0; s < track.length; s += 2) {
+  for (let s = 0; s < track.length; s += 2.45) {
     const bounds = track.boundsAt(s);
     if (track.sectionAt(s).kind === 'tunnel') continue;
     for (const side of [-1, 1]) {
@@ -122,18 +135,18 @@ export function cuttings(track) {
       const height = 2.6 + 1.1 * Math.cos(s * 0.051) + 0.48 * Math.sin(s * 0.23);
       const base = track.lanePose(s, side * (edge + 2.15));
       put(0, base.x, base.y + height * 0.28, base.z, 1.65, height * 1.12, 2.3, base.heading, 0x46453a);
-      for (let j = 0; j < 4; j++) {
-        const p = track.lanePose(s + Math.sin(s + j) * 0.6, side * (edge + 1.09 + j * 0.13));
+      for (let j = 0; j < 3; j++) {
+        const p = track.lanePose(s + Math.sin(s * 11.17 + j * 2.3) * 1.05, side * (edge + 1.09 + j * 0.13));
         put(
           2,
           p.x,
-          p.y + height * j * 0.27,
+          p.y + height * j * 0.36,
           p.z,
-          2.39,
-          1.51 + 0.24 * Math.cos(s + j),
-          3.35,
-          p.heading,
-          [0x726e63, 0x59554e, 0x888276, 0x686359][(s / 2 + j) % 4],
+          2.31 + .42*Math.sin(s*6.1+j),
+          1.78 + 0.43 * Math.cos(s * 3.7 + j),
+          3.18 + .65*Math.cos(s*2.1+j),
+          p.heading+.31*Math.sin(s*5.1+j),
+          [0x726e63, 0x59554e, 0x888276, 0x686359][(Math.floor(s/2.45)+j) % 4],
           0.22 * Math.sin(s * 7 + j),
           side * 0.18,
         );

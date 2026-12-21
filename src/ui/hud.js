@@ -36,19 +36,20 @@ export function createHud(container, { onTierChange }) {
   const lapTime = el('span', { class: 'ui-hud-laptime' });
   const bestTime = el('span', { class: 'ui-hud-best' });
   const speed = el('span', { class: 'ui-hud-speed-value', text: '0' });
-  const units = el('span', { class: 'ui-hud-speed-unit', text: 'km/h' });
+  const units = el('span', { class: 'ui-hud-speed-unit', text: 'mph' });
   const gear = el('span', { class: 'ui-hud-gear-value', text: 'N' });
   const revFill = el('span', { class: 'ui-hud-rev-fill' });
   const revRed = el('span', { class: 'ui-hud-rev-red' });
   const lights = el('span', { class: 'ui-hud-lights', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'));
   const silhouette = createSilhouette('is-hud');
 
+  const boostBar = el('progress', {class:'ui-boost-bar', max:1, value:1, 'aria-label':'Boost charge'});
   const points=el('div',{class:'ui-points'});
   const setPoints=textSetter(points);
   const cluster = el(
     'div',
     { class: 'ui-hud', 'aria-hidden': 'true' },
-    advisory, points,
+    advisory, points, boostBar,
     el('div', { class: 'ui-hud-top' }, section, lapCount),
     el('div', { class: 'ui-hud-times' }, lapTime, bestTime),
     el(
@@ -68,7 +69,7 @@ export function createHud(container, { onTierChange }) {
   const setSpeed = textSetter(speed);
   const setUnitsText = textSetter(units);
   const setGear = textSetter(gear);
-  let unitSetting = 'kmh';
+  let unitSetting = 'mph';
   let lastShiftEvent = null;
   let lastLightLevel = -1;
   let lastLapRefresh = 0;
@@ -76,6 +77,7 @@ export function createHud(container, { onTierChange }) {
 
   function updateDriving(state, now = performance.now()) {
     if (cluster.hidden) return;
+    if (state.boost !== undefined) boostBar.value = state.boost;
     setSpeed(String(Math.round(speedInUnits(state.speed, unitSetting))));
     setUnitsText(unitLabel(unitSetting));
 
@@ -155,7 +157,7 @@ export function createHud(container, { onTierChange }) {
       ? info.accumulated >= info.accumulationTarget
         ? `parked · converged ${info.accumulationTarget}/${info.accumulationTarget} (idle)`
         : `parked · accumulating ${info.accumulated}/${info.accumulationTarget}`
-      : `driving · ${(Math.abs(info.speed) * 3.6).toFixed(0)} km/h`;
+      : `driving · ${(Math.abs(info.speed) / .44704).toFixed(0)} mph`;
     const lines = [
       `fps     ${info.fps.toFixed(0)}  (${info.cpuMs.toFixed(1)} ms frame)`,
       `gpu     ${gpu}`,

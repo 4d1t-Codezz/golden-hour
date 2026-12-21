@@ -44,27 +44,20 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
   let model = 'gt3';
   try {
     const value = storage?.getItem('drive.model');
-    if (['sera', 'corsa', 'gt3', 'm4'].includes(value)) model = value;
+    if (['sera', 'corsa', 'gt3', 'm4', 'svj', '720s'].includes(value)) model = value;
   } catch {}
-  const selector = segmented(
-    [
-      { value: 'sera', label: 'Vela GT' },
-      { value: 'corsa', label: 'Vela Corsa' },
-      { value: 'gt3', label: '911 GT3 RS' },
-      { value: 'm4', label: 'M4 Competition' },
-    ],
-    model,
-    (next) => {
-      model = next;
-      onModel(next);
-      try {
-        storage?.setItem('drive.model', model);
-      } catch {
-        onToast?.('Car selected for this session');
-      }
-    },
-    'Car',
-  );
+  const selector = el('select', {class:'ui-select ui-model-select', 'aria-label':'Car'});
+  for (const [value,label] of [['gt3','911 GT3 RS'], ['m4','M4 Competition'],
+    ['svj','Aventador SVJ'], ['720s','720S'], ['sera','Vela GT'], ['corsa','Vela Corsa']]) {
+    selector.append(el('option',{value,text:label}));
+  }
+  selector.value = model;
+  selector.addEventListener('change', () => {
+    model = selector.value;
+    onModel(model);
+    try { storage?.setItem('drive.model',model); }
+    catch { onToast?.('Car selected for this session'); }
+  });
   let saved = loadLivery(storage);
   let livery = { ...saved };
 
@@ -134,7 +127,7 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
   const body = el(
     'div',
     { class: 'ui-garage-body' },
-    group('Car', selector.element),
+    group('Car', selector),
     group('Presets', presets),
     group(
       'Paint',

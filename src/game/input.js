@@ -7,7 +7,8 @@ const BRAKE_KEYS = ['KeyS', 'ArrowDown'];
 const LEFT_KEYS = ['KeyA', 'ArrowLeft'];
 const RIGHT_KEYS = ['KeyD', 'ArrowRight'];
 const HANDBRAKE_KEYS = ['Space'];
-const DRIVING_KEYS = new Set([...THROTTLE_KEYS, ...BRAKE_KEYS, ...LEFT_KEYS, ...RIGHT_KEYS, ...HANDBRAKE_KEYS]);
+const BOOST_KEYS = ['ShiftLeft', 'ShiftRight'];
+const DRIVING_KEYS = new Set([...THROTTLE_KEYS, ...BRAKE_KEYS, ...LEFT_KEYS, ...RIGHT_KEYS, ...HANDBRAKE_KEYS, ...BOOST_KEYS]);
 const ACTION_KEYS = new Set(['KeyR', 'KeyC', 'KeyH', 'Digit1', 'Digit2', 'Digit3', 'Digit4']);
 
 // Standard Gamepad API layout (https://w3c.github.io/gamepad/#remapping).
@@ -135,6 +136,7 @@ export function createInput(target = window) {
   const pressed = [];
   const padButtonsDown = new Set();
   let padControls = null;
+  let padBoost = false;
   let filtered = { throttle: 0, brake: 0, steer: 0 };
 
   target.addEventListener('keydown', (event) => {
@@ -159,6 +161,7 @@ export function createInput(target = window) {
   function pollGamepad() {
     const pad = firstGamepad();
     padControls = controlsFromGamepad(pad);
+    padBoost = pad && buttonValue(pad, 5) > 0.5;
     for (const [button, code] of PAD_ACTIONS) {
       const down = pad ? buttonValue(pad, button) > 0.5 : false;
       if (down && !padButtonsDown.has(button)) pressed.push(code);
@@ -187,7 +190,7 @@ export function createInput(target = window) {
       taps.clear();
       const raw = mergeControls(keys, padControls);
       filtered = filterControls(filtered, raw, dt, speed);
-      return { ...filtered, handbrake: raw.handbrake };
+      return { ...filtered, handbrake: raw.handbrake, boost: Boolean(padBoost || BOOST_KEYS.some(code => active.has(code))) };
     },
     /** True while any driving key or gamepad control is held: parked accumulation must wait for hands off. */
     isDriving: () => touch.size > 0 || held.size > 0 || padControls !== null,

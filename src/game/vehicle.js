@@ -331,6 +331,8 @@ export function createVehicle(x, z, heading) {
     shiftCooldown: 0,
     throttleMemory: 0,
     limiterCut: false,
+    boostCharge: 1,
+    boostActive: false,
     spinRpm: 0,
     accelX: 0,
     accelY: 0,
@@ -343,9 +345,16 @@ export function createVehicle(x, z, heading) {
 }
 
 /** Puts the car at rest at a new pose, keeping its modifiers (damage) and counters. */
-export function resetVehicle(car, x, z, heading) {
+export const RECOVERY_SPEED = 20 * .44704;
+export function resetVehicle(car, x, z, heading, speed = 0) {
   const fresh = createVehicle(x, z, heading);
   for (const key of ['modifiers', 'assists', 'shiftEvent', 'impactCount']) fresh[key] = car[key];
+  // Recovery keeps a rolling start while teleports and a new run remain stationary.
+  fresh.speed = speed;
+  fresh.vx = Math.sin(heading)*speed;
+  fresh.vz = Math.cos(heading)*speed;
+  fresh.gear = speed > 0 ? 1 : 0;
+  fresh.boostCharge = car.boostCharge ?? 1;
   Object.assign(car, fresh);
   return car;
 }
@@ -597,6 +606,9 @@ function substep(car, pedals, mods, grip, env, h) {
   updateGearbox(car, pedals, h);
   updateEngine(car, pedals, h);
   let drive = driveForce(car, pedals, mods);
+  if (car.boostActive && !car.limiterCut && car.gear > 0) {
+    drive += 3200 * mods.powerScale * (1 - smoothstep(63, 88, u));
+  }
 
   let escWheel = -1;
   let escStrength = 0;
@@ -824,7 +836,11 @@ export function stepVehicle(car, input, dt, surfaceGrip = 1, env = null) {
   const h = total / steps;
   const grip = clamp(finiteOr(surfaceGrip, 1), 0, 1);
   const mods = readModifiers(car);
-  const pedals = selectDirection(car, input || {}, total);
+  const useBoost = Boolean(input?.boost) && (input.brake || 0) < .15 && !input.handbrake && car.speed >= 0;
+  car.boostActive = useBoost && car.boostCharge > .005;
+  car.boostCharge = clamp(car.boostCharge + (car.boostActive ? -total / 4.5 : useBoost ? 0 : total / 10), 0, 1);
+  const controls = car.boostActive ? { ...input, throttle: Math.max(input.throttle || 0, .78) } : input;
+  const pedals = selectDirection(car, controls || {}, total);
   pedals.steer = clamp(finiteOr(input?.steer, 0), -1, 1);
   car.throttle = pedals.throttle;
   car.brake = pedals.brake;

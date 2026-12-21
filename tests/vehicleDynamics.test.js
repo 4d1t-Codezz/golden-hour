@@ -317,3 +317,27 @@ test('random inputs, road profiles and wall hits never produce NaN', () => {
     assert.ok(car.tyreSlip.every(Number.isFinite));
   }
 });
+
+test('a rolling reset preserves a 20 mph forward velocity', async () => {
+  const { resetVehicle, RECOVERY_SPEED } = await import('../src/game/vehicle.js');
+  const car = createVehicle();
+  resetVehicle(car, 10, 20, Math.PI / 2, RECOVERY_SPEED);
+  assert.equal(car.speed / .44704, 20);
+  assert.ok(Math.abs(car.vx - RECOVERY_SPEED) < 1e-10);
+  assert.ok(Math.abs(car.vz) < 1e-10);
+});
+
+test('held boost adds acceleration, drains the charge and recovers when released', () => {
+  const boosted = carAt(65, 2);
+  const stock = carAt(65, 2);
+  for (let i = 0; i < 90; i++) {
+    stepVehicle(boosted, { throttle: 1, boost: true }, 1 / 60);
+    stepVehicle(stock, { throttle: 1 }, 1 / 60);
+  }
+  assert.ok(boosted.speed > stock.speed + 1);
+  const remaining = boosted.boostCharge;
+  assert.ok(remaining < .8 && remaining > 0);
+  stepVehicle(boosted, { throttle: 0 }, .04);
+  assert.ok(boosted.boostCharge > remaining);
+  assert.equal(boosted.boostActive, false);
+});

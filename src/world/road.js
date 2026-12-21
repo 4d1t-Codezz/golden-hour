@@ -1,3 +1,4 @@
+import { surfaceTexture } from './surfaceTexture.js';
 import * as THREE from 'three';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
@@ -24,7 +25,7 @@ const roadFragmentShader = /* glsl */ `
 ${LIGHTING_GLSL}
 ${GROUND_NOISE_GLSL}
 
-uniform sampler2D uAsphalt;
+uniform sampler2D uAsphalt, uAsphaltNormal;
 uniform sampler2D uMirrorMap;
 uniform mat4 uMirrorMatrix;
 uniform float uMirrorEnabled;
@@ -279,7 +280,8 @@ void main() {
   // Kept shallow: with a sun this low, steep micro-normals would turn the grain into noisy lighting.
   // Standing water is calm and flat: no ripples, so puddles hold a clean image.
   vec2 bumpGrad = valueNoiseGrad(world * 2.0).yz * 2.0 * 0.035 + valueNoiseGrad(world * 9.0).yz * 9.0 * 0.005;
-  vec2 slope = bumpGrad * bumpFade * (1.0 - puddle);
+  vec2 asphaltGrain = texture2D(uAsphaltNormal,world*.31).rg*2.-1.;
+  vec2 slope = (bumpGrad*.72 + .14*asphaltGrain) * bumpFade * (1.0-puddle);
   vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
 
   // --- Lighting -------------------------------------------------------------------------------
@@ -325,7 +327,7 @@ void main() {
   vec3 diffuse = shadeDiffuse(albedo, n, vWorldPos, 1.0 - 0.3 * cracks);
   vec3 color = diffuse * (1.0 - reflectWeight) + reflection * reflectWeight + glint;
 
-  if (freeway && uNight > 0.0) {
+  if (uNight > 0.0) {
     // Pools under the two rows of lamps and the two dipped beams in chassis space.
     vec3 local = (uCarMatrixInv * vec4(vWorldPos,1.)).xyz;
     float reach = smoothstep(1.,4.,local.z)*(1.-smoothstep(26.,62.,local.z));
@@ -333,7 +335,8 @@ void main() {
     float beam = exp(-spread*spread)/(1.+.002*local.z*local.z);
     vec2 lampOffset = vec2((mod(along+28.,56.)-28.) / 13., (absAcross-8.) / 5.5);
     float pool = exp(-dot(lampOffset,lampOffset));
-    color += uNight*albedo*(vec3(.59,.66,.75)*beam*reach+vec3(1.35,.96,.58)*pool);
+    vec3 light = vec3(.91,1.01,1.13)*beam*reach + vec3(2.26,1.44,.72)*pool*float(freeway);
+    color += uNight*(albedo*light + light*.021*(.12 + .88*(1.-roughness))*(.25 + .75*puddle));
   }
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);
@@ -421,15 +424,13 @@ function buildRibbonGeometry(track, start, stop) {
 export function createRoad({ track = createTrack() } = {}) {
   const { length } = track;
 
-  const surface = typeof document === 'undefined'
-    ? new THREE.DataTexture(new Uint8Array([61, 61, 61, 255]), 1, 1)
-    : new THREE.TextureLoader().load(new URL('../../assets/surfaces/asphalt.jpg', import.meta.url).href);
-  surface.wrapS = surface.wrapT = THREE.RepeatWrapping;
-  surface.colorSpace = THREE.SRGBColorSpace;
-  surface.anisotropy = 4;
+  const surface = surfaceTexture('asphalt.jpg');
+  const asphaltNormal = surfaceTexture('asphalt-normal.jpg');
+  asphaltNormal.colorSpace = THREE.NoColorSpace;
   const material = new THREE.ShaderMaterial({
     uniforms: withShared({
       uAsphalt: { value: surface },
+      uAsphaltNormal: { value: asphaltNormal },
       uMirrorMap: { value: null },
       uMirrorMatrix: { value: new THREE.Matrix4() },
       uMirrorEnabled: { value: 0 },

@@ -3,10 +3,12 @@ import { sharedUniforms as light } from './sharedLighting.js';
 // Apply before the cloud bake, terrain lighting and shadow atlas are created.
 export function setWeather(preset, freeway) {
   if (!freeway) {
-    light.uSunColor.value.setRGB(3.18, 2.87, 2.45);
-    light.uSkyAmbient.value.setRGB(.24, .285, .33);
+    light.uSunDir.value.set(-.59,.46,-.64).normalize();
+    light.uSunColor.value.setRGB(2.84, 2.55, 2.18);
+    light.uCloudCoverage.value=.36;
+    light.uSkyAmbient.value.setRGB(.21, .265, .351);
     light.uGroundAmbient.value.setRGB(.13, .139, .115);
-    light.uFogColor.value.setRGB(.29, .35, .41);
+    light.uFogColor.value.setRGB(.275, .356, .46);
     light.uFogDensity.value = 1/2300;
   }
   if (preset === 'sunset') {
@@ -46,9 +48,9 @@ export function houstonLight({ hour, sky }) {
   light.uGroundAmbient.value.setRGB(0.026 + 0.115 * day, 0.029 + 0.104 * day, 0.049 + 0.04 * day);
   const twilight = 1 - Math.min(1, Math.abs(altitude) * 4);
   light.uFogColor.value.setRGB(
-    0.017 + day * 0.25 + 0.094 * twilight,
-    0.025 + day * 0.28 + 0.004 * twilight,
-    0.052 + day * 0.34 - 0.018 * twilight,
+    0.012 + day * 0.19 + 0.052 * twilight,
+    0.018 + day * 0.21 + 0.013 * twilight,
+    0.042 + day * 0.28 - 0.009 * twilight,
   );
   light.uFogDensity.value = 1 / (mist ? 510 : haze ? 1200 : 2150 + day * 1350);
   light.uNight.value = 1 - day * (1 - 0.37 * twilight);

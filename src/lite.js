@@ -8,7 +8,7 @@ import {loadSession,saveSession} from './game/session.js';
 import {freewayPanel} from './ui/freewayPanel.js';
 import { createTrack } from './world/track.js';
 import { createInput } from './game/input.js';
-import { createVehicle, resetVehicle, stepVehicle } from './game/vehicle.js';
+import { createVehicle, resetVehicle, stepVehicle, RECOVERY_SPEED } from './game/vehicle.js';
 import { createCollision } from './game/collision.js';
 import { createLapTimer } from './ui/lapTimer.js';
 import { formatLapTime, sectionLabel } from './ui/format.js';
@@ -33,6 +33,7 @@ export function startLite(canvas) {
     previous = 0;
   let heading = car.heading;
   const root = el('div', { class: 'ui lite', 'data-mode': 'paused' });
+  root.append(el('div', {class:'ui-boost-lines', 'aria-hidden':'true'}));
   const status = el('div', { class: 'lite-status' });
   const play = button('Drive in 2D', () => pause(false), { variant: 'is-primary', hint: 'Enter' });
   const menu = el(
@@ -73,7 +74,7 @@ export function startLite(canvas) {
   const tools = el(
     'div',
     { class: 'ui-drive-tools' },
-    button('Reset', reset),
+    button('Reset', () => reset()),
     button('Pause', () => pause(true)),
   );
   function pedal(code, text) {
@@ -107,9 +108,9 @@ export function startLite(canvas) {
       play.focus();
     }
   }
-  function reset() {
+  function reset(speed = RECOVERY_SPEED) {
     const p = track.lanePose(track.project(car.x, car.z).s);
-    resetVehicle(car, p.x, p.z, p.heading);
+    resetVehicle(car, p.x, p.z, p.heading, speed);
     heading = p.heading;
     collision.reset();
     traffic.crash();
@@ -259,6 +260,7 @@ export function startLite(canvas) {
     const grip = freeway && near.lateral >= -bound.left && near.lateral <= bound.right
       ? 1 : surfaceGripForDistance(near.distance, track.halfWidth);
     stepVehicle(car, input.controls(dt, car.speed), dt, grip, {tarmacGrip:freeway ? 1 : 1.09});
+    root.classList.toggle('is-boosting',car.boostActive);
     visible=traffic.update(dt,car);
     if(collision.step(car, dt,visible).length)traffic.crash();
     const point = track.project(car.x, car.z);
@@ -272,8 +274,8 @@ export function startLite(canvas) {
     status.textContent =
       sectionLabel(track.sectionAt(point.s).kind) +
       '  ·  ' +
-      Math.round(Math.abs(car.speed) * 3.6) +
-      ' km/h\nLap ' +
+      Math.round(Math.abs(car.speed) / .44704) +
+      ' mph\nLap ' +
       lap.lap +
       '   ' +
       formatLapTime(lap.current)+'  ·  '+traffic.score().points+' pts';

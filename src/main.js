@@ -1,3 +1,4 @@
+import { createExhaust } from './render/exhaust.js';
 import { createRooms } from './game/rooms.js';
 import { HOUSTON_START } from './world/houstonTrack.js';
 import {loadSession,saveSession,sessionSettings} from './game/session.js';
@@ -8,7 +9,7 @@ import { sharedUniforms } from './render/sharedLighting.js';
 import { jitterSequence } from './core/halton.js';
 import { CPU_FALLBACK_TARGET_MS, QUALITY_TIERS, budgetScale, DynamicScale, frameCostSample } from './core/quality.js';
 import { upcomingBend } from './game/bends.js';
-import { createVehicle, resetVehicle, stepVehicle } from './game/vehicle.js';
+import { createVehicle, resetVehicle, stepVehicle, RECOVERY_SPEED } from './game/vehicle.js';
 import { createInput } from './game/input.js';
 import { createChaseCamera } from './game/chaseCamera.js';
 import { createCollision } from './game/collision.js';
@@ -253,7 +254,9 @@ async function main() {
   const start = track.lanePose(startS);
   const car = createVehicle(start.x, start.z, start.heading);
   let traffic=createTraffic(track,startS,freeway,freeway?session:undefined);
-  const fleet=await createFleet();
+  const fleet = await createFleet(probe.texture);
+  const exhaust = createExhaust();
+  carModel.group.add(exhaust.group);
   fleet.update(traffic.update(0,car));
   scene.add(fleet.group);
   if(!freeway)scene.add(cuttings(track));
@@ -378,9 +381,9 @@ async function main() {
   }
 
   /** Puts the car at rest in the right-hand lane at arc length s; damage is kept. */
-  function placeOnRoad(s, lateral) {
+  function placeOnRoad(s, lateral, speed = 0) {
     const pose = track.lanePose(s, lateral);
-    resetVehicle(car, pose.x, pose.z, pose.heading);
+    resetVehicle(car, pose.x, pose.z, pose.heading, speed);
     input.reset();
     collision.reset();
     sparks.reset();
@@ -394,7 +397,7 @@ async function main() {
   }
 
   function resetToRoad() {
-    placeOnRoad(track.project(car.x, car.z).s);
+    placeOnRoad(track.project(car.x, car.z).s, undefined, RECOVERY_SPEED);
     traffic.crash();
     fleet.update(traffic.update(0,car));
   }
@@ -424,6 +427,7 @@ async function main() {
     dynamicScale = null;
     if (probe.setSize(PROBE_SIZE_BY_TIER[key])) {
       carModel.setEnvMap(probe.texture, probe);
+      fleet.setEnvMap(probe.texture);
       probe.renderAll(scene, probePosition());
     }
     ui.setSetting('quality', key);
@@ -454,6 +458,7 @@ async function main() {
       redline: car.redline,
       maxRpm: car.maxRpm,
       score:traffic.score(),
+      boost: car.boostCharge,
       section: track.sectionAt(s).kind,
       bend: upcomingBend(track, s, car.speed),
       lap: lapTimer.state(raceTime),
@@ -642,6 +647,8 @@ async function main() {
     car.modifiers = damage.modifiers();
     rollDistance += car.speed * dt;
     placeCar();
+    exhaust.update(car.boostActive, raceTime, ui.model);
+    ui.setBoost(car.boostActive);
 
     const tunnelFactor = tunnel.tunnelFactorAt(car.x, car.y + 1, car.z);
     carModel.setLights({

@@ -31,6 +31,7 @@ const DRIVING_KEYS = [
   ['Brake / reverse', 'S', '↓'],
   ['Steer', 'A D', '← →'],
   ['Handbrake', 'Space'],
+  ['Boost', 'Shift'],
   ['Reset to track', 'R'],
   ['Change camera', 'C'],
   ['Pause', 'Esc'],
@@ -45,6 +46,7 @@ const PAD_KEYS = [
   ['Throttle', 'RT'],
   ['Brake / reverse', 'LT'],
   ['Handbrake', 'A'],
+  ['Boost', 'RB'],
   ['Reset to track', 'B'],
   ['Change camera', 'Y'],
   ['Pause', 'Start'],
@@ -98,6 +100,8 @@ export function createUI(options = {}) {
 
   const root = el('div', { class: 'ui', 'data-mode': 'loading' });
 
+  root.append(el('div',{class:'ui-boost-lines','aria-hidden':'true'}));
+
   // ---- Loading -------------------------------------------------------------------------------
   // index.html ships the same markup statically so it paints before any module has loaded.
   const loading =
@@ -140,7 +144,7 @@ export function createUI(options = {}) {
   }
   const pedals = el('div', {class:'ui-pedals'},
     el('div', {}, pedal('←','KeyA'), pedal('→','KeyD')),
-    el('div', {}, pedal('Brake','KeyS'), pedal('Gas','KeyW')));
+    el('div', {}, pedal('Boost','ShiftLeft'), pedal('Brake','KeyS'), pedal('Gas','KeyW')));
   root.append(toolbar, pedals);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && mode === 'driving') open('pause');
@@ -227,12 +231,13 @@ export function createUI(options = {}) {
         roomPanel ? roomButton() : null,
         button('Garage', () => open('garage')),
         button('Settings', () => open('settings')),
-        button('Controls', () => open('controls')),
-        releaseButton(),
-        button('Credits', () => open('credits')),
+        button('Help & updates', () => open('help'), {hint:'Controls and credits'}),
       ),
     ),
   );
+
+  screen('help', 'is-center', el('div',{class:'ui-panel'},header('Help & updates'),
+    el('nav',{class:'ui-menu'},button('Controls',()=>open('controls')),releaseButton(),button('Credits',()=>open('credits')))));
 
   const skies=[['golden','Golden hour','Warm sun'],['sunset','Sunset','Amber haze'],['mist','After rain','Low cloud']];
   screen('weather','is-center',el('div',{class:'ui-panel'},header('Weather','Changing the sky reloads the route'),
@@ -325,6 +330,15 @@ export function createUI(options = {}) {
           ),
           el('dt', { text: 'M4 Competition' }),
           el('dd', {}, el('a', { href: 'https://sketchfab.com/3d-models/bmw-m4-competition-m-package-5c0a2dafb1ad408d9fc9eeef9aee531b', target: '_blank', rel: 'noopener', text: 'BMW M4 Competition M Package' }), ' by SRT Performance, CC BY 4.0. Adapted materials and wheels.'),
+          el('dt', { text: 'Aventador SVJ' }),
+          el('dd', {}, el('a', {href:'https://sketchfab.com/3d-models/aventador-svj-black-ghosttm-412e5ba4c1264a4fab97660ebc0695a4',target:'_blank',rel:'noopener',text:'Aventador SVJ Black-Ghost'}), ' by SDC Performance, cleaned up by BlackCube. Adapted materials and wheels, CC BY-NC 4.0.'),
+          el('dt', { text: 'Traffic' }),
+          el('dd', {},
+            el('a', { href: 'https://sketchfab.com/3d-models/2018-honda-accord-54c227442c4b42dfbaa25e474ad9d736', target: '_blank', rel: 'noopener', text: 'Honda Accord' }), ' by roflowhale, ',
+            el('a', { href: 'https://sketchfab.com/3d-models/2025-honda-cr-v-15-vtec-turbo-cvt-91c6673859444597bf006a0ef8570005', target: '_blank', rel: 'noopener', text: 'Honda CR-V' }), ' by Palma123 JAAT, ',
+            el('a', { href: 'https://sketchfab.com/3d-models/tesla-m3-model-3a602469d7874d1397efa67182198705', target: '_blank', rel: 'noopener', text: 'Tesla Model 3' }), ' by wintrez. Adapted for the game, CC BY 4.0.',
+          ),
+          el('dd', {}, el('a', {href:'https://3dassets.dev/packs/car-park-and-road-vehicle-fleet',target:'_blank',rel:'noopener',text:'3DAssets.dev double-cab pickup'}), ' with adapted materials and geometry, CC0.'),
           el('dt', { text: 'Houston roads' }),
           el('dd', {}, el('a', { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener', text: '© OpenStreetMap contributors' }), ' under ODbL.'),
           el('dt', { text: 'Houston buildings' }),
@@ -515,6 +529,8 @@ export function createUI(options = {}) {
     } else if (event.code === 'F3') {
       setSetting('showStats', !settings.showStats);
       event.preventDefault();
+    } else if (event.target instanceof HTMLSelectElement && event.key.startsWith('Arrow')) {
+      return;
     } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       move(event.key === 'ArrowUp' ? 'up' : 'down');
       event.preventDefault();
@@ -600,6 +616,12 @@ export function createUI(options = {}) {
 
   function padHorizontal(direction) {
     const target = document.activeElement;
+    if (target instanceof HTMLSelectElement) {
+      const next = (target.selectedIndex + (direction === 'left' ? -1 : 1) + target.length) % target.length;
+      target.selectedIndex = next;
+      target.dispatchEvent(new Event('change', {bubbles:true}));
+      return;
+    }
     if (target instanceof HTMLInputElement && target.type === 'range') {
       if (direction === 'left') target.stepDown();
       else target.stepUp();
@@ -692,6 +714,7 @@ export function createUI(options = {}) {
     showMenu,
     updateRoom: state => roomPanel && roomPanel.render(state),
     hideMenus,
+    setBoost(active) { root.classList.toggle('is-boosting', active); },
     back,
     toast,
     /** Per-frame driving state; see hud.js updateDriving. Ignored while a menu is open. */

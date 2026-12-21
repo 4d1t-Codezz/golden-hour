@@ -63,7 +63,7 @@ test('a 60 km/h frontal hit damages the front and costs power', () => {
   const front = byZone(damage.report(), 'front');
   assert.equal(front.length, 1);
   assert.ok(front[0].severity >= 0.5, `front severity ${front[0].severity}`);
-  assert.match(front[0].detail, /60 km\/h/);
+  assert.match(front[0].detail, /37 mph/);
   assert.ok(damage.modifiers().powerScale < 0.95);
   // A symmetric hit must not make the car pull to one side.
   assert.ok(Math.abs(damage.modifiers().steerPull) < 1e-9);

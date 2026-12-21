@@ -22,15 +22,6 @@ export function createSettingsPanel({ settings, onChange }) {
       onInput: (value) => onChange('fov', value),
       label: 'Camera field of view',
     }),
-    units: segmented(
-      [
-        { value: 'kmh', label: 'km/h' },
-        { value: 'mph', label: 'mph' },
-      ],
-      settings.units,
-      (value) => onChange('units', value),
-      'Speed units',
-    ),
     masterVolume: slider({
       min: 0,
       max: 1,
@@ -72,7 +63,7 @@ export function createSettingsPanel({ settings, onChange }) {
       row('Motion blur', controls.motionBlur.element),
       row('Field of view', controls.fov.element),
     ),
-    group('Display', row('Speed units', controls.units.element), row('Performance stats', controls.showStats.element, 'F3')),
+    group('Display', row('Performance stats', controls.showStats.element, 'F3')),
     group(
       'Audio',
       row('Master', controls.masterVolume.element),

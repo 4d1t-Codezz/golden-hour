@@ -1,9 +1,10 @@
 export const release = {
-  version: '1.3.0',
-  title: 'Freeway Together',
+  version: '1.4.0',
+  title: 'Road & Garage',
   notes: [
-    'Create a Houston room and share the invite with friends.',
-    'Take signed exit lanes through local access roads and merge back onto the freeway.',
-    'New traffic materials, textured buildings and terrain, and revised Alpine handling.',
+    'Drive the Aventador SVJ or the new 720S from the garage.',
+    'Houston traffic includes the Accord, CR-V, Model 3 and a double-cab pickup.',
+    'Hold Shift or RB to boost. R resets to the road at 20 mph.',
+    'Alpine has photographed foliage, bark, and rock detail with revised lighting.',
   ],
 };

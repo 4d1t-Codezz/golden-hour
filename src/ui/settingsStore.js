@@ -4,14 +4,14 @@ import { QUALITY_TIERS } from '../core/quality.js';
 
 export const STORAGE_KEY = 'drive.settings.v1';
 export const FOV_RANGE = Object.freeze({ min: 35, max: 75, step: 1 });
-export const UNITS = Object.freeze(['kmh', 'mph']);
+export const UNITS = Object.freeze(['mph']);
 
 export const DEFAULT_SETTINGS = Object.freeze({
   quality: 'auto',
   motionBlur: true,
   // Matches the long lens main.js has always used.
   fov: 42,
-  units: 'kmh',
+  units: 'mph',
   masterVolume: 0.8,
   engineVolume: 1,
   effectsVolume: 0.85,

@@ -1,3 +1,4 @@
+import { surfaceTexture } from './surfaceTexture.js';
 import * as THREE from 'three';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { TravelTrigger } from '../core/schedule.js';
@@ -133,6 +134,7 @@ float valueNoise3(vec3 p) {
   return mix(mix(a, b, u.y), mix(c, d, u.y), u.z);
 }
 
+uniform sampler2D uBarkPhoto;
 void main() {
   if (vFade < 1.0 && vFade < interleavedGradientNoise(gl_FragCoord.xy)) discard;
   if (uPass == PASS_SHADOW) {
@@ -180,6 +182,8 @@ void main() {
   float moss = smoothstep(0.55, 0.85, 0.55 * shadedSide + 0.45 * nearGround + 0.35 * (valueNoise3(vec3(p * 4.0, h * 1.5)) - 0.5));
   moss *= species == 2 ? 0.4 : 1.0;
   albedo = mix(albedo, vec3(0.04, 0.055, 0.016), moss);
+  vec3 bark = texture2D(uBarkPhoto, p*vec2(.92,.58)).rgb;
+  albedo *= mix(vec3(.71),.42+bark*3.,species==2?.49:.77);
 
   // Furrow relief turns the surface around the trunk, so plates catch the light and furrows do not.
   n = normalize(n + around * (relief - 0.5) * 0.9);
@@ -239,6 +243,7 @@ attribute vec4 aCrown;   // crown centre x, y, z, crown radius
 uniform vec4 uCardRects[${CANOPY_CARD_KINDS.length}];
 
 varying vec2 vUv;
+varying vec2 photoUv;
 varying vec3 vWorldPos;
 varying vec3 vPlaneNormal;
 varying vec3 vCrownCentre;
@@ -258,6 +263,7 @@ void main() {
     worldPos += vec3(sin(phase), 0.3 * sin(phase * 1.7), cos(phase * 0.8)) * 0.04 * (0.4 + length(position)) * aCenter.w * 0.25;
   }
 
+  photoUv=vec2((aOrient.z+mix(.009,.991,uv.x))/3.,uv.y);
   vUv = mix(uCardRects[int(aOrient.z + 0.5)].xy, uCardRects[int(aOrient.z + 0.5)].zw, uv);
   vWorldPos = worldPos;
   vPlaneNormal = orientCard(normal, yaw, pitch);
@@ -275,8 +281,11 @@ ${FOLIAGE_SAMPLING_GLSL}
 
 uniform sampler2D uForestColor;
 uniform sampler2D uForestShape;
+uniform sampler2D uCanopyPhoto;
+uniform float uPhotoReady;
 
 varying vec2 vUv;
+varying vec2 photoUv;
 varying vec3 vWorldPos;
 varying vec3 vPlaneNormal;
 varying vec3 vCrownCentre;
@@ -288,6 +297,12 @@ void main() {
   vec2 uvDx;
   vec2 uvDy;
   vec4 albedoSample = sampleFoliageAtlas(uForestColor, vUv, uvDx, uvDy);
+  // Close branches carry real leaf silhouettes. Beyond the canopy corridor the thick
+  // procedural atlas still meshes with the distant tree impostors.
+  float photoBlend=uPhotoReady*(1.-smoothstep(34.,96.,length(cameraPosition-vWorldPos)));
+  vec4 photo=texture2D(uCanopyPhoto,photoUv);
+  photo.a=min(1.,photo.a*1.3);
+  albedoSample.a=mix(albedoSample.a,photo.a,photoBlend*.78);
   if (foliageCoverageDiscard(albedoSample.a)) discard;
   if (vFade < 1.0 && vFade < interleavedGradientNoise(gl_FragCoord.xy)) discard;
   if (uPass == PASS_SHADOW) {
@@ -309,7 +324,7 @@ void main() {
   // painted occlusion adds the spray's own depth.
   float underside = smoothstep(-0.7, 0.5, fromCrown.y / max(vCrownRadius, 0.5));
   float occlusion = shape.b * mix(0.4, 1.0, smoothstep(0.1, 1.0, crownDepth)) * mix(0.55, 1.0, underside);
-  vec3 albedo = foliageAlbedo(albedoSample.rgb) * vTint;
+  vec3 albedo = mix(foliageAlbedo(albedoSample.rgb), photo.rgb*.85, photoBlend * smoothstep(.18,.48,photo.a)) * vTint;
   // The sun shadow is looked up toward the sun so the card does not shadow itself; the crown's
   // upper sprays still shade its lower and inner ones.
   vec3 shadowLookup = vWorldPos + uSunDir * 0.8;
@@ -552,7 +567,7 @@ export function createForest({ heightAt, roadDistanceAt, road, extent = Infinity
   const trunkAttributes = ['aBase', 'aLean', 'aTrunk'];
   addInstanceAttributes(trunkGeometry, trunkAttributes, trees.count);
   const trunkMaterial = new THREE.ShaderMaterial({
-    uniforms: withShared(),
+    uniforms: withShared({uBarkPhoto:{value:surfaceTexture('bark.jpg')}}),
     vertexShader: trunkVertexShader,
     fragmentShader: trunkFragmentShader,
   });
@@ -560,8 +575,13 @@ export function createForest({ heightAt, roadDistanceAt, road, extent = Infinity
   const cardGeometry = createCardGeometry();
   const cardAttributes = ['aCenter', 'aOrient', 'aCrown'];
   addInstanceAttributes(cardGeometry, cardAttributes, cards.count);
+  const photo=surfaceTexture('canopy.png');
+  photo.wrapS=photo.wrapT=THREE.ClampToEdgeWrapping;
+  const photoReady={value:0};
+  if (photo.image) photoReady.value=1;
+  else photo.onUpdate=()=> { photoReady.value=1; };
   const canopyMaterial = new THREE.ShaderMaterial({
-    uniforms: withShared({ ...atlasUniforms, uCardRects: { value: rectsToVectors(atlas.cardRects) } }),
+    uniforms: withShared({ ...atlasUniforms, uCanopyPhoto:{value:photo}, uPhotoReady:photoReady, uCardRects: { value: rectsToVectors(atlas.cardRects) } }),
     vertexShader: canopyVertexShader,
     fragmentShader: canopyFragmentShader,
     // Cards are seen from above and below; the shading flips the normal for back faces.

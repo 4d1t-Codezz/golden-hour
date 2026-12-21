@@ -61,9 +61,15 @@ void main() {
   float lit=smoothstep(.78,.89,room*.68+suite*.32+.10*uNight);
   lit=mix(lit,.12,lod);
   vec3 lamp=mix(vec3(1.,.58,.28),vec3(.58,.75,1.),hash21(vec2(seed+7.,floor(grid.x/3.))));
-  vec3 color=shadeDiffuse(mix(roof,stone,wall)*textureNoise,N,p,.91);
+  float sill=smoothstep(.0,.08,abs(fract(grid.y)-.19));
+  float joints=smoothstep(.009,.026,abs(fract(grid.x*.5)-.5));
+  float floorShift=hash21(vec2(seed,floor(grid.y * .5)));
+  float spandrel=(.79+.21*sill)*(.8+.20*joints)*(.86+.14*floorShift);
+  vec3 wallMaterial=stone*mix(1.,spandrel,detail*.65+office*.28);
+  vec3 color=shadeDiffuse(mix(roof,wallMaterial,wall)*textureNoise,N,p,.91);
   color=mix(color,glass,coverage);
-  color+=coverage*lamp*lit*uNight*(office*.53+.17)*(.55+.45*smoothstep(.19,.8,fract(grid.y)));
+  float blinds = smoothstep(.22,.52,fract(grid.y))*mix(.26,1.,hash21(floor(grid)+seed));
+  color+=coverage*lamp*lit*uNight*(office*.45+.15)*(.40+.60*blinds);
   color+=coverage*uSunColor*.21*pow(max(0.,dot(R,uSunDir)),82.);
   color+=wall*.055*stone*uNight*(1.-smoothstep(2.,11.,facade.y));
   gl_FragColor=finalColor(applyFog(color,p),TAG_WORLD);
