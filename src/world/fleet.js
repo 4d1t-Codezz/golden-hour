@@ -89,7 +89,7 @@ function coachwork(type) {
 }
 
 // Local CC0 models from Mint. Normalise their wheel contact plane and
-// footprint to the traffic collider. Keep the cheaper bodies for distant cars.
+// footprint to the traffic collider.
 async function loadModel(name, modelIndex) {
   const { scene } = await new GLTFLoader().loadAsync(new URL('../../assets/traffic/' + name + '.glb', import.meta.url).href);
   const { geometry: g, material } = scene.children[0];
@@ -102,7 +102,9 @@ async function loadModel(name, modelIndex) {
       tailY: { value: [0.89, 1.06, 1.12, 0.9][modelIndex] },
       bodyMap: { value: material.map },
       finishTint: { value: new T.Color(['#849aaa', '#3e4550', '#335b7b', '#794547'][modelIndex]) },
-      surfaceMap: { value: material.metalnessMap || material.map },
+      surfaceMap: { value: material.roughnessMap || material.map },
+      normalMap: { value: material.normalMap || material.map },
+      hasNormal: { value: Number(Boolean(material.normalMap)) },
     }),
     vertexShader: `
       attribute float stopLight;
@@ -120,7 +122,16 @@ async function loadModel(name, modelIndex) {
       ${LIGHTING_GLSL}
       uniform float tailY;
       uniform vec3 finishTint;
-      uniform sampler2D bodyMap,surfaceMap;
+      uniform sampler2D bodyMap,surfaceMap,normalMap;
+      uniform float hasNormal;
+      vec3 detailNormal(vec3 N,vec3 viewPos,vec2 uv,vec3 mapN) {
+        vec3 X=dFdx(viewPos), Y=dFdy(viewPos);
+        vec2 U=dFdx(uv), V=dFdy(uv);
+        vec3 T=cross(Y,N)*U.x+cross(N,X)*V.x;
+        vec3 B=cross(Y,N)*U.y+cross(N,X)*V.y;
+        float scale=inversesqrt(max(.00000001,max(dot(T,T),dot(B,B))));
+        return normalize(N*mapN.z+scale*(T*mapN.x+B*mapN.y));
+      }
       varying float brake, distanceToDriver;
       varying vec2 v;
       varying vec3 p,n,car;
@@ -129,6 +140,8 @@ async function loadModel(name, modelIndex) {
         if(coverage < fract(52.9829189 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))) discard;
         if(uPass==PASS_SHADOW){gl_FragColor=vec4(1.);return;}
         vec3 N=normalize(n),V=normalize(cameraPosition-p);
+        vec3 mapN=texture2D(normalMap,v).xyz*2.-1.;
+        N=normalize(mix(N,detailNormal(N,p,v,vec3(mapN.xy*.44,max(.5,mapN.z))),hasNormal));
         vec3 base=texture2D(bodyMap,v).rgb;
         vec3 raw=base;
         float rawLuma=dot(raw,vec3(.2126,.7152,.0722));
@@ -136,7 +149,8 @@ async function loadModel(name, modelIndex) {
         float panel=smoothstep(.035,.19,rawLuma)*smoothstep(.18,.55,reflectivity);
         float lensMask=smoothstep(.013,.13,raw.r-1.5*max(raw.g,raw.b));
         panel*=1.-lensMask;
-        base=mix(mix(vec3(rawLuma),raw,.42),finishTint*(.65+.7*rawLuma),.7*panel);
+        base=mix(raw, finishTint*(.69+.38*rawLuma), .32*panel);
+        float cavity = smoothstep(.009,.145,rawLuma);
         float gloss=max(reflectivity*.64,.27+.5*panel);
         vec3 R=reflect(-V,N);
         vec3 env=mix(uGroundAmbient*.16,mix(hazeColor(R),uSkyAmbient,smoothstep(.0,.5,R.y)),smoothstep(-.09,.08,R.y));
@@ -145,19 +159,27 @@ async function loadModel(name, modelIndex) {
         float neutral=dot(uSunColor,vec3(.2126,.7152,.0722));
         vec3 coatLight=mix(uSunColor,vec3(neutral),.47);
         vec3 c=mix(diffuse,diffuse*.83+base*vec3(.12,.15,.19),panel*.58);
-        c+=gloss*(.14+.64*fresnel)*env;
+        float horizon=1.-smoothstep(.015,.22,abs(R.y-.05));
+        vec3 clearcoat=env+uSkyAmbient*horizon*.55;
+        c+=gloss*(.13+.74*fresnel)*clearcoat*(.23+.77*cavity);
+        c+=base*gloss*.16*smoothstep(.43,.93,N.y);
         c+=coatLight*pow(max(0.,dot(R,uSunDir)),90.)*sunShadow(p)*gloss*.65;
         // As mipmaps dilute the red lenses, retain the projected lamp area.
         float dist=length(cameraPosition-p);
         float lens=lensMask;
         vec2 offset=(vec2(abs(car.x),car.y)-vec2(.68,tailY))/vec2(.27,.087);
         float tail=1.-smoothstep(.7,1.18,length(offset));
-        float rear=step(car.z,-1.76)*max(lens,tail*.52*smoothstep(10.,55.,dist));
+        float rear=step(car.z,-1.76)*max(lens*.85,tail*.41*smoothstep(14.,61.,dist));
+        float ledStrip=1.-smoothstep(.012,.028,abs(car.y-tailY-.015));
+        rear*=.68+.32*ledStrip;
         c+=uNight*base*.16*max(N.y,0.);
         c+=uNight*vec3(.38,.09,.03)*tail*step(car.z,-1.76);
         c+=rear*vec3(1.,.012,.003)*(.22+uNight*.9+brake*2.7);
         float head=step(1.83,car.z)*step(.45,abs(car.x))*step(.5,car.y)*step(car.y,.89);
         c+=head*smoothstep(.17,.48,base.b)*vec3(.93,.97,1.)*uNight;
+        float plateShape=step(abs(car.x),.20)*step(abs(car.y-.53),.061)*step(car.z,-1.92);
+        float lettering=step(.46,fract(car.x*19.))*step(abs(car.y-.527),.027);
+        c=mix(c,vec3(.51,.52,.48)*(.72-.46*lettering)*(.33+uNight*.16),plateShape*.93);
         gl_FragColor=finalColor(applyFog(c,p),0.5);
       }`,
   });
@@ -170,6 +192,33 @@ async function loadModel(name, modelIndex) {
   return mesh;
 }
 
+async function loadTrafficCoupe() {
+  const { scene } = await new GLTFLoader().loadAsync(new URL('../../assets/traffic/m4-coupe.glb', import.meta.url).href);
+  scene.updateMatrixWorld(true);
+  const bounds = new T.Box3().setFromObject(scene, true);
+  const center = bounds.getCenter(new T.Vector3());
+  const size = bounds.getSize(new T.Vector3());
+  const scale = 4.54 / size.z;
+  const transform = new T.Matrix4()
+    .makeScale(scale, scale, scale)
+    .multiply(new T.Matrix4().makeTranslation(-center.x, -bounds.min.y, -center.z));
+  const parts = { paint: 0, glass: 1, rubber: 2, trim: 2, alloy: 3, tail: 4, lamps: 5 };
+  const pieces = [];
+  scene.traverse((object) => {
+    if (!object.isMesh) return;
+    const geometry = object.geometry.index ? object.geometry.toNonIndexed() : object.geometry.clone();
+    geometry.applyMatrix4(transform.clone().multiply(object.matrixWorld));
+    for (const key of Object.keys(geometry.attributes)) if (key !== 'position' && key !== 'normal') geometry.deleteAttribute(key);
+    if (!geometry.attributes.normal) geometry.computeVertexNormals();
+    geometry.setAttribute(
+      'part',
+      new T.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count).fill(parts[object.material.name] ?? 2), 1),
+    );
+    pieces.push(geometry);
+  });
+  return mergeGeometries(pieces);
+}
+
 export async function createFleet() {
   const group = new T.Group();
   const colors = ['#d3d6cc', '#38424c', '#99261e', '#bec2ca', '#163452', '#9c866c', '#171c24', '#858886'].map((c) => new T.Color(c));
@@ -177,38 +226,47 @@ export async function createFleet() {
     uniforms: withShared(),
     vertexShader: `
     attribute float part;
-    attribute float stopLight;
-    varying float id, brake;
+    attribute float stopLight, distanceAlong;
+    varying float id, brake, distanceToDriver;
     varying vec3 paint, n, pos;
     void main(){
       vec4 p=instanceMatrix*vec4(position,1.);
       pos=p.xyz;n=mat3(instanceMatrix)*normal;
-      paint=instanceColor;id=part;brake=stopLight;
+      paint=instanceColor;id=part;brake=stopLight;distanceToDriver=distanceAlong;
       gl_Position=projectionMatrix*viewMatrix*p;
     }`,
     fragmentShader: `
     ${LIGHTING_GLSL}
-    varying float id, brake;
+    varying float id, brake, distanceToDriver;
     varying vec3 paint,n,pos;
     void main(){
+      float coverage=1.-smoothstep(250.,320.,abs(distanceToDriver));
+      if(coverage < fract(52.9829189 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))) discard;
+      if(uPass==PASS_SHADOW){gl_FragColor=vec4(1.);return;}
       vec3 N=normalize(n), V=normalize(cameraPosition-pos);
       int k=int(id+.5);
-      vec3 base=k==0?paint:k==1?vec3(.012,.023,.032):k==3?vec3(.23):k==6?vec3(.65):vec3(.008);
+      vec3 base=k==0?paint:k==1?vec3(.014,.022,.027):k==3?vec3(.23):k==6?vec3(.65):vec3(.008);
       vec3 c=shadeDiffuse(base,N,pos,.88);
       if(k<2){
         vec3 r=reflect(-V,N);
-        c+=mix(vec3(.016),uSkyAmbient,smoothstep(-.06,.5,r.y))*(.19+.7*pow(1.-max(0.,dot(N,V)),4.));
+        c+=mix(vec3(.011),uSkyAmbient,smoothstep(-.06,.5,r.y))*(.31+.88*pow(1.-max(0.,dot(N,V)),4.));
         c+=uSunColor*pow(max(0.,dot(r,uSunDir)),100.)*sunShadow(pos);
       }
-      if(k==4)c=vec3(.82,.009,.002)*(1.+brake*5.);
-      if(k==5)c=vec3(2.6,2.35,1.95);
+      if(k==4)c=vec3(.41,.009,.002)*(.63+uNight+brake*3.);
+      if(k==5)c=vec3(.66,.71,.76)*(1.+uNight*1.8);
       if(k==7)c=vec3(.003);
-      gl_FragColor=finalColor(applyFog(c,pos),TAG_WORLD);
+      gl_FragColor=finalColor(applyFog(c,pos),0.5);
     }`,
   });
-  const meshes = [0, 1, 2].map((i) => {
-    const g = coachwork(i);
+  let coupeGeometry;
+  try {
+    coupeGeometry = await loadTrafficCoupe();
+  } catch (error) {
+    console.warn('Traffic coupe unavailable', error);
+  }
+  function makeSolid(g) {
     g.setAttribute('stopLight', new T.InstancedBufferAttribute(new Float32Array(96), 1));
+    g.setAttribute('distanceAlong', new T.InstancedBufferAttribute(new Float32Array(96), 1));
     const mesh = new T.InstancedMesh(g, material, 96);
     mesh.frustumCulled = false;
     mesh.layers.enable(LAYER.MIRROR);
@@ -216,7 +274,9 @@ export async function createFleet() {
     mesh.setColorAt(0, colors[0]);
     group.add(mesh);
     return mesh;
-  });
+  }
+  const meshes = [0, 1, 2].map((i) => makeSolid(coachwork(i)));
+  const coupe = coupeGeometry && makeSolid(coupeGeometry);
   const models = await Promise.all(
     ['silver-sedan-car', 'black-crossover-suv', 'blue-hatchback-car', 'bronze-sedan-car'].map(async (name, index) => {
       try {
@@ -229,7 +289,7 @@ export async function createFleet() {
       }
     }),
   );
-  const all = meshes.concat(models.filter(Boolean));
+  const all = meshes.concat(models.filter(Boolean), coupe ? [coupe] : []);
   const shadowGeometry = new T.PlaneGeometry(2.8, 5.6).rotateX(-Math.PI / 2);
   const shadowMaterial = new T.ShaderMaterial({
     transparent: true,
@@ -259,14 +319,41 @@ export async function createFleet() {
   const contacts = new T.InstancedMesh(shadowGeometry, shadowMaterial, 96);
   contacts.frustumCulled = false;
   group.add(contacts);
+  const marker = document.createElement('canvas');
+  marker.width = 192;
+  marker.height = 36;
+  const label = marker.getContext('2d');
+  label.fillStyle = '#142333';
+  label.fillRect(0, 0, 192, 36);
+  label.fillStyle = '#cce8ff';
+  label.font = 'bold 20px system-ui';
+  label.textAlign = 'center';
+  label.fillText('ROOM DRIVER', 96, 26);
+  const markerMap = new T.CanvasTexture(marker);
+  const markerMaterial = new T.SpriteMaterial({ map: markerMap, depthTest: true, depthWrite: false });
+  const markers = Array.from({ length: 5 }, () => {
+    const sprite = new T.Sprite(markerMaterial);
+    sprite.scale.set(2.05, 0.38, 1);
+    group.add(sprite);
+    return sprite;
+  });
   const dummy = new T.Object3D();
   function update(cars) {
     for (const mesh of all) mesh.count = 0;
     contacts.count = 0;
+    let markerCount = 0;
+    for (const sprite of markers) sprite.visible = false;
     for (const car of cars) {
-      const index = (car.id + car.lane) % models.length;
-      const near = models[index];
-      const mesh = near || meshes[[0, 1, 2, 0][index]];
+      if (Math.abs(car.distance) > 320) continue;
+      if (car.friend && car.distance < 110 && markerCount < markers.length) {
+        const sprite = markers[markerCount++];
+        sprite.visible = true;
+        sprite.position.set(car.x, car.y + 2.22, car.z);
+      }
+      const index = car.friend ? car.id % models.length : (car.id + car.lane) % models.length;
+      const useCoupe = coupe && (car.friend || car.id % 6 === 0);
+      const textured = !useCoupe && models[index];
+      const mesh = useCoupe ? coupe : textured || meshes[[0, 1, 2, 0][index]];
       if (mesh.count === mesh.instanceMatrix.count) continue;
       const i = mesh.count++;
       dummy.position.set(car.x, car.y, car.z);
@@ -278,8 +365,8 @@ export async function createFleet() {
         dummy.updateMatrix();
         contacts.setMatrixAt(contacts.count++, dummy.matrix);
       }
-      if (!near) mesh.setColorAt(i, colors[[3, 6, 4, 5][index]]);
-      mesh.geometry.attributes.stopLight.setX(i, Number(car.braking));
+      if (!textured) mesh.setColorAt(i, colors[car.friend ? 4 : (car.id * 5 + car.lane) % colors.length]);
+      mesh.geometry.attributes.stopLight.setX(i, car.friend ? 0.16 : Number(car.braking));
       mesh.geometry.attributes.distanceAlong?.setX(i, car.distance);
     }
     contacts.instanceMatrix.needsUpdate = true;

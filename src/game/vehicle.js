@@ -626,7 +626,8 @@ function substep(car, pedals, mods, grip, env, h) {
   const loads = computeWheelLoads(car, downforce, normalGravity);
 
   // Off-road surfaces keep a fraction of the tarmac friction.
-  const surfaceScale = 0.25 + 0.75 * grip;
+  const tarmacGrip = clamp(finiteOr(env?.tarmacGrip, 1), 1, 1.15);
+  const surfaceScale = (0.25 + 0.75 * grip) * (1 + (tarmacGrip - 1) * grip ** 3);
   const brakeForce = pedals.brake * MAX_BRAKE_FORCE * mods.brakeScale;
   const relaxationFade = smoothstep(RELAXATION_FADE_LOW, RELAXATION_FADE_HIGH, Math.abs(u));
 

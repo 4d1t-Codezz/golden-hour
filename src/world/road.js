@@ -258,11 +258,11 @@ void main() {
   // close without aliasing far away.
   float puddleEdge = max(0.025, fwidth(puddleField));
   float puddle = smoothstep(0.29 - puddleEdge, 0.29 + puddleEdge, puddleField) * (1.0 - leafCover * 0.8);
-  puddle = mix(puddle * (freeway ? .08 : 1.), smoothstep(.12,.21,puddleField),uWetness);
+  puddle = mix(puddle * (freeway ? .08 : .29), smoothstep(.12,.21,puddleField),uWetness);
   // Soaked rim: the asphalt around standing water stays darkest longest.
   float soaked = smoothstep(0.12, 0.38, puddleField);
   float dryness = smoothstep(-0.05, 0.3, fbmFiltered(world * 0.035 + 61.0, footprint * 0.035, 3) + 0.25 * blotches - 0.3 * tracks);
-  float damp = clamp(.12 + .29 * (1.0 - dryness) + .32 * soaked + .30 * uWetness, 0.0, 1.0);
+  float damp = clamp(.085 + .26 * (1.0 - dryness) + .25 * soaked + .38 * uWetness, 0.0, 1.0);
   // Water darkens porous asphalt far more than it darkens paint or leaves.
   albedo *= mix(1.0, mix(0.45, 0.85, max(paint, leafCover)), damp);
   albedo *= mix(1.0, 0.7, puddle);

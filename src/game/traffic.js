@@ -30,7 +30,7 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
     points = chain = remaining = 0;
     for (const c of cars) Object.assign(c, { s: c.initial, speed: c.cruise, previous: null });
   }
-  function update(dt, player) {
+  function update(dt, player, roomSeconds = null) {
     const near = track.project(player.x, player.z);
     const visible = [];
     remaining = Math.max(0, remaining - dt);
@@ -39,19 +39,27 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
       for (let i = 0; i < group.length; i++) {
         const c = group[i];
         const ahead = group[(i + 1) % group.length];
+        if (roomSeconds !== null) {
+          // Equal speed within each lane keeps the shared stream deterministic and collision-free.
+          c.speed = (28 - c.lane * 2.7) * pace / 100;
+          c.s = wrap(c.initial + c.speed * roomSeconds);
+        }
         const clearance = wrap((ahead.s - c.s) * c.dir);
         const delta = gap(c.s - near.s);
         const lateral = Math.abs(near.lateral - c.lateral);
-        let target = Math.min(c.cruise, Math.max(0, (clearance - 6) / 1.35));
-        if (!freeway) {
-          const k = Math.abs(track.curvature[Math.floor(wrap(c.s + 18 * c.dir) / track.spacing)]);
-          target = Math.min(target, Math.sqrt(4.7 / Math.max(k, 0.001)));
+        c.braking = false;
+        if (roomSeconds === null) {
+          let target = Math.min(c.cruise, Math.max(0, (clearance - 6) / 1.35));
+          if (!freeway) {
+            const k = Math.abs(track.curvature[Math.floor(wrap(c.s + 18 * c.dir) / track.spacing)]);
+            target = Math.min(target, Math.sqrt(4.7 / Math.max(k, 0.001)));
+          }
+          if (delta * c.dir < 0 && lateral < 1.97)
+            target = Math.min(target, Math.max(0, (-delta * c.dir - 5) / Math.max(1.35, c.speed / 15)));
+          c.braking = target < c.speed - 1;
+          c.speed += Math.max(-9 * dt, Math.min(dt * 2.6, target - c.speed));
+          c.s = wrap(c.s + c.dir * Math.min(c.speed * dt, Math.max(0, clearance - 5)));
         }
-        if (delta * c.dir < 0 && lateral < 1.97)
-          target = Math.min(target, Math.max(0, (-delta * c.dir - 5) / Math.max(1.35, c.speed / 15)));
-        c.braking = target < c.speed - 1;
-        c.speed += Math.max(-9 * dt, Math.min(dt * 2.6, target - c.speed));
-        c.s = wrap(c.s + c.dir * Math.min(c.speed * dt, Math.max(0, clearance - 5)));
         if (Math.abs(delta) > 320) {
           c.previous = null;
           continue;

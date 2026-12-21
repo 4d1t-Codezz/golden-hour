@@ -137,7 +137,7 @@ const float MAX_BLUR_UV = 0.035;
 const int SHAFT_STEPS = 28;
 const float SHARPEN_AMOUNT = 0.3;
 const float BLOOM_STRENGTH = 0.25;
-const float VIBRANCE = -0.12;
+const float VIBRANCE = 0.04;
 // Display-space S-curve strength: midtone punch on top of the tone curve's own toe.
 const float CONTRAST = 0.2;
 const float VIGNETTE = 0.3;
@@ -270,13 +270,13 @@ vec3 grade(vec3 col) {
 
   // Compress yellow-green foliage independently of warm paint and brake lights.
   float leaves = smoothstep(0.0, 0.18, col.g - max(col.r * 0.79, col.b));
-  col = mix(col, vec3(l) * vec3(0.91, 1.01, 0.95), leaves * 0.64);
+  col = mix(col, vec3(l) * vec3(0.91, 1.01, 0.95), leaves * 0.23);
 
   // Split toning: cool shadows (sky-lit), warm highlights (sun-lit), as in golden-hour film.
   float shadowAmount = 1.0 - smoothstep(0.0, 0.3, l);
   float highlightAmount = smoothstep(0.25, 0.9, l);
   col *= mix(vec3(1.0), vec3(0.91, 1.02, 1.05), shadowAmount * 0.6);
-  col *= mix(vec3(1.0), vec3(1.12, 1.0, 0.84), highlightAmount * 0.5);
+  col *= mix(vec3(1.0), vec3(1.06, 1.0, 0.93), highlightAmount * 0.35);
 
   return max(col, vec3(0.0));
 }

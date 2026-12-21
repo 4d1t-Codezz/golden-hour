@@ -1,5 +1,6 @@
 import { createTrack } from './track.js';
 import { wrapS, circularBoxFilter } from './trackLayout.js';
+import { exitWidthAt } from './houstonExits.js';
 import { corridors } from './houstonRouteData.js';
 
 export const HOUSTON_START = 13000;
@@ -39,7 +40,7 @@ export function createHoustonTrack() {
     const distanceToInterchange = Math.min(
       ...sections.map(({ start }) => Math.abs(wrapS(s - start + length / 2, length) - length / 2)),
     );
-    heights[i] = 2.5 + 9 * Math.exp(-Math.pow(distanceToInterchange / 200, 2)) + 1.4 * Math.sin((s * Math.PI * 26) / length);
+    heights[i] = 0.64 + 5.1 * Math.exp(-Math.pow(distanceToInterchange / 176, 2)) + 0.3 * Math.sin((s * Math.PI * 26) / length);
   }
   // Smooth out survey vertices so the ribbon and the steering see a continuous curve.
   const smooth = (values) => circularBoxFilter(circularBoxFilter(values, 8), 8);
@@ -66,8 +67,15 @@ export function createHoustonTrack() {
     curvature[i] = Math.asin(Math.max(-1, Math.min(1, cross))) / (2 * spacing);
     banking[i] = Math.max(-0.047, Math.min(0.047, -5 * curvature[i]));
   }
-  return createTrack(
+  const track = createTrack(
     { length, count, spacing, sections, pieces: sections, kinds, samplesXZ, tangentsXZ, heights, banking, curvature, bounds },
     true,
   );
+  const mainBounds = track.boundsAt;
+  track.boundsAt = (s) => {
+    const bounds = mainBounds(s);
+    bounds.right += exitWidthAt(wrapS(s, length));
+    return bounds;
+  };
+  return track;
 }

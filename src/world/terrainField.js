@@ -235,10 +235,10 @@ export function sampleHeightGrid(heights, segments, extent, x, z) {
 
 /** Tyre grip multiplier: full on tarmac, loose on the gravel shoulder, poor on grass. */
 export function surfaceGripForDistance(roadDistance, halfWidth = ROAD_HALF_WIDTH) {
-  const gravel = 0.7;
+  const gravel = 0.79;
   const grass = 0.45;
   if (roadDistance <= halfWidth) return 1;
-  const toGravel = smoothstep(halfWidth, halfWidth + 0.6, roadDistance);
+  const toGravel = smoothstep(halfWidth, halfWidth + 1.05, roadDistance);
   const toGrass = smoothstep(halfWidth + 2.5, halfWidth + 5, roadDistance);
   return 1 + (gravel - 1) * toGravel + (grass - gravel) * toGrass;
 }

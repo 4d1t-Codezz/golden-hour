@@ -69,6 +69,11 @@ for (const file of collectThreeFiles(sourceFiles)) {
 }
 cpSync(join(threeRoot, 'LICENSE'), join(dist, 'vendor', 'three', 'LICENSE'));
 
+const peerDist = join(dist, 'node_modules', 'peerjs', 'dist');
+mkdirSync(peerDist, { recursive: true });
+cpSync(join(root, 'node_modules', 'peerjs', 'dist', 'peerjs.min.js'), join(peerDist, 'peerjs.min.js'));
+cpSync(join(root, 'node_modules', 'peerjs', 'LICENSE'), join(peerDist, '../LICENSE'));
+
 const html = readFileSync(join(root, 'index.html'), 'utf8')
   .replace(/["'](?:\.?\/)?node_modules\/three\//g, '"./vendor/three/')
   .replace(/(src|href)="\/(?!\/)/g, '$1="./');

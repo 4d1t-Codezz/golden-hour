@@ -1,3 +1,5 @@
+import { createRoomPanel } from './roomPanel.js';
+import { release } from './release.js';
 // Game UI shell: loading screen, title and pause menus, settings, controls, credits, garage,
 // damage report, toasts and the driving HUD. main.js owns the game; this module only reports
 // what the player asked for through callbacks and shows what main.js pushes in.
@@ -187,6 +189,21 @@ export function createUI(options = {}) {
     screen('freeway','is-center',el('div',{class:'ui-panel'},header('Houston freeway','West Loop · I-10 · I-69'),el('div',{class:'ui-scroll'},panel.element)));
     screens.freeway.resetPanel=panel.reset;
   }
+  let visited;
+  try { visited = storage?.getItem('drive.release'); } catch {}
+  const releaseButton = () => button('What’s new', () => open('release'), { hint: release.version });
+  screen('release', 'is-center', el('div',{class:'ui-panel ui-release'},
+    header(release.title, 'Update ' + release.version),
+    el('ul', {}, release.notes.map(text => el('li', {text}))),
+    button('Continue', back, {variant:'is-primary'})));
+  const roomPanel = options.freeway && createRoomPanel({
+    create: () => call('onRoomConnect', ''),
+    join: code => call('onRoomConnect', code),
+    leave: () => call('onRoomLeave'),
+  });
+  if (roomPanel) screen('room', 'is-center', el('div',{class:'ui-panel ui-room'},
+    header('Multiplayer', 'Houston freeway · up to 6 drivers'), roomPanel.element));
+  const roomButton = () => button('Multiplayer', () => open('room'), {hint:'Private rooms'});
   const setupButton=()=>button('Freeway setup',()=>{screens.freeway.resetPanel();open('freeway')},{hint:'Time & traffic'});
   // Title
   screen(
@@ -207,9 +224,11 @@ export function createUI(options = {}) {
           location.assign(url.href);
         },{hint:options.freeway?'Mountain':'5 lanes'}),
         options.freeway?setupButton():button('Weather', () => open('weather'), {hint:({sunset:'Sunset',mist:'After rain'})[options.weather]??'Golden hour'}),
+        roomPanel ? roomButton() : null,
         button('Garage', () => open('garage')),
         button('Settings', () => open('settings')),
         button('Controls', () => open('controls')),
+        releaseButton(),
         button('Credits', () => open('credits')),
       ),
     ),
@@ -241,6 +260,7 @@ export function createUI(options = {}) {
           resume();
           toast('Car reset to track');
         }, { hint: 'R' }),
+        roomPanel ? roomButton() : null,
         button('Garage', () => open('garage')),
         button('Settings', () => open('settings')),
         button('Controls', () => open('controls')),
@@ -406,6 +426,7 @@ export function createUI(options = {}) {
     if (mode === 'loading') return;
     const name = topScreen();
     if (!name || name === 'title') return;
+    if (name === 'release') { try { storage?.setItem('drive.release', release.version); } catch {} }
     if (stack.length === 1 && mode === 'paused') return resume();
     transition(() => stack.pop());
   }
@@ -658,14 +679,18 @@ export function createUI(options = {}) {
     finishLoading(next = 'title') {
       loading.classList.add('is-done');
       setTimeout(() => loading.remove(), 600);
-      if (next) showMenu(next);
-      else hideMenus();
+      if (next) {
+        showMenu(next);
+        if (roomPanel && new URLSearchParams(location.search).has('room')) open('room');
+        if (visited !== release.version) open('release');
+      } else hideMenus();
     },
     showError(message) {
       loading.classList.add('is-error');
       if (progressLabel) progressLabel.textContent = message;
     },
     showMenu,
+    updateRoom: state => roomPanel && roomPanel.render(state),
     hideMenus,
     back,
     toast,

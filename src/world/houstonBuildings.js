@@ -1,3 +1,4 @@
+import { surfaceTexture } from './surfaceTexture.js';
 import * as THREE from 'three';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
@@ -19,6 +20,7 @@ ${LIGHTING_GLSL}
 ${GROUND_NOISE_GLSL}
 varying vec3 p, n;
 varying vec4 facade;
+uniform sampler2D masonry, concrete;
 void main() {
   if (uPass==PASS_SHADOW) { gl_FragColor=vec4(1.); return; }
   vec3 N=normalize(n), V=normalize(cameraPosition-p);
@@ -31,7 +33,16 @@ void main() {
   vec3 stone=mix(vec3(.22,.17,.133),vec3(.36,.385,.398),hash21(vec2(seed,15.)));
   vec3 roof=mix(vec3(.085,.09,.091),vec3(.21,.19,.16),hash21(vec2(seed,9.)));
   float textureNoise=mix(1.,.75+.48*valueNoise(p.xz*.87 + p.y*.73),1.-smoothstep(60.,300.,length(p-cameraPosition)));
-  vec2 grid=facade.xy/vec2(mix(3.35,1.76,tower),mix(3.35,4.12,tower));
+  float glazing=hash21(vec2(seed,4.));
+  vec2 grid=facade.xy/vec2(mix(2.45,4.8,glazing)*mix(1.,.76,tower),mix(3.,4.5,hash21(vec2(seed,6.))));
+  float brick=step(.53,hash21(vec2(seed,29.)))*(1.-glassBuilding);
+  float detail=1.-smoothstep(115.,520.,distance(p,cameraPosition));
+  if(detail>.001) {
+    vec2 tile=facade.xy*mix(.55,.41,brick);
+    vec3 photo=mix(texture2D(concrete,tile).rgb,texture2D(masonry,tile).rgb,brick);
+    stone=mix(stone,photo*(.8+.35*glazing),detail*.89);
+    roof*=.69+.62*valueNoise(p.xz*.18);
+  }
   vec2 aa=min(vec2(.49),max(fwidth(grid),vec2(.004)));
   vec2 edge=.5-abs(fract(grid)-.5);
   vec2 border=mix(vec2(.14,.21),vec2(.067,.11),office);
@@ -44,7 +55,7 @@ void main() {
   coverage*=max(office,.27 + .45*storefront*step(type,2.5));
   vec3 R=reflect(-V,N);
   vec3 env=mix(hazeColor(R),uSkyAmbient,smoothstep(.03,.55,R.y));
-  vec3 glass=vec3(.018,.028,.035) + env*(.15+.27*pow(1.-max(dot(V,N),0.),3.));
+  vec3 glass=mix(vec3(.016,.025,.031),vec3(.029,.021,.017),glazing) + env*(.10+.24*pow(1.-max(dot(V,N),0.),3.));
   float room=hash21(vec2(floor(grid.x/3.)+seed,floor(grid.y)));
   float suite=hash21(vec2(seed,floor(grid.y/2.)));
   float lit=smoothstep(.78,.89,room*.68+suite*.32+.10*uNight);
@@ -59,7 +70,14 @@ void main() {
 }`;
 
 export function createHoustonBuildings() {
-  const material = new THREE.ShaderMaterial({ uniforms: withShared(), vertexShader, fragmentShader });
+  const material = new THREE.ShaderMaterial({
+    uniforms: withShared({
+      masonry: { value: surfaceTexture('brick.jpg') },
+      concrete: { value: surfaceTexture('concrete.jpg') },
+    }),
+    vertexShader,
+    fragmentShader,
+  });
   const group = new THREE.Group();
   const blocks = new Map();
   for (const [id, [height, type, ring]] of footprints.entries()) {

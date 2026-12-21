@@ -1,5 +1,6 @@
+import { createRooms } from './game/rooms.js';
 import { HOUSTON_START } from './world/houstonTrack.js';
-import {loadSession,saveSession} from './game/session.js';
+import {loadSession,saveSession,sessionSettings} from './game/session.js';
 import {setWeather,houstonLight} from './render/weather.js';
 import { openGraphics } from './render/context.js';
 import * as THREE from 'three';
@@ -101,26 +102,52 @@ async function main() {
   const session=loadSession();
   if(freeway) houstonLight(session);
   else setWeather(weather,false);
+  let friends = [];
+  let wasInRoom = false;
+  const rooms = freeway ? createRooms(
+    state => {
+      ui.updateRoom(state);
+      if (wasInRoom && !state.active) applyFreeway(loadSession(), false);
+      wasInRoom = state.active;
+    },
+    (config, hostPose) => {
+      applyFreeway(sessionSettings(config), false);
+      if (hostPose) {
+        const near = track.project(hostPose.x, hostPose.z);
+        placeOnRoad(near.s - 16, near.lateral > 2 ? 0 : 3.7);
+      }
+    },
+  ) : null;
+
+  function applyFreeway(next, save) {
+    const newTraffic = next.density !== session.density || next.pace !== session.pace;
+    const newLight = next.hour !== session.hour || next.sky !== session.sky;
+    Object.assign(session, next);
+    if (save) saveSession(session);
+    if (newTraffic || !save) {
+      traffic = createTraffic(track, rooms?.active || !save ? startS : track.project(car.x,car.z).s, true, session);
+      fleet.update(traffic.update(0,car));
+    }
+    if (newLight) {
+      houstonLight(session);
+      world.sky.rebake();
+      probe.renderAll(scene,probePosition());
+    }
+    taa.reset();
+    invalidated = true;
+  }
   const ui = createUI({
     weather,session,
-    onFreeway(next){
-      const newTraffic=next.density!==session.density || next.pace!==session.pace;
-      const newLight=next.hour!==session.hour || next.sky!==session.sky;
-      Object.assign(session,next);
-      saveSession(session);
-      if(newTraffic){
-        traffic=createTraffic(track,track.project(car.x,car.z).s,true,session);
-        fleet.update(traffic.update(0,car));
-        ui.toast('Traffic reset · New scoring run');
+    onFreeway(next) {
+      if (rooms?.active && !rooms.hosting) {
+        ui.toast('The host controls traffic and weather.');
+        return;
       }
-      if(newLight){
-        houstonLight(session);
-        world.sky.rebake();
-        probe.renderAll(scene,probePosition());
-      }
-      taa.reset();
-      invalidated=true;
+      if (rooms?.active) rooms.setConfig(next);
+      applyFreeway(next, true);
     },
+    onRoomConnect: code => rooms.connect(code, {...session}),
+    onRoomLeave: () => rooms.leave(),
     freeway,
     getDamageReport: () => damage.report(),
     onDrive: () => startDriving(),
@@ -296,7 +323,7 @@ async function main() {
   }
 
   // ---- Car placement ------------------------------------------------------------------------
-  const carGround = { slope: 0, bank: 0, height: undefined };
+  const carGround = { slope: 0, bank: 0, height: undefined, tarmacGrip: freeway ? 1 : 1.09 };
   // The body hangs from a pivot above the chassis. bodyFrame is the body's own frame with the
   // pivot height taken back out, so offsets in car space (rigid cameras, TAA) stay valid.
   const bodyPivot = carModel.group.getObjectByName('carBodyPivot');
@@ -351,8 +378,8 @@ async function main() {
   }
 
   /** Puts the car at rest in the right-hand lane at arc length s; damage is kept. */
-  function placeOnRoad(s) {
-    const pose = track.lanePose(s);
+  function placeOnRoad(s, lateral) {
+    const pose = track.lanePose(s, lateral);
     resetVehicle(car, pose.x, pose.z, pose.heading);
     input.reset();
     collision.reset();
@@ -601,8 +628,8 @@ async function main() {
     }
     let impactSpeed = 0;
     let scrapeSpeed = 0;
-    const moving=traffic.update(dt,car);
-    fleet.update(moving);
+    const moving = traffic.update(dt, car, rooms?.active ? rooms.seconds() : null);
+    fleet.update([...moving, ...friends]);
     for (const impact of collision.step(car, dt, moving)) {
       traffic.crash();
       damage.applyImpact(impact);
@@ -649,6 +676,13 @@ async function main() {
 
     // Menus freeze the simulation; scripted ?debug steps always simulate.
     const paused = ui.isPaused() && !scriptedClock;
+    if (rooms) {
+      friends = rooms.update(now, [car.x, car.y, car.z, Math.atan2(Math.sin(car.heading), Math.cos(car.heading)), -carGround.slope, carGround.bank]);
+      if (paused && rooms.active) {
+        fleet.update([...traffic.update(0, car, rooms.seconds()), ...friends]);
+        invalidated = true;
+      }
+    }
     if (paused) input.takePressed();
     else handlePressedKeys();
 
@@ -831,6 +865,7 @@ async function main() {
       teleport: placeOnRoad,
       state: () => ({ car: { ...car }, parked, accumulated, size: { ...size }, passes: [...passStats.values()] }),
       ui,
+      rooms,
       track,
       world,
       collision,

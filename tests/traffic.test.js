@@ -50,3 +50,32 @@ test('rear-end impact responds to relative speed', () => {
   assert.equal(impacts.length, 1);
   assert.ok(player.speed > 15 && player.speed <= 20);
 });
+
+test('Houston exit widens only the right side and rejoins the mainline smoothly', () => {
+  const start = 12860;
+  assert.equal(track.boundsAt(start).right, track.halfWidth);
+  assert.equal(track.boundsAt(start + 220).right, track.halfWidth + 12);
+  assert.equal(track.boundsAt(start + 220).left, track.halfWidth);
+  assert.equal(track.boundsAt(start + 530).right, track.halfWidth);
+  const exitPose = track.lanePose(start + 250, track.halfWidth + 8);
+  const point = track.project(exitPose.x, exitPose.z);
+  assert.ok(Math.abs(point.lateral) > track.halfWidth);
+  assert.ok(point.lateral < track.boundsAt(point.s).right);
+  assert.ok(Math.abs(point.height - exitPose.y) < 0.08);
+});
+
+test('room traffic agrees across clients regardless of their local position and tick history', () => {
+  const one = createTraffic(track, 13000, true);
+  const two = createTraffic(track, 13000, true);
+  one.update(0.016, { ...track.lanePose(12990), speed: 24 }, 8.12);
+  const a = one.update(0.017, { ...track.lanePose(13000), speed: 33 }, 8.64);
+  const b = two.update(0.042, { ...track.lanePose(13038), speed: 44 }, 8.64);
+  const shared = a.filter((car) => b.some((other) => other.id === car.id));
+  assert.ok(shared.length > 15);
+  for (const car of shared) {
+    const other = b.find((other) => other.id === car.id);
+    assert.equal(other.s, car.s);
+    assert.equal(other.x, car.x);
+    assert.equal(other.z, car.z);
+  }
+});

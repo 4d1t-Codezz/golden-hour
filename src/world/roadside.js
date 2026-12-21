@@ -1,3 +1,4 @@
+import { surfaceTexture } from './surfaceTexture.js';
 import { sculpture } from './sculpture.js';
 import * as T from 'three';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
@@ -12,7 +13,9 @@ export function scenery() {
   function material(style) {
     if (materials.has(style)) return materials.get(style);
     const mat = new T.ShaderMaterial({
-      uniforms: withShared(),
+      uniforms: withShared({
+        finishMap: { value: surfaceTexture(style === 2 ? 'limestone.jpg' : 'concrete.jpg') },
+      }),
       defines: { STYLE: style },
       vertexShader: `
       varying vec3 p,n,tint,local;
@@ -26,6 +29,7 @@ export function scenery() {
       ${LIGHTING_GLSL}
       ${GROUND_NOISE_GLSL}
       varying vec3 p,n,tint,local;
+      uniform sampler2D finishMap;
       void main(){
         if(uPass==PASS_SHADOW){gl_FragColor=vec4(1.);return;}
         vec3 N=normalize(n), color=tint, emission=vec3(0.);
@@ -62,6 +66,11 @@ export function scenery() {
           emission=tint*(.12+uNight*4.);
         #else
           color*=.8+.25*grain+.13*valueNoise(coord*.6);
+        #endif
+        #if STYLE==2 || STYLE==0
+          vec2 uv=abs(N.y)>.6?p.xz:vec2(abs(N.z)>.63?p.x:p.z,p.y);
+          vec3 photo=texture2D(finishMap,uv*.54).rgb;
+          color=mix(color,color*(.34+photo*2.4),.67*(1.-smoothstep(40.,230.,distance(cameraPosition,p))));
         #endif
         vec3 c=shadeDiffuse(color,N,p,.8)+emission;
         gl_FragColor=finalColor(applyFog(c,p),TAG_WORLD);

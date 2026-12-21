@@ -1,3 +1,5 @@
+import { EXIT_LENGTH, HOUSTON_EXITS, exitWidthAt } from './houstonExits.js';
+import { surfaceTexture } from './surfaceTexture.js';
 import { createHoustonBuildings } from './houstonBuildings.js';
 import * as T from 'three';
 import { createRoad } from './road.js';
@@ -6,7 +8,7 @@ import { createHoustonTrack } from './houstonTrack.js';
 import { scenery } from './roadside.js';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 
-function guide(group, pose, route, city, direction) {
+function guide(group, pose, route, city, direction, exit = false) {
   const c = document.createElement('canvas');
   c.width = 1024;
   c.height = 256;
@@ -16,16 +18,16 @@ function guide(group, pose, route, city, direction) {
   g.strokeStyle = '#ecf3e6';
   g.lineWidth = 6;
   g.strokeRect(6, 6, 1012, 244);
-  g.fillStyle = '#19458b';
+  g.fillStyle = exit ? '#d2a742' : '#19458b';
   g.beginPath();
   g.roundRect(44, 38, 178, 174, 50);
   g.fill();
-  g.fillStyle = '#b92a28';
+  g.fillStyle = exit ? '#b38929' : '#b92a28';
   g.fillRect(44, 40, 178, 45);
   g.fillStyle = '#fff';
   g.textAlign = 'center';
   g.font = 'bold 22px Arial';
-  g.fillText('INTERSTATE', 133, 71);
+  g.fillText(exit ? 'FRONTAGE' : 'INTERSTATE', 133, 71);
   g.font = 'bold 77px Arial';
   g.fillText(route, 133, 166);
   g.textAlign = 'left';
@@ -33,7 +35,7 @@ function guide(group, pose, route, city, direction) {
   g.fillText(direction, 265, 81);
   g.font = 'bold 84px Arial';
   g.fillText(city, 260, 178, 605);
-  g.fillText('↑', 899, 155);
+  g.fillText(exit ? '↗' : '↑', 899, 155);
   const mesh = new T.Mesh(
     new T.PlaneGeometry(12, 3),
     new T.ShaderMaterial({
@@ -44,7 +46,7 @@ function guide(group, pose, route, city, direction) {
     void main(){vec3 color=pow(texture2D(signTex,v).rgb,vec3(2.2));gl_FragColor=finalColor(applyFog(color*.62,p),TAG_WORLD);}`,
     }),
   );
-  mesh.position.set(pose.x, pose.y + 7.55, pose.z);
+  mesh.position.set(pose.x, pose.y + (exit ? 4.9 : 7.55), pose.z);
   mesh.rotation.y = pose.heading + Math.PI;
   mesh.layers.enable(LAYER.MIRROR);
   group.add(mesh);
@@ -64,24 +66,30 @@ export function createHouston(renderer) {
   }
   for (let s = 0; s < track.length; s += 8) {
     for (const side of [-1, 1]) {
-      block(s, side * 10.84, 0.39, 0.5, 1.04, 8.34, concrete);
-      block(s, side * 10.73, 0.13, 0.91, 0.32, 8.34, 0x706e65);
-      if (s % 24 === 0) block(s, side * 10.565, 0.66, 0.04, 0.13, 0.21, side < 0 ? 0xffa22d : 0xf9efcf, 3);
+      const shoulder = side > 0 ? exitWidthAt(s) : 0;
+      block(s, side * 10.84 + shoulder, 0.39, 0.5, 1.04, 8.34, concrete);
+      block(s, side * 10.73 + shoulder, 0.13, 0.91, 0.32, 8.34, 0x706e65);
+      if (s % 24 === 0) block(s, side * 10.565 + shoulder, 0.66, 0.04, 0.13, 0.21, side < 0 ? 0xffa22d : 0xf9efcf, 3);
       if (s % 56 === 0) {
-        block(s, side * 10.88, 6, 0.17, 12, 0.17, steel);
-        block(s, side * 9.38, 12, 3.2, 0.15, 0.18, steel);
-        block(s, side * 8.26, 11.86, 1.35, 0.12, 0.53, 0xffd590, 3);
+        block(s, side * 10.88 + shoulder, 6, 0.17, 12, 0.17, steel);
+        block(s, side * 9.38 + shoulder, 12, 3.2, 0.15, 0.18, steel);
+        block(s, side * 8.26 + shoulder, 11.86, 1.35, 0.12, 0.53, 0xffd590, 3);
       }
     }
     // The main deck has a continuous underside on elevated stretches.
-    block(s, 0, -1.0, 21.7, 0.7, 8.6, concrete);
+    if (track.roadHeightAt(s) > 1.1) block(s, 0, -1.0, 21.7, 0.7, 8.6, concrete);
     if (s % 40 === 0) {
       const p = track.lanePose(s, 0);
       if (p.y > 3.4) put(0, p.x, p.y / 2, p.z, 2.3, p.y, 4, p.heading, concrete);
     }
-    // Neighbouring carriageway beyond the median.
-    block(s, -21.8, -0.64, 21.6, 1.21, 8.85, 0x393a3c);
-    block(s, -32, 0.41, 0.52, 1, 8.95, concrete);
+    // A concrete center divider, drainage median and parallel surface streets.
+    block(s, -13.4, -0.31, 4.9, 0.32, 8.15, 0x484c35);
+    block(s, -29.1, 0.04, 0.42, 0.72, 8.15, 0x898783);
+  }
+  for (const { start, name } of HOUSTON_EXITS) {
+    const s = start + 107;
+    block(s, 20.5, 2.3, 0.28, 5, 0.28, steel);
+    guide(group, track.lanePose(s - 1, 16), 'EXIT', name, 'LOCAL ACCESS', true);
   }
   put(0, 0, -0.65, 0, 14500, 1, 14500, 0, 0x434337);
   // Crossings and rising curved flyovers, on piers outside the traffic lanes.
@@ -141,7 +149,98 @@ export function createHouston(renderer) {
     forest: empty,
     vegetation: empty,
     tunnel: { update: () => 1, tunnelFactorAt: () => 0 },
-    objects: [sky.mesh, road.mesh, finish(), createHoustonBuildings()],
+    objects: [sky.mesh, road.mesh, finish(), createSideRoads(track), createHoustonBuildings()],
     colliders: [],
   };
+}
+
+// Short road strips keep the local streets and ramps cheap to cull. The ramps share
+// the track's lateral projection with the main road, so their grade stays continuous.
+function createSideRoads(track) {
+  const group = new T.Group();
+  const material = new T.ShaderMaterial({
+    uniforms: withShared({ asphalt: { value: surfaceTexture('asphalt.jpg') } }),
+    vertexShader: `
+      varying vec3 p;
+      varying vec2 road;
+      attribute float width;
+      varying float w;
+      void main() {
+        p=position; road=uv; w=width;
+        gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
+      }`,
+    fragmentShader: `
+      ${LIGHTING_GLSL}
+      uniform sampler2D asphalt;
+      varying vec3 p;
+      varying vec2 road;
+      varying float w;
+      float line(float at,float width) {
+        return 1.-smoothstep(width,width+max(.03,fwidth(road.x)),abs(road.x-at));
+      }
+      void main() {
+        bool ramp=w>=0.;
+        vec3 stone=texture2D(asphalt,p.xz*.28).rgb;
+        vec3 base=(vec3(.036)+stone*.26)*vec3(1.,.97,.93);
+        float mark;
+        if(ramp) {
+          float edge=line(w-.21,.058);
+          float lanes=line(max(.0,w-3.25),.045)*step(2.,mod(road.y,10.))*step(mod(road.y,10.),5.);
+          float gore=step(6.6,w)*step(.4,road.x)*step(road.x,w-3.8)
+            *step(.83,fract((road.y-road.x*2.)/6.));
+          mark=max(edge,max(lanes,gore*.75));
+        } else {
+          mark=max(line(0.25,.065),line(abs(w)-.25,.065));
+          mark=max(mark,line(abs(w)*.5,.062)*step(.50,fract(road.y/11.)));
+        }
+        base=mix(base,vec3(.63,.60,.51),mark*.92);
+        vec3 color=shadeDiffuse(base,vec3(0.,1.,0.),p,.93);
+        color+=base * vec3(.42,.24,.1)*uNight * (1.-smoothstep(5.,23.,abs(mod(road.y+28.,56.)-28.)));
+        gl_FragColor=finalColor(applyFog(color,p),TAG_WORLD);
+      }`,
+  });
+  function strip(start, end, edges, ramp = false) {
+    const positions = [],
+      uvs = [],
+      widths = [],
+      indices = [];
+    const rings = Math.ceil((end - start) / 4);
+    for (let i = 0; i <= rings; i++) {
+      const s = start + ((end - start) * i) / rings;
+      const [left, right] = edges(s);
+      const width = right - left;
+      for (const [edge, across] of [
+        [left, 0],
+        [right, width],
+      ]) {
+        const p = track.lanePose(s, edge);
+        const y = ramp ? p.y + 0.007 : Math.max(0.05, track.roadHeightAt(s) * 0.15);
+        positions.push(p.x, y, p.z);
+        uvs.push(across, s);
+        widths.push(ramp ? width : -width);
+      }
+      if (i) {
+        const k = i * 2;
+        indices.push(k - 2, k - 1, k, k - 1, k + 1, k);
+      }
+    }
+    const geometry = new T.BufferGeometry();
+    geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2));
+    geometry.setAttribute('width', new T.Float32BufferAttribute(widths, 1));
+    geometry.setIndex(indices);
+    const mesh = new T.Mesh(geometry, material);
+    mesh.layers.enable(LAYER.MIRROR);
+    group.add(mesh);
+  }
+  for (let s = 0; s < track.length; s += 300) {
+    const end = Math.min(track.length, s + 300);
+    strip(s, end, () => [-30, -16]);
+    strip(s, end, (t) => {
+      const x = 26 + 4 * Math.sin(t / 260);
+      return [x, x + 8.8];
+    });
+  }
+  for (const { start } of HOUSTON_EXITS) strip(start, start + EXIT_LENGTH, (s) => [10.6, 10.6 + exitWidthAt(s)], true);
+  return group;
 }

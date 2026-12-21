@@ -1404,3 +1404,13 @@ body:has(.ui[data-mode="driving"]) .credit { display: none; }
   font:11px/1.3 system-ui,sans-serif; color:#fff; background:#1119;
   padding:2px 5px; border-radius:2px;
 }
+
+.ui-room-controls { display:flex; flex-direction:column; gap:12px; }
+.ui-room-controls[hidden] { display:none; }
+.ui-room-controls .ui-text { width:100%; }
+.ui-room-controls p { margin:0; color:var(--ui-muted); }
+.ui-release ul { margin:0; padding-left:1.25rem; display:grid; gap:.7rem; }
+.ui-release .ui-button { margin-top:1rem; }
+.lite-release { color:var(--ui-muted); }
+.lite-release summary { cursor:pointer; color:var(--ui-fg); }
+.lite-release ul { padding-left:1.25rem; }

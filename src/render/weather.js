@@ -2,11 +2,18 @@ import { sharedUniforms as light } from './sharedLighting.js';
 
 // Apply before the cloud bake, terrain lighting and shadow atlas are created.
 export function setWeather(preset, freeway) {
+  if (!freeway) {
+    light.uSunColor.value.setRGB(3.18, 2.87, 2.45);
+    light.uSkyAmbient.value.setRGB(.24, .285, .33);
+    light.uGroundAmbient.value.setRGB(.13, .139, .115);
+    light.uFogColor.value.setRGB(.29, .35, .41);
+    light.uFogDensity.value = 1/2300;
+  }
   if (preset === 'sunset') {
     light.uSunDir.value.set(-0.94, 0.145, 0.31).normalize();
-    light.uSunColor.value.setRGB(4.15, 1.93, 0.94);
+    light.uSunColor.value.setRGB(3.65, 2.35, 1.55);
     light.uSkyAmbient.value.setRGB(0.175, 0.198, 0.3);
-    light.uFogColor.value.setRGB(0.52, 0.31, 0.28);
+    light.uFogColor.value.setRGB(0.355, 0.267, 0.25);
     light.uFogDensity.value = 1 / 1450;
     light.uCloudCoverage.value = 0.53;
   } else if (preset === 'mist') {

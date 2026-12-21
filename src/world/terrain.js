@@ -1,3 +1,4 @@
+import { surfaceTexture } from './surfaceTexture.js';
 import * as THREE from 'three';
 import { LAYER, LIGHTING_GLSL, sharedUniforms, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
@@ -134,6 +135,8 @@ float fbmTriplanar(vec3 p, vec3 n, float footprint, int octaves) {
   return value;
 }
 
+uniform sampler2D uForestFloor, uLimestone;
+
 void main() {
   if (insideTunnelHole(vWorldPos)) discard;
   if (uPass == PASS_SHADOW) {
@@ -255,6 +258,14 @@ void main() {
   // Turf holds a meadow bank that would be bare earth under trees.
   float rockStart = 0.2 + 0.12 * meadow;
   float rockMask = max(smoothstep(rockStart, rockStart + 0.12, slope + clumps * 0.06 + patches * 0.04), outcrop * (1.0 - meadow * 0.6));
+  float detail = 1.0 - smoothstep(34.0,170.0,distance(cameraPosition,vWorldPos));
+  if (detail > .001) {
+    vec3 soilPhoto = texture2D(uForestFloor,world*.52).rgb;
+    vec2 wallUv = vec2(dot(world,vec2(n.z,-n.x)),vWorldPos.y);
+    vec3 rockPhoto = texture2D(uLimestone,wallUv*.46).rgb;
+    ground = mix(ground,soilPhoto * (.65+.25*mossMask),detail*.62*(1.-.8*openness));
+    rock = mix(rock,rockPhoto * (.47+.18*strata),detail*.68);
+  }
   vec3 albedo = mix(ground, rock, rockMask);
 
   // --- Far land -------------------------------------------------------------------------------
@@ -625,6 +636,8 @@ export function createTerrain(road) {
 
   const tunnel = track.tunnels[0];
   const uniforms = withShared({
+    uForestFloor: { value: surfaceTexture('forest-floor.jpg') },
+    uLimestone: { value: surfaceTexture('limestone.jpg') },
     uHalfWidth: { value: halfWidth },
     uTunnelStart: { value: tunnel ? new THREE.Vector3(tunnel.from.x, tunnel.from.y, tunnel.from.z) : new THREE.Vector3() },
     uTunnelEnd: { value: tunnel ? new THREE.Vector3(tunnel.to.x, tunnel.to.y, tunnel.to.z) : new THREE.Vector3() },
