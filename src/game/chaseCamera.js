@@ -315,5 +315,9 @@ export function createChaseCamera(camera, heightAt) {
     initialised = true;
   }
 
-  return { update, cycleMode, snap, setBaseFov, modeName: () => CAMERA_MODES[modeIndex].name };
+  /** A brief shudder, e.g. the air of a car passed at arm's length. `amount` is 0..1 of a crash. */
+  const jolt = (amount) => {
+    impactShake = Math.min(1.5, impactShake + amount);
+  };
+  return { update, jolt, cycleMode, snap, setBaseFov, modeName: () => CAMERA_MODES[modeIndex].name };
 }

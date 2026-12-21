@@ -340,6 +340,16 @@ void main() {
   if (uVolumetricColor.r > 0.0) linearColor += volumetricLight(vUv, pixelDistance);
 
   linearColor += (bloomCore * 0.6 + bloomWide * 0.5 + bloomVeryWide * 0.4) * mix(DAY_BLOOM, NIGHT_BLOOM, uNight);
+  // Anamorphic streak: lamps and headlights at night smear sideways, as through a real lens.
+  if (uNight > 0.0) {
+    vec3 streak = vec3(0.0);
+    for (int i = 1; i <= 6; i++) {
+      float reach = uBloomTexel.x * 9.0 * float(i);
+      float weight = exp(-0.55 * float(i));
+      streak += weight * (decodeBloom(texture(tBloom, vUv + vec2(reach, 0.0)).rgb) + decodeBloom(texture(tBloom, vUv - vec2(reach, 0.0)).rgb));
+    }
+    linearColor += streak * vec3(0.55, 0.75, 1.0) * 0.16 * uNight * mix(DAY_BLOOM, NIGHT_BLOOM, uNight);
+  }
 
   // Shafts are light added by the air: screen-like so they lift dark areas more than bright ones.
   vec3 shafts = sunShafts(noise, depth);

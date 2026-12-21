@@ -227,6 +227,14 @@ export function createInput(target = window) {
         weakMagnitude: effect.weak,
       }).catch(() => {});
     },
+    /** A short light buzz of the pad, for feedback that is not a contact (a near miss). */
+    pulse(strength, milliseconds) {
+      firstGamepad()?.vibrationActuator?.playEffect?.('dual-rumble', {
+        duration: milliseconds,
+        strongMagnitude: 0,
+        weakMagnitude: clamp(strength, 0, 1),
+      }).catch(() => {});
+    },
     /** Zeroes the filtered controls, e.g. after a reset, so a held ramp does not carry over. */
     reset() {
       touch.clear();

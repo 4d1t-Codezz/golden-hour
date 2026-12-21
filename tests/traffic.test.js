@@ -35,6 +35,7 @@ test('a close pass scores once and a collision ends the run', () => {
   Object.assign(player, track.lanePose(c.s + 1, 3.7));
   fleet.update(0.016, player);
   const score = fleet.score();
+  assert.equal(score.lastPass.model, c.model);
   assert.equal(score.chain, 1);
   assert.ok(score.points > 0);
   fleet.update(0.016, player);

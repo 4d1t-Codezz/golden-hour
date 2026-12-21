@@ -65,6 +65,8 @@ const REPAIR_PENALTY_SECONDS = 5;
 const IMPACT_FULL_SPEED = 20;
 // Daytime running lights; the headlights come up fully inside a tunnel.
 const DRL_LEVEL = 0.3;
+// Camera shudder from a near miss, as a share of a full crash's shake.
+const NEAR_MISS_JOLT = 0.3;
 
 // A timeout rather than requestAnimationFrame: background tabs never fire rAF, and start-up
 // must still complete there.
@@ -678,7 +680,14 @@ async function main() {
     }
     input.rumble(impactSpeed, scrapeSpeed);
     const pass = traffic.lastPass;
-    if (pass && pass !== previousPass) audio.passBy(pass.side, pass.kind);
+    if (pass && pass !== previousPass) {
+      audio.passBy(pass.side, pass.kind, pass.model);
+      // A pass at arm's length is felt: the wake rocks the camera and buzzes the pad.
+      if (pass.kind === 'Near miss') {
+        chase.jolt(NEAR_MISS_JOLT);
+        input.pulse(0.45, 120);
+      }
+    }
     sparks.update(dt, size.renderHeight);
     damage.update(dt);
     car.modifiers = damage.modifiers();

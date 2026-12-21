@@ -193,12 +193,14 @@ void main() {
   float stoneAverage = 0.2 * 0.17 * (1.0 - stoneFade);
 
   vec3 binder = srgbToLinear(vec3(0.235, 0.235, 0.232)) * (1.0 + 0.08 * age);
-  vec3 asphalt = binder * (1.0 + 0.24 * grain + 0.13 * blotches);
+  vec3 asphalt = binder * (1.0 + 0.24 * grain + (freeway ? 0.05 : 0.13) * blotches);
   asphalt += srgbToLinear(vec3(0.44, 0.43, 0.41)) * (stones * (0.4 + 0.6 * hash21(stoneCell + 5.0)) + stoneAverage) * 0.15;
-  asphalt = mix(asphalt, asphalt * 0.72, smoothstep(0.25, 0.7, stains) * 0.5);
+  // Metre-wide stains suit a quiet country road; heavy traffic wears a freeway to an even grey.
+  asphalt = mix(asphalt, asphalt * 0.72, smoothstep(0.25, 0.7, stains) * (freeway ? 0.16 : 0.5));
   asphalt *= mix(1.0, 0.79, tracks);
   vec3 surface = texture2D(uAsphalt, world * .31).rgb;
-  asphalt *= mix(vec3(.62), vec3(1.62), smoothstep(.012, .12, surface));
+  // The photo adds stone-scale variation; a wide range tiles into visible light and dark blotches.
+  asphalt *= mix(vec3(.82), vec3(1.3), smoothstep(.012, .12, surface));
 
   if (freeway) {
     // Lane pours, darker sealing compound and expansion joints across the deck.
@@ -313,7 +315,9 @@ void main() {
   // Soaked rim: the asphalt around standing water stays darkest longest.
   float soaked = smoothstep(0.12, 0.38, puddleField);
   float dryness = smoothstep(-0.05, 0.3, fbmFiltered(world * 0.035 + 61.0, footprint * 0.035, 3) + 0.25 * blotches - 0.3 * tracks);
-  float damp = clamp(.085 + .26 * (1.0 - dryness) + .25 * soaked + .38 * uWetness, 0.0, 1.0);
+  // A freeway drains and dries evenly under traffic: only faint damp patches remain when dry.
+  float patchy = freeway ? mix(.4, 1., uWetness) : 1.;
+  float damp = clamp(.085 + patchy * (.26 * (1.0 - dryness) + .25 * soaked) + .38 * uWetness, 0.0, 1.0);
   // Water darkens porous asphalt far more than it darkens paint or leaves.
   albedo *= mix(1.0, mix(0.45, 0.85, max(paint, leafCover)), damp);
   albedo *= mix(1.0, 0.7, puddle);
@@ -331,7 +335,7 @@ void main() {
   // Standing water is calm and flat: no ripples, so puddles hold a clean image.
   vec2 bumpGrad = valueNoiseGrad(world * 2.0).yz * 2.0 * 0.035 + valueNoiseGrad(world * 9.0).yz * 9.0 * 0.005;
   vec2 asphaltGrain = texture2D(uAsphaltNormal,world*.31).rg*2.-1.;
-  vec2 slope = (bumpGrad*.72 + .14*asphaltGrain) * bumpFade * (1.0-puddle);
+  vec2 slope = (bumpGrad*(freeway ? .3 : .72) + .14*asphaltGrain) * bumpFade * (1.0-puddle);
   vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
 
   // --- Lighting -------------------------------------------------------------------------------

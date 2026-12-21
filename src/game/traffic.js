@@ -238,7 +238,7 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
           const earned = chain * Math.round((4.6 - lateral) * 50 + player.speed + bonus);
           points += earned;
           remaining = 6;
-          lastPass = { side, lateral: near.lateral, earned, kind: weave ? 'Weave' : tight ? 'Near miss' : 'Pass' };
+          lastPass = { side, lateral: near.lateral, earned, model: c.model, kind: weave ? 'Weave' : tight ? 'Near miss' : 'Pass' };
         }
         c.previous = delta;
       }

@@ -288,8 +288,40 @@ export function createCarAudio() {
     return starting;
   }
 
-  function passBy(side, kind) {
+  /**
+   * The driver you just buzzed leans on the horn: two reedy notes that drop in pitch as the
+   * car falls behind (Doppler) and fade toward the side it was passed on. Trucks sound deeper.
+   */
+  function horn(side, model) {
+    const now = context.currentTime;
+    const [low, high] = model === 'truck' ? [185, 233] : model === 'van' ? [350, 440] : [415, 520];
+    const out = context.createGain();
+    out.gain.setValueAtTime(0, now);
+    out.gain.linearRampToValueAtTime(0.2, now + 0.03);
+    out.gain.setValueAtTime(0.2, now + 0.38);
+    out.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
+    const tone = context.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.frequency.setValueAtTime(2600, now);
+    tone.frequency.exponentialRampToValueAtTime(700, now + 0.75);
+    const pan = context.createStereoPanner();
+    pan.pan.setValueAtTime(0.5 * side, now);
+    pan.pan.linearRampToValueAtTime(0.9 * side, now + 0.5);
+    for (const frequency of [low, high]) {
+      const reed = context.createOscillator();
+      reed.type = 'sawtooth';
+      reed.frequency.setValueAtTime(frequency * 1.04, now);
+      reed.frequency.exponentialRampToValueAtTime(frequency * 0.9, now + 0.6);
+      reed.connect(tone);
+      reed.start(now);
+      reed.stop(now + 0.8);
+    }
+    tone.connect(out).connect(pan).connect(nodes.effectsBus);
+  }
+
+  function passBy(side, kind, model) {
     if (!nodes || context.state !== 'running') return;
+    if (kind === 'Near miss') horn(side, model);
     const now = context.currentTime;
     const wind = context.createBufferSource();
     wind.buffer = nodes.noise;
