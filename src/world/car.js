@@ -1,4 +1,3 @@
-import { berlinetta } from './berlinetta.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -1264,12 +1263,6 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
         await loading.get(name);
         // Another car may have been picked while this one downloaded.
         if (selectedModel !== name) return;
-      }
-      if (['sera', 'corsa'].includes(name) && !variants.has(name)) {
-        const shell = berlinetta(PART, asCarGeometry, mergeOrThrow, paintMaterial, trimMaterial, name === 'corsa', plateGeometry);
-        shell.traverse((object) => object.layers.enable(LAYER.MIRROR));
-        variants.set(name, shell);
-        body.add(shell);
       }
       for (const mesh of stock) mesh.visible = !variants.has(name);
       for (const [key, shell] of variants) shell.visible = key === name;

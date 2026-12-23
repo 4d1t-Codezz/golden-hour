@@ -1,11 +1,12 @@
 import * as THREE from 'three';
+import { oncomingHeightAt } from '../game/traffic.js';
 import { LAMP_ROW, MEDIAN_POSTS, ONCOMING_LAMPS, STREET_LAMPS, lampList, streetLamp, streetLampKind } from '../render/nightLights.js';
 import { exitWidthAt } from './houstonExits.js';
 import { WALL_HEIGHT } from './freewayGround.js';
 import { tunnelNear } from './freewayTunnels.js';
 import { lampPostName } from './lampPosts.js';
 import { BARRIER_LENGTH } from './roadsideParts.js';
-import { ONCOMING, frontageAt, oncomingHeightAt } from './sideRoads.js';
+import { ONCOMING, frontageAt } from './sideRoads.js';
 
 /** Centre of the barriers, whose foot then meets the edge of the road. */
 const BARRIER = 10.9;
@@ -17,7 +18,7 @@ const SOUND_WALLS = [
   [-1, 24500, 25300], [1, 27300, 28200], [-1, 27700, 28700],
 ];
 
-const CONCRETE = 0x94928c;
+const CONCRETE = 0xa29f97;
 const STEEL = 0x9a9ea1;
 const POST = 0x8e9396;
 /** Galvanised steel of the lamp posts, from new and bright to old and dull. */

@@ -63,6 +63,15 @@ test('every car in the garage drives with its own figures', () => {
 test('a saved car that no longer exists falls back to the default', () => {
   assert.equal(carModelOrDefault('m4'), 'm4');
   for (const name of [null, undefined, '', 'toString', 'gone']) assert.equal(carModelOrDefault(name), DEFAULT_CAR);
+  // The two cars built in code left the garage, but players had them selected.
+  for (const name of ['sera', 'corsa']) assert.equal(carModelOrDefault(name), DEFAULT_CAR);
+});
+
+test('a player whose saved car left the garage gets a whole car', async () => {
+  const { car } = await loadGarage();
+  await car.setModel('sera');
+  assert.ok(car.group.getObjectByName('car_paint').visible);
+  assert.ok(car.group.getObjectByName('wheelFrontLeft').visible);
 });
 
 test('a car is downloaded when it is picked, once', async () => {

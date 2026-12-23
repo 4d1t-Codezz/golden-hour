@@ -65,6 +65,16 @@ test('closed roadside parts face outward', () => {
   }
 });
 
+test('barriers and bridge parapets know their own height, where rain starts to run down them', () => {
+  for (const name of ['medianBarrier', 'barrier', 'deck', 'flyover']) {
+    const { position, finish, size } = PARTS[name].create().attributes;
+    const faces = [...Array(position.count).keys()].filter((i) => [FINISH.BARRIER, FINISH.PARAPET].includes(finish.getX(i)));
+    assert.ok(faces.length > 0, `${name} has no weathered faces`);
+    const top = Math.max(...faces.map((i) => position.getY(i)));
+    for (const i of faces) assert.ok(Math.abs(size.getX(i) - top) < 1e-6, `${name} is ${top} m tall, not ${size.getX(i)}`);
+  }
+});
+
 test('barriers, lamp posts and walls leave the road and its ramps clear', () => {
   const kit = createRoadsideKit();
   buildFreewaySides(track, kit, []);

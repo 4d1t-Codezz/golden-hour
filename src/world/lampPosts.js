@@ -26,7 +26,7 @@ function taperedPipe(curve, segments, sides, from, to) {
     const inward = radius - 1;
     position.setXYZ(i, position.getX(i) + normal.getX(i) * inward, position.getY(i) + normal.getY(i) * inward, position.getZ(i) + normal.getZ(i) * inward);
   });
-  return finished(pipe, PIPE).setAttribute('thickness', new THREE.Float32BufferAttribute(radii, 1));
+  return finished(pipe, PIPE).setAttribute('size', new THREE.Float32BufferAttribute(radii, 1));
 }
 
 const round = (top, bottom, height, sides, [x, y, z], finish) =>

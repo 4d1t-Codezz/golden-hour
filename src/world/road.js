@@ -184,32 +184,50 @@ void main() {
   // --- Markings -------------------------------------------------------------------------------
   float laneOffset = mod(across + 0.5 * LANE_WIDTH, LANE_WIDTH) - 0.5 * LANE_WIDTH;
   float insideLanes = 1.0 - step(EDGE_LINE - 0.75, absAcross);
-  // The joint between slabs runs just beside the stripe, as it does on a real freeway.
-  float line = laneOffset + LANE_WIDTH * 0.5 - 0.13;
+  // The joint between slabs runs just beside every stripe, as it does on a real freeway.
+  const float BESIDE_JOINT = 0.13;
+  float line = laneOffset + LANE_WIDTH * 0.5 - BESIDE_JOINT;
   float dashPhase = fract(along / uDashPeriod) * uDashPeriod;
-  float dash = stripe(dashPhase, 1.53, 1.53, pixel.y);
   if (concrete) {
     // White on pale concrete is hard to see, so its stripes stand on a black band.
     float backing = stripe(line, 0.0, 0.14, pixel.x) * stripe(dashPhase, 1.9, 1.95, pixel.y) * insideLanes;
     p.albedo = mix(p.albedo, vec3(0.038), backing * (0.85 + 0.3 * p.cloud));
   }
-  float paint = stripe(line, 0.0, 0.078, pixel.x) * dash * insideLanes;
-  float edgeLine = stripe(absAcross, EDGE_LINE, 0.08, pixel.x);
-  paintMarking(p, across < 0.0 ? YELLOW_PAINT : WHITE_PAINT, edgeLine);
-  paintMarking(p, WHITE_PAINT, paint);
-  float symbol = paintSymbol(p, vSymbol, across, laneOffset);
-  // Raised reflective markers on their dark adhesive pads, halfway along each gap.
+  // Solid along both edges of the lanes, dashes between them.
+  bool solid = insideLanes < 0.5;
+  float fromLine = solid ? across - sign(across) * (EDGE_LINE + BESIDE_JOINT) : line;
+  float fromDash = solid ? 0.0 : dashPhase - 1.53;
+  const float HALF_LINE = 0.079;
+  vec2 mark = markStripe(fromLine, 0.0, HALF_LINE, pixel.x);
+  // Dust settles against the sides of the paint.
+  p.albedo *= 1.0 - 0.3 * stripe(abs(fromLine), HALF_LINE + 0.011, 0.012, pixel.x) * step(abs(fromDash), 1.53);
+  float paint = paintMarking(p, solid && across < 0.0 ? YELLOW_PAINT : WHITE_PAINT,
+    solid ? mark : crossMarks(mark, markStripe(fromDash, 0.0, 1.53, pixel.y)), vec2(across, along), pixel);
+  // It stands some 3 mm proud of the road, so its edges face sideways and catch the light.
+  vec2 rim = paint * vec2(sign(fromLine) * stripe(abs(fromLine), HALF_LINE - 0.004, 0.004, pixel.x),
+    sign(fromDash) * stripe(abs(fromDash), 1.523, 0.007, pixel.y));
+  paint = max(paint, paintSymbol(p, vSymbol, vec2(across, along), laneOffset, pixel));
+  // Raised reflective markers on their dark adhesive pads, halfway along each gap; some have been torn off.
   float markerAlong = dashPhase - 0.5 * (3.06 + uDashPeriod);
-  float studs = stripe(line, 0.0, 0.055, pixel.x) * stripe(markerAlong, 0.0, 0.055, pixel.y) * insideLanes;
-  float pad = stripe(line, 0.0, 0.085, pixel.x) * stripe(markerAlong, 0.0, 0.095, pixel.y) * insideLanes;
-  p.albedo = mix(p.albedo, vec3(0.03), 0.8 * pad);
-  p.albedo = mix(p.albedo, vec3(0.62, 0.62, 0.58), studs);
+  float pad = stripe(line, 0.0, 0.07, pixel.x) * stripe(markerAlong, 0.0, 0.075, pixel.y) * insideLanes;
+  float inPlace = insideLanes * step(0.12, hash21(vec2(floor(along / uDashPeriod), floor(across / LANE_WIDTH + 0.5))));
+  float studs = stripe(line, 0.0, 0.052, pixel.x) * stripe(markerAlong, 0.0, 0.05, pixel.y) * inPlace;
+  // The lens lies in the slope that faces the traffic.
+  float lens = stripe(line, 0.0, 0.045, pixel.x) * stripe(markerAlong, -0.03, 0.02, pixel.y) * inPlace;
+  p.albedo = mix(p.albedo, vec3(0.03), pad * mix(0.4, 0.8, inPlace));
+  p.albedo = mix(p.albedo, vec3(0.44, 0.43, 0.39), studs);
+  p.albedo = mix(p.albedo, vec3(0.2, 0.21, 0.22), lens);
+  rim.y -= 0.6 * lens;
+  // Both fall away from the middle: across to the right, and along the road.
+  p.slope -= 2.2 * (rim.x * vec2(-vTravel.y, vTravel.x) + rim.y * vTravel);
   vec3 albedo = p.albedo;
-  paint = max(max(paint, edgeLine), symbol);
 
   // --- Water ------------------------------------------------------------------------------------
   // Zero under a tunnel's roof, where neither rain nor the light of the street lamps falls.
   float openSky = tunnelSkyVisibility(vWorldPos);
+  // Tyres carry only some water in there, and no rain ever washes off the soot and rubber.
+  float wetness = uWetness * mix(0.35, 1.0, openSky);
+  albedo *= 1.0 - (1.0 - openSky) * (0.14 + 0.3 * p.tracks);
   // After rain, low spots and the sunken tyre tracks hold the last standing water.
   float shoulder = smoothstep(uHalfWidth - 1.2, uHalfWidth, absAcross);
   float wide = texture2D(uRoadWear, world / 97.0).b - 0.5;
@@ -218,12 +236,12 @@ void main() {
   // close without aliasing far away.
   float puddleEdge = max(0.025, fwidth(puddleField));
   float puddle = smoothstep(0.29 - puddleEdge, 0.29 + puddleEdge, puddleField);
-  puddle = mix(puddle * 0.08, smoothstep(0.18 - 0.12 * uRain, 0.55 - 0.13 * uRain, puddleField) * (0.6 + 0.22 * uRain), uWetness);
+  puddle = mix(puddle * 0.08, smoothstep(0.18 - 0.12 * uRain, 0.55 - 0.13 * uRain, puddleField) * (0.6 + 0.22 * uRain), wetness);
   // Soaked rim: the asphalt around standing water stays darkest longest.
   float soaked = smoothstep(0.12, 0.38, puddleField);
   float dryness = smoothstep(-0.25, 0.3, wide + 0.4 * p.cloud - 0.2 * p.tracks);
   // A freeway drains and dries evenly under traffic: only faint damp patches remain when dry.
-  float damp = clamp(0.03 + mix(0.12, 1.0, uWetness) * (0.26 * (1.0 - dryness) + 0.25 * soaked) + 0.38 * uWetness + 0.5 * uRain * openSky, 0.0, 1.0);
+  float damp = clamp(0.03 + mix(0.12, 1.0, wetness) * (0.26 * (1.0 - dryness) + 0.25 * soaked) + 0.38 * wetness + 0.5 * uRain * openSky, 0.0, 1.0);
   albedo *= soakedTone(concrete, paint, damp);
   albedo *= mix(1.0, 0.7, max(puddle, 0.8 * uRain * openSky));
 
@@ -305,8 +323,10 @@ void main() {
     vec3 roadNormal = vec3(dot(n.xz, right), n.y, dot(n.xz, vTravel));
     // A wet road throws the dipped beams forward, away from the driver, so their pool looks dimmer.
     vec3 light = DIPPED_BEAM*beam*uNight*(1.-.35*uRain) + streetLight(vec3(across, 0.0, along), roadNormal, vBuild.z)*openSky;
-    // The markers throw the dipped beams straight back.
-    color += vec3(.84,.89,.96)*studs*beam*2.2*uNight;
+    // The markers throw the dipped beams straight back, and so do the glass beads in the paint until
+    // water covers them.
+    color += vec3(.84,.89,.96)*lens*beam*6.5*uNight;
+    color += albedo*DIPPED_BEAM*beam*uNight*paint*2.4*(1.+1.2*p.stone)*(1.-.85*max(puddle, uRain*openSky));
     color += albedo*light + light*.021*(.12 + .88*(1.-roughness))*(.25 + .75*puddle);
     if (uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), false, n, viewDir, along, across, streakRoughness, f0) * uNight * openSky * (1. + 1.2 * uRain);
   }

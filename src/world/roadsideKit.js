@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { LAMP_ROW } from '../render/nightLights.js';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
-import { pavementUniforms } from './pavement.js';
+import { dataTexture, pavementUniforms } from './pavement.js';
 import { LAMP_POSTS } from './lampPosts.js';
 import { BARRIER_LENGTH, FINISH, PARTS as PLAIN_PARTS } from './roadsideParts.js';
 import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
@@ -25,12 +25,14 @@ const float SCREEN_HEIGHT = 1100.0;
 // centre line, counted as if no ramp pushed the lamps outward.
 // Station, or for anything not beside the road -1 minus its station; which way it faces; lateral.
 attribute vec3 station;
-// Radius of a pipe in the part's own units.
-attribute float thickness;
+// Radius of a pipe or height of a barrier, in the part's own units.
+attribute float size;
 varying vec3 vWorld, vNormal, vTint;
 // The part's own frame, unturned: metres across it, above its foot and along it.
 varying vec3 vLocal, vLocalNormal;
-varying float vFinish, vStation;
+varying float vFinish, vStation, vSize;
+// A whole number of the part's own, to draw its looks from.
+varying float vPart;
 // Position and normal in the road's frame; see streetLightGlsl.js.
 varying vec3 vRoad, vRoadNormal;
 // How much of its drawn width a thin pipe really fills.
@@ -45,7 +47,7 @@ void main() {
   if (finish == ${FINISH.PIPE.toFixed(1)} && uPass != 2) {
     // A pipe thinner than a pixel breaks into flickering dashes. It is drawn one pixel wide instead
     // and blended with what may lie behind it by as much as it was widened.
-    float radius = thickness * scale.x;
+    float radius = size * scale.x;
     float pixel = 2.0 * distance(world.xyz, cameraPosition) / (projectionMatrix[1][1] * SCREEN_HEIGHT);
     float widened = max(radius, 0.6 * pixel);
     world.xyz += vNormal * (widened - radius);
@@ -57,7 +59,9 @@ void main() {
   if (station.y < 0.0) vLocal.z = -vLocal.z;
   vLocalNormal = normal / scale;
   vFinish = finish;
+  vSize = size;
   vStation = station.x;
+  vPart = mod(floor(station.x) + 131.0 * floor(station.z), 1021.0);
   // A part's own x axis points left.
   vRoad = vec3(station.z - position.x * scale.x * station.y, vLocal.y, station.x + vLocal.z * abs(station.y));
   vRoadNormal = station.y == 0.0 ? vec3(0.0, 0.5 + 0.5 * vNormal.y, 0.0) : vec3(-normal.x * station.y, normal.y, normal.z * station.y);
@@ -68,10 +72,10 @@ const fragmentShader = /* glsl */ `
 ${LIGHTING_GLSL}
 ${GROUND_NOISE_GLSL}
 ${STREET_LIGHT_GLSL}
-uniform sampler2D uConcreteDetail, uRoadWear;
+uniform sampler2D uConcreteDetail, uRoadWear, uBarrierFaces;
 varying vec3 vWorld, vNormal, vTint, vLocal, vLocalNormal;
 varying vec3 vRoad, vRoadNormal;
-varying float vFinish, vStation, vCover;
+varying float vFinish, vStation, vSize, vPart, vCover;
 
 // Share of a pixel covered by a dark joint repeating every period metres.
 float seams(float x, float period, float halfWidth, float pixel) {
@@ -104,6 +108,55 @@ void lampGlass(bool bowl, vec3 n, vec3 view, float pixel, out vec3 color, out ve
   light += sheen;
 }
 
+// Height of the break in the barriers' slope, and of the wall that bake-barrier.py drew, in metres.
+const float SLOPE_BREAK = 0.255, DRAWN_HEIGHT = 1.06;
+// Share of a casting's picture that shows its face; the rest is its top.
+const float FACE_SHARE = 0.906;
+const float CASTINGS = 8.0;
+
+// Looks up the picture of a casting (see bake-barrier.py for its channels). along counts castings from
+// one end of the wall to the other; height is in metres and wall the height of the whole.
+vec4 castConcrete(float along, float height, float wall, bool level, float acrossTop) {
+  float draw = hash21(vec2(vPart + 0.5, floor(along) + 3.0));
+  float row = floor(draw * CASTINGS);
+  float turned = fract(draw * 61.0);
+  float drawn = height < SLOPE_BREAK ? height / DRAWN_HEIGHT
+    : mix(SLOPE_BREAK / DRAWN_HEIGHT, 1.0, (height - SLOPE_BREAK) / (wall - SLOPE_BREAK));
+  float up = level ? mix(FACE_SHARE + 0.012, 0.99, acrossTop) : clamp(drawn, 0.01, 0.995) * FACE_SHARE;
+  // Every other casting is drawn standing on its head.
+  if (mod(row, 2.0) > 0.5) up = 1.0 - up;
+  vec2 uv = vec2(turned < 0.5 ? along : -along, (row + up) / CASTINGS);
+  return vec4(texture2D(uBarrierFaces, uv, texelBias()).rgb, fract(draw * 397.0));
+}
+
+// Turns clean zinc into a guardrail: panels bolted over each other, rust that bleeds from their edges and
+// bolts, and what tyres and bumpers left on them. Returns how much of its shine is left.
+float weatherRail(inout vec3 color, float along, float height, float spangle, float pixel) {
+  const float PANEL = 4.0, FOOT = 0.44, TALL = 0.31;
+  float panel = floor(along / PANEL), at = along - panel * PANEL;
+  float age = hash21(vec2(panel, 17.0));
+  float up = (height - FOOT) / TALL;
+  // The marks of a barrier's lower half, squeezed onto the rail.
+  vec3 marks = castConcrete(along / ${BARRIER_LENGTH.toFixed(1)}, 0.12 + 0.45 * up, 1.06, false, 0.0).rgb;
+  float runs = texture2D(uRoadWear, vec2(along / 5.3, height / 9.0)).g - 0.5;
+  // The end of the panel in front, its shadow, and two columns of bolts beside it.
+  float lap = seams(at - 0.16, PANEL, 0.012, pixel);
+  vec2 bolt = vec2(abs(at - 0.08) - 0.045, (abs(abs(up - 0.5) - 0.27) - 0.1) * TALL);
+  float bolts = 1.0 - smoothstep(0.012, 0.012 + max(pixel, 0.006), length(bolt));
+  float toLap = at < 2.0 ? at : PANEL - at;
+  float edge = max(smoothstep(0.16, 0.0, up), smoothstep(0.9, 1.0, up));
+  float rust = age * smoothstep(0.25, 0.85, 0.6 * edge + 0.65 * exp(-toLap / 0.22) + 0.6 * runs + 0.4 * spangle);
+  // Dust lies on what faces up, and the fold between the two waves stays dark.
+  float toFold = (up - 0.5) / 0.09;
+  float fold = exp(-toFold * toFold);
+  color *= (0.6 + 0.3 * hash21(vec2(panel, 5.0))) * (1.0 - 0.35 * fold) * (1.0 + 0.3 * runs + 0.12 * spangle);
+  color *= min(2.0 * marks.g, 1.3);
+  color = mix(color, vec3(0.17, 0.075, 0.034) * (1.0 + 1.4 * spangle), 0.85 * rust);
+  color *= (1.0 - 0.75 * lap) * (1.0 - 0.45 * bolts);
+  // Old zinc is dull.
+  return (1.0 - rust) * 0.6 * min(2.0 * marks.g, 1.0);
+}
+
 void main() {
   if (uPass == PASS_SHADOW) { gl_FragColor = vec4(1.0); return; }
   int finish = int(vFinish + 0.5);
@@ -118,6 +171,8 @@ void main() {
   float pixel = length(fwidth(vWorld));
   vec3 color = vTint, extra = vec3(0.0);
   float occlusion = 0.9;
+  // Zero under a tunnel's roof, where neither rain nor the light of the street lamps falls.
+  float openSky = tunnelSkyVisibility(vWorld);
 
   if (finish == ${FINISH.LENS} || finish == ${FINISH.BOWL}) {
     lampGlass(finish == ${FINISH.BOWL}, n, view, pixel, color, extra);
@@ -125,15 +180,34 @@ void main() {
     vec3 local = (uCarMatrixInv * vec4(vWorld, 1.0)).xyz;
     extra = vTint * (0.1 + 3.4 * uNight * headlightBeam(local));
     color *= 0.6;
-  } else if (finish == ${FINISH.STEEL} || finish == ${FINISH.PIPE}) {
+  } else if (finish == ${FINISH.STEEL} || finish == ${FINISH.PIPE} || finish == ${FINISH.RAIL}) {
     float spangle = texture2D(uRoadWear, face / vec2(1.3, 1.9)).b - 0.5;
-    // Rain leaves pale streaks down the zinc, and splash dulls its foot.
-    float streaks = texture2D(uRoadWear, vec2(face.x / 0.61, vLocal.y / 9.0)).g - 0.5;
-    color *= (1.0 + 0.35 * spangle + 0.5 * streaks) * mix(0.7, 1.0, smoothstep(0.9, 2.6, vLocal.y));
+    float polish = 1.0;
+    if (finish == ${FINISH.RAIL}) {
+      polish = weatherRail(color, at.z, vLocal.y, spangle, pixel);
+    } else {
+      // Rain leaves pale streaks down the zinc, and splash dulls its foot.
+      float streaks = texture2D(uRoadWear, vec2(face.x / 0.61, vLocal.y / 9.0)).g - 0.5;
+      color *= 1.0 + 0.35 * spangle + 0.5 * streaks;
+      if (finish == ${FINISH.PIPE}) color *= mix(0.7, 1.0, smoothstep(0.9, 2.6, vLocal.y));
+    }
     vec3 reflected = reflect(-view, n);
     vec3 sky = mix(uGroundAmbient, mix(hazeColor(reflected), uSkyAmbient, smoothstep(0.0, 0.5, reflected.y)), smoothstep(-0.12, 0.12, reflected.y));
     extra = sky * (0.16 + 0.5 * pow(1.0 - max(dot(n, view), 0.0), 5.0));
     extra += uSunColor * 0.16 * pow(max(dot(reflected, uSunDir), 0.0), 24.0);
+    extra *= polish;
+  } else if (finish == ${FINISH.BARRIER} || finish == ${FINISH.PARAPET}) {
+    // Barriers are one casting each; the parapets of a bridge run on for several.
+    float along = finish == ${FINISH.BARRIER} ? vLocal.z / ${BARRIER_LENGTH.toFixed(1)} + 0.5 : at.z / ${BARRIER_LENGTH.toFixed(1)};
+    vec4 casting = castConcrete(along, vLocal.y, vSize, level, clamp(vLocal.x * 5.0 + 0.5, 0.0, 1.0));
+    float detail = texture2D(uConcreteDetail, face * 0.47, texelBias()).r - 0.5;
+    color *= 2.0 * casting.r * (1.0 + 0.4 * detail) * (0.9 + 0.2 * casting.a);
+    if (finish == ${FINISH.BARRIER}) {
+      color *= 2.0 * casting.g;
+      // No rain ever washes the soot off inside a tunnel.
+      color *= mix(vec3(0.7, 0.67, 0.63), vec3(1.0), openSky);
+    }
+    color *= mix(vec3(1.0), vec3(1.07, 0.98, 0.82), casting.b);
   } else {
     float detail = texture2D(uConcreteDetail, face * 0.47, texelBias()).r - 0.5;
     // Rain draws dirt down upright faces; the same streaks lie flat on top surfaces.
@@ -143,21 +217,9 @@ void main() {
     if (finish == ${FINISH.CONCRETE}) {
       // Undersides stay dry and collect soot.
       color *= mix(1.0, 0.72, smoothstep(0.3, 0.9, -n.y));
-    } else if (finish == ${FINISH.BARRIER}) {
-      // Rubber and scrapes at bumper height, and road splash along the foot.
-      float height = vLocal.y;
-      float scuff = texture2D(uRoadWear, vec2(height / 1.9 + 0.13, at.z / 71.0)).g - 0.5;
-      float scuffed = smoothstep(-0.05, 0.4, scuff + 0.6 * cloud) * smoothstep(0.1, 0.35, height) * (1.0 - smoothstep(0.45, 0.8, height));
-      color *= 1.0 - 0.42 * scuffed;
-      // Black lines where a tyre rode along the wall.
-      float rub = texture2D(uRoadWear, vec2(height / 0.67 + 0.4, at.z / 29.0)).g - 0.5;
-      color *= 1.0 - 0.6 * smoothstep(0.13, 0.27, rub + 0.25 * cloud) * smoothstep(0.12, 0.3, height) * (1.0 - smoothstep(0.5, 0.75, height)) * upright;
-      color *= mix(0.72, 1.0, smoothstep(-0.05, 0.3 + 0.2 * runoff, height));
-      // Water seeps from the open joints and stands on top, where mildew turns the concrete black.
-      float toJoint = ${(BARRIER_LENGTH / 2).toFixed(1)} - abs(vLocal.z);
-      color *= 1.0 - (0.34 + 0.8 * runoff) * exp(-toJoint * toJoint / 0.02);
-      float mildew = smoothstep(-0.25, 0.35, cloud + 0.8 * runoff);
-      color *= 1.0 - mix(0.4 * mildew * smoothstep(0.5, 1.0, height), 0.25 + 0.4 * mildew, 1.0 - upright);
+    } else if (finish == ${FINISH.TIMBER}) {
+      // Pine posts, greyed by the sun and split along the grain. They share a colour with their steel rail.
+      color = vec3(0.17, 0.142, 0.112) * (1.0 + 0.5 * detail) * (1.0 + 1.5 * runoff * upright) * mix(0.6, 1.0, smoothstep(-0.05, 0.3, vLocal.y));
     } else if (finish == ${FINISH.PANELS}) {
       // Retaining wall: cross-shaped precast panels with open joints and a rough cast face.
       float row = floor(face.y / 1.5);
@@ -182,10 +244,10 @@ void main() {
       lit += color * streetLampColor(-1.0 - vStation) * 0.16 * uNight;
     } else if (vRoad.y > LAMP_HEIGHT - 0.5) {
       // Above the beams only what the bright road below throws back up arrives.
-      lit += color * 0.12 * (0.5 - 0.5 * n.y) * streetLight(vec3(vRoad.x, 0.0, vRoad.z), vec3(0.0, 1.0, 0.0), 0.0);
+      lit += color * 0.12 * (0.5 - 0.5 * n.y) * streetLight(vec3(vRoad.x, 0.0, vRoad.z), vec3(0.0, 1.0, 0.0), 0.0) * openSky;
     } else {
       // Lanterns throw their light over the road and keep it off their own poles.
-      lit += color * (finish == ${FINISH.PIPE} ? 0.35 : 1.0) * streetLight(vRoad, normalize(vRoadNormal), 0.0);
+      lit += color * (finish == ${FINISH.PIPE} ? 0.35 : 1.0) * streetLight(vRoad, normalize(vRoadNormal), 0.0) * openSky;
     }
   }
   // Behind a pipe is either the sky or something darker; far away it must be lost against the sky.
@@ -235,7 +297,7 @@ export function createRoadsideKit(stationAt = () => 0) {
   function finish() {
     const group = new THREE.Group();
     group.name = 'roadside';
-    const material = new THREE.ShaderMaterial({ uniforms: withShared(pavementUniforms()), vertexShader, fragmentShader });
+    const material = new THREE.ShaderMaterial({ uniforms: withShared({ ...pavementUniforms(), uBarrierFaces: { value: dataTexture('road-barrier.jpg') } }), vertexShader, fragmentShader });
     const geometries = new Map();
     for (const { part, items } of cells.values()) {
       const { create, reach, small } = PARTS[part];

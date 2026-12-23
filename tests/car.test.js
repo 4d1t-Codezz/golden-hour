@@ -292,22 +292,6 @@ test('visible damage: bent corners splay their wheel, broken lamps dim, panels g
   assert.equal(trim.uLampHealth.value.x, 1);
 });
 
-test('garage switches bodywork without replacing wheels or duplicating variants', async () => {
-  const car = await loadCar();
-  const body = car.group.getObjectByName('carBody');
-  const stock = [...body.children];
-  const wheel = car.group.getObjectByName('wheelFrontLeft');
-  for (const model of ['sera', 'corsa', 'sera']) {
-    car.setModel(model);
-    assert.equal(body.children.filter(child => child.visible).length, 1);
-    assert.ok(stock.every(mesh => !mesh.visible));
-    assert.equal(car.group.getObjectByName('wheelFrontLeft'), wheel);
-  }
-  car.setModel('gt3');
-  assert.equal(body.children.length, stock.length + 2);
-  assert.ok(stock.every(mesh => mesh.visible));
-});
-
 test('GT3 RS stays centred with a level chase horizon under cornering load', async () => {
   const { createVehicle, stepVehicle } = await import('../src/game/vehicle.js');
   const { createChaseCamera } = await import('../src/game/chaseCamera.js');
