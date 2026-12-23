@@ -56,9 +56,8 @@ def amg_gaps(p, low, high):
     The chase camera looks so flatly over the tail, the roof and the front wings that a gap across
     them is thinner than a pixel and breaks up into dashes. Those are closed.
     """
-    across_roof = .3 < abs(p.x) < .58 and .1 < p.y < .5 and p.z > .9
     on_wing = p.y < -.85 and abs(p.x) > (.6 if p.y < -1.15 else .65)
-    return 'CLOSED_GAP' if p.y > 1.4 or across_roof or on_wing else 'GAP'
+    return 'CLOSED_GAP' if p.y > 1.4 or p.z > .9 or on_wing else 'GAP'
 
 
 # The Koenigsegg comes as one mesh per material, so its loose parts are told apart by where they are.
@@ -402,7 +401,7 @@ def to_car_space(tyre_points, wheelbase):
     return Matrix.Scale(scale, 4) @ Matrix.Translation((-middle_x, -(axle[True] + axle[False]) / 2, -ground))
 
 
-def fill_gaps(mesh, width=.009, raised=.0025):
+def fill_gaps(mesh, width=.012, raised=.0025):
     """
     Brings the dark strips between panels up to the paint and widens them: a true 5 mm gap is
     thinner than a pixel from the chase camera and breaks up into dashes.
