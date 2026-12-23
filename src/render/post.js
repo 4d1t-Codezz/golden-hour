@@ -366,8 +366,10 @@ void main() {
   // Sunlight scattered by the air between the camera and the surface: the beams through the
   // canopy. Added before bloom so the brightest beams glow a little.
   float depth = texture(tDepth, vUv).r;
-  float pixelDistance = depth >= 0.99999 ? ${(VOLUMETRIC.maxDistance * 4).toFixed(1)} : viewDistance(depth);
-  if (uVolumetricColor.r > 0.0) linearColor += volumetricLight(vUv, pixelDistance);
+  if (uVolumetricColor.r > 0.0) {
+    float pixelDistance = depth >= 0.99999 ? ${(VOLUMETRIC.maxDistance * 4).toFixed(1)} : viewDistance(depth);
+    linearColor += volumetricLight(vUv, pixelDistance);
+  }
 
   linearColor += glow * mix(DAY_BLOOM, NIGHT_BLOOM, uNight);
   // Raindrops only show where light catches them: against lamps and headlights at night. Against
