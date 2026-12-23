@@ -189,6 +189,7 @@ export const LOOKS = {
         lit: random.between(0.35, 0.55),
         warmth: random.between(0.6, 0.85),
         blinds: 0.6,
+        curtains: true,
         soil: 0.45,
       },
     };
@@ -217,6 +218,7 @@ export const LOOKS = {
         lit: random.between(0.35, 0.55),
         warmth: random.between(0.6, 0.8),
         blinds: 0.75,
+        curtains: true,
         joints: 0,
         soil: 0.35,
       },
@@ -325,6 +327,7 @@ export const LOOKS = {
         lit: 0.4,
         warmth: 0.85,
         blinds: 0.7,
+        curtains: true,
         soil: 0.35,
       },
     };

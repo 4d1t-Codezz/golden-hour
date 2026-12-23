@@ -47,8 +47,9 @@ const DEFAULTS = Object.freeze({
   roomDepth: 6,
   /** Lamp colour, 0 cool office white to 1 amber. */
   warmth: 0.4,
-  /** Share of windows with a blind or curtain drawn. */
+  /** Share of windows with a blind or curtain drawn, and which of the two they are. */
   blinds: 0.4,
+  curtains: false,
   /** Panel joints along the bays and storeys: 0 none, 1 hairlines, 2 the wide gaps and differing tones of walls cast in panels. */
   joints: 0,
   /** Dirt and rain streaks. */
@@ -84,7 +85,8 @@ export class FacadeRecords {
       ...r.opening,
       r.recess, r.panes, r.frameWidth, r.transom,
       r.seed, r.presence, r.lit, r.roomBays,
-      r.roomDepth, r.warmth, r.blinds, r.finish,
+      // Negative for curtains.
+      r.roomDepth, r.warmth, r.curtains ? -r.blinds : r.blinds, r.finish,
       r.joints, r.soil, r.glow, r.scale,
     );
     return id;

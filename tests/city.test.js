@@ -496,3 +496,13 @@ test('signs use everyday words only', () => {
   const realNames = /walmart|target|mcdonald|whataburger|h-?e-?b|shell|exxon|chevron|buc-?ee|marriott|hilton|starbucks|kroger|costco|ikea|autozone|walgreens|cvs|public storage/i;
   for (const word of SIGN_WORDS) assert.doesNotMatch(word, realNames);
 });
+
+test('homes and hotels hang curtains, places of work hang blinds', () => {
+  for (const [look, hasCurtains] of [['apartments', true], ['hotel', true], ['house', true], ['punched', false], ['stripWindow', false], ['curtainWall', false]]) {
+    const { record } = LOOKS[look](sceneryRandom(5));
+    const records = new FacadeRecords();
+    const share = records.values[records.add(record) * RECORD_TEXELS * 4 + 30];
+    assert.equal(share < 0, hasCurtains, look);
+    assert.ok(Math.abs(share) > 0 && Math.abs(share) <= 1, look);
+  }
+});
