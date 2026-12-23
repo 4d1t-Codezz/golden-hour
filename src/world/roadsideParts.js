@@ -3,7 +3,7 @@ import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeom
 import { STREET_LAMPS } from '../render/nightLights.js';
 
 /** What a surface is made of; the kit's shader (roadsideKit.js) reads it from every vertex. */
-export const FINISH = Object.freeze({ CONCRETE: 0, STEEL: 1, REFLECTOR: 2, LENS: 3, PANELS: 4, BLOCKS: 5, BARRIER: 6, PIPE: 7, PARAPET: 8, RAIL: 9, TIMBER: 10 });
+export const FINISH = Object.freeze({ CONCRETE: 0, STEEL: 1, REFLECTOR: 2, LENS: 3, PANELS: 4, BLOCKS: 5, BARRIER: 6, PIPE: 7, PARAPET: 8, RAIL: 9, TIMBER: 10, COLUMN: 11, CAP: 12 });
 
 /** Edges flatter than this are rounded, sharper ones stay creased. */
 const CREASE = 0.7;
@@ -178,7 +178,7 @@ function flyover() {
 
 /** Bent cap: a beam across the columns that slims toward its ends; one metre long along x. */
 function cap() {
-  return run([[-0.5, 0.45], [-0.34, 0], [0.34, 0], [0.5, 0.45], [0.5, 1], [-0.5, 1]], 1, FINISH.CONCRETE).rotateY(Math.PI / 2);
+  return run([[-0.5, 0.45], [-0.34, 0], [0.34, 0], [0.5, 0.45], [0.5, 1], [-0.5, 1]], 1, FINISH.CAP).rotateY(Math.PI / 2);
 }
 
 /** Wall of stacked concrete panels, or of tall textured planks, one metre long. */
@@ -211,7 +211,7 @@ export const PARTS = Object.freeze({
   cellTower: { create: cellTower, reach: 2600 },
   plate: { create: () => box([1, 1, 1], [0, 0, 0], FINISH.STEEL), reach: 1600 },
   rib: { create: () => box([1, 1, 1], [0, 0, 0], FINISH.STEEL) },
-  column: { create: () => finished(new THREE.CylinderGeometry(0.5, 0.5, 1, 18, 1, true).translate(0, 0.5, 0), FINISH.CONCRETE, true), reach: 3000 },
+  column: { create: () => finished(new THREE.CylinderGeometry(0.5, 0.5, 1, 18, 1, true).translate(0, 0.5, 0), FINISH.COLUMN, true), reach: 3000 },
   girder: { create: girder, reach: 3000 },
   deck: { create: deck },
   flyover: { create: flyover },

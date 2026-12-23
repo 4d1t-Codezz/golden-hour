@@ -29,6 +29,8 @@ varying vec3 vLocal, vLocalNormal;
 varying float vFinish, vStation, vSize;
 // A whole number of the part's own, to draw its looks from.
 varying float vPart;
+// Metres below the head of a part that is one unit tall.
+varying float vBelowHead;
 // Position and normal in the road's frame; see streetLightGlsl.js.
 varying vec3 vRoad, vRoadNormal;
 // How much of its drawn width a thin pipe really fills.
@@ -52,6 +54,7 @@ void main() {
   }
   vTint = instanceColor;
   vLocal = position * scale;
+  vBelowHead = (1.0 - position.y) * scale.y;
   if (station.y < 0.0) vLocal.z = -vLocal.z;
   vLocalNormal = normal / scale;
   vFinish = finish;
@@ -71,7 +74,7 @@ ${STREET_LIGHT_GLSL}
 uniform sampler2D uConcreteDetail, uRoadWear, uBarrierFaces;
 varying vec3 vWorld, vNormal, vTint, vLocal, vLocalNormal;
 varying vec3 vRoad, vRoadNormal;
-varying float vFinish, vStation, vSize, vPart, vCover;
+varying float vFinish, vStation, vSize, vPart, vCover, vBelowHead;
 
 // Share of a pixel covered by a dark joint repeating every period metres.
 float seams(float x, float period, float halfWidth, float pixel) {
@@ -129,6 +132,38 @@ float weatherRail(inout vec3 color, float along, float height, float spangle, fl
   return (1.0 - rust) * 0.6 * min(2.0 * marks.g, 1.0);
 }
 
+// Round piers are cast in steel forms: two half shells, bolted together and stacked. Water that gets
+// past the joints of the deck runs down them, and traffic splashes and smokes the foot.
+float roundPier() {
+  float radius = length(vLocal.xz);
+  float around = atan(vLocal.x, vLocal.z) * radius;
+  float height = vLocal.y;
+  float pixel = length(vec2(fwidth(vLocal.y), length(fwidth(vLocal.xz))));
+  float pour = hash21(vec2(floor(height / 2.44), floor(vStation)));
+  float seam = max(seams(height, 2.44, 0.014, pixel), seams(around, 3.1416 * radius, 0.01, pixel));
+  float which = floor(vStation) + sign(vRoad.x) * 3.0;
+  float runs = valueNoise(vec2(around * 2.6 + which, height * 0.13)) * 0.65 + valueNoise(vec2(around * 7.0, height * 0.3 + which)) * 0.35;
+  float stain = smoothstep(0.36, 0.72, runs) * (0.25 + 0.75 * exp(-vBelowHead * 0.42));
+  // Lime leaves a pale edge beside the darkest runs.
+  float lime = smoothstep(0.3, 0.36, runs) * (1.0 - smoothstep(0.36, 0.44, runs)) * exp(-vBelowHead * 0.6);
+  float foot = 1.0 - smoothstep(0.2, 1.1 + 1.3 * valueNoise(vec2(around * 1.7, which)), height);
+  return (0.93 + 0.14 * pour) * (1.0 - 0.5 * seam) * (1.0 - 0.45 * stain) * (1.0 + 0.3 * lime) * (1.0 - 0.38 * foot);
+}
+
+// The beam across the piers is cast between plywood sheets, held by ties that leave holes, and
+// streaked from the bearings of the girders on it.
+float pierCap(vec2 face, float upright) {
+  vec2 pixel = max(fwidth(face), vec2(1e-4));
+  float sheet = seams(face.x, 2.44, 0.01, pixel.x);
+  float tone = hash21(vec2(floor(face.x / 2.44 + 0.5), floor(vStation)));
+  vec2 tie = vec2(abs(fract(face.x / 1.22) - 0.5) * 1.22, abs(vBelowHead - 0.42));
+  float soft = max(pixel.x, pixel.y);
+  float hole = (1.0 - smoothstep(0.03, 0.03 + 1.5 * soft, length(tie))) * min(1.0, 0.0009 / (soft * soft));
+  float runs = valueNoise(vec2(face.x * 2.1 + floor(vStation), vBelowHead * 0.5)) * 0.6 + valueNoise(vec2(face.x * 8.0, vBelowHead)) * 0.4;
+  float stain = smoothstep(0.42, 0.75, runs) * exp(-vBelowHead * 0.5);
+  return mix(1.0, (0.92 + 0.16 * tone) * (1.0 - 0.45 * sheet) * (1.0 - 0.6 * hole) * (1.0 - 0.5 * stain), upright);
+}
+
 void main() {
   if (uPass == PASS_SHADOW) { gl_FragColor = vec4(1.0); return; }
   int finish = int(vFinish + 0.5);
@@ -179,9 +214,11 @@ void main() {
     float runoff = texture2D(uRoadWear, face / vec2(5.3, 23.0)).g - 0.5;
     float cloud = texture2D(uRoadWear, face / vec2(13.0, 9.0)).b - 0.5;
     color *= (1.0 + 0.55 * detail) * (1.0 + 0.55 * runoff * upright + 0.3 * cloud);
-    if (finish == ${FINISH.CONCRETE}) {
+    if (finish == ${FINISH.CONCRETE} || finish == ${FINISH.CAP} || finish == ${FINISH.COLUMN}) {
       // Undersides stay dry and collect soot.
       color *= mix(1.0, 0.72, smoothstep(0.3, 0.9, -n.y));
+      if (finish == ${FINISH.COLUMN}) color *= roundPier();
+      else if (finish == ${FINISH.CAP}) color *= pierCap(face, upright);
     } else if (finish == ${FINISH.TIMBER}) {
       // Pine posts, greyed by the sun and split along the grain. They share a colour with their steel rail.
       color = vec3(0.17, 0.142, 0.112) * (1.0 + 0.5 * detail) * (1.0 + 1.5 * runoff * upright) * mix(0.6, 1.0, smoothstep(-0.05, 0.3, vLocal.y));

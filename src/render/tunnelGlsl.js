@@ -36,7 +36,14 @@ export const TUNNEL_LIGHTING = Object.freeze({
   // and the vault over the lamps stays dark.
   beamPower: 3,
   // Light bounced off the walls and road, everywhere inside.
-  bounce: 0.025,
+  bounce: 0.06,
+  // Every so often a lamp has aged: this share of them, down to this power.
+  weakShare: 0.06,
+  weakPower: 0.4,
+  // By day the lamps near the mouths burn brighter by this factor, falling off over so many metres,
+  // so that drivers coming out of the sun can see into the tunnel.
+  threshold: 1.6,
+  thresholdLength: 28,
   lampColor: Object.freeze([0.82, 0.9, 1.0]),
   // The soft fringe (metres) around the tube where points still count as inside.
   fringe: 1.0,
@@ -62,6 +69,10 @@ export const tunnelUniforms = {
   // x: inner height to the crown.
   uTunnelHeight: { value: [0, 0] },
   uTunnelLampColor: { value: new THREE.Color(...TUNNEL_LIGHTING.lampColor) },
+  // Colours of the left-hand and right-hand rows; uTunnelLampColor is their average.
+  uTunnelRowColor: { value: [0, 1].map(() => new THREE.Color(...TUNNEL_LIGHTING.lampColor)) },
+  // The one lamp with a bad tube: its number (see tunnelLampPower) and its power at the moment.
+  uTunnelFlicker: { value: new THREE.Vector2(-1, 1) },
   // Distance (m) of each lamp row from the centre line; wide freeway tubes hang them further out.
   uTunnelLampLateral: { value: TUNNEL_LIGHTING.lampRowLateral },
 };
@@ -76,6 +87,8 @@ uniform vec4 uTunnelFrom[MAX_TUNNELS];
 uniform vec4 uTunnelAxis[MAX_TUNNELS];
 uniform float uTunnelHeight[MAX_TUNNELS];
 uniform vec3 uTunnelLampColor;
+uniform vec3 uTunnelRowColor[2];
+uniform vec2 uTunnelFlicker;
 uniform float uTunnelLampLateral;
 
 const float TUNNEL_SKY_FALLOFF = ${TUNNEL_LIGHTING.skyFalloff.toFixed(3)};
@@ -165,6 +178,18 @@ float tunnelSkyVisibility(vec3 p) {
   return mix(1.0, tunnelSkyFromDepth(depth), weight);
 }
 
+// Power of lamp k of a row (0 left, 1 right), counted from the first portal.
+float tunnelLampPower(float k, int row) {
+  float lamp = 2.0 * k + float(row);
+  if (abs(lamp - uTunnelFlicker.x) < 0.5) return uTunnelFlicker.y;
+  return fract(lamp * 0.7548777) < ${TUNNEL_LIGHTING.weakShare.toFixed(3)} ? ${TUNNEL_LIGHTING.weakPower.toFixed(3)} : 1.0;
+}
+
+// How much brighter the lamps burn this far from the nearer portal.
+float tunnelLampBoost(float depth) {
+  return 1.0 + ${TUNNEL_LIGHTING.threshold.toFixed(3)} * (1.0 - uNight) * exp(-max(depth, 0.0) / ${TUNNEL_LIGHTING.thresholdLength.toFixed(1)});
+}
+
 // Irradiance from the nearest ceiling lamps of both rows plus the even bounce off the walls.
 vec3 tunnelLampLight(vec3 p, vec3 n) {
   float weight;
@@ -179,20 +204,21 @@ vec3 tunnelLampLight(vec3 p, vec3 n) {
   float x = uTunnelLampLateral / halfWidth;
   float mount = tubeHeight * 0.5 + tubeHeight * 0.5 * sqrt(1.0 - x * x) - TUNNEL_LAMP_DROP;
   float k = floor(local.x / TUNNEL_LAMP_SPACING - 0.5);
-  float sum = 0.0;
+  vec3 sum = vec3(0.0);
   for (int j = 0; j < 3; j++) {
     float lampAlong = (k + float(j) + 0.5) * TUNNEL_LAMP_SPACING;
     if (lampAlong < 0.0 || lampAlong > axis.z) continue;
-    for (int side = 0; side < 2; side++) {
-      vec3 toLamp = vec3(lampAlong - local.x, (side == 0 ? uTunnelLampLateral : -uTunnelLampLateral) - local.y, mount - local.z);
+    for (int row = 0; row < 2; row++) {
+      vec3 toLamp = vec3(lampAlong - local.x, (row == 1 ? uTunnelLampLateral : -uTunnelLampLateral) - local.y, mount - local.z);
       float distSq = dot(toLamp, toLamp);
       vec3 dir = toLamp * inversesqrt(distSq);
       // Downward-beam luminaires: little light goes sideways and none up onto the vault.
       float beam = pow(max(dir.z, 0.0), TUNNEL_BEAM_POWER);
-      sum += max(dot(nl, dir), 0.0) * beam / (distSq + 0.6);
+      sum += uTunnelRowColor[row] * (max(dot(nl, dir), 0.0) * beam / (distSq + 0.6) * tunnelLampPower(k + float(j), row));
     }
   }
-  return uTunnelLampColor * (TUNNEL_LAMP_INTENSITY * sum + TUNNEL_BOUNCE) * weight;
+  float boost = tunnelLampBoost(min(local.x, axis.z - local.x));
+  return (TUNNEL_LAMP_INTENSITY * sum + uTunnelLampColor * TUNNEL_BOUNCE) * boost * weight;
 }
 
 // Sky ambient dimmed inside tunnels, plus the tunnel lamps.
