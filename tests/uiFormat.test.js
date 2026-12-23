@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { CAR_SPECS } from '../src/game/carSpecs.js';
 import {
+  carFigures,
   damageToastText,
   formatLapTime,
   revFraction,
@@ -66,4 +68,11 @@ test('report entries collapse onto the silhouette zones by their worst severity'
   assert.equal(zones.engine, 0.1);
   assert.equal(zones.rear, 0);
   assert.equal(zones.wheelRR, 0);
+});
+
+test('the garage line gives power, sprint and top speed, and nothing for a car without figures', () => {
+  assert.equal(carFigures(CAR_SPECS.svj), '759 hp · 0–60 mph in 2.5 s · 217 mph');
+  assert.equal(carFigures(CAR_SPECS.amgone), '1,049 hp · 0–62 mph in 2.9 s · 219 mph');
+  assert.equal(carFigures(undefined), '');
+  for (const spec of Object.values(CAR_SPECS)) assert.match(carFigures(spec), /^[\d,]+ hp · 0–6[02] mph in \d\.\d s · \d+ mph$/);
 });

@@ -42,6 +42,15 @@ export function runSummary(run, units) {
   ].join(' · ');
 }
 
+/** A garage car's published figures: "759 hp · 0–60 mph in 2.5 s · 217 mph"; empty without any. */
+export function carFigures(spec) {
+  if (!spec) return '';
+  const { hp, zeroToSixty, zeroTo100, topMph } = spec.published;
+  // Some makers only state the metric sprint, to 100 km/h.
+  const sprint = zeroToSixty ? `0–60 mph in ${zeroToSixty.toFixed(1)} s` : `0–62 mph in ${zeroTo100.toFixed(1)} s`;
+  return [`${hp.toLocaleString('en-US')} hp`, sprint, `${topMph} mph`].join(' · ');
+}
+
 export function sectionLabel(kind) {
   if (!kind) return '';
   return SECTION_LABELS[kind] ?? kind[0].toUpperCase() + kind.slice(1);
