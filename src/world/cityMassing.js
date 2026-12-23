@@ -21,11 +21,12 @@ export const buildingRecords = (add) => ({ trim: add(METAL_TRIM), roof: add(FLAT
 /**
  * Turns one planned building into surfaces. `add(options)` files a facade record and returns its
  * number; `shared` comes from buildingRecords(). Returns the highest point, for aviation lights.
+ * `detail` gets the parts too small to see from afar, so that they can be left out there.
  *
  * site: { ring, height, look, seed, form, near, front }. `near` buildings stand by the freeway and
  * get relief that is only worth its triangles there; `front` is the plan direction of the road.
  */
-export function raiseBuilding(site, { geometry, add, shared }) {
+export function raiseBuilding(site, { geometry, detail, add, shared }) {
   const random = sceneryRandom(site.seed * 7919 + 17);
   const look = LOOKS[site.look](random);
   const record = { ...look.record, seed: site.seed % 997 };
@@ -40,6 +41,8 @@ export function raiseBuilding(site, { geometry, add, shared }) {
     },
     centre: centroid(site.ring),
   };
+  // The same building to every function below, only that what they add goes with the small parts.
+  build.small = Object.create(build, { geometry: { value: detail } });
   if (look.pitchedRoof) return raiseHouse(build);
   if (site.height > 48) return raiseTower(build);
   return raiseBlock(build);
@@ -96,8 +99,8 @@ function flatTop(build, ring, y) {
     return y;
   }
   const height = random.pick([0.5, PARAPET, 1.3]);
-  plainShell(build, ring, y, y + height, build.plain);
-  if (site.near) plainShell(build, scaled(ring, build.centre, 1.004), y + height - 0.14, y + height + 0.06, build.trim);
+  plainShell(build.small, ring, y, y + height, build.plain);
+  if (site.near) plainShell(build.small, scaled(ring, build.centre, 1.004), y + height - 0.14, y + height + 0.06, build.trim);
   geometry.cap(ring, y + height * 0.6, build.roof);
   return y + height;
 }
@@ -142,7 +145,7 @@ function raiseHouse(build) {
     const at = Math.max(-half, Math.min(half, u));
     return [bounds.centre[0] + along[0] * at, bounds.centre[1] + along[1] * at];
   };
-  plainShell(build, over, eaves - 0.16, eaves + 0.06, build.trim);
+  plainShell(build.small, over, eaves - 0.16, eaves + 0.06, build.trim);
   for (const [a, b] of edges(over)) {
     const [c, d] = [ridge(a), ridge(b)];
     const length = lengthOf([a, b]);
@@ -228,7 +231,7 @@ function shopFronts(build, top) {
     const length = lengthOf(edge);
     if (length < 8 || !facesRoad(edge, site.front)) {
       wall(build, edge, GROUND, top, build.facade, { base: 0 });
-      dressBlindWall(build, edge, top, { band: accent, piers: true });
+      dressBlindWall(build.small, edge, top, { band: accent, piers: true });
       continue;
     }
     const sill = Math.min(3.6, top * 0.55);
@@ -237,7 +240,7 @@ function shopFronts(build, top) {
       const door = Math.min(16, length * 0.34);
       const middle = length * random.between(0.35, 0.65);
       wall(build, edge, GROUND, top, build.facade, { base: 0 });
-      dressBlindWall(build, edge, top, { band: accent, piers: true, keepClear: [middle - door / 2, middle + door / 2] });
+      dressBlindWall(build.small, edge, top, { band: accent, piers: true, keepClear: [middle - door / 2, middle + door / 2] });
       const portal = rectangle(alongEdge(edge, middle, 1.1), directionOf(edge), door, 2.6);
       plainShell(build, portal, sill + 0.5, top + 1.7, accent);
       geometry.cap(portal, sill + 0.5, underside, false);
@@ -250,7 +253,7 @@ function shopFronts(build, top) {
     // A row of small shops under one canopy.
     geometry.wall(...edge, GROUND, sill, glass, { bays: Math.max(1, Math.round(length / 4.6)), storeys: 1 });
     geometry.band(...edge, sill, top, build.plain);
-    slab(build, oriented([edge[0], edge[1], alongEdge(edge, length, 2.3), alongEdge(edge, 0, 2.3)]), sill, sill + 0.35, accent);
+    slab(build.small, oriented([edge[0], edge[1], alongEdge(edge, length, 2.3), alongEdge(edge, 0, 2.3)]), sill, sill + 0.35, accent);
     const shops = Math.max(1, Math.floor(length / random.between(9, 13)));
     for (let shop = 0; shop < shops; shop++) {
       const width = Math.min(7.5, (length / shops) * 0.72);
@@ -321,7 +324,7 @@ function raiseBlock(build) {
       const loading = length > 24 && (facesRoad(edge, site.front) || !hasFront);
       if (!loading) {
         wall(build, edge, GROUND, top, build.facade, { base: 0 });
-        dressBlindWall(build, edge, top, { band: stripe });
+        dressBlindWall(build.small, edge, top, { band: stripe });
         continue;
       }
       // Offices at one end of the loading side, roll-up doors along the rest.
@@ -330,17 +333,17 @@ function raiseBlock(build) {
       geometry.wall(edge[0], at, GROUND, dock, office, { bays: Math.max(1, Math.round(split / 4)), storeys: 1 });
       geometry.wall(at, edge[1], GROUND, dock, doors, { bays: Math.round((length - split) / 5.2), storeys: 1 });
       geometry.band(...edge, dock, top, build.plain);
-      dressBlindWall(build, edge, top, { band: stripe, footed: false });
+      dressBlindWall(build.small, edge, top, { band: stripe, footed: false });
     }
   } else {
     const base = top > look.base + look.storey * 1.6 ? look.base : 0;
     if (base) {
       shell(build, ring, GROUND, base, add(lobbyRecord(random, record)), { bay: Math.max(4, look.bay), storey: 40, base: 0 });
-      if (site.near) slab(build, scaled(ring, build.centre, 1.012), base - 0.35, base + 0.1, build.plain, true);
+      if (site.near) slab(build.small, scaled(ring, build.centre, 1.012), base - 0.35, base + 0.1, build.plain, true);
     }
     shell(build, ring, base || GROUND, top, build.facade, { base });
-    if (look.balconies && site.near) balconies(build, base, top);
-    if (site.near && !base && site.look !== 'garage') entrance(build);
+    if (look.balconies && site.near) balconies(build.small, base, top);
+    if (site.near && !base && site.look !== 'garage') entrance(build.small);
   }
   const roof = flatTop(build, ring, top);
   if (look.hotelSign && site.near) {
@@ -348,7 +351,7 @@ function raiseBlock(build) {
     const board = add({ finish: FINISH.SIGN, wall: record.wall, scale: 3 });
     if (edge) wallSign(build, edge, lengthOf(edge) / 2, Math.min(15, lengthOf(edge) * 0.6), top - 2.6, random.pick(HOTEL_SIGNS), board);
   }
-  return Math.max(roof, top > 6.5 ? rooftopPlant(build, ring, roof) : roof);
+  return Math.max(roof, top > 6.5 ? rooftopPlant(build.small, ring, roof) : roof);
 }
 
 /** Tower outlines. `form` picks one for the landmarks; the rest draw by lot. */

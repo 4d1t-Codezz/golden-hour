@@ -6,7 +6,7 @@ import { buildSigns } from './highwaySigns.js';
 import { buildFlyovers, buildOverpass } from './overpasses.js';
 import { createRoadsideKit, showNearCells } from './roadsideKit.js';
 import { createRoadsideTrees, loadTreePictures } from './roadsideTrees.js';
-import { createHoustonBuildings } from './houstonBuildings.js';
+import { createHoustonBuildings, showNearTiles } from './houstonBuildings.js';
 import { footprints } from './houstonFootprints.js';
 import * as T from 'three';
 import { createRoad } from './road.js';
@@ -110,6 +110,9 @@ export async function createHouston(renderer) {
     colliders: [],
     lamps,
     /** Call once per frame, before drawing, with the camera's position. */
-    prepareView: (eye) => showNearCells(roadside, eye),
+    prepareView(eye) {
+      showNearCells(roadside, eye);
+      showNearTiles(buildings, eye);
+    },
   };
 }
