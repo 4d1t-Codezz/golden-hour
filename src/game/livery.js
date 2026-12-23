@@ -98,7 +98,7 @@ const FACTORY_LIVERIES = Object.freeze({
   m4: paintJob('#073f31', { flake: 0.5, caliperColor: '#1e57c2' }),
   svj: paintJob('#5fa51f', { finish: 'pearl', flake: 0.4, caliperColor: '#151515' }),
   '720s': paintJob('#e0600c', { flake: 0.6, caliperColor: '#151515' }),
-  amgone: paintJob('#b4b9bd', { flake: 0.5, caliperColor: '#0f9e8e' }),
+  amgone: paintJob('#83898e', { flake: 0.6, caliperColor: '#0f9e8e' }),
   488: paintJob('#b80f0a', { finish: 'gloss', flake: 0, caliperColor: '#e8b100', wheelColor: '#3a3b3f' }),
   c8: paintJob('#e8b400', { flake: 0.3, caliperColor: '#b3141c' }),
   one1: paintJob('#d8dadb', { finish: 'gloss', flake: 0, caliperColor: '#e0600c' }),
