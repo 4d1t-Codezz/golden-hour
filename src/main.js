@@ -778,7 +778,9 @@ async function main() {
     camera.updateMatrixWorld();
     const handSetExposure = baseExposure * sectionExposure.update(camera.position, dt) * tunnel.update(camera.position, dt);
     // The metered eye adaptation partly evens out what the hand-set exposure leaves too dark or bright.
-    sharedUniforms.uExposure.value = handSetExposure * post.autoExposure.update(dt, camera.position, handSetExposure);
+    const { x, y, z } = camera.position;
+    const daylight = 1 - tunnel.tunnelFactorAt(x, y, z);
+    sharedUniforms.uExposure.value = handSetExposure * post.autoExposure.update(dt, camera.position, handSetExposure, daylight);
 
     // ---- Parked detection ----
     const cameraMoved =
