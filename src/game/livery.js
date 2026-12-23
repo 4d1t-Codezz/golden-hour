@@ -5,7 +5,7 @@ export const FINISHES = Object.freeze(['gloss', 'metallic', 'pearl', 'matte', 's
 export const STRIPE_STYLES = Object.freeze(['none', 'center', 'twin', 'side', 'hood']);
 export const MAX_NUMBER_LENGTH = 3;
 
-/** The model's own blue-grey metallic, so a fresh game looks like it always has. */
+/** A blue-grey metallic, for whatever a stored livery leaves out. */
 export const DEFAULT_LIVERY = Object.freeze({
   paint: '#7d868b',
   finish: 'metallic',
@@ -89,6 +89,24 @@ export const LIVERY_PRESETS = Object.freeze([
     caliperColor: '#f08a00',
   }),
 ]);
+
+const paintJob = (paint, overrides) => Object.freeze({ ...DEFAULT_LIVERY, paint, accent: paint, wheelColor: '#1b1c1f', ...overrides });
+
+/** The colour each car is known for, in which it stands in the garage until it is repainted. */
+const FACTORY_LIVERIES = Object.freeze({
+  gt3: paintJob('#1e57c2', { finish: 'gloss', flake: 0.1, caliperColor: '#c9a227' }),
+  m4: paintJob('#0b5a45', { flake: 0.7, caliperColor: '#1e57c2' }),
+  svj: paintJob('#5fa51f', { finish: 'pearl', flake: 0.4, caliperColor: '#151515' }),
+  '720s': paintJob('#e0600c', { flake: 0.6, caliperColor: '#151515' }),
+  amgone: paintJob('#b4b9bd', { flake: 0.5, caliperColor: '#0f9e8e' }),
+  488: paintJob('#b80f0a', { finish: 'gloss', flake: 0, caliperColor: '#e8b100', wheelColor: '#3a3b3f' }),
+  c8: paintJob('#e8b400', { flake: 0.3, caliperColor: '#b3141c' }),
+  one1: paintJob('#d8dadb', { finish: 'gloss', flake: 0, caliperColor: '#e0600c' }),
+  corsa: paintJob('#6b1a2c', { flake: 0.7, wheelColor: '#a3823f' }),
+});
+
+/** The paint a car has before anyone changes it. */
+export const factoryLivery = (model) => (Object.hasOwn(FACTORY_LIVERIES, model) ? FACTORY_LIVERIES[model] : DEFAULT_LIVERY);
 
 const HEX_COLOR = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i;
 

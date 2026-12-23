@@ -1,6 +1,6 @@
 // Livery editor panel. Every edit is applied live through onChange (the car repaints at once);
 // Save persists to localStorage, Revert returns to the last saved livery.
-import { FINISHES, LIVERY_PRESETS, MAX_NUMBER_LENGTH, STRIPE_STYLES, sanitizeLivery, sanitizeNumber } from '../game/livery.js';
+import { FINISHES, LIVERY_PRESETS, MAX_NUMBER_LENGTH, STRIPE_STYLES, factoryLivery, sanitizeLivery, sanitizeNumber } from '../game/livery.js';
 import { CAR_SPECS } from '../game/carSpecs.js';
 import { carFigures } from './format.js';
 import { CAR_MODELS, DEFAULT_CAR, carModelOrDefault } from '../world/carModels.js';
@@ -52,14 +52,19 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
   for (const [value, { label }] of Object.entries(CAR_MODELS)) selector.append(el('option', { value, text: label }));
   selector.value = model;
   const figures = el('p', { class: 'ui-car-figures', text: carFigures(CAR_SPECS[model]) });
+  // Paint not saved yet, so that looking at another car does not wash it off.
+  const unsaved = {};
   selector.addEventListener('change', () => {
+    unsaved[model] = livery;
     model = selector.value;
     figures.textContent = carFigures(CAR_SPECS[model]);
     onModel(model);
+    saved = loadLivery(storage, model);
+    replace(unsaved[model] ?? saved);
     try { storage?.setItem('drive.model',model); }
     catch { onToast?.('Car selected for this session'); }
   });
-  let saved = loadLivery(storage);
+  let saved = loadLivery(storage, model);
   let livery = { ...saved };
 
   const status = el('span', { class: 'ui-garage-status' });
@@ -156,6 +161,7 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
     'div',
     { class: 'ui-garage-actions' },
     button('Randomize', () => replace(randomLivery())),
+    button('Factory', () => replace(factoryLivery(model))),
     button('Revert', () => {
       replace(saved);
       onToast?.('Livery reverted');
@@ -191,7 +197,7 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
   }
 
   function save() {
-    if (saveLivery(storage, livery)) {
+    if (saveLivery(storage, livery, model)) {
       saved = { ...livery };
       onToast?.('Livery saved');
     } else {

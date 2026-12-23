@@ -1,21 +1,44 @@
 // Persistence and randomisation for the livery editor. The schema and its validation belong to
 // src/game/livery.js; this module only stores what sanitizeLivery accepts.
-import { DEFAULT_LIVERY, FINISHES, STRIPE_STYLES, sanitizeLivery } from '../game/livery.js';
+import { FINISHES, STRIPE_STYLES, factoryLivery, sanitizeLivery } from '../game/livery.js';
+import { carModelOrDefault } from '../world/carModels.js';
 
-export const LIVERY_STORAGE_KEY = 'drive.livery.v1';
+const STORAGE_KEY = 'drive.liveries.v2';
+/** Held one livery for all cars. */
+const SHARED_LIVERY_KEY = 'drive.livery.v1';
 
-export function loadLivery(storage) {
+function parse(storage, key) {
   try {
-    const raw = storage?.getItem(LIVERY_STORAGE_KEY);
-    return sanitizeLivery(raw ? JSON.parse(raw) : DEFAULT_LIVERY);
+    const value = JSON.parse(storage?.getItem(key) ?? 'null');
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
   } catch {
-    return sanitizeLivery(DEFAULT_LIVERY);
+    return null;
   }
 }
 
-export function saveLivery(storage, livery) {
+/** Saved liveries by car. One saved for all cars moves, once, to the car it was last seen on. */
+function savedLiveries(storage) {
+  const saved = parse(storage, STORAGE_KEY);
+  if (saved) return saved;
+  const shared = parse(storage, SHARED_LIVERY_KEY);
+  if (!shared) return {};
+  const moved = { [carModelOrDefault(storage.getItem('drive.model'))]: shared };
   try {
-    storage?.setItem(LIVERY_STORAGE_KEY, JSON.stringify(sanitizeLivery(livery)));
+    storage.setItem(STORAGE_KEY, JSON.stringify(moved));
+  } catch {
+    // Storage is full or read-only: it is found again next time.
+  }
+  return moved;
+}
+
+export function loadLivery(storage, model) {
+  const saved = savedLiveries(storage);
+  return sanitizeLivery(Object.hasOwn(saved, model) ? saved[model] : factoryLivery(model));
+}
+
+export function saveLivery(storage, livery, model) {
+  try {
+    storage?.setItem(STORAGE_KEY, JSON.stringify({ ...savedLiveries(storage), [model]: sanitizeLivery(livery) }));
     return true;
   } catch {
     return false;
