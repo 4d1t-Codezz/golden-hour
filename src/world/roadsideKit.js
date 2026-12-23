@@ -148,7 +148,7 @@ void main() {
     lit += color * (vStation < 0.0 ? STREET_LAMP_COLOR * 0.16 * uNight : streetLight(vRoad, normalize(vRoadNormal), 0.0));
   }
   // Behind a pipe is either the sky or something darker; far away it must be lost against the sky.
-  vec3 behind = hazeColor(-view) * mix(1.0, 0.65, smoothstep(0.08, 0.4, vCover));
+  vec3 behind = hazeColor(-view) * mix(1.0, 0.5, smoothstep(0.08, 0.4, vCover));
   gl_FragColor = finalColor(mix(behind, applyFog(lit, vWorld), max(vCover, 0.25)), TAG_WORLD);
 }`;
 
