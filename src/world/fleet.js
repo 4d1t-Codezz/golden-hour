@@ -677,6 +677,8 @@ export async function createFleet(probe, track) {
   return {
     group,
     update,
+    /** The simplest copy of each model by name, for the cars in the car parks (parkedCars.js). */
+    simplest: new Map(MODELS.map(({ name }, i) => [name, models[i].levels.at(-1).geometry])),
     setEnvMap(texture, next) {
       setEnvironment(environment, texture, next);
     },
