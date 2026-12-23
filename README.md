@@ -4,7 +4,7 @@
 
 Golden Hour is a Three.js freeway driving game for keyboard, controller and touchscreen. Start from rest with **Drive** or enter traffic at 50 mph with **Rolling start**. Drive solo or join up to five friends in a private room.
 
-![Houston freeway at dusk in the chase camera](screenshots/houston-dusk-1.5.jpg)
+![Downtown Houston at dusk from the freeway, driving the AMG Project ONE](screenshots/houston-dusk-1.13.jpg)
 
 ## Install the desktop app
 
@@ -72,7 +72,7 @@ Pass close to a slower car to score. Make another pass within six seconds to inc
 
 Solo traffic brakes for slower vehicles and signals during lane changes. Room traffic keeps a fixed lane and follows a shared clock. Oncoming traffic travels beyond the median. New players start with 70% traffic density.
 
-![Houston freeway at night](screenshots/houston-night-1.7.jpg)
+![The 720S on a wet freeway at night](screenshots/houston-rain-1.13.jpg)
 
 ## Multiplayer
 
