@@ -19,18 +19,6 @@ export const LICENCE_URLS = Object.freeze({
   [CC_BY_NC]: 'https://creativecommons.org/licenses/by-nc/4.0/',
 });
 
-function m4Role(material) {
-  if (material.includes('caliper')) return 'CALIPER';
-  if (material.includes('rim')) return material.includes('rim001') ? 'TYRE' : 'RIM';
-  if (/body15|zx1|livery/.test(material)) return 'paint';
-  if (material.includes('windows')) return 'glass';
-  if (material.includes('redlight')) return 'TAIL_LIGHT';
-  if (material.includes('led')) return 'DRL';
-  if (material.includes('headlight')) return 'lens';
-  if (material.includes('logo')) return 'BADGE';
-  return material.includes('chrome') ? 'DARK_CHROME' : 'SATIN_BLACK';
-}
-
 function svjRole(material, node) {
   if (/^(mirror|undercarriage)$/.test(material)) return null;
   if (/tires|hubcap|wheel_screw|brake_/.test(material) || /Wheels_|Brake_|Tires_/.test(node)) {
@@ -80,17 +68,14 @@ export const CAR_MODELS = Object.freeze({
   },
   m4: {
     label: 'M4 Competition',
-    file: 'bmw_m4.glb',
-    scale: [0.228, 0.238, 0.231],
-    shift: [0.673, 0, -0.08],
-    roles: m4Role,
-    exhaust: [0.53, 0.25, -2.2],
+    file: 'bmw-m4-g82.glb',
+    exhaust: [0.335, 0.33, -2.48],
     credit: {
-      title: 'BMW M4 Competition M Package',
-      author: 'SRT Performance',
-      url: 'https://sketchfab.com/3d-models/bmw-m4-competition-m-package-5c0a2dafb1ad408d9fc9eeef9aee531b',
-      licence: CC_BY,
-      changes: 'New materials and wheel rig.',
+      title: '2021 BMW M4 Competition',
+      author: 'Ricy',
+      url: 'https://sketchfab.com/3d-models/2021-bmw-m4-competition-d3f07b471d9f4a2c9a2acf79d88a3645',
+      licence: CC_BY_NC,
+      changes: 'New materials and wheel rig, rounded body, hidden parts removed.',
     },
   },
   svj: {

@@ -72,7 +72,7 @@ test('a car is downloaded when it is picked, once', async () => {
   await car.setModel('gt3');
   await car.setModel('m4');
   assert.equal(requested.length, 1);
-  assert.match(requested[0], /bmw_m4\.glb$/);
+  assert.ok(requested[0].endsWith(CAR_MODELS.m4.file));
 });
 
 test('every downloaded car stands on its own four wheels, lit and glazed', async () => {
@@ -102,7 +102,7 @@ test('every downloaded car stands on its own four wheels, lit and glazed', async
     assert.ok(!car.group.getObjectByName('wheelFrontLeft').visible, `${id} hides the 911's wheels`);
     assert.ok(materialOf('carPaint') && materialOf('carTrim') && materialOf('carGlass'), id);
     const parts = new Set(materialOf('carTrim').geometry.attributes.aPart.array);
-    // PART.TAIL_LIGHT and PART.DRL; the M4 and the SVJ have no separate PART.BRAKE_LIGHT.
+    // PART.TAIL_LIGHT and PART.DRL; the SVJ has no separate PART.BRAKE_LIGHT.
     for (const lamp of model.roles ? [8, 10] : [8, 9, 10]) assert.ok(parts.has(lamp), `${id} lacks lamp ${lamp}`);
   }
 });
@@ -123,7 +123,7 @@ test('a wheel rolls once per its own circumference and the front pair steers', a
   assert.equal(car.group.getObjectByName('svj_wheelRearLeft').rotation.y, 0);
 });
 
-// The Porsche, the M4 and the SVJ came as they are; scripts/prepare-car.py makes the others.
+// The Porsche and the SVJ came as they are; scripts/prepare-car.py makes the others.
 test('prepared cars are small to download and to draw', async () => {
   for (const [id, model] of downloaded.filter(([, entry]) => !entry.roles)) {
     assert.ok(statSync(assetPath(model.file)).size < 7e6, `${id} file size`);
