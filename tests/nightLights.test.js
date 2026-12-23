@@ -4,11 +4,14 @@ import { Vector3, Vector4 } from 'three';
 import {
   LAMP_COLOR_GLSL,
   LAMP_COUNT,
+  LAMP_ROW,
   ONCOMING_LAMPS,
   STREET_LAMPS,
-  lampColors,
+  addLamps,
+  lampList,
   nearestLamps,
   rateLamps,
+  streetLamp,
   streetLampColor,
   streetLampFrame,
 } from '../src/render/nightLights.js';
@@ -22,8 +25,12 @@ const road = [];
 for (let z = -560; z <= 560; z += STREET_LAMPS.spacing)
   for (const side of [-1, 1]) road.push(side * STREET_LAMPS.lateral, STREET_LAMPS.height, z);
 for (const x of [-7.4, 0, 7.4]) road.push(x, 5.3, BRIDGE);
-/** Lamps of one stretch of road, all of one colour. */
-const plain = (positions) => ({ positions, colors: lampColors(positions, () => 0) });
+/** Lamps at these positions, all new. `stationAt` as in addLamps(); by default they are all of one kind. */
+function plain(positions, stationAt = () => 0) {
+  const list = lampList();
+  addLamps(list, positions, stationAt);
+  return list;
+}
 const lamps = rateLamps(plain(road), level);
 
 test('every lamp near the car shines at full strength, also where a bridge adds more of them', () => {
@@ -68,10 +75,13 @@ test('missing lamps give no light', () => {
 test('traffic finds the lamps ahead of it whichever way it drives', () => {
   const { spacing, lateral: row } = STREET_LAMPS;
   const s = 3 * spacing + 10;
+  const LATERALS = { [LAMP_ROW.LEFT]: -row, [LAMP_ROW.RIGHT]: row, [LAMP_ROW.ONCOMING]: ONCOMING_LAMPS };
   /** The lanterns around a vehicle, back in the road's own frame. */
   const around = (lateral, dir) => {
-    const { ahead, right, gap, next, behind } = streetLampFrame({ s, lateral, dir });
+    const { ahead, right, gap, next, behind, rows: names } = streetLampFrame({ s, lateral, dir });
     const rows = [right, right - gap].map((toLantern) => Number((lateral + dir * toLantern).toFixed(6)));
+    // Each lantern is known by the row that hangs there.
+    assert.deepEqual(names.map((name) => LATERALS[name]), rows);
     return { ahead, rows: rows.sort((a, b) => a - b), next, behind };
   };
   assert.deepEqual(around(3.7, 1), { ahead: spacing - 10, rows: [-row, row], next: 4 * spacing, behind: 3 * spacing });
@@ -84,18 +94,47 @@ test('traffic finds the lamps ahead of it whichever way it drives', () => {
 const track = createHoustonTrack();
 const luminance = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
-/** Runs the GLSL twin of streetLampColor(): its syntax is JavaScript's but for the types. */
-const shaderLampColor = new Function(
-  'station',
-  `const vec3 = (...rgb) => rgb;
-  ${LAMP_COLOR_GLSL.replace(/vec3 streetLampColor\(float station\) \{([^}]*)\}/, '$1').replaceAll('const vec3 ', 'const ')}`,
-);
+/** The GLSL twins of streetLampColor() and lampDraws(): their syntax is JavaScript's but for the types. */
+const shaderBody = (name, args) => LAMP_COLOR_GLSL.match(new RegExp(`\\w+ ${name}\\(${args}\\) \\{([^}]*)\\}`))[1].replace(/\bint (\w+) =/g, 'const $1 =');
+const constants = LAMP_COLOR_GLSL.slice(0, LAMP_COLOR_GLSL.indexOf('vec3 streetLampColor(')).replaceAll('const vec3 ', 'const ');
+const shaderLampColor = new Function('station', `const vec3 = (...rgb) => rgb; ${constants} ${shaderBody('streetLampColor', 'float station')}`);
+const shaderDraws = new Function('station', 'row', `
+  const int = Math.trunc, float = Number, round = Math.round;
+  class Pair { constructor(x, y) { this.x = x; this.y = y; } }
+  let drawn; const vec2 = (x, y) => (drawn = new Pair(x, y), 0);
+  ${shaderBody('lampDraws', 'float station, int row').replace(/return (vec2\(.*\)) \/ ([\d.]+);/, '$1; return [drawn.x / $2, drawn.y / $2];')}`);
 
 test('shaders and scripts give every lamp the same colour', () => {
   for (let station = -STREET_LAMPS.spacing; station <= track.length + STREET_LAMPS.spacing; station += 7) {
     const script = streetLampColor(station);
     shaderLampColor(station).forEach((value, c) => assert.ok(Math.abs(value - script[c]) < 1e-3, `at ${station}`));
   }
+});
+
+const everyLamp = [];
+for (let station = 0; station < track.length - STREET_LAMPS.spacing / 2; station += STREET_LAMPS.spacing)
+  for (const row of Object.values(LAMP_ROW)) everyLamp.push({ station, row });
+
+test('shaders and scripts agree on how old every lamp is, from anywhere near it', () => {
+  // What the GLSL makes of the draws, with the constants written into it.
+  const [, dead] = LAMP_COLOR_GLSL.match(/draws\.x < ([\d.]+)/);
+  const [, brightness] = LAMP_COLOR_GLSL.match(/\(1\.0 \+ ([\d.]+) \* share\.y\)/);
+  for (const { station, row } of everyLamp) {
+    const [chance, age] = shaderDraws(station + 0.004, row);
+    const light = streetLamp(station, row);
+    assert.equal(chance < Number(dead), light[1] === 0, `at ${station}`);
+    if (light[1]) assert.ok(Math.abs(light[1] / streetLampColor(station)[1] - 1 - brightness * (2 * age - 1)) < 1e-6, `at ${station}`);
+  }
+});
+
+test('lamps differ a little, a few are dead, and together they light the road as before', () => {
+  const shares = everyLamp.map(({ station, row }) => luminance(streetLamp(station, row)) / luminance(streetLampColor(station)));
+  const dead = shares.filter((share) => share === 0).length;
+  assert.ok(dead > 8 && dead < 60, `${dead} dead of ${shares.length}`);
+  const alive = shares.filter(Boolean);
+  assert.ok(Math.min(...alive) > 0.8 && Math.max(...alive) < 1.2);
+  assert.ok(new Set(alive.map((share) => share.toFixed(3))).size > 200);
+  assert.ok(Math.abs(shares.reduce((a, b) => a + b) / shares.length - 1) < 0.03);
 });
 
 test('the lamps change colour at two interchanges, and not where the loop starts over', () => {
@@ -125,7 +164,7 @@ test('the light on a car blends from one lamp colour to the other', () => {
   const positions = [];
   for (let z = change - 600; z < change + 600; z += STREET_LAMPS.spacing)
     for (const side of [-1, 1]) positions.push(side * STREET_LAMPS.lateral, STREET_LAMPS.height, z);
-  const colored = rateLamps({ positions, colors: lampColors(positions, (x, z) => z) }, level);
+  const colored = rateLamps(plain(positions, (x, z) => z), level);
   let before = null;
   const blues = [];
   for (let z = change - 300; z <= change + 300; z += 1) {

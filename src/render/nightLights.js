@@ -1,7 +1,7 @@
 /**
  * The freeway's street lamps: two rows, one lamp every `spacing` metres, `lateral` metres either
- * side of the centre line, on posts whose arms reach `arm` metres. A lamp gives intensity / (distance squared + softening) of irradiance over
- * pi; the softening stands for the size of the lantern.
+ * side of the centre line, on posts whose arms reach `arm` metres. A lamp gives
+ * intensity / (distance squared + softening) of irradiance over pi; the softening stands for the size of the lantern.
  */
 export const STREET_LAMPS = Object.freeze({
   spacing: 56,
@@ -38,25 +38,85 @@ export const LAMP_COLORS = Object.freeze({
  */
 const LED_STRETCH = Object.freeze({ start: 4161, end: 28836 });
 
-/** Colour of the freeway lamp at a station. The only place that decides it, with its GLSL twin. */
-export function streetLampColor(station) {
-  return station > LED_STRETCH.start && station < LED_STRETCH.end ? LAMP_COLORS.led : LAMP_COLORS.sodium;
+/** Kind of the freeway lamp at a station, 'led' or 'sodium'. The only place that decides it, with its GLSL twin. */
+export function streetLampKind(station) {
+  return station > LED_STRETCH.start && station < LED_STRETCH.end ? 'led' : 'sodium';
 }
 
-/** streetLampColor() for shaders; part of LIGHTING_GLSL. */
+export const streetLampColor = (station) => LAMP_COLORS[streetLampKind(station)];
+
+/** The rows of lamps: ours on the median and on the right, and the median's over the oncoming lanes. */
+export const LAMP_ROW = Object.freeze({ LEFT: 0, RIGHT: 1, ONCOMING: 2 });
+
+/**
+ * No two lamps age alike: brightness and tint differ by up to these shares, and this share is dead.
+ * They come from two draws per lamp in whole numbers, so that scripts and shaders agree on every one.
+ */
+const AGEING = Object.freeze({ brightness: 0.16, tint: Object.freeze([0.03, 0, -0.06]), dead: 0.016 });
+const DRAWS = 4093;
+
+function lampDraws(station, row) {
+  const lamp = Math.round(station / STREET_LAMPS.spacing) * 3 + row + 3;
+  const draw = (lamp * (lamp * 7 + 1543)) % DRAWS;
+  return [draw / DRAWS, ((draw * 2221) % DRAWS) / DRAWS];
+}
+
+/** Light of one lamp, colour times brightness, with its GLSL twin. */
+export function streetLamp(station, row) {
+  const [chance, age] = lampDraws(station, row);
+  if (chance < AGEING.dead) return [0, 0, 0];
+  const share = 2 * age - 1;
+  // Which way a lamp's tint went has nothing to do with how bright it still is.
+  const tint = 2 * chance - 1;
+  return streetLampColor(station).map((value, c) => value * (1 + AGEING.brightness * share) * (1 + AGEING.tint[c] * tint));
+}
+
+/** streetLampColor() and streetLamp() for shaders; part of LIGHTING_GLSL. */
 export const LAMP_COLOR_GLSL = /* glsl */ `
 const vec3 LED_LAMP_COLOR = vec3(${LAMP_COLORS.led.join(', ')});
 const vec3 SODIUM_LAMP_COLOR = vec3(${LAMP_COLORS.sodium.join(', ')});
 vec3 streetLampColor(float station) {
   return station > ${LED_STRETCH.start.toFixed(1)} && station < ${LED_STRETCH.end.toFixed(1)} ? LED_LAMP_COLOR : SODIUM_LAMP_COLOR;
 }
+vec2 lampDraws(float station, int row) {
+  int lamp = int(round(station / ${STREET_LAMPS.spacing.toFixed(1)})) * 3 + row + 3;
+  int draw = (lamp * (lamp * 7 + 1543)) % ${DRAWS};
+  return vec2(float(draw), float((draw * 2221) % ${DRAWS})) / ${DRAWS.toFixed(1)};
+}
+vec3 streetLamp(float station, int row) {
+  vec2 draws = lampDraws(station, row);
+  if (draws.x < ${AGEING.dead}) return vec3(0.0);
+  vec2 share = 2.0 * draws - 1.0;
+  return streetLampColor(station) * (1.0 + ${AGEING.brightness} * share.y) * (1.0 + vec3(${AGEING.tint.map((v) => v.toFixed(3)).join(', ')}) * share.x);
+}
 `;
 
-/** Colours, flattened, of lamps at flattened positions. `stationAt` finds the station of a place. */
-export function lampColors(positions, stationAt) {
-  const colors = [];
-  for (let i = 0; i < positions.length; i += 3) colors.push(...streetLampColor(stationAt(positions[i], positions[i + 2])));
-  return colors;
+/**
+ * How a road lantern spreads its light, for shaders: its intensity where 1 is straight down, by how
+ * far down the direction points (1 straight down, 0 level). It throws more outward than down, to even
+ * out the road, and cuts off near the horizon.
+ */
+export const LANTERN_BEAM_GLSL = /* glsl */ `
+float lanternBeam(float down) {
+  float outward = 1.0 - down;
+  return (1.0 + 2.4 * outward * outward) * smoothstep(0.1, 0.36, down);
+}
+`;
+
+/**
+ * Lamps as flat lists: `positions`, `colors` (brightness included) and, one per lamp, `bowls`: 1 for a
+ * sodium lamp in its drop glass, which can also be seen from the side.
+ */
+export const lampList = () => ({ positions: [], colors: [], bowls: [] });
+
+/** Puts lamps that belong to no row on a list, at full brightness. `stationAt` finds the station of a place. */
+export function addLamps(list, positions, stationAt) {
+  for (let i = 0; i < positions.length; i += 3) {
+    const [x, y, z] = positions.slice(i, i + 3);
+    list.positions.push(x, y, z);
+    list.colors.push(...streetLampColor(stationAt(x, z)));
+    list.bowls.push(0);
+  }
 }
 
 /** Array sizes in sharedLighting.js: lamps that light the player's car, and lamps of one bridge. */
@@ -116,14 +176,16 @@ export function nearestLamps(lamps, { x, z }, out, reach = LAMP_REACH) {
  * Where the street lamps hang as seen from a vehicle at station `s`, `lateral` metres right of the
  * centre line and driving with (dir 1) or against (dir -1) the road. They come in pairs: metres
  * ahead to the next pair, metres to the right to its right-hand lantern and from there to the
- * left-hand one, and the stations of that pair and of the one behind.
+ * left-hand one, the stations of that pair and of the one behind, and the rows of the two.
  */
 export function streetLampFrame({ s, lateral, dir }) {
   const { spacing, lateral: row } = STREET_LAMPS;
   const past = ((s % spacing) + spacing) % spacing;
   const before = s - past;
-  const [left, right] = lateral < MEDIAN_POSTS ? [ONCOMING_LAMPS, -row] : [-row, row];
-  const lanterns = { right: dir < 0 ? lateral - left : right - lateral, gap: right - left };
+  const oncoming = lateral < MEDIAN_POSTS;
+  const [left, right] = oncoming ? [ONCOMING_LAMPS, -row] : [-row, row];
+  const rows = oncoming ? [LAMP_ROW.LEFT, LAMP_ROW.ONCOMING] : [LAMP_ROW.RIGHT, LAMP_ROW.LEFT];
+  const lanterns = { right: dir < 0 ? lateral - left : right - lateral, gap: right - left, rows: dir < 0 ? rows.reverse() : rows };
   return dir < 0
     ? { ahead: past, ...lanterns, next: before, behind: before + spacing }
     : { ahead: spacing - past, ...lanterns, next: before + spacing, behind: before };

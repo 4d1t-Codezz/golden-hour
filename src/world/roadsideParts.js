@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
-import { STREET_LAMPS } from '../render/nightLights.js';
 
 /** What a surface is made of; the kit's shader (roadsideKit.js) reads it from every vertex. */
-export const FINISH = Object.freeze({ CONCRETE: 0, STEEL: 1, REFLECTOR: 2, LENS: 3, PANELS: 4, BLOCKS: 5, BARRIER: 6, PIPE: 7 });
+export const FINISH = Object.freeze({ CONCRETE: 0, STEEL: 1, REFLECTOR: 2, LENS: 3, PANELS: 4, BLOCKS: 5, BARRIER: 6, PIPE: 7, BOWL: 8 });
 
 /** Edges flatter than this are rounded, sharper ones stay creased. */
 const CREASE = 0.7;
 
-function finished(geometry, finish, smooth = false, thickness = 0) {
+/** Gives a geometry the attributes that every part has. */
+export function finished(geometry, finish, smooth = false, thickness = 0) {
   let g = geometry.index ? geometry.toNonIndexed() : geometry;
   g.deleteAttribute('uv');
   if (smooth) g = toCreasedNormals(g, CREASE);
@@ -50,7 +50,7 @@ export function run(outline, length, finish, { open = false, caps = !open, smoot
 /** Round part of the given radius, with normals pointing straight out: far away the shader widens it along them. */
 const pipe = (geometry, radius) => finished(geometry, FINISH.PIPE, false, radius);
 
-function box([w, h, d], [x, y, z], finish) {
+export function box([w, h, d], [x, y, z], finish) {
   return finished(new THREE.BoxGeometry(w, h, d).translate(x, y, z), finish);
 }
 
@@ -79,27 +79,6 @@ function guardrail(length) {
     parts.push(box([0.12, 0.98, 0.08], [0.17, 0.27, z], FINISH.STEEL), box([0.1, 0.34, 0.1], [0.06, 0.59, z], FINISH.STEEL));
   }
   return mergeGeometries(parts);
-}
-
-/**
- * Tapered pole with a sweeping arm and a flat luminaire, 12 m tall; the arm reaches toward -x. With
- * `twin` a second one reaches the other way.
- */
-function lampPost(reach, twin) {
-  const path = new THREE.CatmullRomCurve3([[0, 10.6, 0], [-0.12, 11.3, 0], [-reach * 0.45, 11.85, 0], [-reach + 0.3, 11.98, 0]].map((p) => new THREE.Vector3(...p)));
-  const head = run([[-0.44, 0.02], [-0.4, -0.05], [0.36, -0.06], [0.44, 0], [0.4, 0.07], [-0.36, 0.09]], 0.32, FINISH.STEEL);
-  const arm = () => [
-    pipe(new THREE.TubeGeometry(path, 9, 0.048, 7), 0.048),
-    head.clone().translate(-reach, 11.95, 0),
-    box([0.62, 0.03, 0.24], [-reach - 0.02, 11.885, 0], FINISH.LENS),
-  ];
-  return mergeGeometries([
-    pipe(new THREE.CylinderGeometry(0.07, 0.125, 10.9, 10, 1, true).translate(0, 5.45, 0), 0.1),
-    ...arm(),
-    ...(twin ? arm().map((part) => part.rotateY(Math.PI)) : []),
-    box([0.34, 0.5, 0.34], [0, 0.25, 0], FINISH.STEEL),
-    finished(new THREE.CylinderGeometry(0.33, 0.33, 0.7, 12).translate(0, -0.3, 0), FINISH.CONCRETE, true),
-  ]);
 }
 
 /** Wooden pole with a crossarm for three wires, 11 m tall; the arm lies along x. */
@@ -187,8 +166,6 @@ export const PARTS = Object.freeze({
   medianBarrier: { create: () => barrier(1.06, BARRIER_LENGTH - 0.025), reach: 2400 },
   barrier: { create: () => barrier(0.86, BARRIER_LENGTH - 0.025), reach: 2400 },
   guardrail: { create: () => guardrail(BARRIER_LENGTH), reach: 900 },
-  lampPost: { create: () => lampPost(STREET_LAMPS.arm), reach: 2000 },
-  medianLampPost: { create: () => lampPost(STREET_LAMPS.arm, true), reach: 2000 },
   reflector: { create: () => box([0.02, 0.1, 0.1], [0, 0, 0], FINISH.REFLECTOR), reach: 420, small: true },
   lens: { create: () => box([1, 1, 1], [0, 0, 0], FINISH.LENS), reach: 1200 },
   tube: { create: () => bar(8), reach: 1600 },
