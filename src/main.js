@@ -216,6 +216,9 @@ async function main() {
   const scene = new THREE.Scene();
   const sparks = createSparks({ groundAt: terrain.heightAt });
   scene.add(...world.objects, carModel.group, sparks.mesh);
+  // Each frame draws the scene up to four times (shadows, reflections, main view) in one and the same
+  // pose, so renderFrame works out every object's place once instead of before each drawing.
+  scene.matrixWorldAutoUpdate = false;
 
   ui.setLoadingProgress(.61,'Lighting the road');
   await yieldToPaint();
@@ -821,6 +824,7 @@ async function main() {
     // Frozen time while parked keeps animated detail (clouds, ripples, sky dither) identical
     // between accumulated samples.
     if (!parked) sharedUniforms.uTime.value += dt;
+    scene.updateMatrixWorld();
 
     camera.updateProjectionMatrix();
     viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
