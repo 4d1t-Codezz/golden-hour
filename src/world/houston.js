@@ -113,6 +113,7 @@ export async function createHouston(renderer) {
     forest: empty,
     vegetation: empty,
     tunnel,
+    crossings,
     objects: [
       sky.mesh, road.mesh, createSideRoads(track), createFreewayGround(track), roadside, signs, finish(), lampHalos(withColors([...lamps, ...mastLights])),
       ...(treePictures ? [createRoadsideTrees(track, crossings, treePictures, (x, z) => city.isBuilt(x, z) || underWires(x, z))] : []), buildings,
