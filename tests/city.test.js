@@ -4,7 +4,8 @@ import { Group, Mesh, Points, Vector3 } from 'three';
 import { layLot, lotRecords } from '../src/world/cityLots.js';
 import { buildingRecords, raiseBuilding } from '../src/world/cityMassing.js';
 import { kerbAt, planCity } from '../src/world/cityPlan.js';
-import { SIGN_WORDS } from '../src/world/citySigns.js';
+import { BILLBOARD_SIGNS, FASCIA_SIGNS, PYLON_SIGNS, SIGN_WORDS, signOn } from '../src/world/citySigns.js';
+import { contrast } from '../src/world/contrast.js';
 import { FacadeGeometry, signedArea } from '../src/world/facadeGeometry.js';
 import { FINISH, FacadeRecords, RECORD_TEXELS } from '../src/world/facadeRecords.js';
 import { LOOKS } from '../src/world/facadeLooks.js';
@@ -38,6 +39,29 @@ function raised(site) {
   const add = (options) => records.add(options);
   const top = raiseBuilding(site, { geometry, detail: geometry, add, shared: buildingRecords(add) });
   return { geometry, records, top };
+}
+
+/** The quads of a raised building, each with its corners, its normal and the fields of its record that matter here. */
+function faces({ geometry: { quads, arrays }, records: { values } }) {
+  return Array.from({ length: quads }, (_, quad) => {
+    const at = arrays.record[quad * 8] * RECORD_TEXELS * 4;
+    const [left, right, sill, head] = values.slice(at + 16, at + 20);
+    return {
+      corners: [0, 1, 2, 3].map((corner) => [...arrays.position.slice((quad * 4 + corner) * 3, (quad * 4 + corner) * 3 + 3)]),
+      uv: [0, 1, 2, 3].map((corner) => [...arrays.cell.slice((quad * 4 + corner) * 2, (quad * 4 + corner) * 2 + 2)]),
+      normal: [...arrays.facing.slice(quad * 16, quad * 16 + 3)].map((share) => share / 127),
+      wall: values.slice(at, at + 3),
+      finish: values[at + 31],
+      hasWindows: values[at + 31] === FINISH.FACADE && values[at + 25] > 0 && right > left && head > sill,
+    };
+  });
+}
+const span = (numbers) => [Math.min(...numbers), Math.max(...numbers)];
+const overlaps = ([a, b], [c, d]) => Math.min(b, d) - Math.max(a, c) > 0.05;
+/** Every look on a plain block by the freeway, in many variations. */
+function* blocks({ looks = Object.keys(LOOKS), width = 60, height = 14, seeds = 30 } = {}) {
+  const ring = [[0, 0], [0, 24], [width, 24], [width, 0]];
+  for (const look of looks) for (let seed = 1; seed <= seeds; seed++) yield { look, seed, ring, height: look === 'hotel' ? 26 : height, near: true, front: [0, 1] };
 }
 
 test('every building stands clear of the freeway and the streets beside it', () => {
@@ -246,6 +270,66 @@ test('the whole city fits the record numbers and a modest triangle budget', () =
   for (const lot of plan.lots) layLot(lot, track, { geometry, signs: geometry, add }, lots);
   assert.ok(records.count < 65536, `${records.count} records`);
   assert.ok(geometry.quads < 450000, `${geometry.quads} quads`);
+});
+
+test('letters stand out from whatever they are fixed to', () => {
+  let signs = 0;
+  for (const site of [...blocks(), ...plan.sites.filter(({ near, look }) => near && ['hotel', 'retail', 'warehouse'].includes(look))]) {
+    for (const { finish, wall, uv } of faces(raised(site))) {
+      if (finish !== FINISH.SIGN) continue;
+      signs++;
+      const sign = FASCIA_SIGNS.find(({ left, top }) => Math.abs(left - uv[2][0]) < 1e-4 && Math.abs(top - uv[2][1]) < 1e-4);
+      assert.ok(sign, `${site.look} ${site.seed} has a sign that is not in the atlas`);
+      assert.ok(contrast(sign.ink, wall) >= 2.99, `${sign.ink} on ${wall} of ${site.look} ${site.seed}: ${contrast(sign.ink, wall).toFixed(2)}`);
+    }
+  }
+  assert.ok(signs > 500, `${signs} signs`);
+  for (const { ink, ground } of [...PYLON_SIGNS, ...BILLBOARD_SIGNS]) assert.ok(contrast(ink, ground) >= 3, `${ink} on ${ground}`);
+});
+
+test('a wall of any colour can carry a sign, and pale and dark walls have a choice of them', () => {
+  const random = sceneryRandom(4);
+  for (let share = 0.03; share < 0.63; share += 0.02) {
+    const { sign, board } = signOn([share, share, share], FASCIA_SIGNS, random);
+    assert.ok(contrast(sign.ink, board) >= 3, `wall ${share.toFixed(2)}`);
+  }
+  for (const wall of [[0.55, 0.5, 0.42], [0.08, 0.08, 0.09]]) {
+    const words = new Set(Array.from({ length: 200 }, () => signOn(wall, FASCIA_SIGNS, random)).filter(({ board }) => board === wall).map(({ sign }) => FASCIA_SIGNS.indexOf(sign)));
+    assert.ok(words.size >= 8, `${words.size} signs for ${wall}`);
+  }
+});
+
+test('no window or sill is left behind a sign', () => {
+  for (const site of blocks()) {
+    const all = faces(raised(site));
+    for (const sign of all.filter(({ finish }) => finish === FINISH.SIGN)) {
+      for (const face of all) {
+        if (!face.hasWindows || face.normal[2] < 0.9 || sign.normal[2] < 0.9) continue;
+        const behind = sign.corners[0][2] - face.corners[0][2];
+        const covers = [0, 1].every((axis) => overlaps(span(sign.corners.map((c) => c[axis])), span(face.corners.map((c) => c[axis]))));
+        assert.ok(!covers || behind < 0 || behind > 4, `${site.look} ${site.seed}: windows ${behind.toFixed(2)} m behind a sign`);
+      }
+    }
+  }
+});
+
+test('a hotel has a sign on a blank core of another tone that rises over the roof, a darker or lighter base and a cap', () => {
+  for (const site of blocks({ looks: ['hotel'] })) {
+    const all = faces(raised(site));
+    const front = all.filter(({ normal }) => normal[2] > 0.9);
+    const [sign] = front.filter(({ finish }) => finish === FINISH.SIGN);
+    assert.ok(sign, `seed ${site.seed} has no sign`);
+    const upper = front.find(({ hasWindows, corners }) => hasWindows && corners[2][1] > site.height - 1);
+    const middle = [0, 1].map((axis) => (sign.corners[0][axis] + sign.corners[3][axis]) / 2);
+    const holds = ({ corners }) => [0, 1].every((axis) => { const [low, high] = span(corners.map((c) => c[axis])); return low < middle[axis] && high > middle[axis]; });
+    const core = front.find((face) => face.finish === FINISH.PLAIN && holds(face) && face.corners[2][1] > site.height + 1);
+    assert.ok(core && contrast(core.wall, upper.wall) > 1.25, `seed ${site.seed}: core ${core?.wall} beside ${upper.wall}`);
+    assert.ok(core.corners[0][2] > upper.corners[0][2] + 0.5, 'the core stands forward');
+    const base = front.find(({ hasWindows, corners }) => hasWindows && corners[0][1] < 0);
+    assert.ok(contrast(base.wall, upper.wall) > 1.25, `seed ${site.seed}: base ${base.wall} below ${upper.wall}`);
+    const cap = front.find(({ finish, corners }) => finish === FINISH.PLAIN && corners[0][2] > upper.corners[0][2] + 0.2 && corners[0][1] > site.height - 1 && corners[1][0] - corners[0][0] > 50);
+    assert.ok(cap, `seed ${site.seed} has no cap along its roof`);
+  }
 });
 
 test('signs use everyday words only', () => {

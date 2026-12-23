@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
+import { SIGN_ALBEDO } from './citySigns.js';
 import { DETAIL_RANGE, SURFACE_METRES } from './facadeSurfaces.js';
 import { CELL_RANGE } from './facadeGeometry.js';
 import { CAR_PART, CAR_PART_SPAN, FINISH, RECORD_TEXELS, RECORD_TEXTURE_WIDTH } from './facadeRecords.js';
@@ -495,7 +496,7 @@ void main() {
   } else if (finish == ${FINISH.SIGN}) {
     // Lit from inside at night; the wall shows between loose letters. Cells are texture coordinates.
     vec4 ink = texture2D(uSigns, vCell, texelBias());
-    vec3 face = mix(rWall.rgb, ink.rgb * 0.62, ink.a);
+    vec3 face = mix(rWall.rgb, ink.rgb * ${SIGN_ALBEDO}, ink.a);
     color = shadeDiffuse(face, n, vWorld, 0.95) + ink.rgb * ink.a * uNight * rWear.w;
   } else {
     float polish = rFrame.a;

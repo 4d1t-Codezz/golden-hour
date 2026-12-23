@@ -1,13 +1,13 @@
 import { FINISH } from './facadeRecords.js';
-import { FLAT_ROOF, LOOKS, LOUVRE_WALL, METAL_TRIM, PICKETS, lobbyRecord, plainRecord } from './facadeLooks.js';
+import { FLAT_ROOF, LOOKS, LOUVRE_WALL, METAL_TRIM, lobbyRecord, plainRecord } from './facadeLooks.js';
 import { SURFACE } from './facadeSurfaces.js';
-import { HOTEL_SIGNS } from './citySigns.js';
+import { blockWalls } from './cityBlocks.js';
 import { loadingDocks, shopFronts } from './cityStores.js';
-import { boundingRectangle, centroid, contains, cutCorners, encloses, oriented, rectangle, scaled } from './planShapes.js';
+import { boundingRectangle, centroid, contains, cutCorners, encloses, rectangle, scaled, widened } from './planShapes.js';
 import { sceneryRandom } from './random.js';
-import { GROUND, alongEdge, box, directionOf, edges, facesAway, lengthOf, lift, lit, longestFront, outward, plainShell, shell, slab, wall, wallSign } from './wallParts.js';
+import { GROUND, box, edges, lengthOf, lift, lit, outward, plainShell, shell, slab } from './wallParts.js';
 
-const PARAPET = 0.95;
+const PARAPETS = [0.5, 0.95, 1.3];
 const CROWN_LIGHTS = [[0.85, 0.93, 1], [1, 0.78, 0.5], [0.35, 0.55, 1], [1, 1, 1], [0.7, 0.4, 1]];
 
 /** Records every building shares. */
@@ -43,15 +43,15 @@ export function raiseBuilding(site, { geometry, detail, add, shared }) {
   return raiseBlock(build);
 }
 
-function flatTop(build, ring, y) {
-  const { site, random, geometry } = build;
+function flatTop(build, ring, y, height) {
+  const { site, look, geometry } = build;
   if (!site.near && y < 40) {
     geometry.cap(ring, y, build.roof);
     return y;
   }
-  const height = random.pick([0.5, PARAPET, 1.3]);
   plainShell(build.small, ring, y, y + height, build.plain);
-  if (site.near) plainShell(build.small, scaled(ring, build.centre, 1.004), y + height - 0.14, y + height + 0.06, build.trim);
+  if (site.near && look.core) slab(build.small, widened(ring, 0.4), y + height - 0.5, y + height + 0.06, build.plain);
+  else if (site.near) plainShell(build.small, scaled(ring, build.centre, 1.004), y + height - 0.14, y + height + 0.06, build.trim);
   geometry.cap(ring, y + height * 0.6, build.roof);
   return y + height;
 }
@@ -112,70 +112,15 @@ function raiseHouse(build) {
   return eaves + rise;
 }
 
-/** A glazed door under a canopy, in the middle of the longest wall that looks toward the freeway. */
-function entrance(build) {
-  const { random, geometry, add, record, trim } = build;
-  const edge = longestFront(build);
-  if (!edge || lengthOf(edge) < 12) return;
-  const middle = lengthOf(edge) * random.pick([0.5, 0.5, 0.25]);
-  const half = random.between(2.2, 3.6);
-  const [a, b] = [middle - half, middle + half].map((at) => alongEdge(edge, at, 0.12));
-  const head = 3.1;
-  geometry.wall(a, b, GROUND, head, add({ ...lobbyRecord(random, record), opening: [0.03, 0.97, 0.02, 0.97], recess: 0.1 }), { bays: 1, storeys: 1, base: 0 });
-  const reach = random.between(1.8, 4.5);
-  slab(build, oriented([a, b, alongEdge(edge, middle + half + 0.4, reach), alongEdge(edge, middle - half - 0.4, reach)]), head, head + 0.4, random.chance(0.5) ? trim : build.plain);
-  for (const end of [-1, 1]) box(build, alongEdge(edge, middle + end * half, reach - 0.4), directionOf(edge), 0.3, 0.3, GROUND, head, build.plain);
-}
-
-function balconies(build, base, top) {
-  const { site, look, random, geometry, add } = build;
-  const slabs = add({ ...plainRecord(build.record), surface: SURFACE.STUCCO, wall: [0.46, 0.45, 0.43] });
-  const rails = add(PICKETS);
-  const storeys = Math.max(1, Math.round((top - base) / look.storey));
-  const storey = (top - base) / storeys;
-  const every = random.pick([2, 2, 3]);
-  for (const edge of edges(site.ring)) {
-    const length = lengthOf(edge);
-    const bays = Math.round(length / look.bay);
-    if (length < look.bay * 2 || bays < 2 || facesAway(edge, site.front)) continue;
-    const bay = length / bays;
-    for (let column = Math.floor(random.next() * 2); column < bays; column += every) {
-      const [from, to] = [column * bay + 0.25, (column + 1) * bay - 0.25];
-      const [a, b, c, d] = [alongEdge(edge, from), alongEdge(edge, to), alongEdge(edge, to, 1.5), alongEdge(edge, from, 1.5)];
-      for (let level = 1; level < storeys; level++) {
-        const y = base + level * storey;
-        geometry.band(d, c, y - 0.16, y + 0.06, slabs);
-        for (const [from, to] of [[d, c], [a, d], [c, b]]) geometry.band(from, to, y + 0.06, y + 1.08, rails);
-        geometry.cap(oriented([a, b, c, d]), y - 0.16, slabs, false);
-      }
-    }
-  }
-}
-
 function raiseBlock(build) {
-  const { site, look, geometry, add, random, record } = build;
+  const { site, look, random } = build;
   const { ring } = site;
   const top = site.height;
-  if (look.shops) {
-    shopFronts(build, top);
-  } else if (look.docks) {
-    loadingDocks(build, top);
-  } else {
-    const base = top > look.base + look.storey * 1.6 ? look.base : 0;
-    if (base) {
-      shell(build, ring, GROUND, base, add(lobbyRecord(random, record)), { bay: Math.max(4, look.bay), storey: 40, base: 0 });
-      if (site.near) slab(build.small, scaled(ring, build.centre, 1.012), base - 0.35, base + 0.1, build.plain, true);
-    }
-    shell(build, ring, base || GROUND, top, build.facade, { base });
-    if (look.balconies && site.near) balconies(build.small, base, top);
-    if (site.near && !base && site.look !== 'garage') entrance(build.small);
-  }
-  const roof = flatTop(build, ring, top);
-  if (look.hotelSign && site.near) {
-    const edge = longestFront(build);
-    const board = add({ finish: FINISH.SIGN, wall: record.wall, scale: 3 });
-    if (edge) wallSign(build, edge, lengthOf(edge) / 2, Math.min(15, lengthOf(edge) * 0.6), top - 2.6, random.pick(HOTEL_SIGNS), board);
-  }
+  const parapet = random.pick(PARAPETS);
+  if (look.shops) shopFronts(build, top);
+  else if (look.docks) loadingDocks(build, top);
+  else blockWalls(build, top, parapet);
+  const roof = flatTop(build, ring, top, parapet);
   return Math.max(roof, top > 6.5 ? rooftopPlant(build.small, ring, roof) : roof);
 }
 
@@ -282,7 +227,7 @@ function raiseTower(build) {
   } else {
     tier(shape, height * 0.965);
     if (random.chance(0.55)) plainShell(build, proud(shape), y - 1.3, y - 0.2, band);
-    flatTop(build, shape, y);
+    flatTop(build, shape, y, random.pick(PARAPETS));
     penthouse(shape, random.between(0.5, 0.8), Math.max(4, height * 0.035));
     if (height > 200 || random.chance(0.2)) mast(height * 0.1);
   }

@@ -1,5 +1,6 @@
 import { FINISH } from './facadeRecords.js';
 import { SURFACE } from './facadeSurfaces.js';
+import { contrast } from './contrast.js';
 
 /**
  * What the city is built of. Each look draws the colours and proportions of one building from a
@@ -12,6 +13,9 @@ const RENDER = [[0.56, 0.5, 0.4], [0.6, 0.57, 0.52], [0.5, 0.39, 0.27], [0.42, 0
 const LIMESTONES = [[0.54, 0.47, 0.35], [0.5, 0.45, 0.37]];
 const PANELS = [[0.5, 0.51, 0.52], [0.14, 0.16, 0.19], [0.56, 0.55, 0.51], [0.27, 0.13, 0.08], [0.33, 0.35, 0.36], [0.2, 0.24, 0.27]];
 const BOARDS = [[0.6, 0.59, 0.55], [0.38, 0.42, 0.45], [0.5, 0.45, 0.35], [0.36, 0.38, 0.3], [0.52, 0.5, 0.47], [0.3, 0.22, 0.17]];
+/** Render on a stair tower, and stone at the foot of a building. */
+const CORE_TONES = [[0.085, 0.087, 0.092], [0.05, 0.075, 0.125], [0.2, 0.075, 0.05], [0.56, 0.54, 0.5], [0.33, 0.18, 0.09], [0.5, 0.42, 0.31]];
+const FOOT_TONES = [...STONE, [0.5, 0.47, 0.42]];
 const DARK_METAL = [0.075, 0.078, 0.082];
 const BRONZE = [0.09, 0.065, 0.045];
 const ALUMINIUM = [0.42, 0.43, 0.44];
@@ -27,6 +31,9 @@ const COATED = [
   { glass: [0.7, 0.86, 1], reflectance: 0.16, spandrel: [0.3, 0.33, 0.35], frame: WHITE_PAINT },
 ];
 const CLEAR = { glass: [0.88, 0.96, 1], reflectance: 0.085 };
+
+/** A tone that nobody takes for a stained patch of `wall`. */
+const unlike = (wall, tones, random) => random.pick(tones.filter((tone) => contrast(tone, wall) > 1.6));
 
 function masonry(random) {
   return random.pick([
@@ -44,6 +51,7 @@ const tinted = (random) => (random.chance(0.6) ? random.pick(COATED) : { ...CLEA
 /**
  * Each look returns { bay, storey, base, record }: target bay width and storey height in metres
  * (stretched to fit the wall exactly), the height of the ground floor, and the record options.
+ * `core` and `foot` are other walls for the stair tower and the ground floor, where a look has them.
  */
 export const LOOKS = {
   curtainWall(random) {
@@ -164,14 +172,17 @@ export const LOOKS = {
     };
   },
   hotel(random) {
+    const walls = render(random);
     return {
       bay: random.between(3.6, 4.1),
       storey: random.between(2.9, 3.1),
       base: random.between(4.4, 5.4),
       hotelSign: true,
+      core: { wall: unlike(walls.wall, CORE_TONES, random), surface: SURFACE.STUCCO },
+      foot: { wall: unlike(walls.wall, FOOT_TONES, random), surface: SURFACE.GRANITE },
       record: {
         ...CLEAR,
-        ...render(random),
+        ...walls,
         frame: DARK_METAL,
         opening: [0.26, 0.74, 0.14, 0.78],
         recess: 0.18,

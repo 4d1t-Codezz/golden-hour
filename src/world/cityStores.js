@@ -1,8 +1,7 @@
 import { dockRecord, plainRecord, shopFrontRecord } from './facadeLooks.js';
-import { FINISH } from './facadeRecords.js';
 import { SHOP_SIGNS, STORE_SIGNS } from './citySigns.js';
 import { oriented, rectangle } from './planShapes.js';
-import { GROUND, alongEdge, directionOf, edges, facesAway, facesRoad, frontEdges, lengthOf, lit, outward, plainShell, slab, wall, wallSign } from './wallParts.js';
+import { GROUND, alongEdge, course, directionOf, edges, facesAway, facesRoad, frontEdges, lengthOf, lit, outward, plainShell, slab, wall, wallSign } from './wallParts.js';
 
 /** Paint on portals, canopies and the band round a store. */
 const ACCENTS = [[0.4, 0.1, 0.07], [0.045, 0.085, 0.165], [0.06, 0.15, 0.095], [0.45, 0.29, 0.1], [0.5, 0.48, 0.43], [0.12, 0.12, 0.125]];
@@ -19,9 +18,8 @@ function dressBlindWall(build, edge, top, { band, footed = true, piers = false, 
   const { site, geometry, add, record } = build;
   const length = lengthOf(edge);
   if (length < 8 || (site.near ? facesAway(edge, site.front) : !facesRoad(edge, site.front))) return;
-  const course = (bottom, head, out, face) => geometry.band(alongEdge(edge, -out, out), alongEdge(edge, length + out, out), bottom, head, face);
-  if (footed) course(GROUND, 0.95, 0.07, add({ ...plainRecord(record), wall: record.wall.map((c) => c * 0.5) }));
-  course(top - 0.95, top - 0.3, 0.1, band);
+  if (footed) course(build, edge, GROUND, 0.95, 0.07, add({ ...plainRecord(record), wall: record.wall.map((c) => c * 0.5) }));
+  course(build, edge, top - 0.95, top - 0.3, 0.1, band);
   if (!piers || !site.near) return;
   const gaps = Math.max(2, Math.round(length / PIER.spacing));
   for (let pier = 1; pier < gaps; pier++) {
@@ -37,7 +35,7 @@ function dressBlindWall(build, edge, top, { band, footed = true, piers = false, 
 export function shopFronts(build, top) {
   const { random, add, geometry, record, site } = build;
   const glass = add(shopFrontRecord(random, record));
-  const board = add({ finish: FINISH.SIGN, wall: record.wall, scale: random.between(1.5, 2.6) });
+  const glow = random.between(1.5, 2.6);
   const accentColour = random.pick(ACCENTS);
   const accent = add({ ...plainRecord(record), wall: accentColour });
   const underside = add(lit([1, 0.86, 0.66], 0.5));
@@ -62,7 +60,7 @@ export function shopFronts(build, top) {
       geometry.cap(portal, top + 1.7, build.roof);
       const [a, b] = [-1, 1].map((end) => alongEdge(edge, middle + end * (door / 2 - 0.4), 0.25));
       geometry.wall(a, b, 0, sill + 0.5, glass, { bays: Math.max(2, Math.round(door / 4)), storeys: 1 });
-      wallSign(build, edges(portal).find((side) => facesRoad(side, outward(edge))), door / 2, door * 0.84, sill + 1.1, random.pick(STORE_SIGNS), add({ finish: FINISH.SIGN, wall: accentColour, scale: 2 }));
+      wallSign(build, edges(portal).find((side) => facesRoad(side, outward(edge))), door / 2, door * 0.84, sill + 1.1, STORE_SIGNS, accentColour, 2);
       continue;
     }
     // A row of small shops under one canopy.
@@ -72,7 +70,7 @@ export function shopFronts(build, top) {
     const shops = Math.max(1, Math.floor(length / random.between(9, 13)));
     for (let shop = 0; shop < shops; shop++) {
       const width = Math.min(7.5, (length / shops) * 0.72);
-      wallSign(build, edge, ((shop + 0.5) * length) / shops, width, sill + 0.55, random.pick(SHOP_SIGNS), board);
+      wallSign(build, edge, ((shop + 0.5) * length) / shops, width, sill + 0.55, SHOP_SIGNS, record.wall, glow);
     }
   }
 }

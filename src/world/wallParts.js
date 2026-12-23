@@ -1,3 +1,4 @@
+import { signOn } from './citySigns.js';
 import { FINISH } from './facadeRecords.js';
 import { rectangle } from './planShapes.js';
 
@@ -44,6 +45,11 @@ export function plainShell(build, ring, bottom, top, record) {
   for (const edge of edges(ring)) if (lengthOf(edge) > 0.05) build.geometry.band(...edge, bottom, top, record);
 }
 
+/** A band that stands `out` metres off a wall and laps round its corners. */
+export function course(build, edge, bottom, top, out, record) {
+  build.geometry.band(alongEdge(edge, -out, out), alongEdge(edge, lengthOf(edge) + out, out), bottom, top, record);
+}
+
 /** A level slab standing proud of the wall: fascia, underside and top. */
 export function slab(build, ring, bottom, top, record, openTop = false) {
   plainShell(build, ring, bottom, top, record);
@@ -77,8 +83,10 @@ export const alongEdge = ([a, b], metres, out = 0) => {
   return [a[0] + ((b[0] - a[0]) * metres) / length + nx * out, a[1] + ((b[1] - a[1]) * metres) / length + nz * out];
 };
 
-/** A flat sign board just off the wall, centred at `middle` metres along the edge. */
-export function wallSign(build, edge, middle, width, y, sign, record) {
+/** One of `signs` just off a wall of the colour `behind`, centred at `middle` metres along the edge. `glow` is its brightness at night. */
+export function wallSign(build, edge, middle, width, y, signs, behind, glow) {
+  const { sign, board } = signOn(behind, signs, build.random);
+  const record = build.add({ finish: FINISH.SIGN, wall: board, scale: glow });
   const height = width / sign.aspect;
   const a = alongEdge(edge, middle - width / 2, 0.18);
   const b = alongEdge(edge, middle + width / 2, 0.18);
