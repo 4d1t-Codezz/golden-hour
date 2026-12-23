@@ -84,7 +84,7 @@ Rooms support six drivers including the host. The host chooses the weather and t
 
 ## Cars and handling
 
-The garage offers the GT3 RS, BMW M4 Competition, Aventador SVJ, 720S and two Vela variants. They share the seven-speed automatic drivetrain, tyre and suspension simulation. Choose a car from the garage list. Car selection saves automatically. Use **Save** for paint changes. The chase camera follows the car's heading with limited lateral movement. The 3D game includes synthesised engine audio and collision damage reports.
+The garage offers the GT3 RS, BMW M4 Competition, Aventador SVJ, 720S, AMG Project ONE and two Vela variants. They share the seven-speed automatic drivetrain, tyre and suspension simulation. Choose a car from the garage list. Car selection saves automatically. Use **Save** for paint changes. The chase camera follows the car's heading with limited lateral movement. The 3D game includes synthesised engine audio and collision damage reports.
 
 The first launch of each version opens **What’s new**. The same notes are available from the title menu. Update the version and notes in `src/ui/release.js` for each release.
 
@@ -146,6 +146,7 @@ The stone meshes and split wheel spokes are checked in. To regenerate them, run 
 - BMW M4 adapted from [BMW M4 Competition M Package](https://sketchfab.com/3d-models/bmw-m4-competition-m-package-5c0a2dafb1ad408d9fc9eeef9aee531b) by SRT Performance, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Uses the [web-optimized GLB](https://github.com/lukaizj/car-mod-saas/blob/main/public/models/ATTRIBUTION.md) with new materials and wheel rig.
 - Aventador SVJ adapted from [Aventador SVJ Black-Ghost](https://sketchfab.com/3d-models/aventador-svj-black-ghosttm-412e5ba4c1264a4fab97660ebc0695a4) by SDC Performance via [BlackCube’s revision](https://sketchfab.com/3d-models/lamborghini-aventador-2263b49846d840618046538012720c59). Golden Hour adapts the materials and wheel rig. The original model is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) and this asset is for noncommercial use.
 - 720S adapted from [McLaren 720S](https://sketchfab.com/3d-models/mclaren-720s-c22330a0fe1b415d878a3b55f64d41c1) by def_someone, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), for noncommercial use. New materials, wheel rig and cabin, simplified.
+- AMG Project ONE adapted from [Mercedes AMG Project ONE](https://sketchfab.com/3d-models/mercedes-amg-project-one-287716b5aeb24b0b934452526827eb52) by hashikemu, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), for noncommercial use. New materials and wheel rig, hidden parts removed.
 - [2025 Honda CR-V](https://sketchfab.com/3d-models/2025-honda-cr-v-15-vtec-turbo-cvt-91c6673859444597bf006a0ef8570005) by Palma123 JAAT and [Tesla Model 3](https://sketchfab.com/3d-models/tesla-m3-model-3a602469d7874d1397efa67182198705) by wintrez are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Geometry, scale or materials were adapted for the fleet.
 - [three.js](https://threejs.org/) (MIT).
 

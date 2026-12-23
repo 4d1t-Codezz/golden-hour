@@ -107,6 +107,18 @@ export const CAR_MODELS = Object.freeze({
       changes: 'New materials, wheel rig and cabin, simplified.',
     },
   },
+  amgone: {
+    label: 'AMG Project ONE',
+    file: 'mercedes-amg-one.glb',
+    exhaust: [0.02, 0.36, -2.34],
+    credit: {
+      title: 'Mercedes AMG Project ONE',
+      author: 'hashikemu',
+      url: 'https://sketchfab.com/3d-models/mercedes-amg-project-one-287716b5aeb24b0b934452526827eb52',
+      licence: CC_BY_NC,
+      changes: 'New materials and wheel rig, hidden parts removed.',
+    },
+  },
   sera: { label: 'Vela GT', exhaust: [0.34, 0.25, -2.26] },
   corsa: { label: 'Vela Corsa', exhaust: [0.34, 0.25, -2.26] },
 });
