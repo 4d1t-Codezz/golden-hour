@@ -1,8 +1,10 @@
 // Desktop shell: serves the static build from disk and shows it in its own window.
+import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, Menu, app, net, protocol, session, shell } from 'electron';
+import { BrowserWindow, Menu, app, ipcMain, net, protocol, session, shell, systemPreferences } from 'electron';
 import { gameFilePath } from './gameFiles.js';
+import { MUSIC_APPS, createMusicApps } from './musicApps.js';
 
 const GAME_URL = 'app://golden-hour/';
 const GAME_ROOT = app.isPackaged ? join(process.resourcesPath, 'game') : join(import.meta.dirname, '..', 'dist');
@@ -48,6 +50,7 @@ function createWindow() {
     minHeight: 500,
     backgroundColor: '#0b0d12',
     title: 'Golden Hour',
+    webPreferences: { preload: join(import.meta.dirname, 'preload.cjs') },
   });
   const { webContents } = gameWindow;
   webContents.setWindowOpenHandler(({ url }) => {
@@ -67,6 +70,23 @@ function createWindow() {
   gameWindow.loadURL(GAME_URL);
 }
 
+/** Lets the game page show and control the player's own music app (macOS only). */
+function connectMusicApps() {
+  const send = createMusicApps();
+  const fromGame = (handler) => (event, ...args) => {
+    if (!event.senderFrame?.url.startsWith(GAME_URL)) throw new Error('Not the game page');
+    return handler(...args);
+  };
+  ipcMain.handle('music:send', fromGame(send));
+  ipcMain.handle('music:open', fromGame((key) => {
+    // In the background, so the game keeps the screen.
+    if (Object.hasOwn(MUSIC_APPS, key)) execFile('/usr/bin/open', ['-g', '-b', MUSIC_APPS[key].id]);
+  }));
+  for (const [key, { event }] of Object.entries(MUSIC_APPS)) {
+    systemPreferences.subscribeNotification(event, () => gameWindow?.webContents.send('music:changed', key));
+  }
+}
+
 function start() {
   protocol.handle('app', (request) => {
     const file = gameFilePath(GAME_ROOT, request.url);
@@ -77,6 +97,7 @@ function start() {
     allow(ALLOWED_PERMISSIONS.has(permission)),
   );
   installMenu();
+  if (process.platform === 'darwin') connectMusicApps();
   createWindow();
 }
 

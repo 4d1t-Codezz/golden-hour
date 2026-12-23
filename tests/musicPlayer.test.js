@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
+import { createMusicPlayer, songPosition } from '../src/music/musicPlayer.js';
+
+/** The Mac app's bridge with a music app behind it. */
+function fakeDesktop(initial = {}) {
+  const app = { running: true, playing: true, volume: 0.5, title: 'One', artist: 'Somebody', position: 3, duration: 100, ...initial };
+  const calls = [];
+  let announce;
+  return {
+    app,
+    calls,
+    announce: (key) => announce(key),
+    send: async (...args) => {
+      calls.push(args);
+      const [, action, value] = args;
+      if (action === 'toggle') app.playing = !app.playing;
+      if (action === 'next') app.title = 'Two';
+      if (action === 'volume') app.volume = value;
+      return { ...app };
+    },
+    open: (key) => calls.push([key, 'open']),
+    onChange: (listener) => (announce = listener),
+  };
+}
+
+/** The parts of a media element the player uses. */
+class FakeAudio extends EventTarget {
+  paused = true;
+  currentTime = 0;
+  duration = NaN;
+  volume = 1;
+  source = '';
+  get src() {
+    return this.source;
+  }
+  set src(url) {
+    this.source = url;
+    this.paused = true;
+    this.currentTime = 0;
+  }
+  async play() {
+    this.paused = false;
+    this.dispatchEvent(new Event('play'));
+  }
+  pause() {
+    this.paused = true;
+    this.dispatchEvent(new Event('pause'));
+  }
+}
+const song = (name) => new File(['x'], `${name}.mp3`);
+function filePlayer(saved = []) {
+  const audio = new FakeAudio();
+  const library = { files: saved, load: async () => library.files, save: async (files) => ((library.files = files), true) };
+  return { audio, library, player: createMusicPlayer({ desktop: undefined, library, audio }) };
+}
+const settle = () => wait(5);
+
+test('music starts switched off and offers only what this device can do', () => {
+  assert.deepEqual(filePlayer().player.available, ['files']);
+  const mac = createMusicPlayer({ desktop: fakeDesktop() });
+  assert.deepEqual(mac.available, ['spotify', 'appleMusic', 'files']);
+  assert.equal(mac.state.status, 'off');
+});
+
+test('shows and controls the song in the chosen app', async () => {
+  const desktop = fakeDesktop();
+  const player = createMusicPlayer({ desktop });
+  player.select('spotify');
+  assert.equal(player.state.status, 'connecting');
+  await settle();
+  assert.equal(player.state.title, 'One');
+  player.next();
+  await settle();
+  assert.equal(player.state.title, 'Two');
+  player.toggle();
+  await settle();
+  assert.equal(player.state.playing, false);
+});
+
+test('follows changes made in the app itself, but only of the chosen app', async () => {
+  const desktop = fakeDesktop();
+  const player = createMusicPlayer({ desktop });
+  player.select('spotify');
+  await settle();
+  desktop.app.title = 'Changed there';
+  const before = desktop.calls.length;
+  desktop.announce('appleMusic');
+  assert.equal(desktop.calls.length, before);
+  desktop.announce('spotify');
+  await settle();
+  assert.equal(player.state.title, 'Changed there');
+});
+
+test('says what is wrong when there is no song to show', async () => {
+  for (const [answer, status] of [[{ running: false }, 'closed'], [{ error: 'denied' }, 'denied'], [{ error: 'missing' }, 'missing'], [{ running: true, title: undefined }, 'silent']]) {
+    const player = createMusicPlayer({ desktop: fakeDesktop(answer) });
+    player.select('spotify');
+    await settle();
+    assert.equal(player.state.status, status);
+  }
+});
+
+test('dragging the volume sends the last value without flooding the app', async () => {
+  const desktop = fakeDesktop();
+  const player = createMusicPlayer({ desktop });
+  player.select('spotify');
+  await settle();
+  for (let i = 0; i <= 50; i++) player.setVolume(i / 100);
+  await wait(400);
+  const sent = desktop.calls.filter(([, action]) => action === 'volume');
+  assert.ok(sent.length <= 3, `${sent.length} calls`);
+  assert.equal(sent.at(-1)[2], 0.5);
+});
+
+test('plays chosen files, skips through all of them and keeps them for next time', async () => {
+  const { player, audio, library } = filePlayer();
+  player.select('files');
+  await settle();
+  assert.equal(player.state.status, 'empty');
+  const files = ['A', 'B', 'C'].map(song);
+  await player.chooseFiles(files);
+  assert.equal(player.state.playing, true);
+  const heard = new Set([player.state.title]);
+  for (let i = 0; i < 2; i++) {
+    player.next();
+    await settle();
+    heard.add(player.state.title);
+  }
+  assert.deepEqual([...heard].sort(), ['A', 'B', 'C']);
+  audio.dispatchEvent(new Event('ended'));
+  await settle();
+  assert.equal(player.state.playing, true, 'goes on with the next song');
+  assert.deepEqual(library.files, files);
+});
+
+test('previous restarts a song that has been playing, or goes back at its start', async () => {
+  const { player, audio } = filePlayer([song('A'), song('B')]);
+  player.select('files');
+  await settle();
+  const first = player.state.title;
+  player.toggle();
+  audio.currentTime = 40;
+  player.previous();
+  await settle();
+  assert.equal(player.state.title, first);
+  assert.equal(audio.currentTime, 0);
+  player.previous();
+  await settle();
+  assert.notEqual(player.state.title, first);
+});
+
+test('saved songs wait for the player to press play', async () => {
+  const { player } = filePlayer([song('A')]);
+  player.select('files');
+  await settle();
+  assert.equal(player.state.title, 'A');
+  assert.equal(player.state.playing, false);
+});
+
+test('files that cannot be played are skipped once, not forever', async () => {
+  const { player, audio } = filePlayer([song('A'), song('B')]);
+  player.select('files');
+  await settle();
+  let loads = 0;
+  audio.play = async () => {
+    loads++;
+    queueMicrotask(() => audio.dispatchEvent(new Event('error')));
+  };
+  player.toggle();
+  await wait(30);
+  assert.equal(loads, 2);
+});
+
+test('switching the source silences the old one', async () => {
+  const { audio } = filePlayer();
+  const player = createMusicPlayer({ desktop: fakeDesktop(), library: { load: async () => [song('A')], save: async () => true }, audio });
+  player.select('files');
+  await settle();
+  player.toggle();
+  player.select('spotify');
+  await settle();
+  assert.equal(audio.paused, true);
+  assert.equal(player.state.source, 'spotify');
+  player.select(null);
+  assert.equal(player.state.status, 'off');
+});
+
+test('the position runs on while a song plays and stops at its end', () => {
+  const state = { position: 10, duration: 60, playing: true, at: 1000 };
+  assert.equal(songPosition(state, 3000), 12);
+  assert.equal(songPosition({ ...state, playing: false }, 3000), 10);
+  assert.equal(songPosition(state, 1e6), 60);
+});

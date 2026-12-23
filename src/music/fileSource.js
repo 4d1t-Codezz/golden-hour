@@ -1,0 +1,109 @@
+import { readSong } from './songTags.js';
+
+// Beyond this many seconds "previous" starts the song again, as every music player does.
+const RESTART_AFTER = 3;
+
+function shuffled(files, random) {
+  const order = [...files];
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return order;
+}
+
+/**
+ * Plays the player's own music files in random order. `library` keeps them between visits (see
+ * songLibrary.js); `audio` is a media element. `changed` is called with every new state.
+ */
+export function createFileSource({ library, audio = new Audio(), changed, random = Math.random }) {
+  let songs = [];
+  let index = 0;
+  let details = null;
+  let audioUrl = null;
+  let volume = 0.8;
+  let failures = 0;
+
+  function report() {
+    if (!songs.length) return changed({ status: 'empty' });
+    changed({
+      status: 'ready',
+      title: details?.title ?? '',
+      artist: details?.artist ?? '',
+      artwork: details?.artwork ?? null,
+      playing: !audio.paused,
+      position: audio.currentTime || 0,
+      duration: Number.isFinite(audio.duration) ? audio.duration : 0,
+      volume,
+    });
+  }
+
+  const release = (url) => url && URL.revokeObjectURL(url);
+
+  function play() {
+    audio.play().catch(() => {}); // Refused before the first click, or skipped meanwhile: stays paused.
+  }
+
+  async function show(next, start) {
+    index = (next + songs.length) % songs.length;
+    const file = songs[index];
+    release(audioUrl);
+    audioUrl = URL.createObjectURL(file);
+    audio.src = audioUrl;
+    if (start) play();
+    const { title, artist, cover } = await readSong(file);
+    if (songs[index] !== file) return;
+    release(details?.artwork);
+    details = { title, artist, artwork: cover && URL.createObjectURL(cover) };
+    if (mediaSession) {
+      mediaSession.metadata = new MediaMetadata({ title, artist, artwork: details.artwork ? [{ src: details.artwork }] : [] });
+    }
+    report();
+  }
+
+  // The keyboard's own music keys; play and pause already work without this.
+  const mediaSession = globalThis.navigator?.mediaSession;
+  mediaSession?.setActionHandler('nexttrack', () => send('next'));
+  mediaSession?.setActionHandler('previoustrack', () => send('previous'));
+
+  audio.volume = volume;
+  for (const event of ['play', 'pause', 'seeked', 'durationchange']) audio.addEventListener(event, report);
+  audio.addEventListener('playing', () => (failures = 0));
+  audio.addEventListener('ended', () => show(index + 1, true));
+  // A file this browser cannot play: go on, but stop once every song has failed.
+  audio.addEventListener('error', () => {
+    if (songs.length && ++failures < songs.length) show(index + 1, true);
+  });
+
+  function send(action, value) {
+    if (action === 'volume') {
+      volume = audio.volume = value;
+      report();
+    }
+    if (!songs.length) return;
+    if (action === 'toggle') audio.paused ? play() : audio.pause();
+    else if (action === 'next') show(index + 1, true);
+    else if (action === 'previous') {
+      if (audio.currentTime > RESTART_AFTER) audio.currentTime = 0;
+      else show(index - 1, true);
+    }
+  }
+
+  return {
+    async connect() {
+      if (!songs.length) songs = shuffled(await library.load(), random);
+      if (songs.length) await show(0, false);
+      else report();
+    },
+    disconnect: () => audio.pause(),
+    /** Replaces the songs and starts playing. Resolves to false when they last for this visit only. */
+    async choose(files) {
+      if (!files.length) return true;
+      songs = shuffled(files, random);
+      failures = 0;
+      await show(0, true);
+      return library.save(files);
+    },
+    send,
+  };
+}

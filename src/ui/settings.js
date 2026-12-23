@@ -2,11 +2,12 @@
 // change; persistence and applying the change to the game are the caller's job.
 import { QUALITY_TIERS } from '../core/quality.js';
 import { DEFAULT_SETTINGS, FOV_RANGE } from './settingsStore.js';
+import { MUSIC_SOURCES } from '../music/musicPlayer.js';
 import { el, row, segmented, slider, toggle } from './widgets.js';
 
 const percent = (value) => `${Math.round(value * 100)}%`;
 
-export function createSettingsPanel({ settings, onChange }) {
+export function createSettingsPanel({ settings, musicSources, onChange }) {
   const controls = {
     quality: segmented(
       Object.entries(QUALITY_TIERS).map(([value, tier]) => ({ value, label: tier.label })),
@@ -49,6 +50,12 @@ export function createSettingsPanel({ settings, onChange }) {
       onInput: (value) => onChange('effectsVolume', value),
       label: 'Effects volume',
     }),
+    music: segmented(
+      [...musicSources.map((value) => ({ value, label: MUSIC_SOURCES[value].label })), { value: 'off', label: 'Off' }],
+      settings.music,
+      (value) => onChange('music', value),
+      'Play music from',
+    ),
     showStats: toggle(settings.showStats, (value) => onChange('showStats', value), 'Performance stats'),
   };
 
@@ -69,6 +76,7 @@ export function createSettingsPanel({ settings, onChange }) {
       row('Master', controls.masterVolume.element),
       row('Engine', controls.engineVolume.element),
       row('Effects', controls.effectsVolume.element),
+      row('Music', controls.music.element, 'M plays and pauses, N skips'),
     ),
   );
 

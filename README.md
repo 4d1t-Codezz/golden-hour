@@ -119,12 +119,21 @@ To publish installers, set the same version in `package.json` and `src/ui/releas
 | Damage report | Tab | View / Select |
 | Menu navigation | Arrows, Enter, Esc | D-pad, A, B |
 | Toggle driving HUD | H | |
+| Music: play or pause | M | D-pad up |
+| Music: next / previous song | N / B | D-pad right / left |
 | Performance stats | F3 | |
 | Graphics quality | 1–4 | |
 
 Press a controller button after opening the page so the browser can detect it. Controllers rumble on crashes and scrapes where the pad and browser support it. Touch controls support steering and pedals simultaneously. Hold the brake after stopping to reverse. Speeds are shown in mph. Boost consumes the HUD reserve and recharges when released. In 3D, boost adds exhaust flames and motion lines at the sides of the screen.
 
 ![BMW M4 during a boost on I-10](screenshots/m4-boost-1.4.jpg)
+
+## Music
+
+The glass card in the top right corner shows the song, its artist and its cover, with previous, play and next. Click the cover to set the volume and to choose where the music comes from. The game's own sound steps back a little while a song plays.
+
+- **Spotify and Apple Music (Mac app):** the game shows and controls the app that is already on your Mac. There is no login and no account link; only the cover picture is fetched, from Spotify's image server. The first time, macOS asks whether Golden Hour may control Spotify: choose **Allow**. If you refused, turn it on in System Settings › Privacy & Security › Automation. macOS may ask again after an update of the game.
+- **My songs (everywhere):** choose music files from your computer. They play in random order and stay on your device.
 
 ## Rendering and assets
 
