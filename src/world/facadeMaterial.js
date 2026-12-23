@@ -283,7 +283,7 @@ void main() {
   float footprint = max(length(fwidth(vWorld)), 1e-4);
   int layer = int(rWall.a + 0.5);
   vec2 offset = vec2(hash21(vec2(rRoom.x, 3.0)), hash21(vec2(rRoom.x, 8.0)));
-  vec3 photo = texture(uSurfaces, vec3(metres / SURFACE_METRES[layer] + offset, float(layer))).rgb * ${DETAIL_RANGE.toFixed(2)};
+  vec3 photo = texture(uSurfaces, vec3(metres / SURFACE_METRES[layer] + offset, float(layer)), texelBias()).rgb * ${DETAIL_RANGE.toFixed(2)};
   bool upright = abs(n.y) < 0.5;
   // Over a whole wall the photo at full strength reads as damp stains.
   if (upright) photo = mix(vec3(1.0), photo, 0.65);
@@ -494,7 +494,7 @@ void main() {
     color = shadeDiffuse(vec3(0.5), n, vWorld, 0.95) * (1.0 - on) + rWall.rgb * on * rWear.w;
   } else if (finish == ${FINISH.SIGN}) {
     // Lit from inside at night; the wall shows between loose letters. Cells are texture coordinates.
-    vec4 ink = texture2D(uSigns, vCell);
+    vec4 ink = texture2D(uSigns, vCell, texelBias());
     vec3 face = mix(rWall.rgb, ink.rgb * 0.62, ink.a);
     color = shadeDiffuse(face, n, vWorld, 0.95) + ink.rgb * ink.a * uNight * rWear.w;
   } else {

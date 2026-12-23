@@ -104,7 +104,7 @@ void main() {
     extra = sky * (0.16 + 0.5 * pow(1.0 - max(dot(n, view), 0.0), 5.0));
     extra += uSunColor * 0.16 * pow(max(dot(reflected, uSunDir), 0.0), 24.0);
   } else {
-    float detail = texture2D(uConcreteDetail, face * 0.47).r - 0.5;
+    float detail = texture2D(uConcreteDetail, face * 0.47, texelBias()).r - 0.5;
     // Rain draws dirt down upright faces; the same streaks lie flat on top surfaces.
     float runoff = texture2D(uRoadWear, face / vec2(5.3, 23.0)).g - 0.5;
     float cloud = texture2D(uRoadWear, face / vec2(13.0, 9.0)).b - 0.5;

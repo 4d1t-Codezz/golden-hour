@@ -339,6 +339,7 @@ async function main() {
       changed = true;
     }
     size.scale = scale;
+    sharedUniforms.uPixelScale.value = scale;
     // No-op unless the size changed (render size, tier or how wet the road is).
     size.mirrorScale = mirrorScale(tierKey, sharedUniforms.uWetness.value);
     mirror.setSize(size.renderWidth * size.mirrorScale, size.renderHeight * size.mirrorScale);

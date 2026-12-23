@@ -45,6 +45,8 @@ export const sharedUniforms = {
   // which fades as lamps swap.
   uStreetLamps: { value: Array.from({ length: LAMP_COUNT }, lampSlot) },
   uBridgeLamps: { value: Array.from({ length: BRIDGE_LAMP_COUNT }, lampSlot) },
+  // Drawn pixels per displayed pixel along one axis; TAA rebuilds the displayed picture from them.
+  uPixelScale: { value: 1 },
   uTime: { value: 0 },
   uSunDir: {
     value: new THREE.Vector3(
@@ -215,6 +217,10 @@ export const LIGHTING_GLSL = /* glsl */ `
 uniform int uPass;
 uniform float uTime;
 uniform float uNight;
+// Multiply texture gradients by it, or pass texelBias() to a lookup: detail then suits the displayed
+// pixels, not the larger drawn ones, which would come out soft after TAA has rebuilt the picture.
+uniform float uPixelScale;
+float texelBias() { return log2(uPixelScale); }
 // World position and strength of a lamp, and its colour.
 struct StreetLamp { vec4 at; vec3 color; };
 uniform StreetLamp uStreetLamps[${LAMP_COUNT}];

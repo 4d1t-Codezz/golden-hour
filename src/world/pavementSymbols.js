@@ -86,7 +86,7 @@ float paintSymbol(inout Pavement p, vec2 symbol, float across, float fromLane) {
   const vec2 SIZE = vec2(${WIDTH.toFixed(1)}, ${LENGTH.toFixed(1)});
   const float PICTURES = ${PICTURES.length.toFixed(1)};
   // Taken before any branch, and from values that run on from lane to lane.
-  vec2 scale = vec2(1.0 / (SIZE.x * PICTURES), 1.0 / SIZE.y);
+  vec2 scale = uPixelScale / vec2(SIZE.x * PICTURES, SIZE.y);
   vec2 dx = vec2(dFdx(across), dFdx(symbol.x)) * scale, dy = vec2(dFdy(across), dFdy(symbol.x)) * scale;
   bool here = symbol.y < ${(SHIELDS - 0.5).toFixed(1)} ? abs(across) < 1.5 * LANE_WIDTH : abs(across - 2.0 * LANE_WIDTH) < 0.5 * LANE_WIDTH;
   vec2 at = vec2(fromLane / SIZE.x + 0.5, symbol.x / SIZE.y);
