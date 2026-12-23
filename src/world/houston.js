@@ -46,7 +46,7 @@ export async function createHouston(renderer) {
   // lanes, which are shielded from ours.
   const mastLights = lampList();
   addLamps(mastLights, buildMasts(track, kit, interchanges, ramps, city.isBuilt), stationAt);
-  const buildings = createHoustonBuildings(track, city, { surfaces, clouds: sky.cloudTexture });
+  const { group: buildings, cars: parkedCars } = await createHoustonBuildings(track, city, { surfaces, clouds: sky.cloudTexture });
   const empty = {
     update() {},
     forceUpdate() {},
@@ -70,6 +70,7 @@ export async function createHouston(renderer) {
       ...(treePictures ? [createRoadsideTrees(track, crossings, treePictures, (x, z) => city.isBuilt(x, z) || underWires(x, z))] : []), buildings,
     ],
     colliders: [],
+    parkedCars,
     lamps,
     /** Call once per frame, before drawing, with the camera's position. */
     prepareView(eye) {

@@ -35,31 +35,32 @@ const BEACON_HEIGHT = 62;
 
 /**
  * Builds the city that planCity() laid out into the geometry that `tileAt(x, z, kind)` hands out,
- * and returns the aviation lights that belong on it.
+ * and returns the aviation lights that belong on it and the parked cars.
  */
 export function raiseCity(track, { sites, lots, isFree }, { add, tileAt }) {
   const buildings = buildingRecords(add);
   const ground = lotRecords(add);
   const beacons = [];
+  const cars = [];
   for (const site of sites) {
     const [x, z] = site.ring[0];
     const geometry = tileAt(x, z, site.height < LOW_HEIGHT ? 'low' : 'tall');
     const top = raiseBuilding(site, { geometry, detail: tileAt(x, z, 'detail'), add, shared: buildings });
-    if (site.yard) layYard(site, { geometry: tileAt(x, z, 'lots'), add, isFree }, ground);
+    if (site.yard) layYard(site, { geometry: tileAt(x, z, 'lots'), add, isFree, cars }, ground);
     if (top > BEACON_HEIGHT) beacons.push(...beaconsOn(site, top));
   }
   for (const lot of lots) {
     const { x, z } = track.lanePose(lot.station, lot.side * lot.kerb);
-    layLot(lot, track, { geometry: tileAt(x, z, 'lots'), signs: tileAt(x, z, 'low'), add }, ground);
+    layLot(lot, track, { geometry: tileAt(x, z, 'lots'), signs: tileAt(x, z, 'low'), add, cars }, ground);
   }
-  return beacons;
+  return { beacons, cars };
 }
 
 /**
- * The city around the freeway. `surfaces` come from loadFacadeSurfaces(); `clouds` is the sky's baked
- * cloud panorama, which the glass mirrors.
+ * The city around the freeway, and the cars parked in it. `surfaces` come from loadFacadeSurfaces();
+ * `clouds` is the sky's baked cloud panorama, which the glass mirrors.
  */
-export function createHoustonBuildings(track, city, { surfaces, clouds }) {
+export async function createHoustonBuildings(track, city, { surfaces, clouds }) {
   const records = new FacadeRecords();
   const tiles = new Map();
   function tileAt(x, z, kind) {
@@ -68,7 +69,7 @@ export function createHoustonBuildings(track, city, { surfaces, clouds }) {
     if (!tiles.has(key)) tiles.set(key, { kind, geometry: new FacadeGeometry(capacity) });
     return tiles.get(key).geometry;
   }
-  const beacons = raiseCity(track, city, { add: (options) => records.add(options), tileAt });
+  const { beacons, cars } = raiseCity(track, city, { add: (options) => records.add(options), tileAt });
 
   const material = createFacadeMaterial({
     records: records.texture(),
@@ -87,7 +88,7 @@ export function createHoustonBuildings(track, city, { surfaces, clouds }) {
     group.add(mesh);
   }
   group.add(aviationLights(beacons));
-  return group;
+  return { group, cars };
 }
 
 /** Leaves out the tiles of `city` (from createHoustonBuildings()) that are beyond their reach from `eye`. Once per frame. */

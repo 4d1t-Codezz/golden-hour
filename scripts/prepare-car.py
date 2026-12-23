@@ -4,7 +4,7 @@
 
 The output stands in the game's car space (metres, ground at y 0, origin midway between the axles,
 nose toward +z) and holds one mesh per role. A role is how src/world/car.js draws a surface:
-'paint', 'accent', 'glass', 'lens' or a PART name. The source's textures and materials are dropped.
+'paint', 'accent', 'gap', 'accent_gap', 'glass', 'lens' or a PART name. The source's textures and materials are dropped.
 Sources and licences are listed in src/world/carModels.js.
 """
 import math
@@ -57,7 +57,7 @@ def amg_gaps(p, low, high):
     them is thinner than a pixel and breaks up into dashes. Those are closed.
     """
     on_wing = p.y < -.85 and abs(p.x) > (.6 if p.y < -1.15 else .65)
-    return 'CLOSED_GAP' if p.y > 1.4 or p.z > .9 or on_wing else 'GAP'
+    return 'CLOSED_GAP' if p.y > 1.4 or p.z > .9 or on_wing else 'gap'
 
 
 # The Koenigsegg comes as one mesh per material, so its loose parts are told apart by where they are.
@@ -94,7 +94,7 @@ def koenigsegg_brakes(p, low, high):
 # Car space here is Blender's: metres, nose toward -y, z up, the car's left at +x. Each car:
 #   wheelbase  real wheelbase in metres; it sets the scale
 #   roles      (pattern, role) pairs tried in order on "parent/object/material", lower case. None
-#              drops the mesh, a splitter divides it. 'GAP' is for the channels between panels,
+#              drops the mesh, a splitter divides it. 'gap' is for the channels between panels,
 #              'CLOSED_GAP' for those to fill with paint. A name after a colon gives some of a role's meshes a budget of their own:
 #              grille wires hardly simplify, so next to them everything else would be torn apart.
 #   budget     most triangles a role may keep; a role that is not listed keeps them all
@@ -111,7 +111,7 @@ def koenigsegg_brakes(p, low, high):
 #              the body comes down with their hubs
 #   turned     degrees the source's front wheels are steered to the car's right, to straighten them
 #   curved     the source is coarse: bend its edges into the curves its shading suggests
-#   seams      draw the joints between the panels as dark lines
+#   seams      draw the joints between the panels as lines
 #   seals      the windows are bare sheets of glass: lay a rubber seal over the gap around them
 #   lids       panel gaps to paint over because the chase camera sees them thinner than a pixel, which
 #              breaks them up into dashes: the (x, y) of both ends, mirrored to both sides
@@ -533,7 +533,7 @@ def split_edges(mesh, bend_of):
 
 def fill_gaps(mesh, width=.012, raised=.0025):
     """
-    Brings the dark strips between panels up to the paint and widens them: a true 5 mm gap is
+    Brings the strips between panels up to the paint and widens them: a true 5 mm gap is
     thinner than a pixel from the chase camera and breaks up into dashes.
     """
     weld(mesh)
@@ -582,7 +582,7 @@ def close_gaps(parts, depth=.02):
     keep_faces(channels, lambda face: face.index in closed)
     channels.normals_split_custom_set([surface.find_nearest(channels.vertices[loop.vertex_index].co)[1] for loop in channels.loops])
     merge(parts, 'CLOSED_GAP', channels)
-    merge(parts, 'GAP', open_part)
+    merge(parts, 'gap', open_part)
     rename(parts, 'CLOSED_GAP', 'paint')
 
 
@@ -764,13 +764,13 @@ def trim_lining(parts):
     keep_faces(mesh, lambda face: face.index not in outside)
 
 
-def add_seams(parts, reach=.008, half_width=.006, proud=.0012):
+def add_seams(parts, panels, role, reach=.008, half_width=.004, proud=.0012):
     """
-    A dark ribbon over every joint between two panels, resting on the panels beside it. The joints
+    A ribbon over every joint between two of the panels, resting on the panels beside it. The joints
     themselves are 1 to 3 mm wide, less than a pixel, and their lit edges break up into dashes.
     """
     paint = bmesh.new()
-    paint.from_mesh(parts['paint'].data)
+    paint.from_mesh(parts[panels].data)
     bmesh.ops.remove_doubles(paint, verts=paint.verts, dist=4e-5)
     paint.normal_update()
     rims = [edge for edge in paint.edges if edge.is_boundary]
@@ -780,8 +780,8 @@ def add_seams(parts, reach=.008, half_width=.006, proud=.0012):
     for i, (spot, _) in enumerate(spots):
         near.insert(spot, i)
     near.balance()
-    surface = surface_tree([parts['paint']])
-    faces = parts['paint'].data.polygons
+    surface = surface_tree([parts[panels]])
+    faces = parts[panels].data.polygons
 
     def row_at(v):
         """Both ends of the ribbon across the joint at v; None where no other panel is that close."""
@@ -826,7 +826,7 @@ def add_seams(parts, reach=.008, half_width=.006, proud=.0012):
     mesh = bpy.data.meshes.new('seams')
     mesh.from_pydata(corners, [], quads)
     mesh.update()
-    merge(parts, 'SATIN_BLACK', mesh)
+    merge(parts, role, mesh)
 
 
 def add_seals(parts, inner=.022, outer=.004, proud=.003):
@@ -1015,10 +1015,9 @@ def main():
     parts = load(Path(source).resolve(), car)
     if 'turned' in car:
         straighten(parts, car['turned'])
-    if 'GAP' in parts:
+    if 'gap' in parts:
         close_gaps(parts)
-        fill_gaps(parts['GAP'].data)
-        rename(parts, 'GAP', 'SATIN_BLACK')
+        fill_gaps(parts['gap'].data)
     if car.get('lathe'):
         lathe_tyres(parts['TYRE'])
     cull_hidden(parts)
@@ -1040,7 +1039,9 @@ def main():
         simplify(parts['INTERIOR'], car['budget'].get('INTERIOR'))
         trim_lining(parts)
     if car.get('seams'):
-        add_seams(parts)
+        add_seams(parts, 'paint', 'gap')
+        if 'accent' in parts:
+            add_seams(parts, 'accent', 'accent_gap')
     if car.get('seals'):
         add_seals(parts)
     for start, end in car.get('lids', []):

@@ -79,6 +79,7 @@ export function createMusicCard({ player, onSource, onToast }) {
   // Only the open card shows the times, so only then does anything run once a second.
   const elapsed = el('output', { class: 'ui-slider-value' });
   let clock = null;
+  let draggedSong = null;
   const place = slider({ min: 0, max: 1, step: 0.001, stride: 0.05, value: 0, label: 'Place in the song',
     format(fraction) {
       const duration = state.duration ?? 0;
@@ -86,11 +87,18 @@ export function createMusicCard({ player, onSource, onToast }) {
       return `−${formatMinutes((1 - fraction) * duration)}`;
     },
     // A drag moves the song when it is let go; the keyboard moves it at once.
-    onInput: (fraction) => place.element.querySelector(':active') || player.seek(fraction * state.duration),
+    onInput(fraction) {
+      if (place.element.querySelector(':active')) draggedSong = songKey;
+      else player.seek(fraction * state.duration);
+    },
   });
   place.element.prepend(elapsed);
   place.element.classList.add('ui-music-place');
-  place.element.addEventListener('change', (event) => player.seek(Number(event.target.value) * state.duration));
+  place.element.addEventListener('change', (event) => {
+    // The song may have ended during the drag; the next one starts from its beginning.
+    if (draggedSong === songKey) player.seek(Number(event.target.value) * state.duration);
+    draggedSong = null;
+  });
   const volume = slider({ min: 0, max: 1, step: 0.01, stride: 0.05, value: 0.8, format: (value) => `${Math.round(value * 100)}%`, onInput: (value) => player.setVolume(value), label: 'Music volume' });
   volume.element.prepend(icon('speaker'));
   const sourceChoice = segmented(

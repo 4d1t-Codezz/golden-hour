@@ -18,6 +18,7 @@ import { createCollision } from './game/collision.js';
 import { createDamage } from './game/damage.js';
 import {createTraffic} from './game/traffic.js';
 import {createFleet, TRAFFIC_RANGE} from './world/fleet.js';
+import { createParkedCars } from './world/parkedCars.js';
 import {createHouston} from './world/houston.js';
 import { FREEWAY_TUNNELS } from './world/freewayTunnels.js';
 import { BODY_PIVOT_HEIGHT, TRACK_HALF, WHEELBASE_HALF, createCar } from './world/car.js';
@@ -254,9 +255,12 @@ async function main() {
   const audio = createCarAudio({ tunnels: FREEWAY_TUNNELS, overpasses: world.crossings, lapLength: track.length });
   music.subscribe(({ playing }) => audio.setMusicPlaying(Boolean(playing)));
   const audioState = createAudioStateTracker();
+  // The desktop app may play at any time. A controller does not count as a click, so with one alone
+  // waiting for a click would leave the game silent there.
+  const needsGesture = !navigator.userAgent.includes('Electron');
   const startAudio = () => {
     // Too early, the browser would refuse and say so in the console; Esc, say, does not count.
-    if (ui.mode === 'loading' || navigator.userActivation?.hasBeenActive === false) return;
+    if (ui.mode === 'loading' || (needsGesture && navigator.userActivation?.hasBeenActive === false)) return;
     audio.start();
     window.removeEventListener('keydown', startAudio, true);
     window.removeEventListener('pointerdown', startAudio, true);
@@ -288,6 +292,8 @@ async function main() {
   carModel.group.add(spray.group);
   fleet.update(traffic.update(0,car));
   scene.add(fleet.group);
+  const parkedCars = createParkedCars(world.parkedCars, fleet.simplest, probe);
+  scene.add(parkedCars.group);
 
   let rollDistance = 0;
   const collision = createCollision({ track, extraColliders: world.colliders });
@@ -489,6 +495,7 @@ async function main() {
     if (probe.setSize(PROBE_SIZE_BY_TIER[key])) {
       carModel.setEnvMap(probe.texture, probe);
       fleet.setEnvMap(probe.texture, probe);
+      parkedCars.setEnvMap(probe.texture, probe);
       probe.renderAll(scene, probePosition());
     }
     ui.setSetting('quality', key);
@@ -867,6 +874,7 @@ async function main() {
     camera.updateProjectionMatrix();
     viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     invViewProj.copy(viewProj).invert();
+    parkedCars.update(camera);
 
     if (!parked) {
       const forwardX = Math.sin(car.heading);

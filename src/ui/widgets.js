@@ -201,6 +201,10 @@ export function cards(options, onPick, label) {
         card.setAttribute('aria-checked', String(on));
       }
     },
+    /** Marks one card as loading; null when it is done. */
+    setBusy(value) {
+      for (const card of buttons) card.setAttribute('aria-busy', String(card.dataset.value === value));
+    },
   };
 }
 

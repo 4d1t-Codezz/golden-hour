@@ -1,8 +1,9 @@
 import { BILLBOARD_SIGNS, PYLON_SIGNS } from './citySigns.js';
 import { ASPHALT_LOT, CONCRETE_APRON, LAWN, METAL_TRIM, STEEL } from './facadeLooks.js';
-import { CAR_PART, CAR_PART_SPAN, FINISH } from './facadeRecords.js';
+import { FINISH } from './facadeRecords.js';
 import { LOT_LAMP_SPACING, STALL_WIDTH } from './facadeMaterial.js';
 import { SURFACE } from './facadeSurfaces.js';
+import { LOT_LAMP_HEIGHT, parkCar } from './parkedCars.js';
 import { contains, oriented, rectangle, widened } from './planShapes.js';
 import { sceneryRandom } from './random.js';
 
@@ -11,14 +12,6 @@ const PARKING_MODULE = 17.5;
 // The verge rolls a few centimetres; lots lie just above it.
 const LOT_Y = 0.08;
 const WALK_Y = 0.13;
-
-/** Paints as common as they are on the road: mostly white, silver, grey and black. */
-const CAR_PAINTS = [
-  [0.62, 0.62, 0.6], [0.6, 0.59, 0.55], [0.46, 0.47, 0.48], [0.4, 0.4, 0.4], [0.27, 0.28, 0.3], [0.14, 0.145, 0.155],
-  [0.03, 0.031, 0.035], [0.2, 0.025, 0.02], [0.03, 0.055, 0.12], [0.1, 0.13, 0.17], [0.3, 0.26, 0.19], [0.075, 0.09, 0.075],
-];
-// Lamps on the lot light the cars from above; the city's own street glow is far weaker.
-const LOT_LIGHT = 0.42;
 
 /** Records every lot shares. */
 export function lotRecords(add) {
@@ -31,17 +24,14 @@ export function lotRecords(add) {
     lamp: add({ finish: FINISH.GLOW, wall: [1, 0.86, 0.66], scale: 5 }),
     pylon: add({ finish: FINISH.SIGN, wall: [0.3, 0.3, 0.3], scale: 1.6 }),
     billboard: add({ finish: FINISH.SIGN, wall: [0.3, 0.3, 0.3], scale: 0.85 }),
-    paints: CAR_PAINTS.map((wall) => add({ finish: FINISH.PLAIN, wall, surface: SURFACE.STUCCO, gloss: 0.8, soil: 0, glow: LOT_LIGHT })),
-    bodies: CAR_PAINTS.map((wall) => add({ finish: FINISH.CAR, wall, surface: SURFACE.STUCCO, gloss: 0.8, soil: 0, glow: LOT_LIGHT })),
-    shade: add({ finish: FINISH.PLAIN, wall: [0.022, 0.022, 0.022], surface: SURFACE.STUCCO, soil: 0 }),
   };
 }
 
 /**
- * Paves one plot and stands its cars on it, in `geometry`. Tall signs go into `signs`, since those
- * show in the wet road as well.
+ * Paves one plot in `geometry` and adds the cars that stand on it to `cars`. Tall signs go into
+ * `signs`, since those show in the wet road as well.
  */
-export function layLot(lot, track, { geometry, signs, add }, shared) {
+export function layLot(lot, track, { geometry, signs, add, cars }, shared) {
   const random = sceneryRandom(lot.seed * 13 + 1);
   const { side, station, along, width, set, depth, kerb } = lot;
   // Local plan: u runs along the freeway, v away from it, both in metres from the kerb's middle.
@@ -80,13 +70,24 @@ export function layLot(lot, track, { geometry, signs, add }, shared) {
       // The rows behind the first two are hidden by them from the freeway.
       if (!random.chance(row < 2 ? lot.cars : lot.cars * 0.16)) continue;
       const u = -half + (stall + 0.5) * STALL_WIDTH + random.between(-0.12, 0.12);
-      parkCar(geometry, at(u, v + random.between(-0.3, 0.3)), random.chance(0.5) ? away : away.map((c) => -c), random, shared);
+      const spot = at(u, v + random.between(-0.3, 0.3));
+      const nose = random.chance(0.5) ? away : away.map((c) => -c);
+      cars.push(inBay(spot, LOT_Y, nose, at(...nearestLamp(u, v, module, [-half, 1.9])), random));
     }
   }
   const lampRow = 1.9 + Math.floor(modules / 2) * module;
   for (let u = LOT_LAMP_SPACING / 2; u < width; u += LOT_LAMP_SPACING) raiseLotLamp(geometry, at(u - half, lampRow), along, shared);
   if (lot.pylon) raisePylon(signs, at((random.chance(0.5) ? -1 : 1) * (half - 5), 4), along, random, shared);
   if (lot.billboard) raiseBillboard(signs, at(random.between(-0.3, 0.3) * width, 6), along, side, random, shared);
+}
+
+/** Middle of the pool of light that the lot's shader draws nearest to a place; `corner` is where it starts to count. */
+function nearestLamp(u, v, module, [left, front]) {
+  return [left + (Math.floor((u - left) / LOT_LAMP_SPACING) + 0.5) * LOT_LAMP_SPACING, front + Math.round((v - front) / module) * module];
+}
+
+function inBay([x, z], y, nose, lamp, random) {
+  return parkCar({ x, y, z, heading: Math.atan2(...nose), lamp }, [random.next(), random.next()]);
 }
 
 /** The pavement along a surveyed building's walls, and the outer edge of the planting beside it, metres from the wall. */
@@ -98,9 +99,10 @@ const YARD_CARS = 4;
 
 /**
  * The ground round a surveyed building: a pavement along its walls, planting, and marked stalls with
- * a few cars on the side toward the freeway where there is room. `isFree` is planCity()'s.
+ * a few cars, added to `cars`, on the side toward the freeway where there is room. `isFree` is
+ * planCity()'s.
  */
-export function layYard({ ring, seed, front, yard, height }, { geometry, add, isFree }, shared) {
+export function layYard({ ring, seed, front, yard, height }, { geometry, add, isFree, cars }, shared) {
   const { centre, along, width, depth, margin } = yard;
   // Yards of neighbours overlap, so each lies a hair lower than the next.
   const y = LOT_Y - 0.012 * (1 + (seed % 6));
@@ -127,79 +129,32 @@ export function layYard({ ring, seed, front, yard, height }, { geometry, add, is
     const asphalt = add({ ...ASPHALT_LOT, scale: module, seed: seed % 997, wall: ASPHALT_LOT.wall.map((share) => share * age) });
     geometry.quad([a, b, d, c].map((corner) => [corner[0], y, corner[1], ...local(corner)]), [0, 1, 0], 1, 1, asphalt);
 
+    const at = (u, v) => [0, 1].map((axis) => centre[axis] + along[axis] * u + across[axis] * v);
     const kept = widened(ring, YARD_PLANTING + 2.4);
     const stalls = [];
     for (let row = 0; row < modules * 2; row++) {
       const v = Math.floor(row / 2) * module + (row % 2 ? module * 0.845 : module * 0.155) - depth / 2;
       for (let stall = 1; stall < Math.floor(width / STALL_WIDTH) - 1; stall++) {
         const u = (stall + 0.5) * STALL_WIDTH - width / 2;
-        const spot = [centre[0] + along[0] * u + across[0] * v, centre[1] + along[1] * u + across[1] * v];
+        const spot = at(u, v);
         const isInFront = (spot[0] - centre[0]) * front[0] + (spot[1] - centre[1]) * front[1] > 0;
         // Room for the longest car and some air round it.
-        if (isInFront && !contains(kept, ...spot) && isFree(rectangle(spot, across, 6.6, 2.7))) stalls.push(spot);
+        if (isInFront && !contains(kept, ...spot) && isFree(rectangle(spot, across, 6.6, 2.7))) stalls.push({ spot, lamp: at(...nearestLamp(u, v, module, [-width / 2, -depth / 2])) });
       }
     }
     for (let car = 0; car < YARD_CARS && stalls.length; car++) {
-      const [spot] = stalls.splice(Math.floor(random.next() * stalls.length), 1);
-      parkCar(geometry, spot, random.chance(0.5) ? across : across.map((share) => -share), random, shared);
+      const [{ spot, lamp }] = stalls.splice(Math.floor(random.next() * stalls.length), 1);
+      cars.push(inBay(spot, y, random.chance(0.5) ? across : across.map((share) => -share), lamp, random));
     }
-  }
-}
-
-/** Side views, metres: where the cabin starts and ends (share of the length, nose at .5) at its foot and its roof. */
-const CAR_SHAPES = [
-  { length: 4.75, width: 1.84, belt: 0.82, roof: 1.44, foot: [-0.42, 0.23], top: [-0.24, 0.05] },
-  { length: 4.7, width: 1.92, belt: 1, roof: 1.72, foot: [-0.49, 0.25], top: [-0.42, 0.1] },
-  { length: 5.8, width: 2, belt: 1.08, roof: 1.9, foot: [-0.08, 0.27], top: [-0.05, 0.14] },
-];
-
-/** A car seen from across a lot. The shader draws the wheels, doors, lamps and windows on its faces. */
-function parkCar(geometry, centre, heading, random, { paints, bodies, shade }) {
-  const { length, width, belt, roof, foot, top } = random.pick(CAR_SHAPES);
-  const colour = Math.floor(random.next() * paints.length);
-  const [paint, body] = [paints[colour], bodies[colour]];
-  const outline = ([from, to], wide) => {
-    const middle = ((from + to) / 2) * length;
-    return rectangle([centre[0] + heading[0] * middle, centre[1] + heading[1] * middle], heading, (to - from) * length, wide);
-  };
-  const ahead = ([nx, nz]) => nx * heading[0] + nz * heading[1];
-  const sides = outline([-0.5, 0.5], width);
-  geometry.cap(outline([-0.51, 0.51], width + 0.1), LOT_Y + 0.02, shade);
-  const shoulder = belt * 0.72;
-  const deck = outline([-0.475, 0.465], width - 0.2);
-  slopeTo(geometry, sides, LOT_Y, sides, shoulder, body, (normal) => (Math.abs(ahead(normal)) < 0.5 ? CAR_PART.SIDE : ahead(normal) > 0 ? CAR_PART.FRONT : CAR_PART.REAR));
-  slopeTo(geometry, sides, shoulder, deck, belt, paint);
-  geometry.cap(deck, belt, paint);
-  const [base, crown] = [outline(foot, width - 0.24), outline(top, width - 0.5)];
-  slopeTo(geometry, base, belt, crown, roof, body, (normal) => (Math.abs(ahead(normal)) < 0.5 ? CAR_PART.WINDOWS : CAR_PART.WINDSCREEN));
-  geometry.cap(crown, roof, paint);
-}
-
-/**
- * Four faces from one outline to another above it, upright or leaning in. Each is one cell, and
- * `partOf(outward)` says which part of a car it is.
- */
-function slopeTo(geometry, foot, bottom, head, top, record, partOf = () => 0) {
-  for (let i = 0; i < 4; i++) {
-    const [a, b] = [foot[i], foot[(i + 1) % 4]];
-    const [c, d] = [head[i], head[(i + 1) % 4]];
-    const span = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const rise = top - bottom;
-    const run = ((a[0] + b[0] - c[0] - d[0]) * -(b[1] - a[1]) + (a[1] + b[1] - c[1] - d[1]) * (b[0] - a[0])) / (2 * span);
-    const lean = Math.hypot(run, rise);
-    const outward = [-(b[1] - a[1]) / span, (b[0] - a[0]) / span];
-    const normal = [outward[0] * (rise / lean), run / lean, outward[1] * (rise / lean)];
-    const [low, high] = CAR_PART_SPAN.map((share) => partOf(outward) + share);
-    geometry.quad([[a[0], bottom, a[1], 0, low], [b[0], bottom, b[1], 1, low], [c[0], top, c[1], 0, high], [d[0], top, d[1], 1, high]], normal, span, lean, record);
   }
 }
 
 /** A lamp over the stalls, where the lot shader puts its pools of light. */
 function raiseLotLamp(geometry, centre, along, { steel, lamp }) {
-  post(geometry, centre, along, 0.16, LOT_Y, 8.6, steel);
+  post(geometry, centre, along, 0.16, LOT_Y, LOT_LAMP_HEIGHT, steel);
   const head = rectangle(centre, along, 1.5, 0.4);
-  head.forEach((a, i) => geometry.band(a, head[(i + 1) % 4], 8.6, 8.76, steel));
-  geometry.cap(head, 8.6, lamp, false);
+  head.forEach((a, i) => geometry.band(a, head[(i + 1) % 4], LOT_LAMP_HEIGHT, LOT_LAMP_HEIGHT + 0.16, steel));
+  geometry.cap(head, LOT_LAMP_HEIGHT, lamp, false);
 }
 
 function post(geometry, centre, along, width, bottom, top, record) {
