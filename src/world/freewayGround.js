@@ -3,6 +3,7 @@ import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { exitWidthAt } from './houstonExits.js';
 import { dataTexture } from './pavement.js';
 import { ONCOMING, frontageAt } from './sideRoads.js';
+import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
 
 /** Where its edge is higher than this, the road stands on retaining walls instead of grass banks. */
 export const WALL_HEIGHT = 1.5;
@@ -25,6 +26,7 @@ void main() {
 
 const fragmentShader = /* glsl */ `
 ${LIGHTING_GLSL}
+${STREET_LIGHT_GLSL}
 uniform sampler2D uGroundCover, uRoadWear;
 uniform float uWetness;
 varying vec3 vWorld, vNormal, vRoad;
@@ -36,13 +38,16 @@ void main() {
   float patches = texture2D(uRoadWear, p.yx / 37.0).b - 0.5;
   float tufts = texture2D(uRoadWear, p / 7.3).b - 0.5;
 
-  float dry = smoothstep(-0.3, 0.42, 1.1 * broad + 0.8 * patches + 0.45 * tufts);
-  vec3 lawn = vec3(0.080, 0.094, 0.036) * (0.25 + 1.5 * cover.r);
-  vec3 withered = vec3(0.185, 0.158, 0.088) * (0.3 + 1.4 * cover.g);
+  float dry = smoothstep(-0.26, 0.38, 1.7 * broad + 1.3 * patches + 0.7 * tufts);
+  // Lusher and darker where water stands, thin and pale where it runs off.
+  vec3 lawn = vec3(0.080, 0.094, 0.036) * (0.25 + 1.5 * cover.r) * (1.0 + 1.6 * patches - 1.1 * broad);
+  vec3 withered = vec3(0.185, 0.158, 0.088) * (0.3 + 1.4 * cover.g) * (1.0 + 0.9 * tufts);
   vec3 stones = vec3(0.235, 0.215, 0.185) * (0.4 + 1.2 * cover.b);
   vec3 soil = vec3(0.150, 0.112, 0.074) * (0.5 + cover.b);
   vec3 color = mix(lawn, withered, dry);
-  color = mix(color, soil, smoothstep(0.2, 0.5, patches - 0.5 * broad + 0.5 * tufts) * 0.8);
+  color = mix(color, soil, smoothstep(0.16, 0.42, patches - 0.5 * broad + 0.6 * tufts) * 0.85);
+  // Mowers and run-off keep a ragged strip of bare earth beside the gravel.
+  color = mix(color, soil, 0.9 * smoothstep(0.02, 0.22, vRoad.z + 0.35 * tufts + 0.25 * patches));
   color = mix(color, stones, smoothstep(0.25, 0.75, vRoad.z + 0.8 * tufts));
   // Away from the freeway the ground is a patchwork of lots and yards.
   float town = smoothstep(60.0, 90.0, abs(vRoad.x)) * smoothstep(-0.02, 0.06, broad + 0.25 * patches);
@@ -50,10 +55,8 @@ void main() {
   color *= mix(1.0, 0.6, uWetness);
 
   vec3 lit = shadeDiffuse(color, normalize(vNormal), vWorld, 0.9);
-  // Street lamps stand every 56 m; see road.js for the matching pools on the road.
-  float gap = (mod(vRoad.y + 28.0, 56.0) - 28.0) / 14.0;
-  float beside = max(abs(vRoad.x) - 9.0, 0.0) / 10.0;
-  lit += color * vec3(1.0, 0.70, 0.38) * uNight * (0.1 + 0.75 * exp(-gap * gap - beside * beside));
+  // Beyond the reach of the freeway's own lamps there are only porch lights and side streets.
+  lit += color * (streetLight(vec3(vRoad.x, 0.0, vRoad.y), vec3(0.0, 1.0, 0.0), 0.0) + STREET_LAMP_COLOR * 0.05 * uNight);
   gl_FragColor = finalColor(applyFog(lit, vWorld), TAG_WORLD);
 }`;
 

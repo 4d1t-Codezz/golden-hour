@@ -72,19 +72,20 @@ def shaped_noise(rng, weight):
 
 
 def tar_lines(rng):
-    """Sealed cracks: thin wandering lines that mostly follow the road (down the image)."""
+    """Sealed cracks: a few thin lines, nearly straight along the road (down the image) or across it."""
     ink = np.zeros((SIZE, SIZE))
     rows, columns = np.mgrid[-6:7, -6:7]
-    for _ in range(17):
+    for line in range(4):
         x, y = rng.uniform(0, SIZE, 2)
-        across = rng.random() < .3
-        angle = rng.normal(0 if across else np.pi / 2, .22)
-        for _ in range(int(rng.uniform(90, 420))):
-            angle += rng.normal(0, .11)
-            angle += ((0 if across else np.pi / 2) - angle) * .04
-            x, y = x + np.cos(angle) * 1.6, y + np.sin(angle) * 1.6
-            # Texels are twice as long as they are wide, and the sealant band is about 7 cm across.
-            band = np.clip(1.6 - np.hypot(columns - x % 1, (rows - y % 1) * 2) * .62, 0, 1)
+        across = line % 2 == 1
+        angle = rng.normal(0 if across else np.pi / 2, .04)
+        # Across, a crack runs through one or two lanes; along, for up to twenty metres.
+        for _ in range(int(rng.uniform(220, 480) if across else rng.uniform(180, 700))):
+            angle += rng.normal(0, .04)
+            angle += ((0 if across else np.pi / 2) - angle) * .05
+            x, y = x + np.cos(angle) * .8, y + np.sin(angle) * .8
+            # Texels are twice as long as they are wide, and the sealant band is about 4 cm across.
+            band = np.clip(1.25 - np.hypot(columns - x % 1, (rows - y % 1) * 2) * .75, 0, 1)
             r, c = (int(y) + rows) % SIZE, (int(x) + columns) % SIZE
             ink[r, c] = np.maximum(ink[r, c], band)
     return ink
