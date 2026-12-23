@@ -16,12 +16,11 @@ import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
 const SPECIES = Object.freeze({
   // Views in the atlas, side of the square picture in metres, how much of its width the tree needs,
   // and range of sizes relative to the model.
-  oak: { first: 0, views: 6, frame: 27.3, width: 1, sizes: [0.42, 0.62] },
+  oak: { first: 0, views: 6, frame: 14.4, width: 1, sizes: [0.75, 1.15] },
   smallOak: { first: 6, views: 6, frame: 5.4, width: 1, sizes: [1.3, 2.1] },
   myrtle: { first: 12, views: 4, frame: 5.3, width: 1, sizes: [0.85, 1.3] },
-  // Two more pictures follow, of a bush so brown that it reads as dead.
   shrub: { first: 16, views: 4, frame: 2.5, width: 1, sizes: [0.7, 1.2] },
-  pine: { first: 22, views: 5, frame: 21.5, width: 0.52, sizes: [0.62, 1.05] },
+  pine: { first: 20, views: 7, frame: 21.5, width: 0.52, sizes: [0.62, 1.05] },
   palm: { first: 27, views: 3, frame: 11.5, width: 0.5, sizes: [0.75, 1.15] },
 });
 const LAYERS = 30;
@@ -83,22 +82,22 @@ varying float vSize;
 varying vec2 vRoad;
 varying float vSun;
 void main() {
-  vec4 texel = texture(uTreeColor, vPicture);
+  vec4 texel = texture(uTreeColor, vPicture, texelBias());
   // Single leaves are finer than the picture. A photo of grass stands in for them: it frays the
   // outlines, opens gaps and breaks up flat clumps, and fades to its average with distance.
-  float leaves = texture2D(uGroundCover, vPicture.xy * vSize / 2.1 + vLook.zw).r - 0.5;
-  texel.a += 1.5 * leaves * step(0.02, texel.a);
+  float leaves = texture2D(uGroundCover, vPicture.xy * vSize / 3.1 + vLook.zw).r - 0.5;
+  texel.a += 1.4 * leaves * step(0.02, texel.a);
   // Averaging thin twigs in small versions of the picture would dissolve them; a lower threshold
   // for those keeps the crown as full from afar as it is up close.
-  float shrink = length(fwidth(vPicture.xy)) * ${TILE.toFixed(1)};
+  float shrink = length(fwidth(vPicture.xy)) * uPixelScale * ${TILE.toFixed(1)};
   if (texel.a < 0.5 / (1.0 + 0.25 * max(0.0, log2(max(shrink, 1.0))))) discard;
   if (uPass == PASS_SHADOW) { gl_FragColor = vec4(1.0); return; }
 
   vec3 albedo = srgbToLinear(texel.rgb);
   float leaf = smoothstep(0.76, 0.92, albedo.g / max(albedo.r, 1e-3));
   // No two trees are quite the same green.
-  albedo *= (0.42 + 0.26 * vLook.z) * (1.0 + 1.6 * leaves);
-  albedo.r *= 1.0 - leaf * (0.3 - 0.26 * vLook.w);
+  albedo *= (0.37 + 0.32 * vLook.z) * (1.0 + 0.9 * leaves);
+  albedo.rb *= mix(vec2(1.0), mix(vec2(0.74, 1.15), vec2(1.02, 0.8), vLook.w), leaf);
   // Bark and dead fronds weather to grey.
   albedo = mix(albedo, vec3(1.0, 0.93, 0.84) * dot(albedo, vec3(0.3, 0.5, 0.2)), 0.6 * (1.0 - leaf));
 
@@ -107,9 +106,13 @@ void main() {
   vec3 n = normalize(vRight * lean.x + vUp * lean.y + vFacing * sqrt(max(0.05, 1.0 - dot(lean, lean))));
 
   vec3 ray = normalize(vWorld - cameraPosition);
-  float front = max(dot(n, uSunDir) * 0.85 + 0.15, 0.0);
+  // Sunlight spreads from leaf to leaf, so a crown has no sharp edge between light and shade.
+  float front = max(dot(n, uSunDir) * 0.68 + 0.32, 0.0);
   float through = leaf * (0.25 * max(-dot(n, uSunDir), 0.0) + 0.5 * pow(max(dot(ray, uSunDir), 0.0), 5.0));
   vec3 color = albedo * (ambientLightAt(n, vWorld) + uSunColor * front * vSun);
+  // The open sky reaches deep into the top of a crown, and what is behind it glows through the leaves.
+  float open = leaf * tunnelSkyVisibility(vWorld);
+  color += albedo * open * (uSkyAmbient * 2.2 * max(lean.y, 0.0) + vec3(1.05, 1.5, 0.4) * 0.75 * hazeColor(ray));
   color += albedo * vec3(1.05, 1.5, 0.4) * uSunColor * through * vSun;
   color += albedo * headlightDiffuse(n, vWorld);
   // Lamps light the side of the crown that faces the road, and some of it from inside.
