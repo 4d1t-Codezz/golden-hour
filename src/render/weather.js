@@ -58,7 +58,7 @@ const DAY_UPPER_SKY = [0.24, 0.37, 0.64];
 // Light spilled into the night air by the city: cool from above, and warm from below, where it
 // comes off lamp-lit road.
 const CITY_SKY_GLOW = [0.026, 0.029, 0.038];
-const CITY_GROUND_GLOW = [0.03, 0.025, 0.018];
+const CITY_GROUND_GLOW = [0.0275, 0.0253, 0.0228];
 // Mean reflectance of asphalt, concrete and dry verge: what the ground throws back up.
 const GROUND_ALBEDO = [0.13, 0.12, 0.095];
 const DAY_HAZE = [0.4, 0.48, 0.6];

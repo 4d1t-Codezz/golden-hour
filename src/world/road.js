@@ -190,8 +190,8 @@ void main() {
   float dash = stripe(dashPhase, 1.53, 1.53, pixel.y);
   if (concrete) {
     // White on pale concrete is hard to see, so its stripes stand on a black band.
-    float backing = stripe(line, 0.0, 0.125, pixel.x) * stripe(dashPhase, 1.9, 1.95, pixel.y) * insideLanes;
-    p.albedo = mix(p.albedo, vec3(0.038), 0.72 * backing * (0.8 + 0.8 * p.cloud));
+    float backing = stripe(line, 0.0, 0.14, pixel.x) * stripe(dashPhase, 1.9, 1.95, pixel.y) * insideLanes;
+    p.albedo = mix(p.albedo, vec3(0.038), backing * (0.85 + 0.3 * p.cloud));
   }
   float paint = stripe(line, 0.0, 0.078, pixel.x) * dash * insideLanes;
   float edgeLine = stripe(absAcross, EDGE_LINE, 0.08, pixel.x);
@@ -292,7 +292,7 @@ void main() {
 
   // Tyres polish their tracks, so lamps shine brighter there; rain lays an unbroken film, which draws
   // them out into long, sharp streaks.
-  float streakRoughness = mix(.46 - .1 * p.tracks - .12 * p.stone, .26, max(damp, puddle)) - .08 * uRain;
+  float streakRoughness = mix(.46 - .1 * p.tracks - .12 * p.stone, .26, max(damp, puddle)) - .13 * uRain;
   float insideTunnel = uPass == PASS_MAIN ? 1.0 - openSky : 0.0;
   if (insideTunnel > 0.0) {
     vec3 strips = vec3(STRIP_SPACING, uTunnelLampLateral, 6.0);
@@ -308,7 +308,7 @@ void main() {
     // The markers throw the dipped beams straight back.
     color += vec3(.84,.89,.96)*studs*beam*2.2*uNight;
     color += albedo*light + light*.021*(.12 + .88*(1.-roughness))*(.25 + .75*puddle);
-    if (uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), false, n, viewDir, along, across, streakRoughness, f0) * uNight * openSky * (1. + 3. * uRain);
+    if (uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), false, n, viewDir, along, across, streakRoughness, f0) * uNight * openSky * (1. + 1.2 * uRain);
   }
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);
