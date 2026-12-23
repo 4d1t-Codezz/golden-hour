@@ -115,7 +115,7 @@ Pavement layPavement(vec2 world, vec2 road, vec2 pixel, bool concrete, float tra
     float cut = max(stripe(toSlabJoint, 0.0, 0.007, pixel.y), stripe(boundary, 0.0, 0.008, pixel.x));
     float grime = max(gaussian(toSlabJoint / 0.16) * slabFade, gaussian(boundary / 0.09) * (1.0 - smoothstep(0.06, 0.3, pixel.x)));
     p.joints = min(1.0, cut + 0.24 * grime);
-    p.albedo = vec3(0.262, 0.25, 0.227) * tone * (1.0 + 0.85 * p.stone) * (1.0 - 0.12 * p.tracks - 0.33 * oil) * (1.0 - 0.72 * p.joints);
+    p.albedo = vec3(0.234, 0.229, 0.217) * tone * (1.0 + 0.85 * p.stone) * (1.0 + 0.04 * p.tracks - 0.48 * oil) * (1.0 - 0.72 * p.joints);
     p.roughness = 0.88 - 0.1 * p.tracks;
     // Grooves cut along the lanes to drain them. The pattern leaves before it could shimmer.
     const float GROOVE = 0.0191;
@@ -139,8 +139,8 @@ Pavement layPavement(vec2 world, vec2 road, vec2 pixel, bool concrete, float tra
     float sealed = hasPatch * traffic * stripe(edge, 0.0, 0.03, footprint);
     p.joints = min(1.0, max(max(0.7 * seam, tar), sealed));
     tone *= 1.0 + 0.24 * pull;
-    p.albedo = vec3(0.1, 0.0985, 0.0955) * tone * (1.0 + 1.5 * p.stone) * (1.0 - 0.1 * p.tracks - 0.3 * oil);
-    p.albedo = mix(p.albedo, vec3(0.052, 0.052, 0.054) * (1.0 + 1.1 * p.stone), repaired * 0.75);
+    p.albedo = vec3(0.118, 0.1165, 0.113) * tone * (1.0 + 1.5 * p.stone) * (1.0 - 0.1 * p.tracks - 0.3 * oil);
+    p.albedo = mix(p.albedo, vec3(0.06, 0.06, 0.062) * (1.0 + 1.1 * p.stone), repaired * 0.75);
     p.albedo = mix(p.albedo, vec3(0.022), 0.8 * p.joints);
     p.roughness = 0.86 - 0.1 * p.tracks - 0.3 * tar;
   }

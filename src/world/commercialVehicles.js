@@ -213,7 +213,7 @@ function truckDoors({ box, pair, rods }, { halfX, halfZ, floor, roof }) {
   pair(ROLE.PLATE, [0.3, 0.05, 0.006], [halfX - 0.17, roof - 0.12, back - 0.052]);
   pair(ROLE.PLATE, [0.05, 0.3, 0.006], [halfX - 0.045, roof - 0.27, back - 0.052]);
 
-  pair(ROLE.PLATE, [leaf - 0.03, height - 0.03, 0.03], [leaf / 2 - 0.004, middle, back - 0.024]);
+  pair(ROLE.PANEL, [leaf - 0.03, height - 0.03, 0.03], [leaf / 2 - 0.004, middle, back - 0.024]);
   // Edge trim and a kick plate stiffen each door.
   for (const x of [0.03, leaf - 0.035]) pair(ROLE.ALLOY, [0.045, height - 0.03, 0.008], [x, middle, back - 0.042]);
   for (const y of [bottom + 0.16, top - 0.04]) pair(ROLE.ALLOY, [leaf - 0.1, y < middle ? 0.27 : 0.05, 0.006], [leaf / 2, y, back - 0.041]);

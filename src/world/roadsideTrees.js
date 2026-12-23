@@ -4,6 +4,7 @@ import { exitWidthAt } from './houstonExits.js';
 import { tunnelNear } from './freewayTunnels.js';
 import { soundWallAt } from './freewayStructures.js';
 import { ONCOMING, frontageAt } from './sideRoads.js';
+import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
 
 /**
  * Trees and shrubs along the freeway. Each is a photograph of a detailed model on a card that turns
@@ -14,7 +15,7 @@ import { ONCOMING, frontageAt } from './sideRoads.js';
 const SPECIES = Object.freeze({
   // Views in the atlas, side of the square picture in metres, how much of its width the tree needs,
   // and range of sizes relative to the model.
-  oak: { first: 0, views: 6, frame: 24.4, width: 1, sizes: [0.42, 0.62] },
+  oak: { first: 0, views: 6, frame: 27.3, width: 1, sizes: [0.42, 0.62] },
   smallOak: { first: 6, views: 6, frame: 5.1, width: 1, sizes: [1.3, 2.1] },
   myrtle: { first: 12, views: 4, frame: 3.6, width: 1, sizes: [1.2, 1.9] },
   shrub: { first: 16, views: 6, frame: 2.5, width: 1, sizes: [0.7, 1.2] },
@@ -31,12 +32,15 @@ const vertexShader = /* glsl */ `
 attribute vec4 place;
 // Picture, share of its width to show (negative to mirror it), and two random numbers for its colour.
 attribute vec4 look;
+// Metres right of the centre line and along the loop.
+attribute vec2 road;
 uniform int uPass;
 uniform vec3 uSunDir;
 varying vec3 vWorld, vRight, vUp, vFacing;
 varying vec3 vPicture;
 varying vec4 vLook;
 varying float vSize;
+varying vec2 vRoad;
 void main() {
   bool shadow = uPass == 2;
   vec2 toViewer = shadow ? uSunDir.xz : cameraPosition.xz - place.xz;
@@ -55,18 +59,21 @@ void main() {
   vPicture = vec3(corner.x * look.y + 0.5, corner.y, look.x);
   vLook = look;
   vSize = place.w;
+  vRoad = road;
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
 
 const fragmentShader = /* glsl */ `
 precision highp sampler2DArray;
 ${LIGHTING_GLSL}
+${STREET_LIGHT_GLSL}
 uniform sampler2DArray uTreeColor, uTreeShape;
 uniform float uWetness;
 varying vec3 vWorld, vRight, vUp, vFacing;
 varying vec3 vPicture;
 varying vec4 vLook;
 varying float vSize;
+varying vec2 vRoad;
 void main() {
   vec4 texel = texture(uTreeColor, vPicture);
   // Averaging thin twigs in small versions of the picture would dissolve them; a lower threshold
@@ -94,8 +101,9 @@ void main() {
   vec3 color = albedo * (ambientLightAt(n, vWorld) + uSunColor * front * sun);
   color += albedo * vec3(1.35, 1.5, 0.45) * uSunColor * through * sun;
   color += albedo * headlightDiffuse(n, vWorld);
-  // The glow of street lamps reaches the lower branches.
-  color += albedo * vec3(1.0, 0.72, 0.42) * uNight * 0.34 * (0.55 + 0.45 * lean.y) * (1.0 - smoothstep(5.0, 15.0, vWorld.y));
+  // Lamps light the side of the crown that faces the road, and some of it from inside.
+  vec3 toRoad = vec3(-sign(vRoad.x) * 0.6, 0.5 + 0.5 * lean.y, 0.3);
+  color += albedo * streetLight(vec3(vRoad.x, vWorld.y, vRoad.y), toRoad, 0.0);
   color *= mix(1.0, 0.75, uWetness);
   gl_FragColor = finalColor(applyFog(color, vWorld), TAG_WORLD);
 }`;
@@ -238,6 +246,7 @@ export function createRoadsideTrees(track, crossings, pictures, isBuilt) {
     geometry.setIndex([0, 1, 2, 0, 2, 3]);
     geometry.setAttribute('place', new THREE.InstancedBufferAttribute(new Float32Array(plants.flatMap(({ x, z, size }) => [x, -0.12, z, size])), 4));
     geometry.setAttribute('look', new THREE.InstancedBufferAttribute(new Float32Array(plants.flatMap(({ layer, width, tint, warmth }) => [layer, width, tint, warmth])), 4));
+    geometry.setAttribute('road', new THREE.InstancedBufferAttribute(new Float32Array(plants.flatMap(({ lateral, s }) => [lateral, s])), 2));
     geometry.instanceCount = plants.length;
     const box = new THREE.Box3();
     for (const { x, z, size } of plants) box.expandByPoint(new THREE.Vector3(x - size, 0, z - size)).expandByPoint(new THREE.Vector3(x + size, size, z + size));
