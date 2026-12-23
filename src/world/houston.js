@@ -92,7 +92,7 @@ export async function createHouston(renderer) {
   // Too high up to light a car's paint, so they stay out of `lamps`, like those over the oncoming
   // lanes, which are shielded from ours.
   const mastLights = buildMasts(track, kit, interchanges, ramps, city.isBuilt);
-  const buildings = createHoustonBuildings(track, city, { surfaces, clouds: sky.cloudTexture });
+  const { group: buildings, cars: parkedCars } = await createHoustonBuildings(track, city, { surfaces, clouds: sky.cloudTexture });
   const empty = {
     update() {},
     forceUpdate() {},
@@ -109,11 +109,13 @@ export async function createHouston(renderer) {
     forest: empty,
     vegetation: empty,
     tunnel,
+    crossings,
     objects: [
       sky.mesh, road.mesh, createSideRoads(track), createFreewayGround(track), roadside, signs, tunnel.group, lampHalos(withColors([...lamps, ...oncomingLamps, ...mastLights])),
       ...(treePictures ? [createRoadsideTrees(track, crossings, treePictures, (x, z) => city.isBuilt(x, z) || underWires(x, z))] : []), buildings,
     ],
     colliders: [],
+    parkedCars,
     lamps: withColors(lamps),
     /** Call once per frame, before drawing, with the camera's position. */
     prepareView(eye) {

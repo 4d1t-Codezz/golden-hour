@@ -10,6 +10,9 @@ export function createRoomPanel({ create, join, leave }) {
     placeholder: 'Room code',
     'aria-label': 'Room code',
   });
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') joinButton.click();
+  });
   input.value = new URLSearchParams(location.search).get('room') || '';
   const status = el('p', { role: 'status', text: 'Create a room or enter an invite code.' });
   const invite = el('input', { class: 'ui-text', readonly: '', 'aria-label': 'Room invite link' });
@@ -25,7 +28,7 @@ export function createRoomPanel({ create, join, leave }) {
     }
   });
   const share = el('div', { class: 'ui-room-controls' }, count, invite, copy, button('Leave room', leave));
-  const form = el('div', { class: 'ui-room-controls' }, hostButton, input, joinButton);
+  const form = el('div', { class: 'ui-room-controls' }, hostButton, el('p', { text: 'or join a friend' }), el('div', { class: 'ui-room-join' }, input, joinButton));
   share.hidden = true;
   return {
     element: el('div', { class: 'ui-room-controls' }, form, share, status),

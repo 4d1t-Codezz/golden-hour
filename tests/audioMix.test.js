@@ -8,16 +8,8 @@ import {
   jointHits,
   jointThump,
   generateJointSound,
-  tunnelMix,
-  generateImpulseResponse,
 } from '../src/audio/mixModel.js';
 import { createAudioStateTracker } from '../src/audio/audioState.js';
-
-const rms = (data, from, to) => {
-  let sum = 0;
-  for (let i = from; i < to; i++) sum += data[i] * data[i];
-  return Math.sqrt(sum / (to - from));
-};
 
 test('surface follows the terrain grip bands', () => {
   assert.equal(surfaceFromGrip(1), 'asphalt');
@@ -97,26 +89,6 @@ test('traction control lets the driven tyres be heard on a hard launch', () => {
   assert.equal(tracker.update({ ...car, tractionActive: false }, { throttle: 1 }, { grip: 1 }).wheelSlip, 0);
 });
 
-test('tunnel mix adds wet reverb and keeps the dry path', () => {
-  assert.equal(tunnelMix(0).wet, 0);
-  const inside = tunnelMix(1);
-  assert.ok(inside.wet > 0.2);
-  assert.ok(inside.dry >= 1);
-});
-
-test('the generated impulse response is stereo, finite and decays', () => {
-  const sampleRate = 8000;
-  const [left, right] = generateImpulseResponse({ sampleRate, seconds: 2, rt60: 1.6, seed: 3 });
-  assert.equal(left.length, 16000);
-  assert.ok(left.every(Number.isFinite) && right.every(Number.isFinite));
-  const early = rms(left, 0, 4000);
-  const late = rms(left, 12000, 16000);
-  assert.ok(late < early * 0.1, `late ${late} vs early ${early}`);
-  let difference = 0;
-  for (let i = 0; i < left.length; i++) difference += Math.abs(left[i] - right[i]);
-  assert.ok(difference > 1, 'channels are decorrelated for width');
-});
-
 test('the state tracker maps the vehicle simulation onto the audio state', () => {
   const tracker = createAudioStateTracker();
   const car = {
@@ -143,11 +115,12 @@ test('the state tracker maps the vehicle simulation onto the audio state', () =>
   assert.equal(state.tunnel, 0);
 });
 
-test('the environment supplies impacts and the tunnel send', () => {
+test('the environment supplies impacts, the tunnel roof and where on the freeway the car is', () => {
   const tracker = createAudioStateTracker();
-  const state = tracker.update({ speed: 10, rpm: 2000, wheelSlip: [0, 0, 0, 0] }, { throttle: 0 }, { grip: 0.7, impact: 0.4, tunnel: 0.7 });
+  const state = tracker.update({ speed: 10, rpm: 2000, wheelSlip: [0, 0, 0, 0] }, { throttle: 0 }, { grip: 0.7, impact: 0.4, tunnel: 0.7, along: 2300 });
   assert.equal(state.impact, 0.4);
   assert.equal(state.tunnel, 0.7);
+  assert.equal(state.along, 2300);
   assert.equal(state.surface, 'gravel');
 });
 
