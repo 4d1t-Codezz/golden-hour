@@ -330,28 +330,66 @@ function mergeOrThrow(geometries, label) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Race number decal
+// Number plates
 
-const DECAL_SIZE = 256;
+// Both designs share one canvas: the American plate at the top, the long European one at the bottom
+// and black between them. Heights are shares of the canvas, measured up from its lower edge.
+const PLATE_CANVAS = { width: 512, height: 384 };
+const US_PLATE_BOTTOM = 128 / PLATE_CANVAS.height;
+const LONG_PLATE_TOP = 116 / PLATE_CANVAS.height;
+const PLATE_BLACK = (US_PLATE_BOTTOM + LONG_PLATE_TOP) / 2;
+const PLATE_ASPECT = PLATE_CANVAS.height / PLATE_CANVAS.width;
 
 function registration() {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 116;
+  Object.assign(canvas, PLATE_CANVAS);
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#121318';
-  ctx.fillRect(0,0,512,116);
-  ctx.fillStyle = '#162f65';
-  ctx.fillRect(8,8,496,100);
+  ctx.fillRect(0, 0, 512, 384);
+  ctx.textAlign = 'center';
+
   ctx.fillStyle = '#e6e2d7';
-  ctx.fillRect(44,8,424,100);
+  ctx.fillRect(6, 6, 500, 244);
+  ctx.fillStyle = '#162f65';
+  ctx.fillRect(20, 20, 472, 5);
+  ctx.fillRect(20, 231, 472, 5);
+  ctx.fillStyle = '#15191e';
+  ctx.font = 'bold 168px Arial';
+  ctx.fillText('GH 047', 256, 188, 452);
+
+  ctx.translate(0, 268);
+  ctx.fillStyle = '#162f65';
+  ctx.fillRect(8, 8, 496, 100);
+  ctx.fillStyle = '#e6e2d7';
+  ctx.fillRect(44, 8, 424, 100);
   ctx.fillStyle = '#15191e';
   ctx.font = 'bold 87px Arial';
-  ctx.textAlign = 'center';
-  ctx.fillText('GH  047  GT',256,89,395);
-  return new THREE.CanvasTexture(canvas);
+  ctx.fillText('GH  047  GT', 256, 89, 395);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.anisotropy = 4;
+  return texture;
 }
+
+/**
+ * A car's rear number plate (see carModels.js) on its mount. Only the face that looks back carries
+ * the number, the other sides are black.
+ */
+function plateGeometry({ size: [width, height], at: [y, z], lean = 0, depth = 0.012 }) {
+  const geometry = new THREE.BoxGeometry(width, height, depth);
+  const { normal, uv } = geometry.attributes;
+  const [bottom, top] = width > 3 * height ? [0, LONG_PLATE_TOP] : [US_PLATE_BOTTOM, 1];
+  for (let i = 0; i < uv.count; i++) {
+    if (normal.getZ(i) < -0.5) uv.setY(i, THREE.MathUtils.lerp(bottom, top, uv.getY(i)));
+    else uv.setXY(i, 0.5, PLATE_BLACK);
+  }
+  return asCarGeometry(geometry.translate(0, 0, depth / 2).rotateX(lean).translate(0, y, z), PART.PLATE);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Race number decal
+
+const DECAL_SIZE = 256;
 
 /**
  * Draws the race number roundel into a canvas texture. Browsers only: without a DOM (the unit
@@ -809,6 +847,15 @@ void main() {
   if (part == ${PART.PLATE}) {
     albedo = srgbToLinear(texture2D(uPlate, vUv).rgb);
     roughness = 0.38;
+    // Two small lamps over its upper edge, on with the tail lamps. Metres from the middle of that edge.
+    vec2 below = vUv.y > ${PLATE_BLACK.toFixed(4)}
+      ? vec2(vUv.x - 0.5, (1.0 - vUv.y) * ${PLATE_ASPECT}) * 0.305
+      : vec2(vUv.x - 0.5, (${LONG_PLATE_TOP.toFixed(4)} - vUv.y) * ${PLATE_ASPECT}) * 0.5;
+    for (float side = -1.0; side < 2.0; side += 2.0) {
+      vec3 toLamp = vec3(below.x - 0.08 * side, below.y + 0.02, 0.09) / 0.09;
+      emission += albedo * vec3(0.55, 0.52, 0.46) * pow(dot(toLamp, toLamp), -1.5);
+    }
+    emission *= uLights.z * rearLamps;
   } else if (part == ${PART.GLOSS_BLACK}) {
     albedo = vec3(0.008);
     roughness = 0.1;
@@ -1116,8 +1163,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       }
       bodyParts.get(id).geometries.push(baked);
     }
-    bodyParts.get('trim').geometries.push(rollCageGeometry(), thirdBrakeLightGeometry(),
-      asCarGeometry(new THREE.BoxGeometry(.51,.116,.038).translate(0,.552,-2.266), PART.PLATE));
+    bodyParts.get('trim').geometries.push(rollCageGeometry(), thirdBrakeLightGeometry(), plateGeometry(CAR_MODELS.gt3.plate));
 
     const paintMaterial = makeMaterial('carPaint', PAINT_FRAGMENT_SHADER, { uniforms: paintUniforms });
     const trimMaterial = makeMaterial('carTrim', PART_FRAGMENT_SHADER, { uniforms: partUniforms });
@@ -1156,7 +1202,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       scene.updateMatrixWorld(true);
       const toCar = new THREE.Matrix4();
       if (entry.scale) toCar.makeScale(...entry.scale).multiply(new THREE.Matrix4().makeTranslation(...entry.shift));
-      const looks = { paint: [], trim: [], glass: [], lens: [] };
+      const looks = { paint: [], trim: [plateGeometry(entry.plate)], glass: [], lens: [] };
       const wheelPieces = new Map(WHEEL_NAMES.map((wheel) => [wheel, []]));
       const tyres = new Map();
       scene.traverse((object) => {
@@ -1220,7 +1266,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
         if (selectedModel !== name) return;
       }
       if (['sera', 'corsa'].includes(name) && !variants.has(name)) {
-        const shell = berlinetta(PART, asCarGeometry, mergeOrThrow, paintMaterial, trimMaterial, name === 'corsa');
+        const shell = berlinetta(PART, asCarGeometry, mergeOrThrow, paintMaterial, trimMaterial, name === 'corsa', plateGeometry);
         shell.traverse((object) => object.layers.enable(LAYER.MIRROR));
         variants.set(name, shell);
         body.add(shell);

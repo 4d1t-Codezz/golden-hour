@@ -26,7 +26,7 @@ export function loft(sections) {
   return g;
 }
 
-export function berlinetta(P, prepare, merge, paint, trim, race) {
+export function berlinetta(P, prepare, merge, paint, trim, race, plateGeometry) {
   const shell = new T.Group();
   const panels = [],
     fittings = [];
@@ -158,7 +158,7 @@ export function berlinetta(P, prepare, merge, paint, trim, race) {
   box(rubber, 0, 0.158, 2.154, 1.734, 0.06, 0.293);
   box(dark, 0, 0.319, 2.236, 0.62, 0.188, 0.061);
   box(dark, 0, 0.686, -2.238, 1.613, 0.312, 0.081, 0.033);
-  box(P.PLATE, 0, 0.664, -2.294, 0.495, 0.111, 0.024, 0.004);
+  fittings.push(plateGeometry({ size: [0.495, 0.111], at: [0.664, -2.306], depth: 0.024 }));
   box(P.THIRD_BRAKE_LIGHT, 0, 0.835, -2.286, 0.45, 0.018, 0.012);
   box('accent', 0, 0.961, -2.177, 1.71, 0.063, 0.195, 0.024, 0.09);
   box(rubber, 0, 0.219, -2.215, 1.588, 0.198, 0.118);
