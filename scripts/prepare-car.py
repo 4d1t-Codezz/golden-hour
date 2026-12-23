@@ -11,6 +11,7 @@ import math
 import re
 import sys
 import time
+from itertools import product
 from pathlib import Path
 
 import bmesh
@@ -34,9 +35,18 @@ def below_or_above(z, below, above):
     return lambda p, low, high: below if p.z < z else above
 
 
-def round_lamp(x, z, inner):
-    """The middle of each round tail lamp is its brake light."""
-    return lambda p, low, high: 'BRAKE_LIGHT' if math.hypot(abs(p.x) - x, p.z - z) < inner else 'TAIL_LIGHT'
+def round_pair(x, z, radius, inner, outer):
+    """For a pair of round lamps at -x and +x: one role within the radius, another around it."""
+    return lambda p, low, high: inner if math.hypot(abs(p.x) - x, p.z - z) < radius else outer
+
+
+def within(corner, opposite, inside, outside):
+    """One role inside a box, another role or splitter elsewhere."""
+    def role(p, low, high):
+        if all(a <= c <= b for a, c, b in zip(corner, p, opposite)):
+            return inside
+        return outside(p, low, high) if callable(outside) else outside
+    return role
 
 
 # The Koenigsegg comes as one mesh per material, so its loose parts are told apart by where they are.
@@ -74,7 +84,8 @@ def koenigsegg_brakes(p, low, high):
 #   wheelbase  real wheelbase in metres; it sets the scale
 #   roles      (pattern, role) pairs tried in order on "parent/object/material", lower case. None
 #              drops the mesh, a splitter divides it. 'GAP' is for strips laid in the gaps between
-#              panels.
+#              panels. A name after a colon gives some of a role's meshes a budget of their own:
+#              grille wires hardly simplify, so next to them everything else would be torn apart.
 #   budget     most triangles a role may keep; a role that is not listed keeps them all
 #   lathe      rebuild the tyres from their outline: modelled tread costs more triangles than the
 #              rest of the car and does not show in dark rubber
@@ -83,6 +94,12 @@ def koenigsegg_brakes(p, low, high):
 #              hip point, back: rear bulkhead, sill: bottom of the side windows, floor: cabin
 #              floor, half_width: inner width at the doors / 2, deck: (y, z) of the far end of the
 #              shelf under the rear window
+#   plate      a blank dark number-plate panel on the tail: half width, lowest and highest z
+#   tyre       real tyre radius in metres, for a source whose wheels are too big: they shrink and
+#              the body comes down with their hubs
+#   seals      the windows are bare sheets of glass: lay a rubber seal under the gap around them
+#   backing    dark panels behind open grilles, for a body that is empty inside, mirrored to both
+#              sides: innermost and outermost x, lowest and highest z, y
 CARS = {
     'mercedes-amg-one': {
         'wheelbase': 2.72,
@@ -131,7 +148,7 @@ CARS = {
             (r'^(bottom|rear wheel|front wheel|rear exhaust|aero\.001|wipers|front bumper)', 'SATIN_BLACK'),
             (r'', 'GLOSS_BLACK'),
         ],
-        'cabin': {'dash': -.55, 'hip': .16, 'back': .60, 'sill': .80, 'floor': .16, 'half_width': .68, 'deck': (1.72, .80)},
+        'cabin': {'dash': -.55, 'hip': .16, 'back': .60, 'sill': .80, 'floor': .16, 'half_width': .68, 'deck': (1.79, .855)},
         'budget': {'paint': 80000, 'GLOSS_BLACK': 18000, 'SATIN_BLACK': 11000, 'RIM': 16000, 'glass': 5000,
                    'DRL': 2000, 'REFLECTOR_RED': 500, 'INTERIOR': 8000},
     },
@@ -152,15 +169,18 @@ CARS = {
             (r'/redlight', 'TAIL_LIGHT'),
             (r'^cube\.013.*/flash', 'BRAKE_LIGHT'),
             (r'^cube\.013.*/dark', 'LAMP'),
-            (r'/signallight', 'REFLECTOR_RED'),
+            (r'/signallight', front_or_rear('GLOSS_BLACK', 'REFLECTOR_RED')),
             (r'/glass|^cube\.013.*/window', 'lens'),
             (r'/mirror', 'MIRROR_GLASS'),
             (r'/metal', 'EXHAUST'),
-            (r'/plastic|^cube\.010', 'GLOSS_BLACK'),
+            (r'/fence', 'SATIN_BLACK:grille'),
+            # Mirror housings, engine cover and the panels that close the quarter windows.
+            (r'/plastic|^cube\.0(09|10)', 'GLOSS_BLACK'),
             (r'', 'SATIN_BLACK'),
         ],
-        'cabin': {'dash': -.42, 'hip': .20, 'back': .64, 'sill': .80, 'floor': .16, 'half_width': .70, 'deck': (1.56, .74)},
-        'budget': {'paint': 62000, 'SATIN_BLACK': 24000, 'GLOSS_BLACK': 10000, 'INTERIOR': 8000, 'RIM': 12000, 'DISC': 6000,
+        'plate': (.265, .575, .715),
+        'cabin': {'dash': -.42, 'hip': .20, 'back': .64, 'sill': .80, 'floor': .16, 'half_width': .70, 'deck': (1.57, .87)},
+        'budget': {'paint': 74000, 'SATIN_BLACK': 44000, 'GLOSS_BLACK': 12000, 'INTERIOR': 8000, 'RIM': 12000, 'DISC': 6000,
                    'CALIPER': 5000, 'glass': 5000, 'EXHAUST': 2500, 'LAMP': 1000, 'lens': 3000, 'DRL': 2500, 'TAIL_LIGHT': 3000,
                    'BRAKE_LIGHT': 3000, 'REFLECTOR_RED': 1500, 'MIRROR_GLASS': 800},
     },
@@ -173,7 +193,8 @@ CARS = {
             (r'/(wheel_logo|default_material)', 'RIM_CENTRE'),
             (r'/tire_disc', 'DISC'),
             (r'/tyre_caliper', 'CALIPER'),
-            (r'/material', 'paint'),
+            # The bumper's lower lip shows between the halves of the carbon splitter bolted over it.
+            (r'/material', within((-.78, -2.6, .19), (.78, -1.95, .262), 'GLOSS_BLACK', 'paint')),
             (r'/rear_view_mirror', 'MIRROR_GLASS'),
             (r'/headlight_rounds|object_62/', 'DRL'),
             # Each of these also holds one of the main beams.
@@ -181,16 +202,24 @@ CARS = {
             (r'object_61/', below_or_above(.685, 'DRL', 'HEADLIGHT_HOUSING')),
             (r'/headlight_glass', 'lens'),
             (r'/glass', 'glass'),
-            (r'/lambert10', round_lamp(.77, .813, .033)),
+            # The back of the lamps, which the cabin looks at through the rear window, must not glow.
+            (r'/lambert10', within((-1, 1.6, .7), (1, 1.75, .95), 'SATIN_BLACK', round_pair(.77, .813, .033, 'BRAKE_LIGHT', 'TAIL_LIGHT'))),
             (r'/(lambert11|pasted__)', 'BADGE'),
             (r'/exhaust$', 'EXHAUST'),
-            (r'/(exhaust_cover|grill|tyre_cover|front_grill)|object_63/', 'SATIN_BLACK'),
+            (r'/grill', 'SATIN_BLACK:grille'),
+            (r'/(tyre_cover|front_grill)', 'SATIN_BLACK:plain'),
+            (r'/exhaust_cover|object_63/', 'SATIN_BLACK'),
+            # The source has a carbon bonnet; painted, it takes the garage's stripes like the rest.
+            (r'/body_carbon_fiber', front_or_rear('paint', 'GLOSS_BLACK')),
             (r'', 'GLOSS_BLACK'),
         ],
-        'cabin': {'dash': -.58, 'hip': .10, 'back': .52, 'sill': .80, 'floor': .16, 'half_width': .68, 'deck': (1.72, .78)},
-        'budget': {'paint': 66000, 'GLOSS_BLACK': 20000, 'SATIN_BLACK': 12000, 'RIM': 16000, 'INTERIOR': 8000, 'RIM_CENTRE': 3000,
-                   'DISC': 4000, 'CALIPER': 8000, 'BADGE': 3000, 'EXHAUST': 5000, 'glass': 6000, 'DRL': 3000,
-                   'HEADLIGHT_HOUSING': 3000, 'TAIL_LIGHT': 4000},
+        'cabin': {'dash': -.58, 'hip': .10, 'back': .52, 'sill': .80, 'floor': .16, 'half_width': .68, 'deck': (1.78, .88)},
+        'tyre': .343,
+        'seals': True,
+        'backing': [(0, .80, .20, .52, -1.93), (.70, .90, .70, .91, 1.04)],
+        'budget': {'paint': 68000, 'GLOSS_BLACK': 28000, 'SATIN_BLACK': 18000, 'SATIN_BLACK:grille': 18000, 'RIM': 16000,
+                   'INTERIOR': 8000, 'RIM_CENTRE': 3000, 'DISC': 2500, 'CALIPER': 4000, 'BADGE': 2500, 'EXHAUST': 3000,
+                   'glass': 4000, 'lens': 2500, 'DRL': 3000, 'TAIL_LIGHT': 4000},
     },
     'koenigsegg-one': {
         'wheelbase': 2.662,
@@ -206,9 +235,10 @@ CARS = {
             (r'/kop_seats', 'SEAT'),
             (r'/kop_incarbonfiber', 'INTERIOR'),
             (r'/kop_outcarbonfiber', 'GLOSS_BLACK'),
-            (r'/kop_(base|grills)', 'SATIN_BLACK'),
+            (r'/kop_grills', 'SATIN_BLACK:grille'),
+            (r'/kop_base', 'SATIN_BLACK'),
         ],
-        'budget': {'GLOSS_BLACK': 24000, 'SATIN_BLACK': 24000, 'RIM': 18000, 'DISC': 5000, 'CALIPER': 6000,
+        'budget': {'GLOSS_BLACK': 24000, 'SATIN_BLACK': 22000, 'SATIN_BLACK:grille': 18000, 'RIM': 16000, 'DISC': 5000, 'CALIPER': 6000,
                    'SEAT': 5000, 'INTERIOR': 14000, 'TAIL_LIGHT': 3000, 'BRAKE_LIGHT': 1200, 'DRL': 1500,
                    'HEADLIGHT_HOUSING': 3000, 'glass': 5000, 'lens': 2000, 'EXHAUST': 1200, 'DARK_CHROME': 4000},
     },
@@ -378,8 +408,8 @@ def surface_tree(objects):
     return BVHTree.FromPolygons(vertices, faces)
 
 
-def seen_from_outside(polygons, tree, rays=64):
-    """Indices of the faces a camera above the road could see past the surfaces in the tree."""
+def seen_from_outside(polygons, tree, rays=64, spots=lambda polygon: [polygon.center]):
+    """Indices of the faces with a spot a camera above the road could see past the surfaces in the tree."""
     # A Fibonacci sphere without the directions that would look up through the road.
     golden = math.pi * (3 - math.sqrt(5))
     directions = []
@@ -393,9 +423,9 @@ def seen_from_outside(polygons, tree, rays=64):
     last = 0
     seen = set()
     for polygon in polygons:
-        for step in range(len(directions)):
+        for spot, step in product(spots(polygon), range(len(directions))):
             i = (last + step) % len(directions)
-            if tree.ray_cast(polygon.center + directions[i] * .0015, directions[i], 8)[0] is None:
+            if tree.ray_cast(spot + directions[i] * .0015, directions[i], 8)[0] is None:
                 last = i
                 seen.add(polygon.index)
                 break
@@ -414,6 +444,20 @@ def cull_hidden(parts):
         before = len(mesh.polygons)
         keep_faces(mesh, lambda face: any(v.index in touched for v in face.verts))
         print(f'  {obj.name}: hid {before - len(mesh.polygons)} of {before} faces')
+
+
+def fit_wheels(parts, radius):
+    """Scales each wheel about its hub to the real tyre size and lowers the car onto the smaller tyres."""
+    boxes = hubs([v.co for v in parts['TYRE'].data.vertices])
+    size = max(high.z - low.z for low, high in boxes.values()) / 2
+    for role in WHEEL_ROLES & parts.keys():
+        for v in parts[role].data.vertices:
+            low, high = boxes[v.co.x > 0, v.co.y < 0]
+            hub = (low + high) / 2
+            v.co.y = hub.y + (v.co.y - hub.y) * radius / size
+            v.co.z = hub.z + (v.co.z - hub.z) * radius / size
+    for obj in parts.values():
+        obj.data.transform(Matrix.Translation((0, 0, radius - size)))
 
 
 def lathe_tyres(obj, segments=64, detail=.012):
@@ -480,7 +524,7 @@ def add_cabin(parts, dash, hip, back, sill, floor, half_width, deck):
         bucket_seat(seats, x, hip, floor)
     # Tub: door cards, floor and bulkhead, open at the top.
     low = [(-half_width, sill), (-half_width, floor), (half_width, floor), (half_width, sill)]
-    grid(interior, [[(x, y, z) for x, z in low] for y in (dash - .5, back)])
+    grid(interior, [[(x, y, z) for x, z in low] for y in (dash - .3, back)])
     grid(interior, [[(x, y, z) for x in (-half_width, half_width)] for y, z in ((back, floor), (back + .12, sill + .06), deck)])
     top = sill + .02
     section = [(-.45, -.04), (-.2, .01), (-.03, .0), (.0, -.05), (-.02, -.18), (-.12, -.3), (-.3, -.34)]
@@ -520,6 +564,88 @@ def add_cabin(parts, dash, hip, back, sill, floor, half_width, deck):
         bm.to_mesh(mesh)
         bm.free()
         merge(parts, role, mesh)
+
+
+def trim_lining(parts):
+    """Deletes what sticks out of the body or its glass after the cabin's lining was simplified."""
+    body = surface_tree(obj for role, obj in parts.items() if role not in WHEEL_ROLES | {'INTERIOR'})
+    mesh = parts['INTERIOR'].data
+    lining = [polygon for polygon in mesh.polygons if body.find_nearest(polygon.center, .02)[0]]
+    corners = lambda polygon: [polygon.center, *(mesh.vertices[v].co.lerp(polygon.center, .1) for v in polygon.vertices)]
+    outside = seen_from_outside(lining, body, spots=corners)
+    print(f'  lining: {len(outside)} of {len(lining)} faces stuck out')
+    keep_faces(mesh, lambda face: face.index not in outside)
+
+
+def add_seals(parts, width=.010, sunk=.004):
+    """A dark ribbon around every sheet of glass, just below its surface."""
+    glass = bmesh.new()
+    glass.from_mesh(parts['glass'].data)
+    bmesh.ops.remove_doubles(glass, verts=glass.verts, dist=4e-5)
+    glass.normal_update()
+    outward = {}
+    for edge in glass.edges:
+        if edge.is_boundary:
+            a, b = edge.verts
+            face = edge.link_faces[0]
+            away = (b.co - a.co).cross(face.normal).normalized()
+            if away.dot(face.calc_center_median() - a.co) > 0:
+                away.negate()
+            for v in edge.verts:
+                outward[v] = outward.get(v, Vector()) + away
+    seals = bmesh.new()
+    for edge in glass.edges:
+        if edge.is_boundary:
+            a, b = edge.verts
+            corners = [seals.verts.new(v.co + outward[v].normalized() * reach - v.normal * sunk)
+                       for v, reach in ((a, -width / 2), (b, -width / 2), (b, width), (a, width))]
+            ribbon = seals.faces.new(corners)
+            ribbon.normal_update()
+            if ribbon.normal.dot(edge.link_faces[0].normal) < 0:
+                ribbon.normal_flip()
+    glass.free()
+    mesh = bpy.data.meshes.new('seals')
+    seals.to_mesh(mesh)
+    seals.free()
+    merge(parts, 'SATIN_BLACK', mesh)
+
+
+def blacken_bores(parts, reach=.3, depth=.12):
+    """
+    Soot: the inside of an exhaust pipe has its own outer wall behind it and the far wall in front.
+    Both ways are tried because some sources have their pipes inside out. Far in, all is black.
+    """
+    pipes = parts['EXHAUST']
+    tree = surface_tree([pipes])
+    tip = max(v.co.y for v in pipes.data.vertices)
+    inside = {polygon.index for polygon in pipes.data.polygons
+              if polygon.center.y < tip - depth
+              or all(tree.ray_cast(polygon.center + way * .0005, way, reach)[0] for way in (polygon.normal, -polygon.normal))}
+    bore = pipes.data.copy()
+    keep_faces(bore, lambda face: face.index in inside)
+    keep_faces(pipes.data, lambda face: face.index not in inside)
+    merge(parts, 'SATIN_BLACK', bore)
+
+
+def add_plate(parts, half_width, low, high, proud=.006, bevel=.012):
+    """A dark panel that follows the paint of the tail, where the number plate would be."""
+    paint = surface_tree([parts['paint']])
+    rows = []
+    for z, half in ((low, half_width - bevel), (low + bevel, half_width), (high - bevel, half_width), (high, half_width - bevel)):
+        spots = [paint.ray_cast(Vector((half * i / 6, 4, z)), Vector((0, -1, 0)))[0] for i in range(-6, 7)]
+        face = [spot + Vector((0, proud, 0)) for spot in spots]
+        # The panel's ends turn in to the paint, so it does not float.
+        rows.append([spots[0], *face, spots[-1]])
+    rows = [[p - Vector((0, proud, 0)) for p in rows[0]], *rows, [p - Vector((0, proud, 0)) for p in rows[-1]]]
+    bm = bmesh.new()
+    grid(bm, rows)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    if sum(face.normal.y for face in bm.faces) < 0:
+        bmesh.ops.reverse_faces(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new('plate')
+    bm.to_mesh(mesh)
+    bm.free()
+    merge(parts, 'SATIN_BLACK', mesh)
 
 
 def merge(parts, role, mesh):
@@ -609,9 +735,28 @@ def main():
     cull_hidden(parts)
     for role, obj in parts.items():
         simplify(obj, car['budget'].get(role))
+    for name in [name for name in parts if ':' in name]:
+        mesh = parts[name].data
+        bpy.data.objects.remove(parts.pop(name), do_unlink=True)
+        merge(parts, name.split(':')[0], mesh)
+    blacken_bores(parts)
+    for inner, outer, low, high, y in car.get('backing', []):
+        for side in (-1, 1):
+            panel = bpy.data.meshes.new('backing')
+            panel.from_pydata([(side * x, y, z) for x, z in ((inner, low), (outer, low), (outer, high), (inner, high))], [], [(0, 1, 2, 3)])
+            panel.update()
+            merge(parts, 'SATIN_BLACK', panel)
     if 'cabin' in car:
         add_cabin(parts, **car['cabin'])
         simplify(parts['INTERIOR'], car['budget'].get('INTERIOR'))
+        trim_lining(parts)
+    if car.get('seals'):
+        add_seals(parts)
+    if 'plate' in car:
+        add_plate(parts, *car['plate'])
+
+    if 'tyre' in car:
+        fit_wheels(parts, car['tyre'])
 
     low, high = bounds(v.co for obj in parts.values() for v in obj.data.vertices)
     print(f'size: length {high.y - low.y:.3f}, width {high.x - low.x:.3f}, height {high.z - low.z:.3f}, nose {-low.y:.3f}')
@@ -621,6 +766,8 @@ def main():
         print(f'{role}: {triangles(obj.data)} triangles')
     print(f'total: {sum(triangles(obj.data) for obj in parts.values())} triangles in {time.monotonic() - started:.0f} s')
 
+    for obj in parts.values():
+        obj.data.validate()
     bpy.ops.export_scene.gltf(filepath=str(Path(output).resolve()), export_format='GLB', export_animations=False,
                               export_vertex_color='NONE', export_extras=False)
 

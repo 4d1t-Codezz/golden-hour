@@ -54,3 +54,8 @@ test('under GPU contention the frame interval decides, measured against the vsyn
   assert.equal(frameCostSample(9, 16.7, 12), 9);
   assert.equal(frameCostSample(null, CPU_FALLBACK_TARGET_MS, 12), 12);
 });
+
+test('each tier shows at least as many pixels as it renders, and Ultra shows them all', () => {
+  for (const [key, tier] of Object.entries(QUALITY_TIERS)) assert.ok(tier.displayPixels >= tier.pixels, key);
+  assert.equal(QUALITY_TIERS.ultra.displayPixels, Infinity);
+});

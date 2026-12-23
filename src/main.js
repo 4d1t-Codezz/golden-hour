@@ -24,7 +24,7 @@ import { createShadowAtlas } from './render/shadows.js';
 import { PROBE_FACES_PER_FRAME_BY_TIER, PROBE_SIZE_BY_TIER, createReflectionProbe } from './render/probe.js';
 import { nearestLamps, rateLamps } from './render/nightLights.js';
 import { createRun, loadRuns, rankRuns, saveRuns } from './game/run.js';
-import { MIRROR_SCALE_BY_TIER, createPlanarMirror } from './render/mirror.js';
+import { createPlanarMirror, mirrorScale } from './render/mirror.js';
 import { createFullscreen } from './render/fullscreen.js';
 import { createTAA } from './render/taa.js';
 import { createPost } from './render/post.js';
@@ -281,7 +281,7 @@ async function main() {
   car.modifiers = damage.modifiers();
 
   // ---- Sizing and quality -------------------------------------------------------------------
-  const size = { displayWidth: 0, displayHeight: 0, renderWidth: 0, renderHeight: 0, scale: 1 };
+  const size = { displayWidth: 0, displayHeight: 0, renderWidth: 0, renderHeight: 0, scale: 1, mirrorScale: 0 };
   // Device-pixel size of the canvas, kept current through resizes and pixel-ratio changes; any
   // change also redraws a converged (no longer rendering) parked image at the new size.
   const canvasSize = createCanvasSizeTracker(canvas, MAX_PIXEL_RATIO, () => {
@@ -313,7 +313,7 @@ async function main() {
 
   /** Returns true when anything was reallocated (the accumulated image is then stale). */
   function applySizes() {
-    const { width: displayWidth, height: displayHeight } = canvasSize.size();
+    const { width: displayWidth, height: displayHeight } = canvasSize.size(QUALITY_TIERS[tierKey].displayPixels);
     let changed = false;
     if (displayWidth !== size.displayWidth || displayHeight !== size.displayHeight) {
       size.displayWidth = displayWidth;
@@ -339,9 +339,10 @@ async function main() {
       changed = true;
     }
     size.scale = scale;
-    // No-op unless the size changed (render size or tier).
-    const mirrorScale = MIRROR_SCALE_BY_TIER[tierKey];
-    mirror.setSize(size.renderWidth * mirrorScale, size.renderHeight * mirrorScale);
+    // No-op unless the size changed (render size, tier or how wet the road is).
+    size.mirrorScale = mirrorScale(tierKey, sharedUniforms.uWetness.value);
+    mirror.setSize(size.renderWidth * size.mirrorScale, size.renderHeight * size.mirrorScale);
+    road.showMirror(size.mirrorScale > 0);
     return changed;
   }
 
@@ -852,10 +853,12 @@ async function main() {
       );
       const probeFaces = PROBE_FACES_PER_FRAME_BY_TIER[tierKey];
       measurePass(`probe ${probeFaces}x face`, `${probe.getSize()}²`, () => probe.update(scene, probePosition(), probeFaces));
-      measurePass('mirror', `${Math.round(size.renderWidth * MIRROR_SCALE_BY_TIER[tierKey])}x${Math.round(size.renderHeight * MIRROR_SCALE_BY_TIER[tierKey])}`, () =>
-        // Reflect about the road under the car: the track is not flat.
-        mirror.render(scene, camera, car.y),
-      );
+      if (size.mirrorScale > 0) {
+        measurePass('mirror', `${Math.round(size.renderWidth * size.mirrorScale)}x${Math.round(size.renderHeight * size.mirrorScale)}`, () =>
+          // Reflect about the road under the car: the track is not flat.
+          mirror.render(scene, camera, car.y),
+        );
+      }
     }
 
     // Sub-pixel jitter at render resolution, applied after the mirror used the clean projection.

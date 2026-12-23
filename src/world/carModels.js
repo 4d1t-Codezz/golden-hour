@@ -54,6 +54,7 @@ function svjRole(material, node) {
 }
 
 export const CAR_MODELS = Object.freeze({
+  // First because JavaScript lists whole-number keys before all others, wherever they stand.
   gt3: {
     label: '911 GT3 RS',
     exhaust: [0.125, 0.25, -2.26],
@@ -117,6 +118,18 @@ export const CAR_MODELS = Object.freeze({
       url: 'https://sketchfab.com/3d-models/mercedes-amg-project-one-287716b5aeb24b0b934452526827eb52',
       licence: CC_BY_NC,
       changes: 'New materials and wheel rig, hidden parts removed.',
+    },
+  },
+  c8: {
+    label: 'Corvette C8',
+    file: 'corvette-c8.glb',
+    exhaust: [0.75, 0.3, -2.12],
+    credit: {
+      title: 'Chevrolet Corvette',
+      author: 'Waven',
+      url: 'https://sketchfab.com/3d-models/chevrolet-corvette-1069578531e441fd895f919487eaf4f3',
+      licence: CC_BY,
+      changes: 'New materials, wheel rig and cabin, simplified.',
     },
   },
   sera: { label: 'Vela GT', exhaust: [0.34, 0.25, -2.26] },

@@ -233,7 +233,7 @@ void main() {
   float reflectWeight = envBRDF(f0, roughness, NdotV) * mix(0.62, 0.85, puddle);
 
   vec3 reflected = reflect(-viewDir, n);
-  vec3 reflection = analyticSkyReflection(reflected);
+  vec3 reflection = analyticSkyReflection(reflected) * openSky;
   if (uMirrorEnabled > 0.5 && uPass == PASS_MAIN) {
     bool valid;
     vec3 mirrored = sampleMirror(n, roughness, valid);
@@ -412,8 +412,12 @@ export function createRoad({ track = createTrack() } = {}) {
   function setMirror(texture, textureMatrix) {
     material.uniforms.uMirrorMap.value = texture;
     // Keep the mirror's own matrix object so its per-frame updates reach the shader for free.
-    if (textureMatrix) material.uniforms.uMirrorMatrix.value = textureMatrix;
-    material.uniforms.uMirrorEnabled.value = texture ? 1 : 0;
+    material.uniforms.uMirrorMatrix.value = textureMatrix;
+  }
+
+  /** Off, the road reflects the plain sky; the mirror's image is then not read, so it may be stale. */
+  function showMirror(shown) {
+    material.uniforms.uMirrorEnabled.value = shown ? 1 : 0;
   }
 
   return {
@@ -428,5 +432,6 @@ export function createRoad({ track = createTrack() } = {}) {
     material,
     startPose: track.startPose,
     setMirror,
+    showMirror,
   };
 }
