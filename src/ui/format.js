@@ -18,6 +18,12 @@ export function formatLapTime(seconds) {
   return `${minutes}:${String(whole).padStart(2, '0')}.${String(rest - whole * 1000).padStart(3, '0')}`;
 }
 
+/** "1:42" */
+export function formatMinutes(seconds) {
+  const whole = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
+
 const SECTION_LABELS = {
   forest: 'Forest',
   mountain: 'Mountain pass',
@@ -32,13 +38,12 @@ const SECTION_LABELS = {
 export function runSummary(run, units) {
   const metric = unitLabel(units) !== 'mph';
   const distance = metric ? `${(run.distance / 1000).toFixed(1)} km` : `${(run.distance / 1609.344).toFixed(1)} mi`;
-  const seconds = Math.floor(run.time);
   return [
     `${run.points.toLocaleString('en-US')} pts`,
     `×${run.combo}`,
     `${Math.round(speedInUnits(run.averageSpeed, units))} ${unitLabel(units)} avg`,
     distance,
-    `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`,
+    formatMinutes(run.time),
   ].join(' · ');
 }
 

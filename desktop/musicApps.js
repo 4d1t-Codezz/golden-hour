@@ -11,7 +11,7 @@ export const MUSIC_APPS = Object.freeze({
   appleMusic: Object.freeze({ id: 'com.apple.Music', event: 'com.apple.Music.playerInfo' }),
 });
 
-const ACTIONS = new Set(['read', 'toggle', 'next', 'previous', 'volume']);
+const ACTIONS = new Set(['read', 'toggle', 'next', 'previous', 'seek', 'volume']);
 // macOS asks the player for permission the first time and the script waits for the answer.
 const TIMEOUT_MS = 125_000;
 const MAX_COVER_BYTES = 40_000_000;
@@ -31,6 +31,7 @@ export function controlMusicApp(Application, [id, action, value]) {
   if (action === 'toggle') app.playpause();
   else if (action === 'next') app.nextTrack();
   else if (action === 'previous') app.previousTrack();
+  else if (action === 'seek') app.playerPosition = Number(value);
   else if (action === 'volume') app.soundVolume = Number(value);
   const volume = app.soundVolume() / 100;
   const playerState = app.playerState();
@@ -88,10 +89,12 @@ export function createMusicApps(script = runScript) {
   /** Performs one action and resolves to the app's state afterwards, or to `{ error }`. */
   return async function send(key, action, value) {
     if (!Object.hasOwn(MUSIC_APPS, key) || !ACTIONS.has(action)) return { error: 'failed' };
-    const percent = Math.round(100 * Math.min(1, Math.max(0, Number(value) || 0)));
+    const amount = Math.max(0, Number(value) || 0);
+    // The apps count the volume in percent and the place in a song in seconds.
+    const argument = action === 'volume' ? Math.round(100 * Math.min(1, amount)) : amount;
     try {
       const { id } = MUSIC_APPS[key];
-      const state = JSON.parse(await script(['-l', 'JavaScript', '-e', CONTROL_SCRIPT, id, action, String(percent)]));
+      const state = JSON.parse(await script(['-l', 'JavaScript', '-e', CONTROL_SCRIPT, id, action, String(argument)]));
       if (key === 'appleMusic' && state.title) state.artwork = await appleMusicCover(state);
       return state;
     } catch (error) {

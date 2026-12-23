@@ -130,7 +130,7 @@ Press a controller button after opening the page so the browser can detect it. C
 
 ## Music
 
-The glass card in the top right corner shows the song, its artist and its cover, with previous, play and next. Click the cover to set the volume and to choose where the music comes from. The game's own sound steps back a little while a song plays.
+The glass card in the top right corner shows the song, its artist and its cover, with previous, play and next. Click the cover to move around in the song, to set the volume and to choose where the music comes from. The game's own sound steps back a little while a song plays.
 
 - **Spotify and Apple Music (Mac app):** the game shows and controls the app that is already on your Mac. There is no login and no account link; only the cover picture is fetched, from Spotify's image server. The first time, macOS asks whether Golden Hour may control Spotify: choose **Allow**. If you refused, turn it on in System Settings › Privacy & Security › Automation. macOS may ask again after an update of the game.
 - **My songs (everywhere):** choose music files from your computer. They play in random order and stay on your device.

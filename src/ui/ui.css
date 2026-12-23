@@ -1523,6 +1523,9 @@ body:has(.ui[data-mode="driving"]) .credit { display: none; }
 .ui-music-progress { height: 3px; margin-top: 7px; border-radius: 2px; overflow: hidden; background: rgba(255, 255, 255, 0.24); }
 .ui-music-progress i { display: block; height: 100%; border-radius: inherit; background: rgba(255, 255, 255, 0.92); transform: scaleX(0); transform-origin: left; }
 .ui-music:not([data-status='ready']) .ui-music-progress { display: none; }
+/* The open card has a bar to drag instead; this one keeps its place so the text stays still. */
+.ui-music-progress { transition: opacity 200ms; }
+.ui-music.is-open .ui-music-progress { opacity: 0; }
 .ui-music:not([data-status='ready'], [data-status='silent']) .ui-music-artist { white-space: normal; }
 .ui-music-keys { display: flex; align-items: center; }
 .ui-music-key {
@@ -1559,6 +1562,10 @@ body:has(.ui[data-mode="driving"]) .credit { display: none; }
 .ui-music .ui-slider-wrap { display: flex; align-items: center; gap: 10px; width: 100%; --ui-accent: #fff; }
 .ui-music .ui-slider { flex: 1; width: auto; min-width: 0; }
 .ui-music .ui-slider-value { width: 40px; text-align: right; color: rgba(255, 255, 255, 0.85); }
+.ui-music .ui-slider-wrap .ui-music-icon { flex: none; width: 40px; justify-items: start; }
+.ui-music .ui-slider-wrap .ui-music-icon svg { width: 18px; height: 18px; opacity: 0.85; }
+.ui-music-place .ui-slider-value { font-size: 12px; font-variant-numeric: tabular-nums; }
+.ui-music-place .ui-slider-value:first-child { text-align: left; }
 .ui-music .ui-segmented { display: flex; width: 100%; background: rgba(255, 255, 255, 0.12); border: 0; border-radius: 17px; padding: 3px; }
 .ui-music .ui-segment { flex: 1 0 auto; height: 28px; padding: 0 8px; border: 0; border-radius: 14px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .ui-music .ui-segment.is-on { background: rgba(255, 255, 255, 0.92); color: #15171c; }

@@ -8,13 +8,13 @@ function fakeApp({ running = true, state = 'playing', duration = 200_000 } = {})
   const songs = ['One', 'Two', 'Three'];
   let index = 1;
   let volume = 50;
+  let position = 12.5;
   const app = {
     running: () => running,
     playerState: () => state,
     playpause: () => (state = state === 'playing' ? 'paused' : 'playing'),
     nextTrack: () => index++,
     previousTrack: () => index--,
-    playerPosition: () => 12.5,
     currentTrack: {
       name: () => songs[index],
       artist: () => 'Somebody',
@@ -23,6 +23,7 @@ function fakeApp({ running = true, state = 'playing', duration = 200_000 } = {})
     },
   };
   Object.defineProperty(app, 'soundVolume', { get: () => () => volume, set: (next) => (volume = next) });
+  Object.defineProperty(app, 'playerPosition', { get: () => () => position, set: (next) => (position = next) });
   return app;
 }
 const SPOTIFY = MUSIC_APPS.spotify.id;
@@ -34,13 +35,14 @@ test('reads the current song from Spotify', () => {
   });
 });
 
-test('skips, pauses and changes the volume', () => {
+test('skips, pauses, moves within the song and changes the volume', () => {
   const app = fakeApp();
   const send = (...args) => controlMusicApp(() => app, [SPOTIFY, ...args]);
   assert.equal(send('next').title, 'Three');
   assert.equal(send('previous').title, 'Two');
   assert.equal(send('toggle').playing, false);
   assert.equal(send('volume', '80').volume, 0.8);
+  assert.equal(send('seek', '90.5').position, 90.5);
 });
 
 test('a closed music app is left closed', () => {
@@ -64,7 +66,11 @@ test('only known apps and actions reach macOS', async () => {
   assert.equal(calls.length, 0);
   await send('spotify', 'volume', '1"; do shell script "x');
   await send('spotify', 'volume', 7);
-  assert.deepEqual(calls.map((args) => args.slice(-3)), [[SPOTIFY, 'volume', '0'], [SPOTIFY, 'volume', '100']]);
+  await send('spotify', 'seek', '1"; do shell script "x');
+  await send('spotify', 'seek', 90.5);
+  assert.deepEqual(calls.map((args) => args.slice(-3)), [
+    [SPOTIFY, 'volume', '0'], [SPOTIFY, 'volume', '100'], [SPOTIFY, 'seek', '0'], [SPOTIFY, 'seek', '90.5'],
+  ]);
 });
 
 test('tells apart refused permission and a missing app', async () => {
