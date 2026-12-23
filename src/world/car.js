@@ -57,6 +57,9 @@ const PART = {
   CAGE: 20,
   THIRD_BRAKE_LIGHT: 21,
   PLATE: 22,
+  // Bare carbon fibre under a clear coat, and a honeycomb grille over a dark opening.
+  CARBON: 23,
+  MESH: 24,
 };
 
 // In the paint mesh aPart separates the body from the parts painted in the accent colour.
@@ -810,10 +813,63 @@ const LENS_BLENDING = {
   blendDstAlpha: THREE.OneFactor,
 };
 
+// Weaves drawn by place on the car, so the models need neither textures nor texture coordinates.
+const WEAVE_GLSL = /* glsl */ `
+// Where a point lies on a cloth or a mesh, metres: it is laid on from the side the surface faces.
+vec2 onCloth(vec3 p, vec3 normal) {
+  vec3 facing = abs(normal);
+  if (facing.y > max(facing.x, facing.z)) return p.xz;
+  return facing.x > facing.z ? p.zy : p.xy;
+}
+
+// Carbon fibre in a 2/2 twill: each bundle of threads runs over two and under two of those across it,
+// one further on in every row, which draws the slanted lines. Threads shine where the view crosses
+// them. Returns the brightness of the weave around 1. From farther away the bundles blend into the
+// lines, and then the lines into an even sheet.
+float carbonWeave(vec2 at, vec2 view, float pixel) {
+  const float BUNDLE = 0.005;
+  vec2 cell = floor(at / BUNDLE);
+  vec2 inside = at / BUNDLE - cell - 0.5;
+  float alongX = step(mod(cell.x + cell.y, 4.0), 1.5);
+  float across = mix(inside.x, inside.y, alongX);
+  float bundles = 1.0 - smoothstep(0.2, 0.6, pixel / BUNDLE);
+  float lineBlur = 0.35 * pixel / BUNDLE;
+  float line = smoothstep(0.25 - lineBlur, 0.25 + lineBlur, abs(fract(0.25 * (at.x + at.y) / BUNDLE) - 0.5));
+  float crossing = 0.5 + 0.5 * clamp(0.5 + 2.0 * (view.y * view.y - view.x * view.x), -1.0, 1.0);
+  float shine = mix(1.0 - crossing, crossing, mix(line, alongX, bundles));
+  float weave = mix(0.2, 1.8, shine) * (1.0 + bundles * (0.12 - 1.4 * across * across));
+  return mix(weave, 1.0, smoothstep(0.2, 0.5, lineBlur));
+}
+
+// Distance from the wall between two honeycomb cells, which are 1 from wall to opposite wall in x.
+float honeycombWall(vec2 p) {
+  const vec2 ROW = vec2(1.0, 1.7320508);
+  vec2 a = mod(p, ROW) - 0.5 * ROW;
+  vec2 b = mod(p + 0.5 * ROW, ROW) - 0.5 * ROW;
+  vec2 fromCentre = abs(dot(a, a) < dot(b, b) ? a : b);
+  return 0.5 - max(fromCentre.x, dot(fromCentre, 0.5 * ROW));
+}
+
+// How much of a honeycomb grille's light comes back from a point: 1 on its front edges, less on the
+// walls seen through the cells, 0 in the opening behind. slope: how far the view slides sideways for
+// each metre it goes in.
+float honeycomb(vec2 at, vec2 slope, float pixel) {
+  // Lying cells, nearly twice as wide as high; metres from wall to wall.
+  const vec2 CELL = vec2(0.031, 0.02);
+  const float DEPTH = 0.012;
+  const float WALL = 0.1;
+  float blur = max(pixel / CELL.y, 0.02);
+  float front = smoothstep(WALL + blur, WALL - blur, honeycombWall((at / CELL).yx));
+  float back = smoothstep(WALL + blur, WALL - blur, honeycombWall(((at - slope * DEPTH) / CELL).yx));
+  return mix(max(front, 0.3 * back), 0.35, smoothstep(0.35, 0.9, blur));
+}
+`;
+
 // Trim, lamps, cabin and wheels: one shader, the look chosen per vertex by aPart.
 const PART_FRAGMENT_SHADER = /* glsl */ `
 ${LIGHTING_GLSL}
 ${CAR_COMMON_GLSL}
+${WEAVE_GLSL}
 // x brake, y reverse, z headlights (each 0..1).
 uniform vec3 uLights;
 uniform sampler2D uPlate;
@@ -842,6 +898,9 @@ void main() {
 #ifndef WHEEL
   occlusion = groundOcclusion(vLocalPos.y);
 #endif
+  // Metres of the car that a pixel covers.
+  float pixel = length(fwidth(vLocalPos));
+  float weave = 1.0;
 
   if (part == ${PART.PLATE}) {
     albedo = srgbToLinear(texture2D(uPlate, vUv).rgb);
@@ -940,10 +999,35 @@ void main() {
     occlusion = 0.35;
     lampAccess = 0.35;
     shadow *= 0.35;
+  } else if (part >= ${PART.CARBON}) {
+    vec2 at = onCloth(vLocalPos, vLocalNormal);
+    vec3 view = mat3(uCarMatrixInv) * v;
+    vec2 sideways = onCloth(view, vLocalNormal);
+    if (part == ${PART.CARBON}) {
+      weave = carbonWeave(at, sideways, pixel);
+      albedo = vec3(0.012);
+      // Round fibres spread the sun over a wide fan; only the coat above them mirrors it.
+      roughness = 0.65;
+    } else {
+      float seen = honeycomb(at, sideways / max(abs(dot(view, vLocalNormal)), 0.4), pixel);
+      albedo = vec3(0.03);
+      roughness = 0.35;
+      occlusion *= seen;
+      lampAccess = seen;
+      shadow *= seen;
+    }
   }
 
   VehicleSurface surface = plainSurface(albedo, metallic, roughness, n);
   if (part == ${PART.SATIN_BLACK}) surface.layer = TRIM_SHEEN;
+  const float CARBON_COAT_ROUGHNESS = 0.05;
+  float carbonCoatAlpha = specularAlpha(n, CARBON_COAT_ROUGHNESS);
+  if (part == ${PART.CARBON}) {
+    surface.f0 = vec3(0.02) * weave;
+    surface.coat = 1.0;
+    surface.coatRoughness = CARBON_COAT_ROUGHNESS;
+    surface.coatAlpha = carbonCoatAlpha;
+  }
   gl_FragColor = carOutput(shadeVehicle(surface, n, v, occlusion, shadow, lampAccess) + emission);
 }
 `;
