@@ -38,6 +38,19 @@ test('at dusk the ground gets as much light as the sky on screen gives off', () 
   }
 });
 
+test('by day the sky on screen is about as bright as the light it sheds', () => {
+  const day = at(13);
+  const shown = luminance(light.uZenithColor.value);
+  assert.ok(Math.abs(shown / luminance(day.sky) - 1) < 0.25, `${shown.toFixed(2)} against ${luminance(day.sky).toFixed(2)}`);
+  assert.ok(luminance(light.uUpperSkyColor.value) > shown, 'it pales towards the horizon');
+  assert.ok(luminance(light.uFogColor.value) > luminance(light.uUpperSkyColor.value));
+});
+
+test('sun beams hang in the evening air and are gone at midday', () => {
+  assert.equal((at(13), light.uSunBeams.value), 0);
+  assert.equal((at(18.5), light.uSunBeams.value), 1);
+});
+
 test('the sun reddens and dims as it sinks', () => {
   const warmth = (hour) => at(hour).sunColor.r / at(hour).sunColor.b;
   assert.ok(warmth(16) > warmth(13));

@@ -53,13 +53,15 @@ const AIR_EXTINCTION = [0.1, 0.17, 0.31];
 const MOON = [0.01, 0.013, 0.023];
 // Mean radiance of the clear daytime sky as sky.js draws it, broken cloud included.
 const DAY_SKY = [0.23, 0.29, 0.43];
+const DAY_ZENITH = [0.13, 0.25, 0.52];
+const DAY_UPPER_SKY = [0.24, 0.37, 0.64];
 // Light spilled into the night air by the city: cool from above, and warm from below, where it
 // comes off lamp-lit road.
 const CITY_SKY_GLOW = [0.026, 0.029, 0.038];
 const CITY_GROUND_GLOW = [0.0275, 0.0253, 0.0228];
 // Mean reflectance of asphalt, concrete and dry verge: what the ground throws back up.
 const GROUND_ALBEDO = [0.13, 0.12, 0.095];
-const DAY_HAZE = [0.27, 0.34, 0.46];
+const DAY_HAZE = [0.4, 0.48, 0.6];
 const DUSK_HAZE = [0.24, 0.195, 0.165];
 const NIGHT_HAZE = [0.009, 0.011, 0.018];
 // Low cloud throws the lamp light of the city back down, onto surfaces and into the haze.
@@ -147,6 +149,10 @@ export function houstonLight({ hour, sky }) {
       return lit + (overcast[c] * OVERCAST_HORIZON - lit) * cloudiness + NIGHT_HAZE[c] * night + cloudGlow[c];
     }),
   );
+  light.uZenithColor.value.setRGB(...DAY_ZENITH);
+  light.uUpperSkyColor.value.setRGB(...DAY_UPPER_SKY);
+  // A high sun shines through too little air for beams; all they would do is veil the view in grey.
+  light.uSunBeams.value = 1 - smoothstep(0.22, 0.5, sunHeight);
   light.uFogDensity.value = 1 / (rain ? 720 : mist ? 970 : haze ? 1600 : 2350 + day * 1350);
   // Night air leaves the road slightly damp, so lamps and tail lights streak along it.
   light.uRain.value = rain ? 1 : 0;

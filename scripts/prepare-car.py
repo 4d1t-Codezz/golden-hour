@@ -56,9 +56,8 @@ def amg_gaps(p, low, high):
     The chase camera looks so flatly over the tail, the roof and the front wings that a gap across
     them is thinner than a pixel and breaks up into dashes. Those are closed.
     """
-    across_roof = .3 < abs(p.x) < .58 and .1 < p.y < .5 and p.z > .9
     on_wing = p.y < -.85 and abs(p.x) > (.6 if p.y < -1.15 else .65)
-    return 'CLOSED_GAP' if p.y > 1.4 or across_roof or on_wing else 'GAP'
+    return 'CLOSED_GAP' if p.y > 1.4 or p.z > .9 or on_wing else 'GAP'
 
 
 # The Koenigsegg comes as one mesh per material, so its loose parts are told apart by where they are.
@@ -181,7 +180,8 @@ CARS = {
             (r'/main', 'paint'),
             (r'^cube_0/.*/window', 'glass'),
             (r'^cube\.007.*/light', 'DRL'),
-            (r'^cube\.007.*/flash', 'HEADLIGHT_HOUSING'),
+            # Projectors.
+            (r'^cube\.007.*/flash', 'GLOSS_BLACK'),
             (r'/redlight', 'TAIL_LIGHT'),
             (r'^cube\.013.*/flash', 'BRAKE_LIGHT'),
             (r'^cube\.013.*/dark', 'LAMP'),
@@ -401,7 +401,7 @@ def to_car_space(tyre_points, wheelbase):
     return Matrix.Scale(scale, 4) @ Matrix.Translation((-middle_x, -(axle[True] + axle[False]) / 2, -ground))
 
 
-def fill_gaps(mesh, width=.009, raised=.0025):
+def fill_gaps(mesh, width=.012, raised=.0025):
     """
     Brings the dark strips between panels up to the paint and widens them: a true 5 mm gap is
     thinner than a pixel from the chase camera and breaks up into dashes.
@@ -421,23 +421,37 @@ def fill_gaps(mesh, width=.009, raised=.0025):
 
 
 def close_gaps(parts, depth=.02):
-    """Moves the floor of the channels to close up to the edges of the paint right above it."""
+    """Moves the floor of the channels to close up to the edges of the paint right above it, and shades it like that paint."""
     mesh, paint = parts['CLOSED_GAP'].data, parts['paint'].data
     edges = KDTree(len(paint.vertices))
     for v in paint.vertices:
         edges.insert(v.co, v.index)
     edges.balance()
+    surface = surface_tree([parts['paint']])
+    channels = mesh.copy()
     moved = set()
     for v in mesh.vertices:
         edge, _, distance = edges.find(v.co)
-        if distance < depth:
-            v.co = edge
+        # Along a straight edge the next corner of the paint may be far away.
+        spot = edge if distance < depth else surface.find_nearest(v.co, depth)[0]
+        if spot:
+            v.co = spot
             moved.add(v.index)
     # What borders on black trim instead of paint stays a gap; the walls of the rest have no height left.
     closed = {polygon.index for polygon in mesh.polygons if moved.issuperset(polygon.vertices)}
     open_part = mesh.copy()
     keep_faces(open_part, lambda face: face.index not in closed)
     keep_faces(mesh, lambda face: face.index in closed and face.calc_area() > 1e-9)
+    for polygon in mesh.polygons:
+        if polygon.normal.dot(surface.find_nearest(polygon.center)[1]) < 0:
+            polygon.flip()
+    mesh.update()
+    copy_normals(paint, mesh)
+    # The old channel stays below, in paint too: the strip does not share every corner with the panels
+    # beside it, and through a hairline crack the dark wheel arch would show.
+    keep_faces(channels, lambda face: face.index in closed)
+    channels.normals_split_custom_set([surface.find_nearest(channels.vertices[loop.vertex_index].co)[1] for loop in channels.loops])
+    merge(parts, 'CLOSED_GAP', channels)
     merge(parts, 'GAP', open_part)
     rename(parts, 'CLOSED_GAP', 'paint')
 
@@ -662,8 +676,17 @@ def blacken_bores(parts, reach=.3, depth=.12):
     Both ways are tried because some sources have their pipes inside out. Far in, all is black.
     """
     pipes = parts['EXHAUST']
-    tree = surface_tree([pipes])
     tip = max(v.co.y for v in pipes.data.vertices)
+    # In rings, or the soot would end in teeth as long as the triangles.
+    bm = bmesh.new()
+    bm.from_mesh(pipes.data)
+    for ring in range(1, 9):
+        cut = Vector((0, tip - depth * ring / 8, 0))
+        bmesh.ops.bisect_plane(bm, geom=[*bm.verts, *bm.edges, *bm.faces], plane_co=cut, plane_no=Vector((0, 1, 0)))
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    bm.to_mesh(pipes.data)
+    bm.free()
+    tree = surface_tree([pipes])
     inside = {polygon.index for polygon in pipes.data.polygons
               if polygon.center.y < tip - depth
               or all(tree.ray_cast(polygon.center + way * .0005, way, reach)[0] for way in (polygon.normal, -polygon.normal))}
@@ -678,7 +701,9 @@ def add_panel(parts, role, end, half_width, low, high, cut, proud=.006):
     paint = surface_tree([parts['paint']])
     out = Vector((0, end * proud, 0))
     rows = []
-    for z, half in ((low, half_width - cut), (low + cut, half_width), (high - cut, half_width), (high, half_width - cut)):
+    for step in range(13):
+        z = low + (high - low) * step / 12
+        half = half_width - max(0, cut - (z - low), cut - (high - z))
         spots = [paint.ray_cast(Vector((half * i / 6, end * 4, z)), Vector((0, -end, 0)))[0] for i in range(-6, 7)]
         # The panel's ends turn in to the paint, so it does not float.
         rows.append([spots[0], *(spot + out for spot in spots), spots[-1]])
