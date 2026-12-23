@@ -181,7 +181,8 @@ CARS = {
             (r'/main', 'paint'),
             (r'^cube_0/.*/window', 'glass'),
             (r'^cube\.007.*/light', 'DRL'),
-            (r'^cube\.007.*/flash', 'HEADLIGHT_HOUSING'),
+            # Projectors.
+            (r'^cube\.007.*/flash', 'GLOSS_BLACK'),
             (r'/redlight', 'TAIL_LIGHT'),
             (r'^cube\.013.*/flash', 'BRAKE_LIGHT'),
             (r'^cube\.013.*/dark', 'LAMP'),
