@@ -16,7 +16,7 @@ const SOUND_WALLS = [
   [-1, 24500, 25300], [1, 27300, 28200], [-1, 27700, 28700],
 ];
 
-const CONCRETE = 0x94928c;
+const CONCRETE = 0xa29f97;
 const STEEL = 0x9a9ea1;
 const POST = 0x8e9396;
 
