@@ -22,8 +22,6 @@ const PANORAMA_HEIGHT = 768;
 // lining next to the low sun is not clipped flat; 8-bit gamma encoding keeps the darker bases
 // precise anyway.
 const CLOUD_RANGE = 4.0;
-// Fraction of the sky (cumulus slab) that forms cloud; under 0.5 leaves a hazy, broken sky.
-
 // The bake is split into strips, each flushed on its own, so a slow GPU never sees one huge
 // draw that could trip the driver's watchdog.
 const BAKE_STRIPS = 8;
