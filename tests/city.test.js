@@ -77,6 +77,13 @@ test('new plots fill gaps on both sides without touching another building, a bri
   }
 });
 
+test('no two new plots in a row are of one kind', () => {
+  for (const side of [-1, 1]) {
+    const row = plan.lots.filter((lot) => lot.side === side).sort((a, b) => a.station - b.station);
+    for (const [i, lot] of row.slice(1).entries()) assert.notEqual(lot.kind, row[i].kind, `two of ${lot.kind} at ${Math.round(lot.station)} m`);
+  }
+});
+
 test('high-rises line the freeway through downtown without touching each other or a street', () => {
   const towers = plan.sites.filter(({ ring, height }) => {
     const at = track.project(...ring[0]);
