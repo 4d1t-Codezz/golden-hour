@@ -1,12 +1,11 @@
 export const release = {
-  version: '1.13.0',
-  title: 'Real City',
+  version: '1.14.0',
+  title: 'True Colours',
   notes: [
-    'Houston rebuilt: glass towers, brick offices, apartment blocks, parking garages and shops with real windows that light up from dusk.',
-    'New freeway: concrete and asphalt lanes, bridges with beams underneath, steel lamp posts, overhead signs, palms and trees.',
-    'New lighting. You can tell the colour of every car by day, at dusk and at night.',
-    'A real 720S replaces the old one, and the AMG Project ONE joins the garage.',
-    'Each car now has its own weight, power, gears, grip and engine sound.',
-    'Fixed the short freezes while driving.',
+    'The Corvette C8 joins the garage.',
+    'Every car starts in its own factory paint, and the garage remembers the paint of each one.',
+    'Smoother: each frame takes about a quarter less time, most of all in traffic and on Retina displays.',
+    'The road has darker wheel tracks, repairs, route shields and exit arrows, with message boards, power lines and lighting masts beside it.',
+    'Parked cars have wheels, doors and lamps, and the same kind of building no longer repeats side by side.',
   ],
 };

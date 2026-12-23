@@ -84,7 +84,7 @@ Rooms support six drivers including the host. The host chooses the weather and t
 
 ## Cars and handling
 
-The garage offers the GT3 RS, BMW M4 Competition, Aventador SVJ, 720S, AMG Project ONE, Corvette C8 and two Vela variants. They share one simulation of drivetrain, tyres and suspension. Each has its own weight, engine, gearing, tyres, aerodynamics and sound, set in `src/game/carSpecs.js` and `src/audio/engineLayouts.js`. `node scripts/roadTest.mjs` compares them with published figures. Choose a car from the garage list. Car selection saves automatically. Use **Save** for paint changes. The chase camera follows the car's heading with limited lateral movement. The 3D game includes synthesised engine audio and collision damage reports.
+The garage offers the GT3 RS, BMW M4 Competition, Aventador SVJ, 720S, AMG Project ONE, Corvette C8 and two Vela variants. They share one simulation of drivetrain, tyres and suspension. Each has its own weight, engine, gearing, tyres, aerodynamics and sound, set in `src/game/carSpecs.js` and `src/audio/engineLayouts.js`. `node scripts/roadTest.mjs` compares them with published figures. Each starts in its own factory paint, and the garage saves a livery per car. Choose a car from the garage list. Car selection saves automatically. Use **Save** for paint changes. The chase camera follows the car's heading with limited lateral movement. The 3D game includes synthesised engine audio and collision damage reports.
 
 The first launch of each version opens **What’s new**. The same notes are available from the title menu. Update the version and notes in `src/ui/release.js` for each release.
 
