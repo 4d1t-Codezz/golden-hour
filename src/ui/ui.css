@@ -1435,7 +1435,7 @@ body:has(.ui[data-mode="driving"]) .credit { display: none; }
 .ui-run {
   position:absolute; top:clamp(12px,2.6vh,28px); left:50%; transform:translateX(-50%);
   display:grid; justify-items:center; min-width:180px;
-  color:#fff; text-align:center; text-shadow:0 1px 10px #000c;
+  color:#fff; text-align:center; text-shadow:0 1px 3px #000e, 0 0 14px #000a;
 }
 .ui-score-row { display:flex; align-items:baseline; gap:14px; }
 .ui-score-row .ui-points { color:#fff; font-size:clamp(28px,3.6vw,46px); line-height:1.05; font-variant-numeric:tabular-nums; }

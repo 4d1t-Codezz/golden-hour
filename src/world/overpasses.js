@@ -12,7 +12,7 @@ const APPROACH = 75;
 /** Arch bridges: distance of the ties from the middle of the street, and depth of the beams between them. */
 const TIE = 7.3;
 const BEAM_DEPTH = 0.55;
-const CONCRETE = 0x99948a;
+const CONCRETE = 0x918f89;
 const GIRDER = 0x8c8880;
 const WALL = 0xa29b8c;
 const STEEL = 0x7b8084;

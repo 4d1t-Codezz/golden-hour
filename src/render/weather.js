@@ -46,9 +46,10 @@ export const DUSK_PHOTO = Object.freeze({
 });
 
 // Sunlight above the air and how much of it each unit of air mass takes away: blue first, so the
-// low sun turns gold and then red by itself.
-const SUN_ABOVE_AIR = [3.3, 3.15, 2.95];
-const AIR_EXTINCTION = [0.1, 0.17, 0.29];
+// low sun turns gold and then red by itself. The balance is that of a camera set to daylight: white
+// things in the noon sun come out white, not cream.
+const SUN_ABOVE_AIR = [3.2, 3.15, 3.32];
+const AIR_EXTINCTION = [0.1, 0.17, 0.31];
 const MOON = [0.01, 0.013, 0.023];
 // Mean radiance of the clear daytime sky as sky.js draws it, broken cloud included.
 const DAY_SKY = [0.23, 0.29, 0.43];

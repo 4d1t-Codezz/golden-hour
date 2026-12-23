@@ -96,3 +96,16 @@ test('at night low cloud throws the light of the city back down', () => {
   const glow = luminance(at(22, 'rain').sky) / luminance(at(22).sky);
   assert.ok(glow > 1.3 && glow < 2.5, `${glow.toFixed(2)} times the clear night`);
 });
+
+test('a white card in the sun is nearly white around noon and gold in the evening', () => {
+  const redOverBlue = (hour) => {
+    houstonLight({ hour, sky: 'clear' });
+    const [sun, sky] = [light.uSunColor.value, light.uSkyAmbient.value];
+    return (sun.r + sky.r) / (sun.b + sky.b);
+  };
+  // Linear light: 1.2 is some 9 % more red than blue on the screen, which still passes for white.
+  for (const hour of [11, 12.5, 14]) {
+    assert.ok(redOverBlue(hour) > 1 && redOverBlue(hour) < 1.2, `${hour}: ${redOverBlue(hour)}`);
+  }
+  assert.ok(redOverBlue(17.5) > 1.4, `${redOverBlue(17.5)}`);
+});
