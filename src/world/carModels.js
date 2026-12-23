@@ -1,12 +1,10 @@
 // The garage's cars, in the order it lists them. Everything that differs from car to car is here,
 // so adding one means adding its GLB to assets/car and an entry below:
 //   label    name in the garage and the credits
-//   file     GLB in assets/car, loaded when the car is first picked (the 911 is always loaded, and
-//            the Velas are built in code)
+//   file     GLB in assets/car, loaded when the car is first picked (the 911 is always loaded)
 //   exhaust  boost flame position in car space, metres: the tips sit at -x and +x
 //   plate    rear number plate, metres and radians: its size [width, height], the middle of its face
-//            at [y, z], its lean (positive tips the top forward) and how deep its mount is.
-//            The Velas have theirs in berlinetta.js
+//            at [y, z], its lean (positive tips the top forward) and how deep its mount is
 //   credit   the model's source, shown in the credits
 // car.js draws each mesh by its role: 'paint', 'accent', 'glass', 'lens' or a PART name. GLBs from
 // scripts/prepare-car.py are already in car space and name every material after its role. The
@@ -71,7 +69,7 @@ export const CAR_MODELS = Object.freeze({
       author: 'musiss',
       url: 'https://sketchfab.com/3d-models/porsche-911-gt3-rs-73a595bff7d5498fa1891c4a78787d26',
       licence: CC_BY,
-      changes: 'New materials, a lower wing and a registration plate. Both Vela variants use its wheels.',
+      changes: 'New materials, a lower wing and a registration plate.',
     },
   },
   m4: {
@@ -143,8 +141,6 @@ export const CAR_MODELS = Object.freeze({
       changes: 'New materials, wheel rig and cabin, simplified.',
     },
   },
-  sera: { label: 'Vela GT', exhaust: [0.34, 0.25, -2.26] },
-  corsa: { label: 'Vela Corsa', exhaust: [0.34, 0.25, -2.26] },
 });
 
 export const DEFAULT_CAR = 'gt3';

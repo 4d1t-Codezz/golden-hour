@@ -1,6 +1,7 @@
 // Player settings: plain data persisted in localStorage. Everything read back is sanitized
 // field by field, because an older build or a hand-edited value must never break start-up.
 import { QUALITY_TIERS } from '../core/quality.js';
+import { MUSIC_SOURCES } from '../music/musicPlayer.js';
 
 export const STORAGE_KEY = 'drive.settings.v1';
 export const FOV_RANGE = Object.freeze({ min: 35, max: 75, step: 1 });
@@ -15,6 +16,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   masterVolume: 0.8,
   engineVolume: 1,
   effectsVolume: 0.85,
+  // Where the music comes from: a key of MUSIC_SOURCES, or 'off'.
+  music: 'off',
   showStats: false,
 });
 
@@ -43,6 +46,7 @@ export function sanitizeSettings(input) {
     masterVolume: unit(source.masterVolume, d.masterVolume),
     engineVolume: unit(source.engineVolume, d.engineVolume),
     effectsVolume: unit(source.effectsVolume, d.effectsVolume),
+    music: Object.hasOwn(MUSIC_SOURCES, source.music) ? source.music : d.music,
     showStats: bool(source.showStats, d.showStats),
   };
 }

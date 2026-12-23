@@ -4,6 +4,7 @@ import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 import { SIGN_ALBEDO } from './citySigns.js';
 import { DETAIL_RANGE, SURFACE_METRES } from './facadeSurfaces.js';
 import { CELL_RANGE } from './facadeGeometry.js';
+import { MIRRORED_CLOUD_LOD } from './sky.js';
 import { CAR_PART, CAR_PART_SPAN, FINISH, RECORD_TEXELS, RECORD_TEXTURE_WIDTH } from './facadeRecords.js';
 
 /** Metres; cityLots.js stands cars and lamps on the same grid. */
@@ -131,7 +132,7 @@ vec3 skyLight(vec3 dir) {
   vec3 sky = mix(hazeColor(dir), body * mix(1.0, 0.12, night), clearAir);
   if (uPass == PASS_MAIN) {
     float turn = atan(dir.x, dir.z) / (2.0 * PI);
-    vec4 clouds = textureLod(uCloudMap, vec2(turn + 0.5, sqrt(asin(min(elevation, 1.0)) / (0.5 * PI))), 0.0);
+    vec4 clouds = textureLod(uCloudMap, vec2(turn + 0.5, sqrt(asin(min(elevation, 1.0)) / (0.5 * PI))), ${MIRRORED_CLOUD_LOD.toFixed(1)});
     float cover = clouds.a * smoothstep(0.0, 0.07, elevation);
     sky = mix(sky, pow(clouds.rgb, vec3(2.2)) * 4.0 / max(clouds.a, 0.05) * mix(1.0, 0.3, uNight), cover);
     if (uDuskPhoto > 0.0) {

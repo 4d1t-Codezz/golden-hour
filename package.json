@@ -26,6 +26,7 @@
     },
     "files": [
       "desktop/*.js",
+      "desktop/*.cjs",
       "package.json",
       "!node_modules"
     ],
@@ -54,7 +55,10 @@
       ],
       "category": "public.app-category.racing-games",
       "identity": "-",
-      "hardenedRuntime": false
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "NSAppleEventsUsageDescription": "Golden Hour shows the song you are playing and lets you skip, pause and change the volume of your music while you drive."
+      }
     },
     "win": {
       "target": [

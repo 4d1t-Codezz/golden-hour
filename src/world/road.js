@@ -322,11 +322,11 @@ void main() {
     vec2 right = vec2(-vTravel.y, vTravel.x);
     vec3 roadNormal = vec3(dot(n.xz, right), n.y, dot(n.xz, vTravel));
     // A wet road throws the dipped beams forward, away from the driver, so their pool looks dimmer.
-    vec3 light = vec3(1.6,1.72,1.86)*beam*uNight*(1.-.35*uRain) + streetLight(vec3(across, 0.0, along), roadNormal, vBuild.z)*openSky;
+    vec3 light = DIPPED_BEAM*beam*uNight*(1.-.35*uRain) + streetLight(vec3(across, 0.0, along), roadNormal, vBuild.z)*openSky;
     // The markers throw the dipped beams straight back, and so do the glass beads in the paint until
     // water covers them.
     color += vec3(.84,.89,.96)*lens*beam*6.5*uNight;
-    color += albedo*vec3(1.6,1.72,1.86)*beam*uNight*paint*2.4*(1.+1.2*p.stone)*(1.-.85*max(puddle, uRain*openSky));
+    color += albedo*DIPPED_BEAM*beam*uNight*paint*2.4*(1.+1.2*p.stone)*(1.-.85*max(puddle, uRain*openSky));
     color += albedo*light + light*.021*(.12 + .88*(1.-roughness))*(.25 + .75*puddle);
     if (uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), false, n, viewDir, along, across, streakRoughness, f0) * uNight * openSky * (1. + 1.2 * uRain);
   }

@@ -84,7 +84,7 @@ Rooms support six drivers including the host. The host chooses the weather and t
 
 ## Cars and handling
 
-The garage offers the GT3 RS, BMW M4 Competition, Aventador SVJ, 720S, AMG Project ONE, Corvette C8, Ferrari 488 GTB and two Vela variants. They share one simulation of drivetrain, tyres and suspension. Each has its own weight, engine, gearing, tyres, aerodynamics and sound, set in `src/game/carSpecs.js` and `src/audio/engineLayouts.js`. `node scripts/roadTest.mjs` compares them with published figures. Each starts in its own factory paint, and the garage saves a livery per car. Choose a car from the garage list. Car selection saves automatically. Use **Save** for paint changes. The chase camera follows the car's heading with limited lateral movement. The 3D game includes synthesised engine audio and collision damage reports.
+The garage offers the GT3 RS, BMW M4 Competition, Aventador SVJ, 720S, AMG Project ONE, Corvette C8 and Ferrari 488 GTB. They share one simulation of drivetrain, tyres and suspension. Each has its own weight, engine, gearing, tyres, aerodynamics and sound, set in `src/game/carSpecs.js` and `src/audio/engineLayouts.js`. `node scripts/roadTest.mjs` compares them with published figures. Each starts in its own factory paint, and the garage saves a livery per car. Choose a car from the garage list. Car selection saves automatically. Use **Save** for paint changes. The chase camera follows the car's heading with limited lateral movement. The 3D game includes synthesised engine audio and collision damage reports.
 
 The first launch of each version opens **What’s new**. The same notes are available from the title menu. Update the version and notes in `src/ui/release.js` for each release.
 
@@ -119,12 +119,21 @@ To publish installers, set the same version in `package.json` and `src/ui/releas
 | Damage report | Tab | View / Select |
 | Menu navigation | Arrows, Enter, Esc | D-pad, A, B |
 | Toggle driving HUD | H | |
+| Music: play or pause | M | D-pad up |
+| Music: next / previous song | N / B | D-pad right / left |
 | Performance stats | F3 | |
 | Graphics quality | 1–4 | |
 
 Press a controller button after opening the page so the browser can detect it. Controllers rumble on crashes and scrapes where the pad and browser support it. Touch controls support steering and pedals simultaneously. Hold the brake after stopping to reverse. Speeds are shown in mph. Boost consumes the HUD reserve and recharges when released. In 3D, boost adds exhaust flames and motion lines at the sides of the screen.
 
 ![BMW M4 during a boost on I-10](screenshots/m4-boost-1.4.jpg)
+
+## Music
+
+The glass card in the top right corner shows the song, its artist and its cover, with previous, play and next. Click the cover to set the volume and to choose where the music comes from. The game's own sound steps back a little while a song plays.
+
+- **Spotify and Apple Music (Mac app):** the game shows and controls the app that is already on your Mac. There is no login and no account link; only the cover picture is fetched, from Spotify's image server. The first time, macOS asks whether Golden Hour may control Spotify: choose **Allow**. If you refused, turn it on in System Settings › Privacy & Security › Automation. macOS may ask again after an update of the game.
+- **My songs (everywhere):** choose music files from your computer. They play in random order and stay on your device.
 
 ## Rendering and assets
 
@@ -139,7 +148,7 @@ The stone meshes and split wheel spokes are checked in. To regenerate them, run 
 ## Credits
 
 - Surface photos, the sky panorama and the source models of the broadleaf trees are from [Poly Haven](https://polyhaven.com/) under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
-- Car model: ["Porsche 911 Gt3 Rs"](https://sketchfab.com/3d-models/porsche-911-gt3-rs-73a595bff7d5498fa1891c4a78787d26) by musiss, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its materials were replaced and its meshes merged for this renderer. The touring setup lowers and narrows the wing and adds a registration plate. Both original Vela bodies reuse the wheel assemblies.
+- Car model: ["Porsche 911 Gt3 Rs"](https://sketchfab.com/3d-models/porsche-911-gt3-rs-73a595bff7d5498fa1891c4a78787d26) by musiss, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its materials were replaced and its meshes merged for this renderer. The touring setup lowers and narrows the wing and adds a registration plate.
 - BMW M4 adapted from [2021 BMW M4 Competition](https://sketchfab.com/3d-models/2021-bmw-m4-competition-d3f07b471d9f4a2c9a2acf79d88a3645) by Ricy, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), for noncommercial use. New materials and wheel rig, rounded body, hidden parts removed. The description calls it a free download for educational purposes only; asked on the page about use in a game, the author answered on 2 August 2026: “the use of it as it is can be used for free or educational purposes”. A paid product would need their permission and BMW’s.
 - The M4 in traffic is adapted from [BMW M4 Competition M Package](https://sketchfab.com/3d-models/bmw-m4-competition-m-package-5c0a2dafb1ad408d9fc9eeef9aee531b) by SRT Performance, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Uses the [web-optimized GLB](https://github.com/lukaizj/car-mod-saas/blob/main/public/models/ATTRIBUTION.md) with new materials and wheel rig.
 - Aventador SVJ adapted from [Aventador SVJ Black-Ghost](https://sketchfab.com/3d-models/aventador-svj-black-ghosttm-412e5ba4c1264a4fab97660ebc0695a4) by SDC Performance via [BlackCube’s revision](https://sketchfab.com/3d-models/lamborghini-aventador-2263b49846d840618046538012720c59). Golden Hour adapts the materials and wheel rig. The original model is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) and this asset is for noncommercial use.

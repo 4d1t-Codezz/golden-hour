@@ -4,6 +4,7 @@ import { Vector3, Vector4 } from 'three';
 import {
   LAMP_COLOR_GLSL,
   LAMP_COUNT,
+  ONCOMING_LAMPS,
   STREET_LAMPS,
   lampColors,
   nearestLamps,
@@ -65,10 +66,19 @@ test('missing lamps give no light', () => {
 });
 
 test('traffic finds the lamps ahead of it whichever way it drives', () => {
-  const { spacing } = STREET_LAMPS;
-  assert.deepEqual(streetLampFrame({ s: 3 * spacing + 10, lateral: 3.7, dir: 1 }), { ahead: spacing - 10, across: 3.7, next: 4 * spacing, behind: 3 * spacing });
-  // Against the road the next lamp is the one behind that station, and left and right swap.
-  assert.deepEqual(streetLampFrame({ s: 3 * spacing + 10, lateral: -19.5, dir: -1 }), { ahead: 10, across: 19.5, next: 3 * spacing, behind: 4 * spacing });
+  const { spacing, lateral: row } = STREET_LAMPS;
+  const s = 3 * spacing + 10;
+  /** The lanterns around a vehicle, back in the road's own frame. */
+  const around = (lateral, dir) => {
+    const { ahead, right, gap, next, behind } = streetLampFrame({ s, lateral, dir });
+    const rows = [right, right - gap].map((toLantern) => Number((lateral + dir * toLantern).toFixed(6)));
+    return { ahead, rows: rows.sort((a, b) => a - b), next, behind };
+  };
+  assert.deepEqual(around(3.7, 1), { ahead: spacing - 10, rows: [-row, row], next: 4 * spacing, behind: 3 * spacing });
+  // Against the road the next lamp is the one behind that station.
+  assert.deepEqual(around(3.7, -1), { ahead: 10, rows: [-row, row], next: 3 * spacing, behind: 4 * spacing });
+  // Beyond the median the second arms of its posts are nearer than the row across the road.
+  assert.deepEqual(around(-19.5, -1), { ahead: 10, rows: [ONCOMING_LAMPS, -row], next: 3 * spacing, behind: 4 * spacing });
 });
 
 const track = createHoustonTrack();

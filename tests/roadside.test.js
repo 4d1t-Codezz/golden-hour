@@ -21,7 +21,7 @@ const CHORD = 0.15;
 /** Taller than any vehicle, box trucks included. */
 const HEADROOM = 4.9;
 
-/** Every vertex of every part of a finished kit, in world space, with the part's name. */
+/** Every vertex of every part of a finished kit, in world space, with the part's name and its finish. */
 function* vertices(kit) {
   const group = kit.finish();
   group.updateMatrixWorld(true);
@@ -30,11 +30,11 @@ function* vertices(kit) {
   const meshes = [];
   group.traverse((object) => object.isInstancedMesh && meshes.push(object));
   for (const mesh of meshes) {
-    const { position } = mesh.geometry.attributes;
+    const { position, finish } = mesh.geometry.attributes;
     for (let i = 0; i < mesh.count; i++) {
       mesh.getMatrixAt(i, matrix);
       matrix.premultiply(mesh.matrixWorld);
-      for (let v = 0; v < position.count; v++) yield { name: mesh.name, point: point.fromBufferAttribute(position, v).applyMatrix4(matrix) };
+      for (let v = 0; v < position.count; v++) yield { name: mesh.name, finish: finish.getX(v), point: point.fromBufferAttribute(position, v).applyMatrix4(matrix) };
     }
   }
 }
@@ -76,9 +76,31 @@ test('barriers and bridge parapets know their own height, where rain starts to r
 
 test('barriers, lamp posts and walls leave the road and its ramps clear', () => {
   const kit = createRoadsideKit();
-  const lamps = buildFreewaySides(track, kit, []);
-  assert.ok(lamps.length > 1000);
+  buildFreewaySides(track, kit, []);
   assertRoadClear(kit);
+});
+
+test('every street lamp shines from a lens on a post, over our lanes and over the oncoming ones', () => {
+  const kit = createRoadsideKit();
+  const { lamps, oncomingLamps } = buildFreewaySides(track, kit, []);
+  // Lens corners by the square metre they are in, so that each lamp looks only around itself.
+  const corners = new Map();
+  const cell = (x, z) => `${Math.floor(x)},${Math.floor(z)}`;
+  for (const { finish, point } of vertices(kit)) {
+    if (finish !== FINISH.LENS) continue;
+    const key = cell(point.x, point.z);
+    corners.set(key, [...(corners.get(key) ?? []), point.clone()]);
+  }
+  const lensAt = (lamp) => [-1, 0, 1].some((dx) => [-1, 0, 1].some((dz) => corners.get(cell(lamp.x + dx, lamp.z + dz))?.some((corner) => corner.distanceTo(lamp) < 0.6)));
+  for (const [positions, over] of [[lamps, (lateral, s) => Math.abs(lateral) < HALF_ROAD + exitWidthAt(s)], [oncomingLamps, (lateral) => lateral > ONCOMING[0] && lateral < -HALF_ROAD]]) {
+    assert.ok(positions.length > 1000);
+    for (let i = 0; i < positions.length; i += 3) {
+      const lamp = new THREE.Vector3(...positions.slice(i, i + 3));
+      const { s, lateral } = track.project(lamp.x, lamp.z);
+      assert.ok(over(lateral, s), `a lamp ${lateral.toFixed(1)} m from the middle at ${s.toFixed(0)}`);
+      assert.ok(lensAt(lamp), `no lens for the lamp at ${s.toFixed(0)}`);
+    }
+  }
 });
 
 test('bridges span the road and its ramps with room for trucks', () => {

@@ -9,6 +9,8 @@ import { rectangle } from './planShapes.js';
  */
 
 export const GROUND = -0.4;
+/** What dirt and shade leave of a wall's colour on average. The patch between loose letters has to match it. */
+const WEATHERED = 0.93;
 /** A wall shorter than this share of a bay stays blank instead of holding a squeezed window. */
 const SHORTEST_BAY = 0.62;
 
@@ -85,7 +87,7 @@ export const alongEdge = ([a, b], metres, out = 0) => {
 
 /** One of `signs` just off a wall of the colour `behind`, centred at `middle` metres along the edge. `glow` is its brightness at night. Returns the sign. */
 export function wallSign(build, edge, middle, width, y, signs, behind, glow) {
-  const { sign, board } = signOn(behind, signs, build.random);
+  const { sign, board } = signOn(behind.map((share) => share * WEATHERED), signs, build.random);
   const record = build.add({ finish: FINISH.SIGN, wall: board, scale: glow });
   const height = width / sign.aspect;
   const a = alongEdge(edge, middle - width / 2, 0.18);

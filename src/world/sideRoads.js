@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { oncomingHeightAt } from '../game/traffic.js';
 import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 import { EXIT_LENGTH, HOUSTON_EXITS, exitWidthAt } from './houstonExits.js';
@@ -119,7 +120,7 @@ export function createSideRoads(track) {
         const width = right - left;
         for (const [edge, across] of [[left, 0], [right, width]]) {
           const p = track.lanePose(s, edge);
-          const y = kind === KIND.RAMP ? p.y + 0.007 : Math.max(0.05, track.roadHeightAt(s) * 0.15);
+          const y = kind === KIND.RAMP ? p.y + 0.007 : oncomingHeightAt(track, s);
           data.position.push(p.x, y, p.z);
           data.uv.push(across, s);
           data.travel.push(Math.sin(p.heading), Math.cos(p.heading));
