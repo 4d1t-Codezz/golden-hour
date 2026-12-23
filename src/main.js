@@ -974,6 +974,12 @@ async function main() {
   ui.setLoadingProgress(0.75, 'Loading car');
   await carModel.ready;
   await selectCar(ui.model).catch(error => console.warn("Could not load saved car", error));
+  // Prepare every shader now. One that first came into view while driving would freeze that frame:
+  // the last line makes three.js do its first-use checks here too, which wait for the GPU.
+  renderer.setRenderTarget(sceneTargets[0]);
+  await renderer.compileAsync(scene, camera);
+  renderer.setRenderTarget(null);
+  for (const program of renderer.info.programs) program.getUniforms();
   ui.setLoadingProgress(1, 'Ready');
   // ?debug skips the menus so scripted checks and screenshots start on the road.
   ui.finishLoading(debugMode ? null : 'title');
