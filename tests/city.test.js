@@ -187,6 +187,24 @@ test('a building keeps its walls and its outline when its small parts are left o
   assert.ok(small > 0.4 * (small + shape), `only ${small} of ${small + shape} quads are left out`);
 });
 
+test('the sun does not shine through the floors of balconies', () => {
+  const site = plan.sites.find(({ look, near }) => look === 'apartments' && near);
+  const { geometry } = raised(site);
+  const { position, facing } = geometry.arrays;
+  const level = { up: [], down: [] };
+  for (let quad = 0; quad < geometry.quads; quad++) {
+    const side = facing[quad * 16 + 1];
+    if (Math.abs(side) < 100) continue;
+    const middle = [0, 1, 2].map((axis) => [0, 1, 2, 3].reduce((sum, corner) => sum + position[(quad * 4 + corner) * 3 + axis] / 4, 0));
+    level[side > 0 ? 'up' : 'down'].push(middle);
+  }
+  assert.ok(level.down.length > 10, 'the block has balconies');
+  for (const [x, y, z] of level.down) {
+    const covered = level.up.some((up) => Math.hypot(up[0] - x, up[2] - z) < 0.1 && up[1] > y && up[1] < y + 0.6);
+    assert.ok(covered, `a surface ${y.toFixed(1)} m up is only there from below`);
+  }
+});
+
 test('the parked cars and small parts of the city are only drawn near the camera', () => {
   const tile = (x, reach) => {
     const geometry = new FacadeGeometry(1);

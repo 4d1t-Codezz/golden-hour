@@ -120,7 +120,10 @@ function balconies(build, walls, base, top) {
         const y = base + level * storey;
         geometry.band(d, c, y - 0.16, y + 0.06, slabs);
         for (const [from, to] of [[d, c], [a, d], [c, b]]) geometry.band(from, to, y + 0.06, y + 1.08, rails);
-        geometry.cap(oriented([a, b, c, d]), y - 0.16, slabs, false);
+        const floor = oriented([a, b, c, d]);
+        geometry.cap(floor, y - 0.16, slabs, false);
+        // Hardly ever seen, but without it the sun shines through on to the wall below.
+        geometry.cap(floor, y + 0.06, slabs);
       }
     }
   }

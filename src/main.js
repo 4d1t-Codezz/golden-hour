@@ -851,7 +851,7 @@ async function main() {
       const forwardZ = Math.cos(car.heading);
       vegetation.update(car.x, car.z, forwardX, forwardZ);
       forest.update(car.x, car.z, forwardX, forwardZ);
-      measurePass('shadow tile', '1024²', () =>
+      measurePass('shadow tile', '2048²', () =>
         shadows.update(scene, car.x + forwardX * SHADOW_FOCUS_AHEAD, car.z + forwardZ * SHADOW_FOCUS_AHEAD, dt, car.y),
       );
       const probeFaces = PROBE_FACES_PER_FRAME_BY_TIER[tierKey];

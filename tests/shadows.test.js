@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { shadowCameraFrame, ShadowTileRotation, createShadowAtlas } from '../src/render/shadows.js';
+import { TILE_SIZE, shadowCameraFrame, ShadowTileRotation, createShadowAtlas } from '../src/render/shadows.js';
 import { sharedUniforms, PASS } from '../src/render/sharedLighting.js';
 
 const LOW_SUN = sharedUniforms.uSunDir.value.clone();
@@ -47,8 +47,8 @@ test('shadow frame is an orthonormal basis looking down the sun ray', () => {
 test('shadow frame centre is snapped to the texel grid near the focus', () => {
   const a = shadowCameraFrame(LOW_SUN, 100, 50);
   const focus = new THREE.Vector3(100, 0, 50);
-  const texelX = (2 * a.halfWidth) / 1024;
-  const texelY = (2 * a.halfHeight) / 1024;
+  const texelX = (2 * a.halfWidth) / TILE_SIZE;
+  const texelY = (2 * a.halfHeight) / TILE_SIZE;
 
   // Whole-texel offsets across the light plane keep caster rasterisation identical between tiles.
   const offTexelGrid = (value, texel) => Math.abs(value / texel - Math.round(value / texel));
@@ -62,7 +62,7 @@ test('shadow frame centre is snapped to the texel grid near the focus', () => {
 test('shadow frame centres on an elevated focus, so a road high in the hills stays in the tile', () => {
   const frame = shadowCameraFrame(LOW_SUN, 40, -30, 84);
   const focus = new THREE.Vector3(40, 84, -30);
-  const texelY = (2 * frame.halfHeight) / 1024;
+  const texelY = (2 * frame.halfHeight) / TILE_SIZE;
   assert.ok(Math.abs(focus.dot(frame.up) - frame.center.dot(frame.up)) <= texelY / 2 + 1e-9);
   assert.ok(Math.abs(focus.dot(frame.toSun) - frame.center.dot(frame.toSun)) < 1e-6);
 });
@@ -123,13 +123,22 @@ test('atlas renders on first update, then only after 25 m of travel and a finish
 
   assert.equal(atlas.update(scene, 10, 0, 0.016), false);
   assert.equal(atlas.update(scene, 26, 0, 0.016), true);
-  assert.equal(renderer.calls[1].viewportX, 1024, 'second render goes to the other tile');
+  assert.equal(renderer.calls[1].viewportX, TILE_SIZE, 'second render goes to the other tile');
   assert.equal(sharedUniforms.uShadowFade.value, 0);
 
   // Still fading: a further 25 m is deferred rather than dropped.
   assert.equal(atlas.update(scene, 60, 0, 0.1), false);
   assert.equal(atlas.update(scene, 60, 0, 0.5), true);
   assert.equal(renderer.calls[2].viewportX, 0);
+});
+
+test('no shadows are drawn by moonlight, and the sun has fresh ones as soon as it is back', (t) => {
+  t.after(() => (sharedUniforms.uNight.value = 0));
+  const atlas = createShadowAtlas(recordingRenderer());
+  sharedUniforms.uNight.value = 1;
+  for (let z = 0; z <= 200; z += 25) assert.equal(atlas.update(new THREE.Scene(), 0, z, 1), false);
+  sharedUniforms.uNight.value = 0.9;
+  assert.equal(atlas.update(new THREE.Scene(), 0, 200, 1), true);
 });
 
 test('shadow matrix maps the focus to the tile centre with depth inside the range', () => {

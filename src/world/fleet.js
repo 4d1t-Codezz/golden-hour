@@ -7,7 +7,7 @@ import { COMMERCIAL_LAMPS, createTruckGeometry, createVanGeometry } from './comm
 import { createTyre } from './tyre.js';
 import { detailLevels, levelAt } from './vehicleDetail.js';
 import { STREET_LAMPS, streetLampFrame } from '../render/nightLights.js';
-import { LAYER, LIGHTING_GLSL, sharedUniforms, withShared } from '../render/sharedLighting.js';
+import { LAYER, LIGHTING_GLSL, MOONLIT, sharedUniforms, withShared } from '../render/sharedLighting.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
 
 // The coupe shares the drivable M4's source model: a decimated copy lost panels and mixed paint
@@ -542,8 +542,7 @@ export async function createFleet(probe, track) {
     contacts.count = 0;
     sunShadows.count = 0;
     glows.count = 0;
-    // Moonlight is too faint for its shadows to show.
-    const sunny = sharedUniforms.uNight.value < 0.99;
+    const sunny = sharedUniforms.uNight.value < MOONLIT;
     let markerCount = 0;
     for (const sprite of markers) sprite.visible = false;
     for (const car of cars) {
