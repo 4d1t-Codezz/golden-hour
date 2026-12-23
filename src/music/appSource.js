@@ -1,5 +1,5 @@
-// While the slider moves, the app is told the volume this often at most.
-const VOLUME_INTERVAL = 150;
+// While a slider moves, the app is told its value this often at most.
+const SLIDER_INTERVAL = 150;
 // A music app says nothing when it has started, so it is asked until it answers.
 const OPENING_INTERVAL = 1500;
 const OPENING_ATTEMPTS = 14;
@@ -12,8 +12,6 @@ export function createAppSource({ desktop, app, changed }) {
   let connected = false;
   let running = false;
   let latest = 0;
-  let volumeTimer = null;
-  let nextVolume = null;
 
   async function send(action, value, sayClosed = true) {
     const request = ++latest;
@@ -26,13 +24,23 @@ export function createAppSource({ desktop, app, changed }) {
     else changed({ status: state.title ? 'ready' : 'silent', ...state });
   }
 
-  function sendVolume() {
-    volumeTimer = null;
-    if (nextVolume === null) return;
-    send('volume', nextVolume);
-    nextVolume = null;
-    volumeTimer = setTimeout(sendVolume, VOLUME_INTERVAL);
+  /** Sends the first value at once and then the newest one after each interval. */
+  function limited(action) {
+    let timer = null;
+    let waiting = null;
+    function sendWaiting() {
+      timer = null;
+      if (waiting === null) return;
+      send(action, waiting);
+      waiting = null;
+      timer = setTimeout(sendWaiting, SLIDER_INTERVAL);
+    }
+    return (value) => {
+      waiting = value;
+      if (timer === null) sendWaiting();
+    };
   }
+  const sliders = { volume: limited('volume'), seek: limited('seek') };
 
   desktop.onChange((changedApp) => {
     if (connected && changedApp === app) send('read');
@@ -56,9 +64,8 @@ export function createAppSource({ desktop, app, changed }) {
       }
     },
     send(action, value) {
-      if (action !== 'volume') return send(action);
-      nextVolume = value;
-      if (volumeTimer === null) sendVolume();
+      if (sliders[action]) sliders[action](value);
+      else send(action);
     },
   };
 }

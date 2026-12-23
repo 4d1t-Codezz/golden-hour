@@ -1,4 +1,5 @@
 import { MUSIC_SOURCES, songPosition } from '../music/musicPlayer.js';
+import { formatMinutes } from './format.js';
 import { button, el, segmented, slider } from './widgets.js';
 
 const ICONS = {
@@ -6,6 +7,7 @@ const ICONS = {
   pause: 'M7 4h3.2c.5 0 .8.3.8.8v14.4c0 .5-.3.8-.8.8H7c-.5 0-.8-.3-.8-.8V4.8c0-.5.3-.8.8-.8zm6.8 0H17c.5 0 .8.3.8.8v14.4c0 .5-.3.8-.8.8h-3.2c-.5 0-.8-.3-.8-.8V4.8c0-.5.3-.8.8-.8z',
   next: 'M3 6.3v11.4c0 .8.9 1.3 1.6.8l7.4-5v4.2c0 .8.9 1.3 1.6.8l8.3-5.7c.6-.4.6-1.2 0-1.6l-8.3-5.7c-.7-.5-1.6 0-1.6.8v4.2l-7.4-5C3.9 5 3 5.5 3 6.3z',
   previous: 'M21 6.3v11.4c0 .8-.9 1.3-1.6.8l-7.4-5v4.2c0 .8-.9 1.3-1.6.8l-8.3-5.7c-.6-.4-.6-1.2 0-1.6l8.3-5.7c.7-.5 1.6 0 1.6.8v4.2l7.4-5c.7-.5 1.6 0 1.6.8z',
+  speaker: 'M3 9.6v4.8c0 .5.4.9.9.9h3.3l4.5 3.9c.6.5 1.5.1 1.5-.7V5.5c0-.8-.9-1.2-1.5-.7L7.2 8.7H3.9c-.5 0-.9.4-.9.9zm12.6-1.5a.9.9 0 0 1 1.3 0 5.5 5.5 0 0 1 0 7.8.9.9 0 0 1-1.3-1.3 3.7 3.7 0 0 0 0-5.2.9.9 0 0 1 0-1.3zm2.6-2.6a.9.9 0 0 1 1.3 0 9.2 9.2 0 0 1 0 13 .9.9 0 0 1-1.3-1.3 7.4 7.4 0 0 0 0-10.4.9.9 0 0 1 0-1.3z',
   note: 'M9 17.5V6.2c0-.5.3-.9.8-1l8-1.7c.6-.1 1.2.3 1.2 1v10.7a2.9 2.9 0 1 1-1.8-2.7V8.3l-6.4 1.4v7.8A2.9 2.9 0 1 1 9 17.5z',
 };
 const icon = (name) => el('span', { class: 'ui-music-icon', 'aria-hidden': 'true', html: `<svg viewBox="0 0 24 24"><path d="${ICONS[name]}"/></svg>` });
@@ -74,7 +76,23 @@ export function createMusicCard({ player, onSource, onToast }) {
     control('previous', 'Previous song', () => player.previous()), playButton, control('next', 'Next song', () => player.next()));
   const actionButton = button('', act, { variant: 'ui-music-action' });
 
+  // Only the open card shows the times, so only then does anything run once a second.
+  const elapsed = el('output', { class: 'ui-slider-value' });
+  let clock = null;
+  const place = slider({ min: 0, max: 1, step: 0.001, stride: 0.05, value: 0, label: 'Place in the song',
+    format(fraction) {
+      const duration = state.duration ?? 0;
+      elapsed.textContent = formatMinutes(fraction * duration);
+      return `−${formatMinutes((1 - fraction) * duration)}`;
+    },
+    // A drag moves the song when it is let go; the keyboard moves it at once.
+    onInput: (fraction) => place.element.querySelector(':active') || player.seek(fraction * state.duration),
+  });
+  place.element.prepend(elapsed);
+  place.element.classList.add('ui-music-place');
+  place.element.addEventListener('change', (event) => player.seek(Number(event.target.value) * state.duration));
   const volume = slider({ min: 0, max: 1, step: 0.01, value: 0.8, format: (value) => `${Math.round(value * 100)}%`, onInput: (value) => player.setVolume(value), label: 'Music volume' });
+  volume.element.prepend(icon('speaker'));
   const sourceChoice = segmented(
     [...player.available.map((key) => ({ value: key, label: MUSIC_SOURCES[key].label })), { value: 'off', label: 'Off' }],
     'off', (value) => onSource(value), 'Play music from');
@@ -87,7 +105,7 @@ export function createMusicCard({ player, onSource, onToast }) {
   });
   const chooseButton = button('Choose songs', () => picker.click());
   const hint = el('p', { class: 'ui-music-hint', text: player.available.includes('spotify') ? '' : 'Spotify works in the Mac app.' });
-  const more = el('div', { class: 'ui-music-more' }, el('div', {}, volume.element, sourceChoice.element, chooseButton, hint));
+  const more = el('div', { class: 'ui-music-more' }, el('div', {}, place.element, volume.element, sourceChoice.element, chooseButton, hint));
 
   const element = el('section', { class: 'ui-music', 'aria-label': 'Music' }, tint,
     el('div', { class: 'ui-music-main' }, coverButton, song, keys, actionButton), more, picker);
@@ -107,6 +125,7 @@ export function createMusicCard({ player, onSource, onToast }) {
     element.classList.toggle('is-open', open);
     coverButton.setAttribute('aria-expanded', String(open));
     more.inert = !open;
+    runClock();
   }
 
   function setCover(url) {
@@ -153,6 +172,17 @@ export function createMusicCard({ player, onSource, onToast }) {
     progress.animate([{ transform: `scaleX(${position / duration})` }, { transform: 'scaleX(1)' }], { duration: (duration - position) * 1000, fill: 'forwards' });
   }
 
+  function showPlace() {
+    if (state.duration && !place.element.querySelector(':active')) place.set(songPosition(state, performance.now()) / state.duration);
+  }
+
+  function runClock() {
+    clearInterval(clock);
+    place.element.hidden = !state.duration;
+    showPlace();
+    clock = open && state.playing && state.duration ? setInterval(showPlace, 1000) : null;
+  }
+
   function render(next) {
     state = next;
     const ready = state.status === 'ready';
@@ -172,6 +202,7 @@ export function createMusicCard({ player, onSource, onToast }) {
     chooseButton.hidden = state.source !== 'files';
     sourceChoice.set(state.source ?? 'off');
     runProgress();
+    runClock();
     const key = ready ? `${state.title}\n${state.artist}` : null;
     if (key && key !== songKey) announceSong();
     songKey = key;

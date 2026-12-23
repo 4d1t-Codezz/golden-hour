@@ -18,6 +18,7 @@ function fakeDesktop(initial = {}) {
       if (action === 'toggle') app.playing = !app.playing;
       if (action === 'next') app.title = 'Two';
       if (action === 'volume') app.volume = value;
+      if (action === 'seek') app.position = value;
       return { ...app };
     },
     open: (key) => calls.push([key, 'open']),
@@ -218,4 +219,37 @@ test('the position runs on while a song plays and stops at its end', () => {
   assert.equal(songPosition(state, 3000), 12);
   assert.equal(songPosition({ ...state, playing: false }, 3000), 10);
   assert.equal(songPosition(state, 1e6), 60);
+});
+
+test('moves within the song, in a music app and in the own files alike', async () => {
+  const mac = createMusicPlayer({ desktop: fakeDesktop() });
+  mac.select('spotify');
+  await settle();
+  mac.seek(42);
+  await settle();
+  assert.equal(mac.state.position, 42);
+  mac.seek(500);
+  await settle();
+  assert.equal(mac.state.position, 100, 'never beyond the end');
+
+  const { audio, player } = filePlayer([song('One')]);
+  player.select('files');
+  await settle();
+  audio.duration = 200;
+  audio.dispatchEvent(new Event('durationchange'));
+  player.seek(42);
+  assert.equal(audio.currentTime, 42);
+});
+
+test('holding a key on the song bar asks the app only now and then, and ends at the last place', async () => {
+  const desktop = fakeDesktop();
+  const player = createMusicPlayer({ desktop });
+  player.select('spotify');
+  await settle();
+  for (let seconds = 10; seconds <= 60; seconds += 10) player.seek(seconds);
+  player.setVolume(0.3);
+  await wait(200);
+  const sent = (action) => desktop.calls.filter((call) => call[1] === action).map((call) => call[2]);
+  assert.deepEqual(sent('seek'), [10, 60]);
+  assert.deepEqual(sent('volume'), [0.3], 'the volume does not wait for the song bar');
 });
