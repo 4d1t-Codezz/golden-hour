@@ -271,7 +271,9 @@ void main() {
   float reflectWeight = envBRDF(f0, roughness, NdotV) * mix(mix(0.62, 0.95, uRain * openSky), 0.95, puddle);
 
   vec3 reflected = reflect(-viewDir, n);
-  vec3 reflection = analyticSkyReflection(reflected) * openSky;
+  // The car hides what the road would mirror beyond it. The mirror's picture shows the car itself.
+  float unhidden = uPass == PASS_MAIN ? reflectionPastCar(vWorldPos, reflect(-viewDir, vec3(0.0, 1.0, 0.0))) : 1.0;
+  vec3 reflection = analyticSkyReflection(reflected) * openSky * unhidden;
   if (uMirrorEnabled > 0.5 && uPass == PASS_MAIN) {
     bool valid;
     vec3 mirrored = sampleMirror(n, roughness, valid);
@@ -280,7 +282,7 @@ void main() {
 
   float contact = carContactShadow(vWorldPos);
   float shadow = sunShadow(vWorldPos) * carSunShadow(vWorldPos);
-  reflection *= mix(1.0, contact, 0.85);
+  reflection *= smoothstep(0.0, 0.5, contact);
 
   // GGX sun highlight with height-correlated Smith visibility: the low sun streaks across the
   // wet road toward the camera. The lobe is widened by how much the normal varies within the
@@ -304,7 +306,7 @@ void main() {
   glint = compressHighlights(glint, 0.055, 0.24) * (1.0 - 0.83 * uNight);
 
   // shadeDiffuse(), except that the shadow, whose filter costs more than all the rest, is looked up once.
-  vec3 diffuse = albedo * (ambientLightAt(n, vWorldPos) * (1.0 - 0.3 * p.joints) * mix(1.0, contact, 0.7)
+  vec3 diffuse = albedo * (ambientLightAt(n, vWorldPos) * (1.0 - 0.3 * p.joints) * contact
     + uSunColor * NdotL * shadow + headlightDiffuse(n, vWorldPos));
   vec3 color = diffuse * (1.0 - reflectWeight) + reflection * reflectWeight + glint;
 
@@ -314,7 +316,7 @@ void main() {
   float insideTunnel = uPass == PASS_MAIN ? 1.0 - openSky : 0.0;
   if (insideTunnel > 0.0) {
     vec3 strips = vec3(STRIP_SPACING, uTunnelLampLateral, 6.0);
-    color += lampStreaks(strips, true, n, viewDir, along, across, streakRoughness, f0) * insideTunnel;
+    color += lampStreaks(strips, true, n, viewDir, along, across, streakRoughness, f0) * insideTunnel * unhidden;
   }
   if (uNight > 0.0) {
     vec3 local = (uCarMatrixInv * vec4(vWorldPos,1.)).xyz;
@@ -322,13 +324,13 @@ void main() {
     vec2 right = vec2(-vTravel.y, vTravel.x);
     vec3 roadNormal = vec3(dot(n.xz, right), n.y, dot(n.xz, vTravel));
     // A wet road throws the dipped beams forward, away from the driver, so their pool looks dimmer.
-    vec3 light = DIPPED_BEAM*beam*uNight*(1.-.35*uRain) + streetLight(vec3(across, 0.0, along), roadNormal, vBuild.z)*openSky;
+    vec3 light = DIPPED_BEAM*beam*uNight*(1.-.35*uRain) + streetLight(vec3(across, 0.0, along), roadNormal, vBuild.z)*openSky*contact;
     // The markers throw the dipped beams straight back, and so do the glass beads in the paint until
     // water covers them.
     color += vec3(.84,.89,.96)*lens*beam*6.5*uNight;
     color += albedo*DIPPED_BEAM*beam*uNight*paint*2.4*(1.+1.2*p.stone)*(1.-.85*max(puddle, uRain*openSky));
     color += albedo*light + light*.021*(.12 + .88*(1.-roughness))*(.25 + .75*puddle);
-    if (uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), false, n, viewDir, along, across, streakRoughness, f0) * uNight * openSky * (1. + 1.2 * uRain);
+    if (uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), false, n, viewDir, along, across, streakRoughness, f0) * uNight * openSky * (1. + 1.2 * uRain) * unhidden;
   }
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);
