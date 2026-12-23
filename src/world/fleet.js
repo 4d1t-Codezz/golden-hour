@@ -5,6 +5,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { CAR_HALF_LENGTH, TRAFFIC_TYPES, trafficSeed } from '../game/trafficTypes.js';
 import { COMMERCIAL_LAMPS, createTruckGeometry, createVanGeometry } from './commercialVehicles.js';
 import { createTyre } from './tyre.js';
+import { detailLevels, levelAt } from './vehicleDetail.js';
 import { STREET_LAMPS, streetLampFrame } from '../render/nightLights.js';
 import { LAYER, LIGHTING_GLSL, sharedUniforms, withShared } from '../render/sharedLighting.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
@@ -13,7 +14,7 @@ import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../rend
 // with trim. Its materials are mapped to the same roles the player car uses.
 const m4Role = (material) =>
   /body15|zx1|livery/.test(material) ? 0
-  : /windows|headlight/.test(material) ? 1
+  : /windows/.test(material) ? 1
   : /redlight/.test(material) ? 5
   : /led/.test(material) ? 6
   : /chrome|rim/.test(material) ? 4
@@ -30,7 +31,8 @@ const MODELS = [
     url: '../../assets/car/bmw_m4.glb',
     length: 4.79,
     role: m4Role,
-    skip: /engine|dash/,
+    // Traffic glass is opaque: the lamp covers would hide the lamps.
+    skip: /engine|dash|headlight/,
     cabin: CAR_CABIN,
     lamps: [0.69, 0.88, -2.22, 0.68, 0.66, 2.17],
   },
@@ -157,8 +159,10 @@ function setAxlesFromRims(geometries) {
 }
 
 const vertex = `
-attribute float role, stopLight, distanceAlong, wheelAngle, indicator;
+attribute float role;
 attribute vec3 axle;
+// Of each vehicle: brake light (0 to 1), metres from the player, wheel angle, indicator (-1, 0, 1).
+attribute vec4 state;
 attribute vec2 street;
 varying float part, brake, distanceToDriver, signalSide;
 varying vec3 paint, world, normalWorld, local, nextLamp;
@@ -166,15 +170,15 @@ varying vec2 travel;
 void main() {
   vec3 p=position, n=normal;
   if(axle.z>.5) {
-    float c=cos(wheelAngle),s=sin(wheelAngle);
+    float c=cos(state.z),s=sin(state.z);
     mat2 rot=mat2(c,s,-s,c);
     p.yz=rot*(p.yz-axle.xy)+axle.xy;
     n.yz=rot*n.yz;
   }
   local=p; world=(instanceMatrix*vec4(p,1.)).xyz;
   normalWorld=mat3(instanceMatrix)*n;
-  signalSide=indicator;
-  paint=instanceColor;part=role;brake=stopLight;distanceToDriver=distanceAlong;
+  signalSide=state.w;
+  paint=instanceColor;part=role;brake=state.x;distanceToDriver=state.y;
   // The lamp ahead on the vehicle's right (its -x side); the other three follow from it.
   travel=normalize(instanceMatrix[2].xz);
   vec2 right=vec2(-travel.y,travel.x);
@@ -339,33 +343,49 @@ export async function createFleet(probe, track) {
     LAMP_LATERAL: STREET_LAMPS.lateral.toFixed(2),
     LAMP_HEIGHT: STREET_LAMPS.height.toFixed(2),
   };
+  const material = new T.ShaderMaterial({
+    uniforms: withShared(environment),
+    defines: lampDefines,
+    vertexShader: vertex,
+    fragmentShader: fragment,
+  });
+  /** One instanced mesh of a shape; several may share its vertices. */
+  function vehicleMesh(shape, name) {
+    const geometry = new T.BufferGeometry().setIndex(shape.index);
+    for (const [attribute, vertices] of Object.entries(shape.attributes)) geometry.setAttribute(attribute, vertices);
+    for (const [attribute, size] of [['state', 4], ['street', 2]]) {
+      geometry.setAttribute(
+        attribute,
+        new T.InstancedBufferAttribute(new Float32Array(CAPACITY * size), size).setUsage(T.DynamicDrawUsage),
+      );
+    }
+    const mesh = new T.InstancedMesh(geometry, material, CAPACITY);
+    mesh.name = 'Traffic ' + name;
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    mesh.setColorAt(0, paintColors[0]);
+    group.add(mesh);
+    return mesh;
+  }
   const models = await Promise.all(
     MODELS.map(async (model) => {
       const geometry = model.create ? model.create() : await loadGeometry(model);
-      const material = new T.ShaderMaterial({
-        uniforms: withShared(environment),
-        defines: lampDefines,
-        vertexShader: vertex,
-        fragmentShader: fragment,
-      });
-      for (const attribute of ['stopLight', 'distanceAlong', 'wheelAngle', 'indicator']) {
-        geometry.setAttribute(
-          attribute,
-          new T.InstancedBufferAttribute(new Float32Array(CAPACITY), 1).setUsage(T.DynamicDrawUsage),
-        );
-      }
-      geometry.setAttribute('street', new T.InstancedBufferAttribute(new Float32Array(CAPACITY * 2), 2).setUsage(T.DynamicDrawUsage));
       geometry.computeBoundingBox();
-      const mesh = new T.InstancedMesh(geometry, material, CAPACITY);
-      mesh.name = 'Traffic ' + model.name;
-      mesh.count = 0;
-      mesh.frustumCulled = false;
-      mesh.layers.enable(LAYER.MIRROR);
-      mesh.setColorAt(0, paintColors[0]);
-      group.add(mesh);
-      return mesh;
+      const shapes = detailLevels(geometry);
+      const levels = shapes.map((shape) => vehicleMesh(shape, model.name));
+      // The road's reflection is small and blurred: close cars are drawn there with the second copy.
+      const reflections = levels.slice();
+      if (shapes.length > 1) {
+        reflections[0] = vehicleMesh(shapes[1], model.name + ' reflection');
+        reflections[0].layers.disable(LAYER.MAIN);
+      }
+      for (const mesh of reflections) mesh.layers.enable(LAYER.MIRROR);
+      return { height: geometry.boundingBox.max.y, levels, reflections };
     }),
   );
+  const vehicleMeshes = [...new Set(models.flatMap(({ levels, reflections }) => [...levels, ...reflections]))];
+  // The level each vehicle was last drawn with, by id. Friends count from 0 like the traffic does.
+  const lastLevel = new Map();
 
   // One instanced draw for both headlight and tail-light glow.
   const glowGeometry = new T.PlaneGeometry(1, 1);
@@ -512,7 +532,7 @@ export async function createFleet(probe, track) {
   }
   /** Without a camera every car is placed, for menus that orbit the scene. */
   function update(cars, camera = null) {
-    for (const mesh of models) mesh.count = 0;
+    for (const mesh of vehicleMeshes) mesh.count = 0;
     contacts.count = 0;
     sunShadows.count = 0;
     glows.count = 0;
@@ -531,13 +551,28 @@ export async function createFleet(probe, track) {
       const name = car.friend ? 'm4-coupe' : car.model;
       const index = MODEL_INDEX.get(name);
       const { halfX, halfZ, wheelRadius } = TRAFFIC_TYPES[name];
-      const mesh = models[index];
-      if (mesh.count === CAPACITY) continue;
-      const i = mesh.count++;
+      const { levels, reflections, height } = models[index];
+      const key = car.friend ? 'friend ' + car.id : car.id;
+      const level = Math.min(levelAt(car.distance, lastLevel.get(key)), levels.length - 1);
+      lastLevel.set(key, level);
+      if (levels[level].count === CAPACITY) continue;
       dummy.position.set(car.x, car.y, car.z);
       dummy.rotation.set(car.pitch, car.heading, car.bank, 'YXZ');
       dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
+      const palette = MODELS[index].create ? workColors : paintColors;
+      const color = palette[car.friend ? 3 : (seed >>> 16) % palette.length];
+      const brakeLight = car.friend ? 0.12 : Number(Boolean(car.braking));
+      const wheelAngle = ((-(car.s || 0) * (car.dir || 1)) / wheelRadius) % (Math.PI * 2);
+      const flash = car.merge && car.merge.time % 0.76 < 0.39;
+      const indicator = flash ? Math.sign(car.lane - car.merge.lane) : 0;
+      const { ahead, across } = streetLampFrame(roadPosition(car, track));
+      for (const mesh of new Set([levels[level], reflections[level]])) {
+        const i = mesh.count++;
+        mesh.setMatrixAt(i, dummy.matrix);
+        mesh.setColorAt(i, color);
+        mesh.geometry.attributes.state.setXYZW(i, brakeLight, car.distance, wheelAngle, indicator);
+        mesh.geometry.attributes.street.setXY(i, ahead, across);
+      }
       if (car.distance > 0 && car.distance < 315 && glows.count < CAPACITY * 2) {
         const front = car.dir < 0;
         const k = front ? 3 : 0;
@@ -549,19 +584,9 @@ export async function createFleet(probe, track) {
           glows.setMatrixAt(glows.count++, transform);
         }
       }
-      const palette = MODELS[index].create ? workColors : paintColors;
-      mesh.setColorAt(i, palette[car.friend ? 3 : (seed >>> 16) % palette.length]);
-      const a = mesh.geometry.attributes;
-      a.stopLight.setX(i, car.friend ? 0.12 : Number(Boolean(car.braking)));
-      const flash = car.merge && car.merge.time % 0.76 < 0.39;
-      a.indicator.setX(i, flash ? Math.sign(car.lane - car.merge.lane) : 0);
-      a.distanceAlong.setX(i, car.distance);
-      const { ahead, across } = streetLampFrame(roadPosition(car, track));
-      a.street.setXY(i, ahead, across);
-      a.wheelAngle.setX(i, ((-(car.s || 0) * (car.dir || 1)) / wheelRadius) % (Math.PI * 2));
       if (sunny && Math.abs(car.distance) < SUN_SHADOW_RANGE && sunShadows.count < CAPACITY) {
         const shadow = sunShadows.count++;
-        castSize.setXYZ(shadow, halfX, mesh.geometry.boundingBox.max.y, halfZ);
+        castSize.setXYZ(shadow, halfX, height, halfZ);
         castCabin.setXY(shadow, ...MODELS[index].cabin);
         sunShadows.setMatrixAt(shadow, dummy.matrix);
       }
@@ -582,11 +607,12 @@ export async function createFleet(probe, track) {
     sunShadows.instanceMatrix.needsUpdate = true;
     castSize.needsUpdate = true;
     castCabin.needsUpdate = true;
-    for (const mesh of models) {
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.instanceColor.needsUpdate = true;
-      for (const key of ['stopLight', 'distanceAlong', 'wheelAngle', 'indicator', 'street'])
-        mesh.geometry.attributes[key].needsUpdate = true;
+    for (const mesh of vehicleMeshes) {
+      // Empty meshes stay visible: a hidden one would only reach the graphics card, with a hitch, when
+      // the first car needs it.
+      if (mesh.count === 0) continue;
+      const { state, street } = mesh.geometry.attributes;
+      for (const attribute of [mesh.instanceMatrix, mesh.instanceColor, state, street]) attribute.needsUpdate = true;
     }
   }
   return {
