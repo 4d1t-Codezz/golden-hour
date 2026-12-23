@@ -151,25 +151,24 @@ export function exhaustCutoff(rpmFrac, load, { muffler } = DEFAULT_LAYOUT) {
   return muffler.closed + muffler.opening * rpmFrac * (0.45 + 0.55 * clamp01(load));
 }
 
-// Where each of a layout's `levels` applies: up to the first revs (as a fraction from idle to the
-// redline) or load the lower one, from the second on the upper one.
-const COASTING_REVS = [0, 0.3];
-const PULLING_REVS = [0.55, 0.85];
-const CRUISING_LOAD = [0, 0.25];
-const PULLING_LOAD = [0.25, 0.8];
-const between = ([from, to], x) => clamp01((x - from) / (to - from));
+// The loads and the revs (0 idle .. 1 redline, evenly spaced) a layout's `levels` are given at.
+export const LEVEL_LOADS = [0, 0.25, 0.5, 1];
+export const LEVEL_REVS = Array.from({ length: 41 }, (_, i) => i / 40);
 const mix = (a, b, t) => a + (b - a) * t;
 
 /**
- * Output gain of an engine at these revs and load: evens out how loud the synthesis happens to come
- * out, so that every car is as loud as the others in the same driving.
+ * Gain of an engine's exhaust at these revs and load: evens out how strongly its pipes happen to
+ * resonate, so that every car is as loud as the others in the same driving.
  */
 export function outputGain(rpmFrac, load, { levels } = DEFAULT_LAYOUT) {
-  const revved = between(COASTING_REVS, rpmFrac);
-  const closed = mix(levels.idle, levels.coast, revved);
-  const cruising = mix(closed, levels.cruise, between(CRUISING_LOAD, load));
-  const open = mix(levels.pull, levels.redline, between(PULLING_REVS, rpmFrac));
-  return 10 ** (mix(cruising, open, between(PULLING_LOAD, load)) / 20);
+  const column = clamp01(rpmFrac) * (LEVEL_REVS.length - 1);
+  const left = Math.min(Math.floor(column), LEVEL_REVS.length - 2);
+  let row = 0;
+  while (row < LEVEL_LOADS.length - 2 && load > LEVEL_LOADS[row + 1]) row++;
+  const down = clamp01((load - LEVEL_LOADS[row]) / (LEVEL_LOADS[row + 1] - LEVEL_LOADS[row]));
+  const less = mix(levels[row][left], levels[row][left + 1], column - left);
+  const more = mix(levels[row + 1][left], levels[row + 1][left + 1], column - left);
+  return 10 ** (mix(less, more, down) / 20);
 }
 
 // Share of the lift-off burst that lingers as a burble while the wheels spin the engine.

@@ -1,4 +1,4 @@
-// Loudness as people hear it (ITU-R BS.1770, the "LUFS" of broadcasting), for the audio tests.
+// Loudness as people hear it (ITU-R BS.1770, the "LUFS" of broadcasting).
 
 /** Direct-form biquad over a whole signal, coefficients [b0, b1, b2, a1, a2]. */
 function filtered(signal, [b0, b1, b2, a1, a2]) {

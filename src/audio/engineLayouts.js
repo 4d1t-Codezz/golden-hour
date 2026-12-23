@@ -25,9 +25,10 @@
 //   turbo      whistle (Hz, slow to fast), its loudness and that of the blow-off; null without
 //   motors     electric motor whine: Hz per m/s of road speed, and loudness; null without
 //   frontEngine  whether it sits ahead of the driver, for the onboard cameras
-//   levels     output level (dB) idling, coasting on a closed throttle, cruising, pulling from
-//              the middle of the revs and near the redline: they make every engine as loud as
-//              the others in the same driving (tests/engineLayouts.test.js has the targets)
+//   levels     output gains (dB) over load and revs that make every engine as loud as the others
+//              in the same driving, measured by scripts/levelEngines.mjs
+
+import { ENGINE_LEVELS } from './engineLevels.js';
 
 const FLAT_SIX = {
   // Firing order 1-6-2-4-3-5 alternates the banks, so each header carries a pulse every 240
@@ -56,7 +57,7 @@ const FLAT_SIX = {
   turbo: null,
   motors: null,
   frontEngine: false,
-  levels: { idle: 8, coast: 2, cruise: 7, pull: 0, redline: -1.5 },
+  levels: ENGINE_LEVELS.flatSix,
 };
 
 // The Velas' 5.2 l V10: a pulse every 72 degrees, each bank an even five (order 2.5). The
@@ -77,7 +78,7 @@ const V10 = {
   roughness: 0.9,
   overrun: 1.2,
   crack: { from: 5000, full: 8300 },
-  levels: { idle: 6.5, coast: 3.5, cruise: 5.5, pull: -0.5, redline: 1 },
+  levels: ENGINE_LEVELS.v10,
 };
 
 export const ENGINE_LAYOUTS = Object.freeze({
@@ -103,7 +104,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     gearWhine: { order: 23, level: 0.3 },
     turbo: { whistle: [2600, 7200], level: 0.014, blowOff: 0.45 },
     frontEngine: true,
-    levels: { idle: 8.5, coast: 10, cruise: 8, pull: -1, redline: 0 },
+    levels: ENGINE_LEVELS.inlineSixTurbo,
   },
 
   // Lamborghini L539: 1-12-4-9-2-11-6-7-3-10-5-8, a pulse every 60 degrees and each bank an
@@ -126,7 +127,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     overrun: 1.3,
     crack: { from: 5000, full: 8500 },
     gearWhine: { order: 24, level: 1.2 },
-    levels: { idle: 3.5, coast: 2.5, cruise: 6.5, pull: 1, redline: -1 },
+    levels: ENGINE_LEVELS.v12,
   },
 
   // Ferrari F154 and McLaren M840T: a flat crank fires left, right, left, right every 90 degrees,
@@ -151,7 +152,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     crack: { from: 4800, full: 8000 },
     gearWhine: { order: 25, level: 0.7 },
     turbo: { whistle: [3000, 8600], level: 0.016, blowOff: 0.6 },
-    levels: { idle: 8.5, coast: 7, cruise: 5, pull: 0, redline: -1 },
+    levels: ENGINE_LEVELS.flatPlaneV8Turbo,
   },
 
   // Chevrolet LT2: 1-8-7-2-6-5-4-3 on a cross-plane crank. The sum is even, but each bank fires
@@ -176,7 +177,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     overrun: 0.9,
     crack: { from: 4200, full: 6500 },
     gearWhine: { order: 23, level: 0.5 },
-    levels: { idle: 10, coast: 4.5, cruise: 8.5, pull: 3.5, redline: -1.5 },
+    levels: ENGINE_LEVELS.crossPlaneV8,
   },
 
   // Koenigsegg's 5.0 l V8: the same uneven banks, two big turbochargers and hardly a muffler.
@@ -201,7 +202,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     crack: { from: 4500, full: 8000 },
     gearWhine: { order: 25, level: 0.9 },
     turbo: { whistle: [2400, 8200], level: 0.024, blowOff: 0.8 },
-    levels: { idle: 7.5, coast: 5.5, cruise: 8.5, pull: 3, redline: -0.5 },
+    levels: ENGINE_LEVELS.crossPlaneV8Turbo,
   },
 
   // Mercedes-AMG's Formula 1 derived 1.6 l V6: 90 degrees between the banks but three crank throws, so
@@ -226,7 +227,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     gearWhine: { order: 21, level: 2 },
     turbo: { whistle: [4000, 9500], level: 0.012, blowOff: 0.2 },
     motors: { hzPerSpeed: 42, level: 0.02 },
-    levels: { idle: 6, coast: 4, cruise: 4.5, pull: 0.5, redline: -1.5 },
+    levels: ENGINE_LEVELS.v6Hybrid,
   },
 
   v10: V10,
@@ -242,7 +243,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     overrun: 1.6,
     crack: { from: 5000, full: 9000 },
     gearWhine: { order: 19, level: 4 },
-    levels: { idle: 4, coast: 1, cruise: 6.5, pull: 0.5, redline: -1 },
+    levels: ENGINE_LEVELS.v10Race,
   },
 });
 

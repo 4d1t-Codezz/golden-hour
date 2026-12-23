@@ -57,14 +57,15 @@ const REFIRE_POP_CHANCE = 0.45;
 const RASP_DRIVE = 90;
 const RASP_SATURATION = 0.7;
 // Afterfires are bangs: on the overrun they stand well above the quiet, motored engine.
-const POP_LEVEL = 0.9;
+const POP_LEVEL = 1.2;
 // Ignored pulse tails: below this envelope a pulse is retired.
 const ENVELOPE_FLOOR = 1e-3;
-// Balance of the exhaust and the intake; engineModel.outputGain() sets the level of the whole.
+// Balance of the exhaust and the intake; engineModel.outputGain() levels the exhaust's resonances.
 const EXHAUST_TRIM = 0.42;
 const INTAKE_TRIM = 0.25;
 // The level follows the pedal this quickly, too fast to hear and too slow to click.
 const GAIN_SECONDS = 0.03;
+const BLOW_OFF_LEVEL = 2;
 // Blow-off: lifting off this far with the compressors spun up this much vents the boost.
 const BLOW_OFF_THROTTLE = 0.15;
 const BLOW_OFF_SPOOL = 0.35;
@@ -448,7 +449,7 @@ export class EngineSynth {
     if (this.blowOff > ENVELOPE_FLOOR) {
       this.blowOffPhase = wrapPhase(this.blowOffPhase + BLOW_OFF_FLUTTER_HZ * this.dt);
       const flutter = 1 - 1.4 * Math.abs(this.blowOffPhase - 0.5);
-      sample += this.blowOffBand.process((this.random() * 2 - 1) * this.blowOff * flutter) * this.layout.turbo.blowOff;
+      sample += this.blowOffBand.process((this.random() * 2 - 1) * this.blowOff * flutter) * BLOW_OFF_LEVEL * this.layout.turbo.blowOff;
       this.blowOff *= this.blowOffDecay;
     }
     return sample;
@@ -494,10 +495,12 @@ export class EngineSynth {
     // Rasp: second order in the pulse amplitude, so it already grows with load and revs; the
     // drive adds that faster, fuller flow also makes the pipe flow rougher.
     const raspDrive = RASP_DRIVE * (0.35 + 0.65 * flowLoad) * (0.2 + 0.8 * rpmFrac) * layout.rasp.amount;
-    // Clatter grows with revs through the event rate alone; each seating is a little softer at
-    // speed, where the valve springs and oil film are working in their designed range.
-    const clatterLevel = 0.36 * (1 - 0.65 * rpmFrac) * layout.mechanical;
-    const tickLevel = 0.6 * layout.mechanical;
+    // The valve gear grows louder with revs through the event rate alone; each seating is softer at
+    // speed, where the springs and the oil film are working in their designed range. An idle ticks;
+    // above it the exhaust is what one hears.
+    const seating = (1 - 0.85 * rpmFrac ** 0.35) * layout.mechanical;
+    const clatterLevel = 0.65 * seating;
+    const tickLevel = 1.1 * seating;
     this.targetGain = outputGain(rpmFrac, params.load, layout);
     const gainStep = (this.targetGain - this.gain) * (1 - Math.exp((-exhaustOut.length * dt) / GAIN_SECONDS)) / exhaustOut.length;
     turboWhistle(params.spool, params.load, layout, this.whistle);
@@ -577,9 +580,12 @@ export class EngineSynth {
 
       this.popLow += (popValue - this.popLow) * this.popCoefficient;
       let exhaust = this.mufflerTone.process(this.mufflerBody.process(radiated));
-      exhaust = this.tailRadiation.process(exhaust + rasp + 0.7 * this.popLow);
+      // The gain evens out how strongly the pipes happen to resonate at these revs. The rasp and
+      // the engine bay do not resonate with them, so they keep their own level: the valve gear
+      // must not get quieter because the driver opens the throttle.
       this.gain += gainStep;
-      exhaustOut[i] = exhaust * EXHAUST_TRIM * this.gain;
+      exhaust = this.tailRadiation.process((exhaust + 0.7 * this.popLow) * this.gain + rasp);
+      exhaustOut[i] = exhaust * EXHAUST_TRIM;
 
       if (!bayOut) continue;
 
@@ -615,7 +621,7 @@ export class EngineSynth {
       }
       this.motorPhase = wrapPhase(this.motorPhase + motor.frequency * dt);
       whine += this.turboSample() + motor.level * roughSine(this.motorPhase);
-      bayOut[i] = (induction + ticks + clatter + whine) * this.gain;
+      bayOut[i] = induction + ticks + clatter + whine;
     }
   }
 }

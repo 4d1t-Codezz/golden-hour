@@ -9,7 +9,7 @@ import { createAudioStateTracker } from '../src/audio/audioState.js';
 import { ENGINE_LAYOUTS, engineLayout } from '../src/audio/engineLayouts.js';
 import { CAR_SPECS } from '../src/game/carSpecs.js';
 import { createVehicle, stepVehicle } from '../src/game/vehicle.js';
-import { loudness } from './loudness.js';
+import { engineLoudness, targetLoudness } from '../scripts/levelEngines.mjs';
 
 const RATE = 48000;
 const BLOCK = 128;
@@ -112,26 +112,18 @@ test('a cross-plane V8 burbles where a flat-plane one blares', () => {
   assert.ok(bankNote(CAR_SPECS['720s']) > bankNote(CAR_SPECS.c8) + 8);
 });
 
-// How loud the engine plays into the mix (LUFS), whichever engine it is: a factor of about three
-// in perceived loudness from idling to flat out, so that driving harder is always heard.
-const DRIVING_STATES = {
-  idle: { lufs: -23.5, state: (spec) => ({ ...IDLE, rpm: spec.idleRpm }) },
-  coast: { lufs: -26, state: (spec) => ({ ...IDLE, rpm: spec.redline * 0.7, speed: 45 }) },
-  cruise: { lufs: -19, state: (spec) => ({ ...IDLE, rpm: spec.redline / 3, load: 0.25, throttle: 0.25, speed: 30, spool: 0.15 }) },
-  pull: { lufs: -14.5, state: (spec) => ({ ...PULL, rpm: spec.redline * 0.6, speed: 35, spool: 0.8 }) },
-  redline: { lufs: -13, state: (spec) => ({ ...PULL, rpm: spec.redline * 0.9, speed: 55, spool: 1 }) },
-};
-
 test('in the same driving, every engine is as loud as the others', () => {
+  // Idling, and then revs and loads between the ones the levels were measured at.
+  const states = [[0, 0]];
+  for (const revs of [0.17, 0.42, 0.78]) for (const load of [0, 0.35, 1]) states.push([revs, load]);
   const wrong = [];
-  for (const [id, spec] of Object.entries(CAR_SPECS)) {
-    for (const [name, { lufs, state }] of Object.entries(DRIVING_STATES)) {
-      const signal = render(engineLayout(spec.engine), 1.6, { ...state(spec), maxRpm: spec.maxRpm });
-      const difference = loudness(signal, RATE * 0.6) - lufs;
-      if (Math.abs(difference) > 1) wrong.push(`${id} ${name} ${difference.toFixed(1)}`);
-    }
+  for (const [revs, load] of states) {
+    const errors = Object.values(CAR_SPECS).map((spec) => engineLoudness(spec, engineLayout(spec.engine), revs, load) - targetLoudness(revs, load));
+    const spread = Math.max(...errors) - Math.min(...errors);
+    const mean = errors.reduce((a, b) => a + b) / errors.length;
+    if (spread > 2 || Math.abs(mean) > 1) wrong.push(`at ${revs} of the revs, load ${load}: ${spread.toFixed(1)} LU apart, ${mean.toFixed(1)} off`);
   }
-  // Within 1 LU of the target is within 2 LU of each other.
+  // If a change to an engine's sound was meant, scripts/levelEngines.mjs measures the levels again.
   assert.deepEqual(wrong, []);
 });
 
