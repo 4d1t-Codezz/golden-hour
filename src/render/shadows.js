@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PASS, LAYER, sharedUniforms } from './sharedLighting.js';
+import { MOONLIT, PASS, LAYER, sharedUniforms } from './sharedLighting.js';
 import { TravelTrigger } from '../core/schedule.js';
 
 const TILE_SIZE = 1024;
@@ -198,6 +198,8 @@ export function createShadowAtlas(renderer) {
       trigger.force();
     }
 
+    // No shader reads the atlas now. Skipping the trigger keeps the request pending until dawn.
+    if (sharedUniforms.uNight.value > MOONLIT) return false;
     // Wait for the running cross-fade to finish: overwriting the older tile now would pop the
     // part of it that is still visible. Skipping the trigger keeps the request pending.
     if (rotation.fading) return false;
