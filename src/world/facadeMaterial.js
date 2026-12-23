@@ -156,8 +156,9 @@ vec3 mirrored(vec3 from, vec3 dir) {
   vec2 plot = (from.xz + across * away) / 38.0;
   float height = 6.0 + 58.0 * pow(hash21(floor(plot)), 3.0);
   float reach = from.y + rise * away;
-  vec3 light = skyLight(vec3(dir.x, abs(dir.y), dir.z));
+  if (reach < -0.8) return street;
   float blocked = 1.0 - smoothstep(-1.0, 1.0, reach - height);
+  vec3 light = blocked < 1.0 ? skyLight(vec3(dir.x, abs(dir.y), dir.z)) : vec3(0.0);
   if (blocked > 0.0) {
     float facing = max(-dot(across, uSunDir.xz), 0.0);
     float tone = 0.16 + 0.3 * hash21(floor(plot) + 7.0);
