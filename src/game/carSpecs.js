@@ -1,0 +1,660 @@
+// What each garage car is made of: the numbers vehicle.js simulates, the name of the engine
+// audio/engineLayouts.js plays, and the road-test figures the simulation is checked against.
+// Units: kilograms, metres, seconds, newton metres, rpm.
+//
+// Masses, dimensions, tyres, gear ratios, power and torque are the published ones. What makers do
+// not publish (yaw inertia, centre-of-gravity height, tyre friction, drag at speed) is chosen so
+// that the car reproduces its published figures: scripts/carFigures.mjs measures them and
+// tests/carSpecs.test.js holds them.
+
+const GRAVITY = 9.81;
+
+const peakSlip = ({ B, C }) => Math.tan(Math.PI / (2 * C)) / B;
+
+function deepFreeze(value) {
+  for (const child of Object.values(value)) if (child && typeof child === 'object') deepFreeze(child);
+  return Object.freeze(value);
+}
+
+/**
+ * Gearbox behaviour, as revs on the way to the redline. The defaults are a dual-clutch box in its
+ * sport mapping, scaled from the GT3 RS's 9000 rpm: even gentle driving keeps that engine above
+ * ~2300 rpm, where it sounds like what it is.
+ */
+function shiftMap(redline, overrides = {}) {
+  const at = (rpm) => Math.round((rpm * redline) / 9000);
+  return {
+    upLight: at(3600),
+    // How far below the redline a flat-out upshift starts: the revs still climb while it happens.
+    upMargin: 250,
+    downLight: at(2300),
+    downFull: at(3800),
+    // Braking downshifts early, one gear at a time with a rev-matching blip, so the engine is in
+    // its power band on corner exit and the extra engine braking helps rotate the car on turn-in.
+    downBraking: at(5000),
+    brakingCeiling: at(7600),
+    // First is kept for the slowest hairpins (braking or kicking down into it): a 55 km/h bend
+    // sits in the torque of second instead of screaming in first, where every throttle tap is a
+    // jolt and the exit needs another shift a second later.
+    firstCeiling: at(6000),
+    kickdownBelow: at(5000),
+    kickdownTarget: at(7300),
+    // Highest revs in the gear engaged from neutral while already rolling.
+    rollingCeiling: at(6500),
+    upTimeLight: 0.15,
+    upTimeFull: 0.085,
+    downTime: 0.12,
+    // Share of the torque left at the middle of a shift.
+    upTorqueFloor: 0.1,
+    downTorqueFloor: 0.3,
+    // How hard an upshift under power nods the body, relative to the GT3 RS.
+    kick: 1,
+    ...overrides,
+  };
+}
+
+/** Fills in the defaults and everything that follows from the published numbers. */
+function specify({ mass, wheelbase, rearWeight, track, wheelRadius, tyres, torque, redline, shift, topSpeed, ...rest }) {
+  const cgToFront = rearWeight * wheelbase;
+  const cgToRear = wheelbase - cgToFront;
+  const frontAxle = (mass * GRAVITY * cgToRear) / wheelbase;
+  const rearAxle = (mass * GRAVITY * cgToFront) / wheelbase;
+  return deepFreeze({
+    // Front anti-roll bar takes slightly more of the lateral load transfer: mild, predictable understeer.
+    frontRollShare: 0.55,
+    downforceFrontShare: 0.33,
+    drivetrainEfficiency: 0.9,
+    // Share of the crankshaft torque that goes to the front wheels.
+    frontDrive: 0,
+    // Exhaust-driven compressors: { offBoost, lag }, the share of the torque curve there is before
+    // they spin up and the seconds they take. null breathes freely.
+    turbo: null,
+    // Electric motors on the front axle: { power (W), force (N at the road, before power limits) }.
+    frontMotors: null,
+    launchRpm: 3900,
+    steerResponse: 24,
+    // Stability control steps in once the rear axle slides past this fraction of its peak slip.
+    // The threshold leaves room for a lift-off or trail-braking slide before it does.
+    slideAllowance: 1.6,
+    // Rear brakes that ask for more than the unloaded rear tyres can give cost the car its stability.
+    brakeFrontBias: 0.62,
+    // Share of a tyre's grip the ABS and the traction control get out of it.
+    absEfficiency: 0.88,
+    tractionEfficiency: 0.9,
+    ...rest,
+    mass,
+    wheelbase,
+    track,
+    wheelRadius,
+    torque,
+    redline,
+    topSpeed,
+    shift: shiftMap(redline, shift),
+    gears: rest.ratios.length,
+    peakTorque: Math.max(...torque.map(([, newtonMetres]) => newtonMetres)),
+    cgToFront,
+    cgToRear,
+    staticFrontAxle: frontAxle,
+    staticRearAxle: rearAxle,
+    nominalWheelLoad: (mass * GRAVITY) / 4,
+    staticLoads: [frontAxle / 2, frontAxle / 2, rearAxle / 2, rearAxle / 2],
+    // FL, FR, RL, RR in the body frame (x forward, y right).
+    wheels: [
+      { x: cgToFront, y: -track / 2, front: true },
+      { x: cgToFront, y: track / 2, front: true },
+      { x: -cgToRear, y: -track / 2, front: false },
+      { x: -cgToRear, y: track / 2, front: false },
+    ],
+    tyres: {
+      front: { ...tyres.front, peakSlip: peakSlip(tyres.front) },
+      rear: { ...tyres.rear, peakSlip: peakSlip(tyres.rear) },
+    },
+    rpmPerMetrePerSecond: 60 / (2 * Math.PI * wheelRadius),
+  });
+}
+
+// Tyres: Pacejka-style lateral curve sin(C * atan(B * slip)). The wider rear tyres are stiffer and
+// grip a little more, which gives a car a small understeer gradient and a well-damped yaw
+// response; past the peak (~6 deg front, ~5 deg rear) grip falls away gently (~6-11 % at 15 deg),
+// so the limit is progressive rather than a cliff. `cornering` is how much more force a tyre carries
+// sideways on pavement than mu gives it for braking; it is below zero for the cars whose road
+// tests show the opposite.
+export const CAR_SPECS = Object.freeze({
+  // Rear-engined and naturally aspirated: traction off the corner, a light nose, 9000 rpm.
+  gt3: specify({
+    name: '911 GT3 RS',
+    engine: 'flatSix',
+    mass: 1450,
+    yawInertia: 2250,
+    // Matches the glTF model (car.js WHEELBASE_HALF / TRACK_HALF) so tyre forces act where the wheels are.
+    wheelbase: 2.456,
+    track: 1.56,
+    rearWeight: 0.61,
+    cgHeight: 0.46,
+    wheelRadius: 0.352,
+    dragArea: 0.95,
+    // A big rear wing: ~0.55 of the car's weight at 300 km/h. The rear-biased balance (the static
+    // weight is 39 % front) keeps the car stable at speed.
+    downforce: 1.1,
+    tyres: {
+      front: { B: 15, C: 1.55, mu: 1.26, cornering: 0.075 },
+      rear: { B: 26, C: 1.35, mu: 1.42, cornering: 0.145 },
+    },
+    // 4.0 l flat-six, ~465 Nm at 6300 rpm and ~520 hp at 8500 rpm.
+    displacement: 4,
+    torque: [
+      [0, 200],
+      [1000, 250],
+      [2000, 330],
+      [3000, 380],
+      [4000, 410],
+      [5000, 435],
+      [6300, 465],
+      [7000, 462],
+      [8000, 450],
+      [8500, 435],
+      [9000, 405],
+      [9500, 300],
+    ],
+    idleRpm: 950,
+    redline: 9000,
+    maxRpm: 9500,
+    ratios: [3.75, 2.38, 1.72, 1.34, 1.11, 0.96, 0.84],
+    reverseRatio: 3.4,
+    finalDrive: 4.47,
+    // Never reached at full power on the flat; the damage system lowers it with maxSpeedScale.
+    topSpeed: 88,
+    // A stiff track car, not a limousine: ~2.3 deg of roll and ~1.1 deg of pitch per g.
+    body: { pitchPerG: 0.019, rollPerG: 0.04, rollHz: 1.9, rollDamping: 0.7, pitchHz: 1.8, pitchDamping: 0.6 },
+    published: { hp: 518, zeroToSixty: 3.0, topMph: 184 },
+  }),
+
+  // Front-engined, rear-driven and soft: a nose to wait for, then torque from 2750 rpm that wants
+  // to swing the tail. A torque-converter gearbox that hardly interrupts the push.
+  m4: specify({
+    name: 'BMW M4 Competition (G82, rear-wheel drive, M Driver\'s Package)',
+    engine: 'inlineSixTurbo',
+    mass: 1760,
+    yawInertia: 2950,
+    wheelbase: 2.857,
+    track: 1.611,
+    rearWeight: 0.47,
+    cgHeight: 0.51,
+    // 275/35 R19 and 285/30 R20.
+    wheelRadius: 0.33,
+    brakeFrontBias: 0.8,
+    dragArea: 0.72,
+    drivetrainEfficiency: 0.83,
+    absEfficiency: 0.96,
+    tractionEfficiency: 0.94,
+    downforce: 0.08,
+    frontRollShare: 0.53,
+    tyres: {
+      front: { B: 15, C: 1.5, mu: 1.2, cornering: -0.06 },
+      rear: { B: 20, C: 1.38, mu: 1.3, cornering: -0.07 },
+    },
+    // S58: 510 PS at 6250 rpm, 650 Nm from 2750 to 5500 rpm.
+    displacement: 3,
+    torque: [
+      [0, 200],
+      [1000, 310],
+      [2000, 510],
+      [2750, 650],
+      [5500, 650],
+      [6250, 573],
+      [7200, 480],
+      [7600, 300],
+    ],
+    turbo: { offBoost: 0.5, lag: 0.3 },
+    idleRpm: 750,
+    redline: 7200,
+    maxRpm: 7600,
+    launchRpm: 3000,
+    ratios: [5, 3.2, 2.143, 1.72, 1.313, 1, 0.823, 0.64],
+    reverseRatio: 3.478,
+    finalDrive: 3.154,
+    shift: {
+      upLight: 2600,
+      downLight: 1500,
+      upTimeLight: 0.22,
+      upTimeFull: 0.12,
+      downTime: 0.18,
+      upTorqueFloor: 0.55,
+      downTorqueFloor: 0.5,
+      kick: 0.5,
+    },
+    slideAllowance: 2,
+    steerResponse: 20,
+    topSpeed: 80.5,
+    body: { pitchPerG: 0.026, rollPerG: 0.05, rollHz: 1.6, rollDamping: 0.6, pitchHz: 1.5, pitchDamping: 0.52 },
+    published: { hp: 503, zeroToSixty: 3.8, zeroTo100: 3.9, zeroTo200: 11.9, quarterMile: 12, trapMph: 121, topMph: 180, brakingMetres: 31.2, lateralG: 1 },
+  }),
+
+  // A big, wide, heavy V12 with all four wheels driven: immovable grip, and a single-clutch
+  // gearbox that punches through every upshift.
+  svj: specify({
+    name: 'Lamborghini Aventador SVJ',
+    engine: 'v12',
+    mass: 1700,
+    yawInertia: 2900,
+    wheelbase: 2.7,
+    track: 1.7,
+    rearWeight: 0.57,
+    cgHeight: 0.45,
+    // 255/30 R20 and 355/25 R21.
+    wheelRadius: 0.345,
+    brakeFrontBias: 0.73,
+    absEfficiency: 0.94,
+    dragArea: 0.75,
+    drivetrainEfficiency: 0.8,
+    downforce: 0.75,
+    downforceFrontShare: 0.36,
+    tyres: {
+      front: { B: 16, C: 1.5, mu: 1.36, cornering: -0.11 },
+      rear: { B: 26, C: 1.35, mu: 1.5, cornering: -0.11 },
+    },
+    // L539: 770 PS at 8500 rpm, 720 Nm at 6750 rpm.
+    displacement: 6.5,
+    torque: [
+      [0, 300],
+      [1000, 420],
+      [2000, 520],
+      [3000, 570],
+      [4000, 610],
+      [5000, 665],
+      [6000, 700],
+      [6750, 720],
+      [7500, 700],
+      [8500, 636],
+      [8700, 615],
+      [9100, 400],
+    ],
+    frontDrive: 0.35,
+    idleRpm: 1000,
+    redline: 8700,
+    maxRpm: 9100,
+    launchRpm: 5000,
+    ratios: [3.909, 2.438, 1.81, 1.458, 1.185, 0.967, 0.844],
+    reverseRatio: 2.929,
+    finalDrive: 2.867,
+    shift: {
+      downLight: 2000,
+      // Seventh is an overdrive: at full throttle it belongs in sixth, where it reaches its top speed.
+      kickdownBelow: 6300,
+      kickdownTarget: 7300,
+      upTimeLight: 0.32, upTimeFull: 0.13, downTime: 0.2, upTorqueFloor: 0, kick: 1.7 },
+    topSpeed: 97.5,
+    body: { pitchPerG: 0.017, rollPerG: 0.034, rollHz: 2, rollDamping: 0.72, pitchHz: 1.9, pitchDamping: 0.65 },
+    published: { hp: 759, zeroToSixty: 2.5, zeroTo100: 2.8, zeroTo200: 8.6, quarterMile: 10.3, trapMph: 136.4, topMph: 217, brakingMetres: 28.7, lateralG: 1.1 },
+  }),
+
+  // Light, stiff and very fast once the turbochargers wake: a pause, then a shove that does not end.
+  '720s': specify({
+    name: 'McLaren 720S',
+    engine: 'flatPlaneV8Turbo',
+    mass: 1419,
+    yawInertia: 2050,
+    wheelbase: 2.67,
+    track: 1.652,
+    rearWeight: 0.58,
+    cgHeight: 0.43,
+    // 245/35 R19 and 305/30 R20.
+    wheelRadius: 0.336,
+    brakeFrontBias: 0.73,
+    absEfficiency: 0.96,
+    dragArea: 0.72,
+    drivetrainEfficiency: 0.82,
+    tractionEfficiency: 0.96,
+    downforce: 0.4,
+    downforceFrontShare: 0.4,
+    tyres: {
+      front: { B: 17, C: 1.5, mu: 1.3, cornering: -0.06 },
+      rear: { B: 26, C: 1.35, mu: 1.45, cornering: -0.06 },
+    },
+    // M840T: 720 PS at 7500 rpm, 770 Nm at 5500 rpm.
+    displacement: 4,
+    torque: [
+      [0, 220],
+      [1000, 300],
+      [2000, 480],
+      [3000, 640],
+      [4000, 710],
+      [5500, 770],
+      [6500, 745],
+      [7500, 674],
+      [8200, 590],
+      [8600, 350],
+    ],
+    turbo: { offBoost: 0.4, lag: 0.45 },
+    idleRpm: 900,
+    redline: 8200,
+    maxRpm: 8600,
+    launchRpm: 3200,
+    ratios: [3.98, 2.61, 1.91, 1.48, 1.16, 0.91, 0.69],
+    reverseRatio: 2.8,
+    finalDrive: 3.31,
+    shift: { upLight: 3000, downLight: 1700, upTimeFull: 0.075, kick: 1.1 },
+    steerResponse: 27,
+    topSpeed: 96,
+    body: { pitchPerG: 0.019, rollPerG: 0.026, rollHz: 1.7, rollDamping: 0.75, pitchHz: 1.6, pitchDamping: 0.6 },
+    published: { hp: 710, zeroToSixty: 2.7, zeroTo100: 2.9, zeroTo200: 7.8, quarterMile: 10.1, trapMph: 144, topMph: 212, brakingMetres: 29.3, lateralG: 1.1 },
+  }),
+
+  // Quick-witted: the fastest steering here and a turbo V8 that answers almost like a big
+  // naturally aspirated one.
+  488: specify({
+    name: 'Ferrari 488 GTB',
+    engine: 'flatPlaneV8Turbo',
+    mass: 1540,
+    yawInertia: 2100,
+    wheelbase: 2.65,
+    track: 1.663,
+    rearWeight: 0.585,
+    cgHeight: 0.45,
+    // 245/35 R20 and 305/30 R20.
+    wheelRadius: 0.336,
+    brakeFrontBias: 0.73,
+    absEfficiency: 0.95,
+    dragArea: 0.8,
+    drivetrainEfficiency: 0.81,
+    tractionEfficiency: 0.95,
+    // 325 kg at 250 km/h.
+    downforce: 0.66,
+    downforceFrontShare: 0.38,
+    tyres: {
+      front: { B: 17, C: 1.5, mu: 1.32, cornering: -0.11 },
+      rear: { B: 25, C: 1.36, mu: 1.46, cornering: -0.11 },
+    },
+    // F154: 670 PS at 8000 rpm. The full 760 Nm is held back for seventh gear; the lower gears get
+    // a curve that keeps climbing, so it pulls like an engine without turbochargers.
+    displacement: 3.9,
+    torque: [
+      [0, 230],
+      [1000, 340],
+      [2000, 560],
+      [3000, 670],
+      [4000, 695],
+      [5500, 705],
+      [6500, 690],
+      [7500, 625],
+      [8000, 588],
+      [8400, 350],
+    ],
+    turbo: { offBoost: 0.6, lag: 0.22 },
+    idleRpm: 900,
+    redline: 8000,
+    maxRpm: 8400,
+    launchRpm: 3300,
+    ratios: [3.33, 2.29, 1.73, 1.37, 1.11, 0.88, 0.64],
+    reverseRatio: 2.98,
+    finalDrive: 4.38,
+    shift: { upLight: 3000, downLight: 1800, upTimeFull: 0.07, kick: 1.1 },
+    slideAllowance: 1.8,
+    steerResponse: 30,
+    topSpeed: 93,
+    body: { pitchPerG: 0.02, rollPerG: 0.036, rollHz: 1.8, rollDamping: 0.65, pitchHz: 1.7, pitchDamping: 0.58 },
+    published: { hp: 661, zeroToSixty: 2.7, zeroTo100: 3, zeroTo200: 8.6, quarterMile: 10.6, trapMph: 135.2, topMph: 205, brakingMetres: 29, lateralG: 1.05 },
+  }),
+
+  // Electric motors drive the front wheels and fill the turbocharger's gaps, so it never waits;
+  // the little V6 behind lives above 7000 rpm.
+  amgone: specify({
+    name: 'Mercedes-AMG ONE',
+    engine: 'v6Hybrid',
+    mass: 1770,
+    yawInertia: 2550,
+    wheelbase: 2.72,
+    track: 1.695,
+    rearWeight: 0.59,
+    cgHeight: 0.42,
+    // 285/35 R19 and 335/30 R20.
+    wheelRadius: 0.344,
+    brakeFrontBias: 0.69,
+    absEfficiency: 0.94,
+    dragArea: 0.92,
+    drivetrainEfficiency: 0.8,
+    downforce: 1.1,
+    downforceFrontShare: 0.4,
+    tyres: {
+      front: { B: 17, C: 1.5, mu: 1.3, cornering: 0 },
+      rear: { B: 27, C: 1.35, mu: 1.38, cornering: 0.03 },
+    },
+    // The 1.6 l V6 (574 PS at 9000 rpm) with the 120 kW motor on its crankshaft.
+    displacement: 1.6,
+    torque: [
+      [0, 280],
+      [1200, 330],
+      [3000, 420],
+      [5000, 500],
+      [7000, 590],
+      [9000, 575],
+      [10000, 535],
+      [11000, 484],
+      [11500, 300],
+    ],
+    // An electric motor on the compressor shaft leaves almost no lag.
+    turbo: { offBoost: 0.75, lag: 0.12 },
+    frontMotors: { power: 170000, force: 3000 },
+    idleRpm: 1200,
+    redline: 11000,
+    maxRpm: 11500,
+    launchRpm: 6000,
+    // Not published: spaced for 352 km/h just short of the redline in seventh.
+    ratios: [4.45, 3.1, 2.3, 1.8, 1.45, 1.175, 0.968],
+    reverseRatio: 3.4,
+    finalDrive: 4,
+    shift: { upMargin: 350, upTimeFull: 0.1, kick: 0.9 },
+    steerResponse: 27,
+    topSpeed: 97.8,
+    body: { pitchPerG: 0.014, rollPerG: 0.024, rollHz: 2.2, rollDamping: 0.75, pitchHz: 2.1, pitchDamping: 0.65 },
+    published: { hp: 1049, zeroTo100: 2.9, zeroTo200: 7, zeroTo300: 15.6, topMph: 219 },
+  }),
+
+  // Lazy, broad torque from a big pushrod V8 and short gears: the easy, loping one.
+  c8: specify({
+    name: 'Chevrolet Corvette Stingray Z51 (C8)',
+    engine: 'crossPlaneV8',
+    mass: 1650,
+    yawInertia: 2550,
+    wheelbase: 2.722,
+    track: 1.617,
+    rearWeight: 0.605,
+    cgHeight: 0.45,
+    // 245/35 R19 and 305/30 R20.
+    wheelRadius: 0.336,
+    brakeFrontBias: 0.76,
+    dragArea: 0.9,
+    drivetrainEfficiency: 0.88,
+    absEfficiency: 0.95,
+    tractionEfficiency: 0.99,
+    // 180 kg at 290 km/h.
+    downforce: 0.27,
+    tyres: {
+      front: { B: 15, C: 1.5, mu: 1.22, cornering: -0.07 },
+      rear: { B: 23, C: 1.36, mu: 1.4, cornering: -0.09 },
+    },
+    // LT2: 495 hp at 6450 rpm, 637 Nm at 5150 rpm.
+    displacement: 6.2,
+    torque: [
+      [0, 320],
+      [1000, 430],
+      [2000, 530],
+      [3000, 570],
+      [4000, 610],
+      [5150, 637],
+      [5800, 602],
+      [6450, 546],
+      [6600, 525],
+      [6900, 300],
+    ],
+    idleRpm: 600,
+    redline: 6600,
+    maxRpm: 6900,
+    launchRpm: 3400,
+    ratios: [2.91, 1.76, 1.22, 0.88, 0.65, 0.51, 0.4, 0.33],
+    reverseRatio: 2.64,
+    finalDrive: 5.2,
+    shift: { upLight: 2300, downLight: 1200, kickdownBelow: 4900, kickdownTarget: 6100, upTimeLight: 0.17, upTimeFull: 0.1, kick: 0.8 },
+    slideAllowance: 1.8,
+    steerResponse: 23,
+    topSpeed: 84,
+    body: { pitchPerG: 0.022, rollPerG: 0.04, rollHz: 1.7, rollDamping: 0.6, pitchHz: 1.6, pitchDamping: 0.55 },
+    published: { hp: 495, zeroToSixty: 2.8, quarterMile: 11.2, trapMph: 122, topMph: 184, brakingMetres: 32, lateralG: 1.03 },
+  }),
+
+  // One kilogram per horsepower. The tyres, not the engine, decide how fast it goes until 200 km/h.
+  one1: specify({
+    name: 'Koenigsegg One:1',
+    engine: 'crossPlaneV8Turbo',
+    mass: 1360,
+    yawInertia: 2000,
+    wheelbase: 2.662,
+    track: 1.675,
+    rearWeight: 0.56,
+    cgHeight: 0.42,
+    // 265/35 R19 and 345/30 R20.
+    wheelRadius: 0.347,
+    brakeFrontBias: 0.68,
+    dragArea: 0.64,
+    drivetrainEfficiency: 0.78,
+    // More engine than any tyre can hold: the traction control works all the way to 200 km/h.
+    tractionEfficiency: 0.84,
+    // 610 kg at 260 km/h.
+    downforce: 1.15,
+    downforceFrontShare: 0.4,
+    tyres: {
+      front: { B: 17, C: 1.5, mu: 1.45, cornering: 0 },
+      rear: { B: 27, C: 1.35, mu: 1.6, cornering: 0 },
+    },
+    // 1000 kW at 7500 rpm, 1371 Nm at 6000 rpm, over 1000 Nm from 3000 to 8000 rpm.
+    displacement: 5,
+    torque: [
+      [0, 280],
+      [1000, 420],
+      [2000, 700],
+      [3000, 1010],
+      [4000, 1180],
+      [5000, 1300],
+      [6000, 1371],
+      [7500, 1273],
+      [8000, 1130],
+      [8250, 1050],
+      [8600, 600],
+    ],
+    turbo: { offBoost: 0.35, lag: 0.55 },
+    idleRpm: 900,
+    redline: 8250,
+    maxRpm: 8600,
+    launchRpm: 3000,
+    // Not published: spaced for 440 km/h just short of the redline in seventh.
+    ratios: [3.94, 2.67, 1.99, 1.54, 1.23, 1.01, 0.82],
+    reverseRatio: 3.2,
+    finalDrive: 2.92,
+    shift: { upLight: 3000, downLight: 1700, upTimeFull: 0.1, kick: 1.2 },
+    steerResponse: 27,
+    topSpeed: 122.5,
+    body: { pitchPerG: 0.015, rollPerG: 0.026, rollHz: 2.1, rollDamping: 0.72, pitchHz: 2, pitchDamping: 0.62 },
+    published: { hp: 1341, zeroTo100: 2.8, zeroTo300: 11.9, topMph: 273, brakingMetres: 26.1 },
+  }),
+
+  // The two Velas are fictional, so there is nothing to match: a 5.2 l V10 road car, and the
+  // racing version of it, 230 kg lighter with slick-like tyres, a big wing and shorter gears.
+  // Their figures are the simulation's own.
+  sera: specify({
+    name: 'Vela GT',
+    engine: 'v10',
+    mass: 1480,
+    yawInertia: 2150,
+    wheelbase: 2.456,
+    track: 1.56,
+    rearWeight: 0.58,
+    cgHeight: 0.46,
+    wheelRadius: 0.345,
+    brakeFrontBias: 0.74,
+    absEfficiency: 0.95,
+    dragArea: 0.83,
+    downforce: 0.45,
+    downforceFrontShare: 0.38,
+    tyres: {
+      front: { B: 16, C: 1.5, mu: 1.24, cornering: 0.06 },
+      rear: { B: 24, C: 1.36, mu: 1.36, cornering: 0.1 },
+    },
+    displacement: 5.2,
+    torque: [
+      [0, 250],
+      [1000, 340],
+      [2000, 420],
+      [3000, 460],
+      [4000, 490],
+      [5000, 530],
+      [6500, 560],
+      [7500, 556],
+      [8000, 542],
+      [8500, 505],
+      [8900, 300],
+    ],
+    idleRpm: 900,
+    redline: 8500,
+    maxRpm: 8900,
+    launchRpm: 3800,
+    ratios: [3.42, 2.31, 1.71, 1.34, 1.09, 0.9, 0.74],
+    reverseRatio: 3,
+    finalDrive: 4.1,
+    shift: { upLight: 3200, downLight: 1900 },
+    slideAllowance: 1.8,
+    topSpeed: 92,
+    body: { pitchPerG: 0.021, rollPerG: 0.04, rollHz: 1.7, rollDamping: 0.65, pitchHz: 1.65, pitchDamping: 0.58 },
+    published: { hp: 609, zeroToSixty: 3.1, topMph: 203 },
+  }),
+
+  corsa: specify({
+    name: 'Vela Corsa',
+    engine: 'v10Race',
+    mass: 1250,
+    yawInertia: 1800,
+    wheelbase: 2.456,
+    track: 1.56,
+    rearWeight: 0.57,
+    cgHeight: 0.42,
+    wheelRadius: 0.345,
+    brakeFrontBias: 0.67,
+    dragArea: 1.12,
+    downforce: 1.7,
+    downforceFrontShare: 0.38,
+    tyres: {
+      front: { B: 18, C: 1.5, mu: 1.36, cornering: 0.08 },
+      rear: { B: 28, C: 1.35, mu: 1.5, cornering: 0.14 },
+    },
+    displacement: 5.2,
+    torque: [
+      [0, 220],
+      [1000, 310],
+      [2000, 390],
+      [3000, 440],
+      [4000, 475],
+      [5000, 520],
+      [6500, 560],
+      [7500, 562],
+      [8600, 530],
+      [9200, 480],
+      [9700, 300],
+    ],
+    idleRpm: 1100,
+    redline: 9200,
+    maxRpm: 9700,
+    launchRpm: 4500,
+    ratios: [3.2, 2.2, 1.68, 1.35, 1.13, 0.97],
+    reverseRatio: 3,
+    finalDrive: 4.1,
+    shift: { upTimeLight: 0.1, upTimeFull: 0.05, downTime: 0.09, upTorqueFloor: 0, kick: 1.5 },
+    steerResponse: 30,
+    topSpeed: 86,
+    body: { pitchPerG: 0.012, rollPerG: 0.02, rollHz: 2.4, rollDamping: 0.75, pitchHz: 2.3, pitchDamping: 0.68 },
+    published: { hp: 640, zeroToSixty: 2.7, topMph: 186 },
+  }),
+});
+
+export const DEFAULT_SPEC = CAR_SPECS.gt3;
+
+/** The specification of a garage car; one that has none yet drives like the GT3 RS. */
+export const carSpec = (id) => (Object.hasOwn(CAR_SPECS, id ?? '') ? CAR_SPECS[id] : DEFAULT_SPEC);

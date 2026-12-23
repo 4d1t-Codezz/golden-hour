@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { VEHICLE_SPEC, applyImpulse, createVehicle, resetVehicle, stepVehicle } from '../src/game/vehicle.js';
+import { applyImpulse, createVehicle, resetVehicle, stepVehicle } from '../src/game/vehicle.js';
 
 const idle = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 const run = (vehicle, input, seconds, surfaceGrip = 1) => {
@@ -148,7 +148,7 @@ test('flooring the throttle at low revs kicks down more than one gear', () => {
   assert.ok(lowest <= cruisingGear - 2, `kicked down from ${cruisingGear} to ${lowest}`);
 });
 
-const rearHeight = (car) => car.body.heave - Math.sin(car.body.pitch) * VEHICLE_SPEC.cgToRear;
+const rearHeight = (car) => car.body.heave - Math.sin(car.body.pitch) * car.spec.cgToRear;
 
 test('an upshift under power lifts the rear during the cut, then visibly squats it', () => {
   let shiftStartHeight = null;
