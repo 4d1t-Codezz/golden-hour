@@ -260,6 +260,7 @@ void main() {
     rough=.6;
   }
   if(k==10) base=vec3(.61,.65,.68);
+  if(k==12) { base=vec3(.75,.78,.78); metallic=1.; rough=.04; }
   if(k==11) {
     // Reflective tape, red and white by turns round the box. It throws the headlights back.
     float at=(local.x+local.z)/.46, width=max(fwidth(at),1e-3);

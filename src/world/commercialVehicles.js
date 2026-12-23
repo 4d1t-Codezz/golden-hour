@@ -11,6 +11,7 @@ export const ROLE = Object.freeze({
   PAINT: 0, GLASS: 1, TRIM: 2, RUBBER: 3, ALLOY: 4, RED: 5, WHITE: 6, AMBER: 7, PANEL: 9, PLATE: 10,
   // Red and white reflective tape. The stripes come from the shader.
   TAPE: 11,
+  MIRROR: 12,
 });
 /** Below this angle between faces an edge is a rounded bevel; above it, a real crease. */
 const CREASE = 0.65;
@@ -45,6 +46,12 @@ function builder() {
   /** The same box on both sides of the vehicle. */
   function pair(role, size, [x, y, z], options) {
     for (const side of [-1, 1]) box(role, size, [side * x, y, z], options);
+  }
+
+  /** Door mirrors: a housing on each side with glass in its back. */
+  function mirrors([w, h, d], [x, y, z]) {
+    pair(ROLE.TRIM, [w, h, d], [x, y, z]);
+    pair(ROLE.MIRROR, [w - 0.03, h - 0.04, 0.006], [x, y, z - d / 2 - 0.002]);
   }
 
   /** Round bar along the x or y axis, on both sides of the vehicle. */
@@ -88,7 +95,7 @@ function builder() {
       }
     }
   }
-  return { add, box, pair, rods, slab, wheels, merge: () => mergeGeometries(parts) };
+  return { add, box, pair, mirrors, rods, slab, wheels, merge: () => mergeGeometries(parts) };
 }
 
 function outline(points) {
@@ -129,7 +136,7 @@ function pane(from, to, bottom, top) {
 
 export function createVanGeometry() {
   const { halfX, halfZ, wheelRadius } = TRAFFIC_TYPES.van;
-  const { add, box, pair, slab, wheels, merge } = builder();
+  const { add, box, pair, mirrors, slab, wheels, merge } = builder();
   const front = 1.92;
   const rear = -1.72;
   // The sides lean in above the waistline and the nose narrows in plan.
@@ -179,7 +186,7 @@ export function createVanGeometry() {
   box(ROLE.TRIM, [1.06, 0.2, 0.08], [0, 0.86, halfZ - 0.05]);
   for (const y of [0.82, 0.9]) box(ROLE.ALLOY, [0.98, 0.014, 0.03], [0, y, halfZ]);
   pair(ROLE.TRIM, [0.03, 0.12, 2.5], [halfX, 0.72, 0.1], { deform });
-  pair(ROLE.TRIM, [0.2, 0.32, 0.12], [1.06, 1.66, 1.7]);
+  mirrors([0.2, 0.32, 0.12], [1.06, 1.66, 1.7]);
   pair(ROLE.TRIM, [0.16, 0.05, 0.07], [0.94, 1.52, 1.7]);
 
   // Lamps: headlamps wrap the nose, tall stop lamps stand on the rear pillars.
@@ -235,7 +242,7 @@ function truckDoors({ box, pair, rods }, { halfX, halfZ, floor, roof }) {
 
 export function createTruckGeometry() {
   const { halfX, halfZ, wheelRadius } = TRAFFIC_TYPES.truck;
-  const { add, box, pair, rods, slab, wheels, merge } = builder();
+  const { add, box, pair, mirrors, rods, slab, wheels, merge } = builder();
   const front = 2.72;
   const rear = -2.2;
   const boxFront = 1.62;
@@ -279,7 +286,7 @@ export function createTruckGeometry() {
   box(ROLE.TRIM, [1.5, 0.3, 0.08], [0, 1.18, halfZ - 0.05]);
   for (const y of [1.1, 1.18, 1.26]) box(ROLE.ALLOY, [1.42, 0.02, 0.03], [0, y, halfZ]);
   box(ROLE.TRIM, [2.06, 0.3, 0.24], [0, 0.62, halfZ - 0.1]);
-  pair(ROLE.TRIM, [0.2, 0.46, 0.12], [1.24, 1.98, 3.36]);
+  mirrors([0.2, 0.46, 0.12], [1.24, 1.98, 3.36]);
   pair(ROLE.TRIM, [0.2, 0.04, 0.05], [1.1, 2.2, 3.36]);
 
   // Below the box: side guards, fuel tank, mudflaps and the rear under-run bar.
