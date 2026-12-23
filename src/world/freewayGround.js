@@ -10,7 +10,7 @@ export const WALL_HEIGHT = 1.5;
 /** Half the side of the plain that the city stands on, in metres, and its level. */
 const PLAIN = 7250;
 const PLAIN_LEVEL = -0.15;
-const STRIP_LENGTH = 300;
+const STRIP_LENGTH = 600;
 const RING = 6;
 
 const vertexShader = /* glsl */ `

@@ -236,7 +236,8 @@ void main() {
 
   vec3 reflected = reflect(-viewDir, n);
   vec3 reflection = analyticSkyReflection(reflected);
-  if (uMirrorEnabled > 0.5 && uPass == PASS_MAIN) {
+  // Dry pavement reflects so little that the plain sky will do.
+  if (uMirrorEnabled > 0.5 && uWetness > 0.0 && uPass == PASS_MAIN) {
     bool valid;
     vec3 mirrored = sampleMirror(n, roughness, valid);
     if (valid) reflection = mirrored;
@@ -267,7 +268,9 @@ void main() {
   vec3 glint = uSunColor * (distribution * visibility * sunFresnel * NdotL * shadow);
   glint = compressHighlights(glint, 0.055, 0.24) * (1.0 - 0.83 * uNight);
 
-  vec3 diffuse = shadeDiffuse(albedo, n, vWorldPos, 1.0 - 0.3 * p.joints);
+  // shadeDiffuse(), except that the shadow, whose filter costs more than all the rest, is looked up once.
+  vec3 diffuse = albedo * (ambientLightAt(n, vWorldPos) * (1.0 - 0.3 * p.joints) * mix(1.0, contact, 0.7)
+    + uSunColor * NdotL * shadow + headlightDiffuse(n, vWorldPos));
   vec3 color = diffuse * (1.0 - reflectWeight) + reflection * reflectWeight + glint;
 
   // Rain lays an unbroken film, which draws the lamps out into long, sharp streaks.

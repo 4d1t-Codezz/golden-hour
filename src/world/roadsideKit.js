@@ -7,6 +7,8 @@ import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
 
 /** Side of the square cells that instances are gathered in, small enough to cull and fade well. */
 const CELL = 310;
+/** Parts drawn at any distance are few and simple: larger cells save draw calls. */
+const WIDE_CELL = 4 * CELL;
 const UP = new THREE.Vector3(0, 1, 0);
 
 const vertexShader = /* glsl */ `
@@ -155,7 +157,8 @@ export function createRoadsideKit() {
   const size = new THREE.Vector3();
 
   function push(part, station, color) {
-    const key = [part, Math.floor(position.x / CELL), Math.floor(position.z / CELL)].join('/');
+    const cell = PARTS[part].reach ? CELL : WIDE_CELL;
+    const key = [part, Math.floor(position.x / cell), Math.floor(position.z / cell)].join('/');
     if (!cells.has(key)) cells.set(key, { part, items: [] });
     cells.get(key).items.push({ matrix: matrix.compose(position, quaternion, size).clone(), station, color: new THREE.Color(color) });
   }

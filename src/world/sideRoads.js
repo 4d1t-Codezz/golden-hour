@@ -15,7 +15,7 @@ export function frontageAt(s) {
 
 /** Which markings a strip carries. */
 const KIND = { RAMP: 0, ONCOMING: 1, FRONTAGE: 2 };
-const STRIP_LENGTH = 300;
+const CHUNK_LENGTH = 600;
 
 const vertexShader = /* glsl */ `
 attribute vec2 travel;
@@ -96,56 +96,54 @@ void main() {
 }`;
 
 /**
- * The oncoming carriageway, the frontage road and the exit ramps, in short strips that are cheap to
- * cull. The ramps share the track's lateral projection, so their grade meets the main road.
+ * The oncoming carriageway, the frontage road and the exit ramps, together in stretches that can be
+ * culled. The ramps share the track's lateral projection, so their grade meets the main road.
  */
 export function createSideRoads(track) {
   const group = new THREE.Group();
   const material = new THREE.ShaderMaterial({ uniforms: withShared(pavementUniforms()), vertexShader, fragmentShader });
 
-  function strip(start, end, edges, kind) {
-    const positions = [];
-    const uvs = [];
-    const travel = [];
-    const build = [];
-    const beside = [];
+  for (let start = 0; start < track.length; start += CHUNK_LENGTH) {
+    const end = Math.min(track.length, start + CHUNK_LENGTH);
+    const data = { position: [], uv: [], travel: [], build: [], beside: [] };
     const indices = [];
-    const rings = Math.ceil((end - start) / 4);
-    for (let i = 0; i <= rings; i++) {
-      const s = start + ((end - start) * i) / rings;
-      const [left, right] = edges(s);
-      const width = right - left;
-      for (const [edge, across] of [[left, 0], [right, width]]) {
-        const p = track.lanePose(s, edge);
-        const y = kind === KIND.RAMP ? p.y + 0.007 : Math.max(0.05, track.roadHeightAt(s) * 0.15);
-        positions.push(p.x, y, p.z);
-        uvs.push(across, s);
-        travel.push(Math.sin(p.heading), Math.cos(p.heading));
-        build.push(width, kind, Number(isConcreteAt(s)));
-        beside.push(edge, exitWidthAt(s));
-      }
-      if (i) {
-        const k = i * 2;
-        indices.push(k - 2, k - 1, k, k - 1, k + 1, k);
+
+    function strip(from, to, edges, kind) {
+      const rings = Math.ceil((to - from) / 4);
+      for (let i = 0; i <= rings; i++) {
+        const s = from + ((to - from) * i) / rings;
+        const [left, right] = edges(s);
+        const width = right - left;
+        for (const [edge, across] of [[left, 0], [right, width]]) {
+          const p = track.lanePose(s, edge);
+          const y = kind === KIND.RAMP ? p.y + 0.007 : Math.max(0.05, track.roadHeightAt(s) * 0.15);
+          data.position.push(p.x, y, p.z);
+          data.uv.push(across, s);
+          data.travel.push(Math.sin(p.heading), Math.cos(p.heading));
+          data.build.push(width, kind, Number(isConcreteAt(s)));
+          data.beside.push(edge, exitWidthAt(s));
+        }
+        if (i) {
+          const k = data.position.length / 3 - 2;
+          indices.push(k - 2, k - 1, k, k - 1, k + 1, k);
+        }
       }
     }
+
+    strip(start, end, () => ONCOMING, KIND.ONCOMING);
+    strip(start, end, frontageAt, KIND.FRONTAGE);
+    for (const exit of HOUSTON_EXITS) {
+      if (exit.start >= start && exit.start < end) strip(exit.start, exit.start + EXIT_LENGTH, (s) => [10.6, 10.6 + exitWidthAt(s)], KIND.RAMP);
+    }
+
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geometry.setAttribute('travel', new THREE.Float32BufferAttribute(travel, 2));
-    geometry.setAttribute('build', new THREE.Float32BufferAttribute(build, 3));
-    geometry.setAttribute('beside', new THREE.Float32BufferAttribute(beside, 2));
+    for (const [name, size] of [['position', 3], ['uv', 2], ['travel', 2], ['build', 3], ['beside', 2]]) {
+      geometry.setAttribute(name, new THREE.Float32BufferAttribute(data[name], size));
+    }
     geometry.setIndex(indices);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.layers.enable(LAYER.MIRROR);
     group.add(mesh);
   }
-
-  for (let s = 0; s < track.length; s += STRIP_LENGTH) {
-    const end = Math.min(track.length, s + STRIP_LENGTH);
-    strip(s, end, () => ONCOMING, KIND.ONCOMING);
-    strip(s, end, frontageAt, KIND.FRONTAGE);
-  }
-  for (const { start } of HOUSTON_EXITS) strip(start, start + EXIT_LENGTH, (s) => [10.6, 10.6 + exitWidthAt(s)], KIND.RAMP);
   return group;
 }

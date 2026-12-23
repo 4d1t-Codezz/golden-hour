@@ -26,7 +26,7 @@ const SPECIES = Object.freeze({
 const LAYERS = 30;
 const TILE = 512;
 const COLUMNS = 6;
-const CHUNK_LENGTH = 240;
+const CHUNK_LENGTH = 480;
 
 const vertexShader = /* glsl */ `
 // Foot of the tree and the side of its picture in metres.
