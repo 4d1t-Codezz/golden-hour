@@ -1,11 +1,11 @@
 import { exitWidthAt } from './houstonExits.js';
-import { boundingRectangle, centroid, oriented, overlap, rectangle } from './planShapes.js';
+import { boundingRectangle, centroid, contains, oriented, overlap, rectangle } from './planShapes.js';
 import { sceneryRandom } from './random.js';
 
 /** Within this distance of the freeway a building is worth relief, balconies and rooftop plant. */
 const NEAR_DISTANCE = 170;
-/** Bridges over the freeway: nothing is built within this distance of their centre lines. */
-const CROSSING_CLEARANCE = 17;
+/** Strip along the kerb left to grass and trees. */
+const PLANTED_STRIP = 6;
 const RAMP_CLEARANCE = 11;
 const GRID = 80;
 
@@ -13,6 +13,13 @@ const GRID = 80;
 export function kerbAt(s, side) {
   return side < 0 ? 31 : Math.max(26 + 4 * Math.sin(s / 260) + 9.6, 11 + exitWidthAt(s));
 }
+
+/**
+ * Streets over the freeway come down to the ground on either side, not always square to it, so the
+ * gap kept for them widens with the distance from the road.
+ */
+const STREET_REACH = 125;
+const streetClearance = (lateral) => 10 + 0.17 * Math.min(lateral, STREET_REACH);
 
 /** Stretches of the loop by character, each running to the start of the next. */
 const DISTRICTS = [
@@ -89,6 +96,7 @@ function occupancy() {
         cells.get(key).push(ring);
       }
     },
+    holds: (x, z) => (cells.get(`${Math.floor(x / GRID)}/${Math.floor(z / GRID)}`) ?? []).some((ring) => contains(ring, x, z)),
     isFree: (ring) => cellsUnder(ring).every((key) => (cells.get(key) ?? []).every((other) => !overlap(ring, other))),
   };
 }
@@ -103,7 +111,7 @@ function nearAny(points, ring, reach) {
 }
 
 /** Surveyed buildings, less those the game's road, its streets or its ramps now run through. */
-function surveyed(track, footprints, ramps) {
+function surveyed(track, { footprints, crossings, ramps }) {
   const sites = [];
   for (const [id, [height, , outline, design]] of footprints.entries()) {
     const ring = oriented(outline);
@@ -120,6 +128,8 @@ function surveyed(track, footprints, ramps) {
         return Array.from({ length: steps }, (_, step) => track.project(x + ((nextX - x) * step) / steps, z + ((nextZ - z) * step) / steps));
       });
       if (corners.some((corner) => corner.distance < kerbAt(corner.s, Math.sign(corner.lateral)) + 1.5)) continue;
+      const underStreet = ({ s, distance: away }) => away < STREET_REACH && crossings.some((station) => Math.abs(station - s) < streetClearance(away));
+      if (corners.some(underStreet)) continue;
       distance = Math.min(...corners.map((corner) => corner.distance));
     }
     if (nearAny(ramps, ring, RAMP_CLEARANCE)) continue;
@@ -158,13 +168,14 @@ function yardRound({ ring, look, seed }, track) {
 
 /**
  * Plans the whole city: `sites` to build on, and `lots`, the paved ground with parked cars and
- * signs in front of the new plots that fill the gaps along the freeway.
+ * signs in front of the new plots that fill the gaps along the freeway. `isBuilt(x, z)` tells
+ * whoever plants trees where a building or a lot stands.
  *
  * @param {{ footprints: Array, crossings: number[], ramps: Array<[number, number]> }} given
  *   crossings: stations of the bridges over the freeway; ramps: points along the flyovers.
  */
 export function planCity(track, { footprints, crossings, ramps }) {
-  const sites = surveyed(track, footprints, ramps);
+  const sites = surveyed(track, { footprints, crossings, ramps });
   for (const site of sites) if (site.near) site.yard = yardRound(site, track);
   const built = occupancy();
   for (const { ring } of sites) built.add(ring);
@@ -181,9 +192,10 @@ export function planCity(track, { footprints, crossings, ramps }) {
       const depth = random.between(...plot.depth);
       const set = random.between(...plot.set);
       const middle = s + width / 2;
-      const crossing = crossings.find((station) => Math.abs(station - middle) < width / 2 + CROSSING_CLEARANCE);
+      const clearance = streetClearance(kerbAt(middle, side) + PLANTED_STRIP + set + depth);
+      const crossing = crossings.find((station) => Math.abs(station - middle) < width / 2 + clearance);
       if (crossing !== undefined) {
-        s = crossing + CROSSING_CLEARANCE + 1;
+        s = crossing + clearance + 1;
         continue;
       }
       const placed = kind === 'open' || placePlot({ kind, plot, width, depth, set, middle });
@@ -191,7 +203,7 @@ export function planCity(track, { footprints, crossings, ramps }) {
       s += placed ? width + random.between(5, 16) : 9;
 
       function placePlot() {
-        const kerb = Math.max(...[-0.5, 0, 0.5].map((end) => kerbAt(middle + end * width, side))) + 1.2;
+        const kerb = Math.max(...[-0.5, 0, 0.5].map((end) => kerbAt(middle + end * width, side))) + PLANTED_STRIP;
         const pose = track.lanePose(middle, 0);
         const along = [Math.sin(pose.heading), Math.cos(pose.heading)];
         const area = (near, far, wide = width) => {
@@ -226,5 +238,5 @@ export function planCity(track, { footprints, crossings, ramps }) {
       }
     }
   }
-  return { sites, lots };
+  return { sites, lots, isBuilt: (x, z) => built.holds(x, z) };
 }

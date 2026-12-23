@@ -5,7 +5,7 @@ import { raiseBuilding } from '../src/world/cityMassing.js';
 import { kerbAt, planCity } from '../src/world/cityPlan.js';
 import { SIGN_WORDS } from '../src/world/citySigns.js';
 import { FacadeGeometry, signedArea } from '../src/world/facadeGeometry.js';
-import { FacadeRecords, RECORD_TEXELS } from '../src/world/facadeRecords.js';
+import { FINISH, FacadeRecords, RECORD_TEXELS } from '../src/world/facadeRecords.js';
 import { LOOKS } from '../src/world/facadeLooks.js';
 import { footprints } from '../src/world/houstonFootprints.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
@@ -52,11 +52,24 @@ test('new plots fill gaps on both sides without touching a surveyed building, a 
   for (const lot of plan.lots) {
     const at = track.lanePose(lot.station, lot.side * (lot.kerb + (lot.set + lot.depth) / 2));
     const plot = rectangle([at.x, at.z], lot.along, lot.width, lot.set + lot.depth);
-    for (const crossing of crossings) assert.ok(Math.abs(crossing - lot.station) > lot.width / 2 + 10);
+    for (const crossing of crossings) assert.ok(Math.abs(crossing - lot.station) > lot.width / 2 + 15);
     for (const { ring } of surveyed) {
       if (Math.hypot(ring[0][0] - at.x, ring[0][1] - at.z) < 250) assert.ok(!overlap(plot, ring), `plot at ${lot.station}`);
     }
     for (const [x, z] of ramps) assert.ok(Math.hypot(x - at.x, z - at.z) > 11);
+  }
+});
+
+test('isBuilt covers buildings and lots and leaves the freeway and its verge open', () => {
+  for (const lot of plan.lots) {
+    const p = track.lanePose(lot.station, lot.side * (lot.kerb + 4));
+    assert.ok(plan.isBuilt(p.x, p.z), `lot at ${lot.station}`);
+  }
+  for (let s = 0; s < track.length; s += 97) {
+    for (const lateral of [-20, 0, kerbAt(s, 1) + 2]) {
+      const p = track.lanePose(s, lateral);
+      assert.ok(!plan.isBuilt(p.x, p.z), `${lateral} m out at ${s}`);
+    }
   }
 });
 
@@ -75,6 +88,28 @@ test('walls face outward and reach the surveyed height', () => {
       const { geometry, top } = raised(site);
       assert.ok(top >= Math.min(height, 6), `${look} ${height} m reaches ${top}`);
       assertFacesOutward(geometry, `${look} ${height} m`);
+    }
+  }
+});
+
+test('warehouses and shops open toward the freeway, not away from it', () => {
+  const ring = [[0, 0], [0, 40], [60, 40], [60, 0]];
+  for (const look of ['warehouse', 'retail']) {
+    for (const front of [[0, 1], [0, -1]]) {
+      const { geometry, records } = raised({ ring, height: 9, look, seed: 5, near: true, front });
+      const { facing, record } = geometry.arrays;
+      let ahead = 0;
+      let behind = 0;
+      for (let quad = 0; quad < geometry.quads; quad++) {
+        const at = record[quad * 8] * RECORD_TEXELS * 4;
+        const [left, right] = records.values.slice(at + 16, at + 18);
+        const presence = records.values[at + 25];
+        const isWindowed = records.values[at + 31] === FINISH.FACADE && right > left && presence > 0.7;
+        if (!isWindowed) continue;
+        if (facing[quad * 16 + 2] * front[1] > 90) ahead++;
+        else if (facing[quad * 16 + 2] * front[1] < -90) behind++;
+      }
+      assert.ok(ahead > 0 && behind === 0, `${look}: ${ahead} openings ahead, ${behind} behind`);
     }
   }
 });

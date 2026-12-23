@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
-import { DETAIL_RANGE, SURFACE, SURFACE_METRES } from './facadeSurfaces.js';
+import { DETAIL_RANGE, SURFACE_METRES } from './facadeSurfaces.js';
 import { CELL_RANGE } from './facadeGeometry.js';
 import { FINISH, RECORD_TEXELS, RECORD_TEXTURE_WIDTH } from './facadeRecords.js';
 
@@ -103,6 +103,10 @@ vec3 surroundingLight(vec3 n) {
   return ambientLight(n) + uSunColor * max(uSunDir.y, 0.0) * vec3(0.15, 0.14, 0.12) * down;
 }
 
+vec3 litSurface(vec3 albedo, vec3 n, float occlusion) {
+  return shadeDiffuse(albedo, n, vWorld, occlusion) + albedo * (surroundingLight(n) - ambientLight(n)) * occlusion;
+}
+
 // The sky as the sky shader draws it, without the disk and at a fraction of the cost.
 vec3 skyLight(vec3 dir) {
   float elevation = max(dir.y, 0.0);
@@ -198,8 +202,6 @@ void main() {
   float footprint = max(length(fwidth(vWorld)), 1e-4);
   int layer = int(vWall.a + 0.5);
   vec2 offset = vec2(hash21(vec2(vRoom.x, 3.0)), hash21(vec2(vRoom.x, 8.0)));
-  vec2 alongX = dFdx(metres);
-  vec2 alongY = dFdy(metres);
   vec3 photo = texture(uSurfaces, vec3(metres / SURFACE_METRES[layer] + offset, float(layer))).rgb * ${DETAIL_RANGE.toFixed(2)};
   bool upright = abs(n.y) < 0.5;
   // Over a whole wall the photo at full strength reads as damp stains.
@@ -216,7 +218,7 @@ void main() {
   if (upright && near > 0.0 && soil > 0.0) {
     // Rain carries dirt down the wall in narrow runs.
     float runs = valueNoise(vec2(metres.x * 2.7 + vRoom.x, metres.y * 0.16));
-    albedo *= 1.0 - near * soil * 0.42 * smoothstep(0.45, 0.95, runs);
+    albedo *= 1.0 - near * soil * 0.28 * smoothstep(0.45, 0.95, runs);
   }
   albedo *= mix(1.0, 0.62 + 0.38 * foot, soil);
 
@@ -399,7 +401,8 @@ void main() {
   } else if (finish == ${FINISH.SIGN}) {
     // Lit from inside at night; the wall shows between loose letters. Cells are texture coordinates.
     vec4 ink = texture2D(uSigns, vCell);
-    color = shadeDiffuse(mix(vWall.rgb, ink.rgb * 0.62, ink.a), n, vWorld, 0.95) + ink.rgb * ink.a * uNight * vWear.w;
+    vec3 face = mix(vWall.rgb, ink.rgb * 0.62, ink.a);
+    color = litSurface(face, n, 0.95) + ink.rgb * ink.a * uNight * vWear.w;
   } else {
     if (finish == ${FINISH.LOUVRE}) {
       // Level slats, or upright pickets when the count is negative.
@@ -418,25 +421,14 @@ void main() {
       float oil = inRow * smoothstep(0.5, 0.95, valueNoise(vec2(stall + 0.5, metres.y * 0.6)));
       albedo *= 1.0 - 0.3 * oil;
       albedo = mix(albedo, vec3(0.5, 0.49, 0.45), clamp(max(bars, ends) * worn, 0.0, 1.0));
-    } else if (finish == ${FINISH.GROUND}) {
-      // Open ground between the buildings: dry grass, old asphalt and concrete in ragged patches.
-      float shade = dot(photo, vec3(0.3, 0.6, 0.1));
-      albedo = vWall.rgb * mix(vec3(shade), photo, 0.3) * (0.75 + 0.5 * drift);
-      float ragged = 0.22 * (valueNoise(metres / 8.0) - 0.5);
-      float patchA = valueNoise(metres / 57.0) + ragged;
-      float patchB = valueNoise(metres / 83.0 + 40.0) + ragged;
-      vec3 tar = textureGrad(uSurfaces, vec3(metres / 30.0, ${SURFACE.ASPHALT}.0), alongX / 30.0, alongY / 30.0).rgb * ${DETAIL_RANGE.toFixed(2)} * vec3(0.105, 0.102, 0.1);
-      vec3 slabs = textureGrad(uSurfaces, vec3(metres / 6.0, ${SURFACE.STAINED}.0), alongX / 6.0, alongY / 6.0).rgb * ${DETAIL_RANGE.toFixed(2)} * vec3(0.24, 0.225, 0.2);
-      albedo = mix(albedo, tar, smoothstep(0.62, 0.66, patchA));
-      albedo = mix(albedo, slabs, smoothstep(0.74, 0.77, patchB));
     }
     float pools = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(dot(vWorld.xz, vec2(0.075, 0.1))), 4.0);
     vec3 street = vec3(0.3, 0.18, 0.085) * uNight * pools * exp(-max(vWorld.y, 0.0) * 0.11);
     if (finish == ${FINISH.LOT}) {
       vec2 toLamp = vec2(fract(metres.x / ${LOT_LAMP_SPACING.toFixed(1)}) - 0.5, fract(metres.y / vWear.w + 0.5) - 0.5) * vec2(${LOT_LAMP_SPACING.toFixed(1)}, vWear.w);
-      street = vec3(1.0, 0.8, 0.56) * uNight * (0.1 + 0.95 / pow(1.0 + dot(toLamp, toLamp) / 42.0, 1.5));
+      street = vec3(1.0, 0.8, 0.56) * uNight * (0.15 + 1.9 / pow(1.0 + dot(toLamp, toLamp) / 42.0, 1.5));
     }
-    color = shadeDiffuse(albedo, n, vWorld, occlusion) + albedo * (street + (surroundingLight(n) - ambientLight(n)) * occlusion);
+    color = litSurface(albedo, n, occlusion) + albedo * street;
     color += albedo * lampColor(vMood.y) * vWear.z * uNight;
     if (vFrame.a > 0.0) {
       vec3 sheen = skyLight(normalize(reflect(dir, n) + vec3(0.0, 0.2, 0.0)));

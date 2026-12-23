@@ -2,33 +2,33 @@ import * as THREE from 'three';
 import { LAYER, withShared } from '../render/sharedLighting.js';
 import { layLot, lotRecords } from './cityLots.js';
 import { raiseBuilding } from './cityMassing.js';
-import { planCity } from './cityPlan.js';
 import { createSignTexture } from './citySigns.js';
 import { ASPHALT_YARD } from './facadeLooks.js';
 import { FacadeGeometry } from './facadeGeometry.js';
 import { createFacadeMaterial } from './facadeMaterial.js';
-import { FINISH, FacadeRecords } from './facadeRecords.js';
-import { SURFACE, loadFacadeSurfaces } from './facadeSurfaces.js';
-import { footprints } from './houstonFootprints.js';
+import { FacadeRecords } from './facadeRecords.js';
+import { loadFacadeSurfaces } from './facadeSurfaces.js';
 import { surfaceTexture } from './surfaceTexture.js';
 
-/** Buildings are merged into square tiles, small enough to cull and few enough to draw. */
-const TILE = 420;
+/** Buildings are merged into square tiles, small enough to cull and few enough to draw. Metres; far ones hold little. */
+const NEAR_TILE = 500;
+const FAR_TILE = 1200;
 /** Red lights stand on everything taller than this. */
 const BEACON_HEIGHT = 62;
-const GROUND_SIZE = 14500;
-const GROUND_Y = -0.15;
 const YARD_Y = -0.02;
 
-/** The city around the freeway. `clouds` is the sky's baked cloud panorama, which the glass mirrors. */
-export async function createHoustonBuildings(track, { crossings, ramps, clouds }) {
+/**
+ * The city around the freeway, as laid out by planCity(). `clouds` is the sky's baked cloud
+ * panorama, which the glass mirrors.
+ */
+export async function createHoustonBuildings(track, { sites, lots }, clouds) {
   const surfaces = await loadFacadeSurfaces();
-  const { sites, lots } = planCity(track, { footprints, crossings, ramps });
   const records = new FacadeRecords();
   const add = (options) => records.add(options);
   const tiles = new Map();
   function tileAt(x, z, near) {
-    const key = `${Math.floor(x / TILE)}/${Math.floor(z / TILE)}/${near ? 'near' : 'far'}`;
+    const size = near ? NEAR_TILE : FAR_TILE;
+    const key = `${Math.floor(x / size)}/${Math.floor(z / size)}/${near ? 'near' : 'far'}`;
     if (!tiles.has(key)) tiles.set(key, { near, geometry: new FacadeGeometry(near ? 4096 : 1024) });
     return tiles.get(key).geometry;
   }
@@ -49,10 +49,6 @@ export async function createHoustonBuildings(track, { crossings, ramps, clouds }
     layLot(lot, track, { geometry: tileAt(x, z, true), add }, shared);
   }
 
-  const ground = new FacadeGeometry(1);
-  const half = GROUND_SIZE / 2;
-  ground.cap([[-half, -half], [-half, half], [half, half], [half, -half]], GROUND_Y, add({ finish: FINISH.GROUND, wall: [0.075, 0.078, 0.043], surface: SURFACE.GROUND, soil: 0 }));
-
   const material = createFacadeMaterial({
     records: records.texture(),
     surfaces,
@@ -61,7 +57,7 @@ export async function createHoustonBuildings(track, { crossings, ramps, clouds }
     sunset: surfaceTexture('belfast-sunset.jpg'),
   });
   const group = new THREE.Group();
-  for (const { near, geometry } of [...tiles.values(), { near: false, geometry: ground }]) {
+  for (const { near, geometry } of tiles.values()) {
     const mesh = new THREE.Mesh(geometry.build(), material);
     mesh.layers.enable(LAYER.MIRROR);
     mesh.layers.enable(LAYER.PROBE);

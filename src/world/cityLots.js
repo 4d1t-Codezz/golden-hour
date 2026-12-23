@@ -1,5 +1,5 @@
 import { BILLBOARD_SIGNS, PYLON_SIGNS } from './citySigns.js';
-import { ASPHALT_LOT, CONCRETE_APRON, METAL_TRIM, STEEL } from './facadeLooks.js';
+import { ASPHALT_LOT, CONCRETE_APRON, LAWN, METAL_TRIM, STEEL } from './facadeLooks.js';
 import { FINISH } from './facadeRecords.js';
 import { LOT_LAMP_SPACING, STALL_WIDTH } from './facadeMaterial.js';
 import { SURFACE } from './facadeSurfaces.js';
@@ -8,12 +8,13 @@ import { sceneryRandom } from './random.js';
 
 /** Two rows of stalls and the aisle between them. */
 const PARKING_MODULE = 17.5;
-const LOT_Y = 0.02;
-const WALK_Y = 0.07;
+// The verge rolls a few centimetres; lots lie just above it.
+const LOT_Y = 0.08;
+const WALK_Y = 0.13;
 
 const CAR_PAINTS = [
   [0.55, 0.55, 0.54], [0.5, 0.5, 0.5], [0.3, 0.31, 0.32], [0.16, 0.165, 0.17], [0.035, 0.036, 0.04],
-  [0.05, 0.05, 0.055], [0.3, 0.025, 0.02], [0.03, 0.075, 0.2], [0.22, 0.2, 0.165], [0.05, 0.09, 0.075],
+  [0.05, 0.05, 0.055], [0.2, 0.022, 0.02], [0.03, 0.055, 0.12], [0.22, 0.2, 0.165], [0.1, 0.105, 0.1],
 ];
 
 /** Records every lot shares. */
@@ -21,6 +22,7 @@ export function lotRecords(add) {
   return {
     walk: add({ ...CONCRETE_APRON }),
     apron: add({ ...CONCRETE_APRON, wall: [0.2, 0.195, 0.185], surface: SURFACE.STAINED }),
+    lawn: add({ ...LAWN }),
     steel: add({ ...STEEL }),
     trim: add({ ...METAL_TRIM }),
     lamp: add({ finish: FINISH.GLOW, wall: [1, 0.86, 0.66], scale: 5 }),
@@ -53,7 +55,11 @@ export function layLot(lot, track, { geometry, add }, shared) {
   flat(-half - 1, half + 1, 0, 1.9, WALK_Y, shared.walk);
   flat(-half - 1, half + 1, set - 1.8, set + depth + 3, WALK_Y, depth ? shared.walk : shared.apron);
   const paved = set - 1.8 - 1.9;
-  if (paved < 4) return;
+  if (!lot.cars) {
+    // Apartments and garages keep their cars behind; a lawn lies in front.
+    flat(-half - 1, half + 1, 1.9, set - 1.8, LOT_Y, shared.lawn);
+    return;
+  }
   const modules = Math.max(1, Math.round(paved / PARKING_MODULE));
   const module = paved / modules;
   const age = random.between(0.75, 1.5);
@@ -71,10 +77,8 @@ export function layLot(lot, track, { geometry, add }, shared) {
       parkCar(geometry, at(u, v + random.between(-0.3, 0.3)), random.chance(0.5) ? away : away.map((c) => -c), random, shared);
     }
   }
-  if (lot.cars) {
-    const row = 1.9 + Math.floor(modules / 2) * module;
-    for (let u = LOT_LAMP_SPACING / 2; u < width; u += LOT_LAMP_SPACING) raiseLotLamp(geometry, at(u - half, row), along, shared);
-  }
+  const lampRow = 1.9 + Math.floor(modules / 2) * module;
+  for (let u = LOT_LAMP_SPACING / 2; u < width; u += LOT_LAMP_SPACING) raiseLotLamp(geometry, at(u - half, lampRow), along, shared);
   if (lot.pylon) raisePylon(geometry, at((random.chance(0.5) ? -1 : 1) * (half - 5), 4), along, random, shared);
   if (lot.billboard) raiseBillboard(geometry, at(random.between(-0.3, 0.3) * width, 6), along, side, random, shared);
 }
@@ -97,16 +101,13 @@ function parkCar(geometry, centre, heading, random, { paints, carGlass, tyres })
   };
   const body = outline([-0.5, 0.5], width);
   geometry.cap(outline([-0.51, 0.51], width + 0.1), LOT_Y + 0.02, tyres);
-  body.forEach((a, i) => geometry.band(a, body[(i + 1) % 4], 0.27, belt, paint));
-  geometry.cap(body, belt, paint);
-  const [base, crown] = [outline(foot, width - 0.1), outline(top, width - 0.46)];
-  for (let i = 0; i < 4; i++) {
-    const [a, b] = [base[i], base[(i + 1) % 4]];
-    const [c, d] = [crown[i], crown[(i + 1) % 4]];
-    const span = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const normal = [(-(b[1] - a[1]) / span) * 0.86, 0.5, ((b[0] - a[0]) / span) * 0.86];
-    geometry.quad([[a[0], belt, a[1], 0, 0], [b[0], belt, b[1], span, 0], [c[0], roof, c[1], 0, 0.7], [d[0], roof, d[1], span, 0.7]], normal, 1, 1, carGlass);
-  }
+  const shoulder = belt * 0.72;
+  const deck = outline([-0.475, 0.465], width - 0.2);
+  body.forEach((a, i) => geometry.band(a, body[(i + 1) % 4], 0.27, shoulder, paint));
+  slopeTo(geometry, body, shoulder, deck, belt, paint);
+  geometry.cap(deck, belt, paint);
+  const [base, crown] = [outline(foot, width - 0.24), outline(top, width - 0.5)];
+  slopeTo(geometry, base, belt, crown, roof, carGlass);
   geometry.cap(crown, roof, paint);
   for (const axle of [-0.3, 0.3]) {
     const wheels = outline([axle - WHEEL / 2 / length, axle + WHEEL / 2 / length], width + 0.03);
@@ -115,6 +116,20 @@ function parkCar(geometry, centre, heading, random, { paints, carGlass, tyres })
       const next = wheels[(i + 1) % 4];
       if (Math.hypot(next[0] - a[0], next[1] - a[1]) < 1) geometry.band(a, next, LOT_Y, WHEEL, tyres);
     });
+  }
+}
+
+/** Four faces leaning in from one outline to a smaller one above it. */
+function slopeTo(geometry, foot, bottom, head, top, record) {
+  for (let i = 0; i < 4; i++) {
+    const [a, b] = [foot[i], foot[(i + 1) % 4]];
+    const [c, d] = [head[i], head[(i + 1) % 4]];
+    const span = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const rise = top - bottom;
+    const run = ((a[0] + b[0] - c[0] - d[0]) * -(b[1] - a[1]) + (a[1] + b[1] - c[1] - d[1]) * (b[0] - a[0])) / (2 * span);
+    const lean = Math.hypot(run, rise);
+    const normal = [(-(b[1] - a[1]) / span) * (rise / lean), run / lean, ((b[0] - a[0]) / span) * (rise / lean)];
+    geometry.quad([[a[0], bottom, a[1], 0, 0], [b[0], bottom, b[1], span, 0], [c[0], top, c[1], 0, lean], [d[0], top, d[1], span, lean]], normal, 1, 1, record);
   }
 }
 

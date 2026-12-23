@@ -3,7 +3,9 @@ import { freewayVerge } from './freewayVerge.js';
 import { EXIT_LENGTH, HOUSTON_EXITS, exitWidthAt } from './houstonExits.js';
 import { FREEWAY_TUNNELS, createFreewayTunnels, tunnelNear } from './freewayTunnels.js';
 import { surfaceTexture } from './surfaceTexture.js';
+import { planCity } from './cityPlan.js';
 import { createHoustonBuildings } from './houstonBuildings.js';
+import { footprints } from './houstonFootprints.js';
 import * as T from 'three';
 import { createRoad } from './road.js';
 import { createSky } from './sky.js';
@@ -143,6 +145,7 @@ export async function createHouston(renderer) {
     block(s, 20.5, 2.3, 0.28, 5, 0.28, steel);
     guide(group, track.lanePose(s - 1, 16), 'EXIT', name, 'LOCAL ACCESS', true);
   }
+  put(0, 0, -0.65, 0, 14500, 1, 14500, 0, 0x434337);
   // Crossings and rising curved flyovers, on piers outside the traffic lanes.
   const ramps = [];
   for (const station of [track.length - 920, ...track.sections.slice(1).map((section) => section.start - 760)]) {
@@ -214,7 +217,8 @@ export async function createHouston(renderer) {
       }
     }
   }
-  const models = freewayModels(track, assets, crossings);
+  const city = planCity(track, { footprints, crossings, ramps });
+  const models = freewayModels(track, assets, crossings, city.isBuilt);
   for (const [i, section] of track.sections.entries()) {
     const info = [
       ['610', 'West Loop', 'NORTH'],
@@ -252,7 +256,7 @@ export async function createHouston(renderer) {
       );
     }
   }
-  const buildings = await createHoustonBuildings(track, { crossings, ramps, clouds: sky.cloudTexture });
+  const buildings = await createHoustonBuildings(track, city, sky.cloudTexture);
   const empty = {
     update() {},
     forceUpdate() {},

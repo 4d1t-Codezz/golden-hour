@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /** How a face is drawn. Everything with windows is a FACADE; the rest are simpler finishes. */
-export const FINISH = Object.freeze({ FACADE: 0, PLAIN: 1, LOUVRE: 2, SIGN: 3, GLOW: 4, LOT: 5, GROUND: 6 });
+export const FINISH = Object.freeze({ FACADE: 0, PLAIN: 1, LOUVRE: 2, SIGN: 3, GLOW: 4, LOT: 5 });
 
 /** Texels per record. Must match the fetches in facadeMaterial.js. */
 export const RECORD_TEXELS = 9;

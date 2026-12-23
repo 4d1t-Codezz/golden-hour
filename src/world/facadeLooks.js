@@ -362,5 +362,6 @@ export const STEEL = Object.freeze({ finish: FINISH.PLAIN, wall: [0.13, 0.135, 0
 export const PICKETS = Object.freeze({ finish: FINISH.LOUVRE, wall: [0.16, 0.165, 0.17], surface: SURFACE.STUCCO, scale: -9, soil: 0 });
 export const FLAT_ROOF = Object.freeze({ finish: FINISH.PLAIN, wall: [0.3, 0.29, 0.27], surface: SURFACE.GRAVEL, soil: 0 });
 export const ASPHALT_LOT = Object.freeze({ finish: FINISH.LOT, wall: [0.085, 0.084, 0.085], surface: SURFACE.ASPHALT, soil: 0 });
+export const LAWN = Object.freeze({ finish: FINISH.PLAIN, wall: [0.07, 0.085, 0.035], surface: SURFACE.LAWN, soil: 0 });
 export const ASPHALT_YARD = Object.freeze({ finish: FINISH.PLAIN, wall: [0.105, 0.103, 0.1], surface: SURFACE.ASPHALT, soil: 0 });
 export const CONCRETE_APRON = Object.freeze({ finish: FINISH.PLAIN, wall: [0.3, 0.285, 0.26], surface: SURFACE.PAVING, soil: 0 });

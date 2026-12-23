@@ -18,7 +18,7 @@ export const SURFACE = Object.freeze({
   PAVING: 9,
   GRAVEL: 10,
   SHINGLE: 11,
-  GROUND: 12,
+  LAWN: 12,
   PLASTER: 13,
   LIMESTONE: 14,
   STAINED: 15,

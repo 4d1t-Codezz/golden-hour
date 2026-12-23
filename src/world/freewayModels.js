@@ -112,7 +112,8 @@ export async function loadFreewayModels(renderer) {
   }
 }
 
-export function freewayModels(track, assets, crossings) {
+/** `isBuilt(x, z)` keeps the trees out of the buildings and lots beside the freeway. */
+export function freewayModels(track, assets, crossings, isBuilt) {
   const group = new THREE.Group();
   const placements = new Map();
   const transform = new THREE.Object3D();
@@ -146,7 +147,7 @@ export function freewayModels(track, assets, crossings) {
       for (let i = 0; i < 2; i++) {
         const s = station + i * 8;
         const p = track.lanePose(s, lateral);
-        if (track.project(p.x, p.z).distance < Math.abs(lateral) - 3) continue;
+        if (track.project(p.x, p.z).distance < Math.abs(lateral) - 3 || isBuilt(p.x, p.z)) continue;
         const scale = 0.33 + 0.38 * random();
         place(name, s, lateral, -0.23, random() * 6.28, scale, scale * (0.8 + 0.38 * random()), scale);
       }

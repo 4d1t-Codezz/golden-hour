@@ -20,6 +20,8 @@ GRID = 4
 DETAIL_RANGE = 2.5
 # Share of the slow brightness drift across a photo that is evened out, which hides the repeats.
 FLATTEN = 0.65
+# Colour variation kept. Grass has little blue to divide by, so at full strength it turns lurid.
+COLOUR_KEPT = {'aerial_grass_rock': 0.3}
 photos = [
     'concrete_wall_008', 'concrete_wall_006', 'exterior_wall_cladding_03', 'brick_wall_09',
     'red_brick', 'white_stucco_02', 'corrugated_iron_03', 'granite_tile_03',
@@ -50,7 +52,10 @@ def detail(photo):
     falloff = np.exp(-2 * (np.pi * TILE / 7) ** 2 * (frequency[:, None] ** 2 + frequency[None] ** 2))
     slow = np.fft.ifft2(np.fft.fft2(luminance) * falloff).real
     pixels = pixels / (slow / slow.mean())[..., None] ** FLATTEN
-    return np.clip(pixels / pixels.mean(axis=(0, 1)) / DETAIL_RANGE, 0, 1)
+    ratio = pixels / pixels.mean(axis=(0, 1))
+    grey = ratio.mean(axis=2, keepdims=True)
+    ratio = grey + (ratio - grey) * COLOUR_KEPT.get(photo.stem, 1)
+    return np.clip(ratio / DETAIL_RANGE, 0, 1)
 
 
 sheet = np.zeros((TILE * GRID, TILE * GRID, 3), np.uint8)

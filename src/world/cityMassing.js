@@ -272,10 +272,10 @@ function raiseBlock(build) {
     const doors = add(dockRecord(random, record));
     const office = add(shopFrontRecord(random, record));
     const dock = Math.min(5.2, top * 0.7);
-    const front = frontEdges(build);
+    const hasFront = frontEdges(build).length > 0;
     for (const edge of edges(ring)) {
       const length = lengthOf(edge);
-      const loading = site.near && length > 24 && (front.length ? front.includes(edge) : true);
+      const loading = site.near && length > 24 && (facesRoad(edge, site.front) || !hasFront);
       if (!loading) {
         wall(build, edge, GROUND, top, build.facade, { base: 0 });
         continue;
@@ -382,7 +382,7 @@ function raiseTower(build) {
     tier(shape, height * 0.72);
     tier(scaled(shape, centre, 0.86), height * 0.88, crown);
     const cap = scaled(shape, centre, 0.86);
-    const slope = add({ ...record, finish: FINISH.PLAIN, glow: 0.8 * Number(crownGlow > 0), gloss: 0.4, soil: 0, warmth: 0.6 });
+    const slope = add({ ...record, finish: FINISH.PLAIN, wall: record.wall.map((share) => share * 0.45), glow: 0.8 * Number(crownGlow > 0), gloss: 0.4, soil: 0, warmth: 0.6 });
     for (const [a, b] of edges(cap)) {
       const [c, d] = scaled([a, b], centre, 0.06);
       const [nx, nz] = outward([a, b]);
