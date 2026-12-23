@@ -1,0 +1,142 @@
+import * as THREE from 'three';
+import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
+import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
+import { EXIT_LENGTH, HOUSTON_EXITS, exitWidthAt } from './houstonExits.js';
+import { PAVEMENT_GLSL, isConcreteAt, pavementUniforms } from './pavement.js';
+
+/** Lateral edges (metres from the centre line) of the oncoming carriageway. */
+export const ONCOMING = Object.freeze([-30, -16]);
+/** Lateral edges of the frontage road, which swings gently toward and away from the freeway. */
+export function frontageAt(s) {
+  const left = 26 + 4 * Math.sin(s / 260);
+  return [left, left + 8.8];
+}
+
+/** Which markings a strip carries. */
+const KIND = { RAMP: 0, ONCOMING: 1, FRONTAGE: 2 };
+const STRIP_LENGTH = 300;
+
+const vertexShader = /* glsl */ `
+attribute vec2 travel;
+// Width of the strip here, its KIND, and 1 where it is concrete.
+attribute vec3 build;
+varying vec3 vWorldPos;
+varying vec2 vRoad;
+varying vec2 vTravel;
+varying vec3 vBuild;
+void main() {
+  vWorldPos = position;
+  vRoad = uv;
+  vTravel = travel;
+  vBuild = build;
+  gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+}`;
+
+const fragmentShader = /* glsl */ `
+${LIGHTING_GLSL}
+${GROUND_NOISE_GLSL}
+${PAVEMENT_GLSL}
+uniform float uWetness;
+varying vec3 vWorldPos;
+varying vec2 vRoad;
+varying vec2 vTravel;
+varying vec3 vBuild;
+
+float dashes(float along, float footprint) {
+  return stripe(fract(along / 12.19) * 12.19, 1.53, 1.53, footprint);
+}
+
+void main() {
+  vec2 world = vWorldPos.xz;
+  float across = vRoad.x, along = vRoad.y, width = vBuild.x;
+  vec2 pixel = max(vec2(fwidth(across), abs(dot(dFdx(world), vTravel)) + abs(dot(dFdy(world), vTravel))), vec2(1e-4));
+  int kind = int(vBuild.y + 0.5);
+  bool concrete = vBuild.z > 0.5;
+  float white, yellow = 0.0;
+  // Distance from the middle of the lane nearest the reference edge, for the wear under traffic.
+  float fromFirstLane;
+  if (kind == ${KIND.RAMP}) {
+    float fromRight = width - across;
+    fromFirstLane = fromRight - 2.1;
+    white = stripe(fromRight, 0.25, 0.07, pixel.x);
+    white = max(white, stripe(fromRight, 3.95, 0.07, pixel.x) * step(5.0, width) * dashes(along, pixel.y));
+    // Chevrons fill the gore between the ramp and the through lanes.
+    float gore = step(6.6, width) * step(0.4, across) * step(across, width - 4.2);
+    white = max(white, gore * stripe(fract((along - across * 2.0) / 6.0) * 6.0, 3.0, 0.42, pixel.y + pixel.x));
+  } else if (kind == ${KIND.ONCOMING}) {
+    fromFirstLane = across - 3.5;
+    white = max(stripe(across, 1.65, 0.07, pixel.x), max(stripe(across, 5.35, 0.07, pixel.x), stripe(across, 9.05, 0.07, pixel.x)) * dashes(along, pixel.y));
+    yellow = stripe(across, 12.75, 0.07, pixel.x);
+  } else {
+    fromFirstLane = across - 2.4;
+    white = max(stripe(width - across, 0.3, 0.06, pixel.x), stripe(across, width * 0.5, 0.06, pixel.x) * dashes(along, pixel.y));
+    yellow = stripe(across, 0.3, 0.06, pixel.x);
+  }
+  float edge = min(across, width - across);
+  Pavement p = layPavement(world, vec2(fromFirstLane, along), pixel, concrete, smoothstep(0.2, 1.4, edge), 0.0);
+  addDebris(p, 1.0 - smoothstep(0.0, 1.1, edge));
+  paintMarking(p, WHITE_PAINT, white);
+  paintMarking(p, YELLOW_PAINT, yellow);
+  vec3 albedo = p.albedo * mix(1.0, 0.5, uWetness);
+  vec3 n = normalize(vec3(-p.slope.x * 0.42, 1.0, -p.slope.y * 0.42));
+  vec3 color = shadeDiffuse(albedo, n, vWorldPos, 0.93);
+  // A wet road mirrors the sky at grazing angles; there is no planar mirror out here.
+  vec3 view = normalize(cameraPosition - vWorldPos);
+  float grazing = pow(1.0 - max(view.y, 0.0), 5.0);
+  vec3 sky = hazeColor(reflect(-view, vec3(0.0, 1.0, 0.0)));
+  color = mix(color, sky, grazing * mix(0.06, 0.5, uWetness));
+  color += albedo * vec3(0.42, 0.24, 0.1) * uNight * (1.0 - smoothstep(5.0, 23.0, abs(mod(along + 28.0, 56.0) - 28.0)));
+  gl_FragColor = finalColor(applyFog(color, vWorldPos), TAG_WORLD);
+}`;
+
+/**
+ * The oncoming carriageway, the frontage road and the exit ramps, in short strips that are cheap to
+ * cull. The ramps share the track's lateral projection, so their grade meets the main road.
+ */
+export function createSideRoads(track) {
+  const group = new THREE.Group();
+  const material = new THREE.ShaderMaterial({ uniforms: withShared(pavementUniforms()), vertexShader, fragmentShader });
+
+  function strip(start, end, edges, kind) {
+    const positions = [];
+    const uvs = [];
+    const travel = [];
+    const build = [];
+    const indices = [];
+    const rings = Math.ceil((end - start) / 4);
+    for (let i = 0; i <= rings; i++) {
+      const s = start + ((end - start) * i) / rings;
+      const [left, right] = edges(s);
+      const width = right - left;
+      for (const [edge, across] of [[left, 0], [right, width]]) {
+        const p = track.lanePose(s, edge);
+        const y = kind === KIND.RAMP ? p.y + 0.007 : Math.max(0.05, track.roadHeightAt(s) * 0.15);
+        positions.push(p.x, y, p.z);
+        uvs.push(across, s);
+        travel.push(Math.sin(p.heading), Math.cos(p.heading));
+        build.push(width, kind, Number(isConcreteAt(s)));
+      }
+      if (i) {
+        const k = i * 2;
+        indices.push(k - 2, k - 1, k, k - 1, k + 1, k);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setAttribute('travel', new THREE.Float32BufferAttribute(travel, 2));
+    geometry.setAttribute('build', new THREE.Float32BufferAttribute(build, 3));
+    geometry.setIndex(indices);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.layers.enable(LAYER.MIRROR);
+    group.add(mesh);
+  }
+
+  for (let s = 0; s < track.length; s += STRIP_LENGTH) {
+    const end = Math.min(track.length, s + STRIP_LENGTH);
+    strip(s, end, () => ONCOMING, KIND.ONCOMING);
+    strip(s, end, frontageAt, KIND.FRONTAGE);
+  }
+  for (const { start } of HOUSTON_EXITS) strip(start, start + EXIT_LENGTH, (s) => [10.6, 10.6 + exitWidthAt(s)], KIND.RAMP);
+  return group;
+}
