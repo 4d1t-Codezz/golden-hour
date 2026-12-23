@@ -482,8 +482,15 @@ void main() {
         float shaded = 0.62 + 0.38 * smoothstep(0.0, 0.45, (hi.y - fract(g.y)) * vCellSize.y);
         vec3 daylight = (ambient * 0.62 + sun * sunIn * 0.42) * shaded;
         vec3 lamplight = lamp * power * 0.34;
-        Hanging hanging = rMood.z < 0.0 ? curtains(cellId, (fract(g.x) - lo.x) / (hi.x - lo.x), (fract(g.y) - lo.y) / (hi.y - lo.y), (hi.x - lo.x) * vCellSize.x, w.x / (hi.x - lo.x), cellFade)
-          : blind(vec2(floor(paneX), cellId.y), fract(g.y), glassLo, glassHi, w.y, smoothstep(0.3, 0.7, max(w.x / perPane, w.y)));
+        // WebGL has no ?: for structs.
+        Hanging hanging;
+        if (rMood.z < 0.0) {
+          vec2 opening = hi - lo;
+          vec2 inOpening = (fract(g) - lo) / opening;
+          hanging = curtains(cellId, inOpening.x, inOpening.y, opening.x * vCellSize.x, w.x / opening.x, cellFade);
+        } else {
+          hanging = blind(vec2(floor(paneX), cellId.y), fract(g.y), glassLo, glassHi, w.y, smoothstep(0.3, 0.7, max(w.x / perPane, w.y)));
+        }
         cloth = mix(cloth * hanging.tone, vec3(0.3, 0.2, 0.15), 0.8 * hanging.odd);
         behindGlass = mix(behindGlass, cloth * daylight * hanging.relief + lamplight * hanging.glow, hanging.cover);
       }
