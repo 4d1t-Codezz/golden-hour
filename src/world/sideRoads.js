@@ -7,6 +7,8 @@ import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
 
 /** Lateral edges (metres from the centre line) of the oncoming carriageway. */
 export const ONCOMING = Object.freeze([-30, -16]);
+/** Height of the oncoming carriageway, which stays near the ground where ours is raised. */
+export const oncomingHeightAt = (track, s) => Math.max(0.05, track.roadHeightAt(s) * 0.15);
 /** Lateral edges of the frontage road, which swings gently toward and away from the freeway. */
 export function frontageAt(s) {
   const left = 26 + 4 * Math.sin(s / 260);
@@ -116,7 +118,7 @@ export function createSideRoads(track) {
         const width = right - left;
         for (const [edge, across] of [[left, 0], [right, width]]) {
           const p = track.lanePose(s, edge);
-          const y = kind === KIND.RAMP ? p.y + 0.007 : Math.max(0.05, track.roadHeightAt(s) * 0.15);
+          const y = kind === KIND.RAMP ? p.y + 0.007 : oncomingHeightAt(track, s);
           data.position.push(p.x, y, p.z);
           data.uv.push(across, s);
           data.travel.push(Math.sin(p.heading), Math.cos(p.heading));

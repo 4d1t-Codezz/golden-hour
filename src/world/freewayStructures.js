@@ -4,7 +4,7 @@ import { exitWidthAt } from './houstonExits.js';
 import { WALL_HEIGHT } from './freewayGround.js';
 import { tunnelNear } from './freewayTunnels.js';
 import { BARRIER_LENGTH } from './roadsideParts.js';
-import { ONCOMING, frontageAt } from './sideRoads.js';
+import { ONCOMING, frontageAt, oncomingHeightAt } from './sideRoads.js';
 
 /** Centre of the barriers, whose foot then meets the edge of the road. */
 const BARRIER = 10.9;
@@ -78,8 +78,7 @@ export function buildFreewaySides(track, kit, crossings) {
       }
     }
     const outer = stretchBetween((station) => track.lanePose(station, ONCOMING[0] - 0.35), s, step);
-    const y = Math.max(0.05, track.roadHeightAt(s) * 0.15);
-    kit.place('barrier', { ...outer, y }, { station: s, lateral: ONCOMING[0], scale: [1, 1, outer.length / BARRIER_LENGTH], color: CONCRETE });
+    kit.place('barrier', { ...outer, y: oncomingHeightAt(track, s) }, { station: s, lateral: ONCOMING[0], scale: [1, 1, outer.length / BARRIER_LENGTH], color: CONCRETE });
   }
 
   for (let s = 0; s < track.length - STREET_LAMPS.spacing / 2; s += STREET_LAMPS.spacing) {
