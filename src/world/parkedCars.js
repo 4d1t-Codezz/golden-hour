@@ -22,7 +22,7 @@ const VAN_PAINTS = [['#dadcdb', 9], ['#8d949b', 2], ['#1b3a63', 1]];
 const FAR = 460;
 const FADE = 80;
 /** Metres from the eye at which each copy takes over, and the size of the details it leaves out. */
-const LEVELS = [{ from: 0 }, { from: 105, cell: 0.13 }, { from: 230, cell: 0.3 }];
+const LEVELS = [{ from: 0 }, { from: 75, cell: 0.13 }, { from: 170, cell: 0.3 }];
 /** Models with fewer triangles than this are drawn the same at any distance. */
 const LIGHT = 2500;
 /** The most cars of one model and level that may be in view. */

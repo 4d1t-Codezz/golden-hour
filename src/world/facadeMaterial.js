@@ -6,7 +6,7 @@ import { SIGN_ALBEDO, SIGN_LIGHT_GLSL } from './citySigns.js';
 import { DETAIL_RANGE, SURFACE_METRES } from './facadeSurfaces.js';
 import { CELL_RANGE } from './facadeGeometry.js';
 import { MIRRORED_CLOUD_LOD } from './sky.js';
-import { CAR_PART, CAR_PART_SPAN, FINISH, RECORD_TEXELS, RECORD_TEXTURE_WIDTH } from './facadeRecords.js';
+import { FINISH, RECORD_TEXELS, RECORD_TEXTURE_WIDTH } from './facadeRecords.js';
 
 /** Metres; cityLots.js stands cars and lamps on the same grid. */
 export const STALL_WIDTH = 2.75;
@@ -170,39 +170,6 @@ vec3 mirrored(vec3 from, vec3 dir, float footprint) {
     light = mix(light, block, blocked);
   }
   return mix(street, light, smoothstep(-0.8, 0.8, reach));
-}
-
-// Paints wheels, doors, lamps and windows on a parked car's face; returns how polished it is there.
-float drawCar(vec2 w, inout vec3 albedo) {
-  int part = int(vCell.y);
-  vec2 at = vec2(vCell.x, (fract(vCell.y) - ${CAR_PART_SPAN[0]}) / ${CAR_PART_SPAN[1] - CAR_PART_SPAN[0]});
-  vec2 metres = at * vCellSize;
-  float soft = 0.5 * max(w.x * vCellSize.x, w.y * vCellSize.y);
-  float across = abs(at.x - 0.5);
-  if (part >= ${CAR_PART.WINDOWS}) {
-    float glass = within(at.x, 0.05, 0.95, soft / vCellSize.x) * within(at.y, 0.06, 0.88, soft / vCellSize.y);
-    if (part == ${CAR_PART.WINDOWS}) glass *= 1.0 - within(at.x, 0.485, 0.525, soft / vCellSize.x);
-    albedo = mix(albedo, vec3(0.02, 0.022, 0.025), glass);
-    return mix(rFrame.a, 1.0, glass);
-  }
-  // Below the sills there is only the shade under the car.
-  float dark = 1.0 - smoothstep(0.2 - soft, 0.2 + soft, metres.y);
-  if (part == ${CAR_PART.SIDE}) {
-    float hub = length(vec2((across - 0.3) * vCellSize.x, metres.y - 0.33));
-    float doors = min(abs(at.x - 0.37), abs(at.x - 0.6)) * vCellSize.x;
-    albedo *= 1.0 - 0.7 * (1.0 - smoothstep(0.012, 0.012 + 2.0 * soft, doors)) * min(1.0, 0.024 / soft);
-    dark = max(dark, 1.0 - smoothstep(0.41 - soft, 0.41 + soft, hub));
-    float tyre = 1.0 - smoothstep(0.33 - soft, 0.33 + soft, hub);
-    float rim = 1.0 - smoothstep(0.21 - soft, 0.21 + soft, hub);
-    albedo = mix(albedo, mix(vec3(0.012), mix(vec3(0.03), vec3(0.32), rim), tyre), dark);
-    return rFrame.a * (1.0 - dark);
-  }
-  float lamps = within(across, 0.29, 0.47, soft / vCellSize.x) * within(metres.y, 0.42, 0.56, soft);
-  albedo = mix(albedo, part == ${CAR_PART.FRONT} ? vec3(0.62, 0.62, 0.6) : vec3(0.3, 0.018, 0.012), lamps);
-  albedo = mix(albedo, vec3(0.025), within(metres.y, 0.24, 0.38, soft) * (1.0 - smoothstep(0.3, 0.3 + soft, across)));
-  albedo = mix(albedo, vec3(0.5), within(metres.y, 0.26, 0.37, soft) * (1.0 - smoothstep(0.08, 0.08 + soft, across)));
-  albedo = mix(albedo, vec3(0.012), dark);
-  return rFrame.a * (1.0 - dark);
 }
 
 // What hangs behind a pane: how much of the view it takes, its tone against the building's own cloth,
@@ -553,8 +520,6 @@ void main() {
       float oil = inRow * smoothstep(0.5, 0.95, valueNoise(vec2(stall + 0.5, metres.y * 0.6)));
       albedo *= 1.0 - 0.3 * oil;
       albedo = mix(albedo, vec3(0.5, 0.49, 0.45), clamp(max(bars, ends) * worn, 0.0, 1.0));
-    } else if (finish == ${FINISH.CAR}) {
-      polish = drawCar(w, albedo);
     }
     vec3 street = streetGlow(0.35 + 0.65 * pow(0.5 + 0.5 * sin(dot(vWorld.xz, vec2(0.075, 0.1))), 4.0));
     if (finish == ${FINISH.LOT}) {
