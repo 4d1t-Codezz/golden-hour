@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 
 /**
- * Simpler copies of the traffic models for cars farther away. The models have 30 000 to 170 000
- * triangles, far more than a car a hundred metres ahead has pixels, and each is drawn again in the
- * road's reflection.
+ * Simpler copies of the traffic models for cars farther away. The models have some 30 000 triangles,
+ * far more than a car a hundred metres ahead has pixels, and each is drawn again in the road's
+ * reflection.
  */
 
 // Distance from the player (m) at which each copy takes over from the one before.

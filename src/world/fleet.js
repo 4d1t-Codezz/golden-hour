@@ -12,15 +12,6 @@ import { STREET_LAMPS, streetLampFrame } from '../render/nightLights.js';
 import { LAYER, LIGHTING_GLSL, MOONLIT, sharedUniforms, withShared } from '../render/sharedLighting.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
 
-// The coupe shares the drivable M4's source model: a decimated copy lost panels and mixed paint
-// with trim. Its materials are mapped to the same roles the player car uses.
-const m4Role = (material) =>
-  /body15|zx1|livery/.test(material) ? 0
-  : /windows/.test(material) ? 1
-  : /redlight/.test(material) ? 5
-  : /led/.test(material) ? 6
-  : /chrome|rim/.test(material) ? 4
-  : 2;
 // `lamps`: glow positions in model space, tail lamps [x, y, z] and then headlamps [x, y, z].
 // `cabin`: how much narrower and shorter the body is above its waist, for the shadow it casts.
 // `tyres`: rim radius and width of new tyres, for a model whose own are torn to shreds.
@@ -28,16 +19,7 @@ const CAR_CABIN = [0.76, 0.5];
 const MODELS = [
   { name: 'suv', cabin: [0.84, 0.72], lamps: [0.72, 1.12, -2.27, 0.71, 0.94, 2.29] },
   { name: 'electric', cabin: CAR_CABIN, tyres: { rim: 0.275, width: 0.23 }, lamps: [0.66, 0.88, -2.31, 0.69, 0.72, 2.23] },
-  {
-    name: 'm4-coupe',
-    url: '../../assets/car/bmw_m4.glb',
-    length: 4.79,
-    role: m4Role,
-    // Traffic glass is opaque: the lamp covers would hide the lamps.
-    skip: /engine|dash|headlight/,
-    cabin: CAR_CABIN,
-    lamps: [0.69, 0.88, -2.22, 0.68, 0.66, 2.17],
-  },
+  { name: 'm4-coupe', cabin: CAR_CABIN, lamps: [0.66, 0.87, -2.22, 0.69, 0.66, 2.18] },
   { name: 'van', create: createVanGeometry, cabin: [0.94, 0.84], lamps: COMMERCIAL_LAMPS.van },
   { name: 'truck', create: createTruckGeometry, cabin: [1, 0.86], lamps: COMMERCIAL_LAMPS.truck },
 ];
@@ -53,14 +35,16 @@ const paintColors = ['#d8dbdc', '#8d949b', '#0c0e11', '#1d3559', '#7b1518', '#3b
 const workColors = ['#dadcdb', '#d3d6d6', '#dadcdb', '#1b3a63', '#c9ccca', '#8a1a1a', '#a5793c', '#2b3034'].map(
   (hex) => new T.Color(hex),
 );
+// What the shader draws each material as. The CR-V and the Model 3 use the first names; the M4 comes
+// from scripts/prepare-car.py, which names materials after the roles of the garage cars.
+const PART_BY_MATERIAL = {
+  glass: 1, trim: 2, rubber: 3, alloy: 4, lightRed: 5, tail: 5, lightWhite: 6, lamps: 6, lightAmber: 7, interior: 8, plate: 10,
+  TYRE: 3, RIM: 4, RIM_CENTRE: 4, DISC: 4, DARK_CHROME: 4, EXHAUST: 4, LAMP: 4,
+  TAIL_LIGHT: 5, BRAKE_LIGHT: 5, REFLECTOR_RED: 5, DRL: 6, PLATE: 10, MIRROR_GLASS: 12,
+};
 const partFor = (material) => {
   const name = material.replace(/\.\d+$/, '');
-  if (name.startsWith('paint')) return 0;
-  if (name === 'plate') return 10;
-  return (
-    { glass: 1, trim: 2, rubber: 3, alloy: 4, lightRed: 5, tail: 5, lightWhite: 6, lamps: 6, lightAmber: 7, interior: 8 }[name] ??
-    2
-  );
+  return name.startsWith('paint') ? 0 : (PART_BY_MATERIAL[name] ?? 2);
 };
 
 function wheelNode(object) {
@@ -93,20 +77,16 @@ function wholeTyres(rubber, { rim, width }) {
   return mergeGeometries(tyres);
 }
 
-async function loadGeometry({ name, url = '../../assets/traffic/' + name + '.glb', length, role: roleOf = partFor, skip, tyres }) {
-  const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(new URL(url, import.meta.url).href);
+async function loadGeometry({ name, tyres }) {
+  const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(new URL(`../../assets/traffic/${name}.glb`, import.meta.url).href);
   scene.updateMatrixWorld(true);
   const box = new T.Box3().setFromObject(scene, true);
   const center = box.getCenter(new T.Vector3());
-  const size = box.getSize(new T.Vector3());
-  const scale = length ? length / size.z : 1;
-  const basis = new T.Matrix4()
-    .makeScale(scale, scale, scale)
-    .multiply(new T.Matrix4().makeTranslation(-center.x, -box.min.y, -center.z));
+  const basis = new T.Matrix4().makeTranslation(-center.x, -box.min.y, -center.z);
   const parts = [];
   const rollingWithoutHub = [];
   scene.traverse((mesh) => {
-    if (!mesh.isMesh || skip?.test(mesh.material.name)) return;
+    if (!mesh.isMesh) return;
     const src = mesh.geometry;
     const g = new T.BufferGeometry();
     g.setAttribute('position', floating(src.attributes.position));
@@ -116,7 +96,7 @@ async function loadGeometry({ name, url = '../../assets/traffic/' + name + '.glb
     let full = g.index ? g.toNonIndexed() : g;
     const transform = basis.clone().multiply(mesh.matrixWorld);
     full.applyMatrix4(transform);
-    const role = roleOf(mesh.material.name);
+    const role = partFor(mesh.material.name);
     if (tyres && role === 3) full = wholeTyres(full, tyres);
     const count = full.attributes.position.count;
     const wheel = wheelNode(mesh);

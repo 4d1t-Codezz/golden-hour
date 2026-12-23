@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { coarsen, detailLevels, levelAt } from '../src/world/vehicleDetail.js';
 
 /** A vehicle part as the fleet loads it: unindexed, with its role and wheel hub on every vertex. */
@@ -93,4 +97,35 @@ test('a car that hovers around a switch distance does not flicker between levels
     assert.equal(levelAt(near * 0.9, simpler), start);
   }
   assert.equal(levelAt(5, 2), 0, 'a car that jumps close is drawn in full at once');
+});
+
+/** A traffic model as one geometry, its materials told apart as in src/world/fleet.js. */
+async function trafficGeometry(name) {
+  const { buffer, byteOffset, byteLength } = readFileSync(new URL(`../assets/traffic/${name}.glb`, import.meta.url));
+  const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(buffer.slice(byteOffset, byteOffset + byteLength), '');
+  scene.updateMatrixWorld(true);
+  const parts = [];
+  const materials = [];
+  scene.traverse((mesh) => {
+    if (!mesh.isMesh) return;
+    if (!materials.includes(mesh.material.name)) materials.push(mesh.material.name);
+    const part = new THREE.BufferGeometry();
+    for (const attribute of ['position', 'normal']) {
+      const packed = mesh.geometry.attributes[attribute];
+      const values = Array.from({ length: packed.count * 3 }, (_, i) => packed.getComponent(Math.floor(i / 3), i % 3));
+      part.setAttribute(attribute, new THREE.Float32BufferAttribute(values, 3));
+    }
+    const { count } = part.attributes.position;
+    part.setAttribute('role', new THREE.Float32BufferAttribute(new Float32Array(count).fill(materials.indexOf(mesh.material.name)), 1));
+    part.setAttribute('axle', new THREE.Float32BufferAttribute(new Float32Array(count * 3), 3));
+    parts.push(part.setIndex(mesh.geometry.index.clone()).applyMatrix4(mesh.matrixWorld));
+  });
+  return mergeGeometries(parts);
+}
+
+test('no car in traffic costs much, and less with distance', async () => {
+  for (const name of ['suv', 'electric', 'm4-coupe']) {
+    const [near, middle, far] = detailLevels(await trafficGeometry(name)).map((level) => level.index.count / 3);
+    assert.ok(near < 35000 && middle < 25000 && far < 8000, `${name}: ${near}, ${middle}, ${far} triangles`);
+  }
 });

@@ -117,6 +117,7 @@ def koenigsegg_brakes(p, low, high):
 #              breaks them up into dashes: the (x, y) of both ends, mirrored to both sides
 #   backing    dark panels behind open grilles, for a body that is empty inside, mirrored to both
 #              sides: innermost and outermost x, lowest and highest z, y
+#   without    roles to leave out
 CARS = {
     'mercedes-amg-one': {
         'wheelbase': 2.72,
@@ -316,6 +317,15 @@ CARS = {
                    'INTERIOR': 12000, 'SEAT': 10000, 'BADGE': 2500},
     },
 }
+# The M4 again, for traffic, where it is drawn many times over (src/world/fleet.js). Its windows are opaque.
+CARS['bmw-m4-traffic'] = CARS['bmw-m4'] | {
+    'without': {'INTERIOR', 'SEAT', 'lens', 'DISC'},
+    # The surrounds of the daytime lights shine too: the thin tubes alone do not show from a few metres.
+    'roles': [(r'^plate/', 'PLATE'), (r'/glsslight.*_717$', 'DRL'), *CARS['bmw-m4']['roles']],
+    'budget': {'paint': 9500, 'glass': 700, 'TYRE': 900, 'RIM': 1600, 'RIM_CENTRE': 100, 'CALIPER': 120,
+               'EXHAUST': 300, 'SATIN_BLACK': 900, 'GLOSS_BLACK': 1000, 'DARK_CHROME:strip': 100, 'BRAKE_LIGHT': 300,
+               'HEADLIGHT_HOUSING': 1200, 'BADGE': 200, 'PLATE': 120},
+}
 
 
 def role_of(key, rules):
@@ -382,7 +392,7 @@ def load(source, car):
     for obj in [obj for obj in bpy.context.scene.objects if obj.type == 'MESH']:
         material = obj.active_material.name if obj.active_material else ''
         role = role_of(f'{obj.parent.name if obj.parent else ""}/{obj.name}/{material}'.lower(), car['roles'])
-        if role is not None:
+        if role is not None and role not in car.get('without', ()):
             found.append((role, bake(obj, obj.matrix_world)))
     for obj in list(bpy.context.scene.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
