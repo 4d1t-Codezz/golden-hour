@@ -14,7 +14,7 @@ import { createExposureMeter } from './exposureMeter.js';
  *   4. glow: halos of three widths and the night streaks, gathered at quarter resolution, where
  *      their many taps cost a sixteenth of what they would on the canvas
  *   5. develop to the canvas: motion blur, bloom, sun shafts, sharpening, grade, vignette, grain
- *   +  contact shading at half the render resolution (ambientOcclusion.js)
+ *   +  contact shading at a third of the render resolution (ambientOcclusion.js)
  *   +  meter: the frame's luminance at 64x36, for the eye adaptation (exposureMeter.js)
  *
  * Input colours are already filmic tone-mapped by finalColor() and gamma-encoded 8-bit (alpha =

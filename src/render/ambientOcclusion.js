@@ -1,13 +1,16 @@
 import * as THREE from 'three';
 import { createFullscreenMaterial } from './fullscreen.js';
 
+/** The share of the render resolution's width and height at which the light is gathered. */
+const SCALE = 1 / 3;
+
 /**
  * Contact shading: how much of the light from all around reaches each pixel, found from the depth
  * buffer by looking for the horizon in two directions (ground-truth ambient occlusion, Jimenez et
  * al. 2016). It darkens the foot of barriers and posts, joints, eaves and the gap under traffic,
  * which the sun's shadow map cannot do in the shade, under clouds or at night.
  *
- * Two passes at half the render resolution: the search, turned differently at each pixel of a 4x4
+ * Two passes at a third of the render resolution: the search, turned differently at each pixel of a 4x4
  * block, and a depth-aware average over just such a block, which cancels that pattern exactly. No
  * history is kept, so nothing can lag behind a moving car.
  *
@@ -32,7 +35,7 @@ varying vec2 vUv;
 
 const float PI = 3.14159265;
 const int DIRECTIONS = 2;
-const int STEPS = 4;
+const int STEPS = 3;
 // Farthest reach on screen as a share of its height: beside the camera a metre fills the picture.
 const float MAX_REACH = 0.12;
 
@@ -152,7 +155,7 @@ float contactLight(vec2 uv, float away) {
 }
 `;
 
-function createHalfTarget() {
+function createSmallTarget() {
   const target = new THREE.WebGLRenderTarget(1, 1, {
     type: THREE.HalfFloatType,
     format: THREE.RGFormat,
@@ -166,16 +169,16 @@ function createHalfTarget() {
 }
 
 export function createAmbientOcclusion(renderer, fullscreen) {
-  const search = createHalfTarget();
-  const average = createHalfTarget();
+  const search = createSmallTarget();
+  const average = createSmallTarget();
   const uniforms = { tDepth: { value: null }, uPlanes: { value: new THREE.Vector2() }, uHalfView: { value: new THREE.Vector2() } };
   const searchMaterial = createFullscreenMaterial({ fragmentShader: SEARCH_GLSL, uniforms });
   const averageMaterial = createFullscreenMaterial({ fragmentShader: AVERAGE_GLSL, uniforms: { tSearch: { value: search.texture } } });
 
   /** Runs both passes over the frame that `camera` drew and returns the texture described above. */
   function render(depthTexture, camera) {
-    const width = Math.max(1, Math.ceil(depthTexture.image.width / 2));
-    const height = Math.max(1, Math.ceil(depthTexture.image.height / 2));
+    const width = Math.max(1, Math.ceil(depthTexture.image.width * SCALE));
+    const height = Math.max(1, Math.ceil(depthTexture.image.height * SCALE));
     if (search.width !== width || search.height !== height) for (const target of [search, average]) target.setSize(width, height);
     uniforms.tDepth.value = depthTexture;
     uniforms.uPlanes.value.set(camera.near, camera.far);
