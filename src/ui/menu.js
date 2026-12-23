@@ -331,6 +331,8 @@ export function createUI(options = {}) {
           el('dd', {}, el('a', { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener', text: '© OpenStreetMap contributors' }), ' under ODbL.'),
           el('dt', { text: 'Houston buildings' }),
           el('dd', { text: 'City of Houston, Houston-Galveston Area Council and Harris County GIS.' }),
+          el('dt', { text: 'Surfaces, sky and trees' }),
+          el('dd', {}, 'Photos and tree models from ', el('a', { href: 'https://polyhaven.com', target: '_blank', rel: 'noopener', text: 'Poly Haven' }), ' (CC0).'),
           el('dt', { text: 'Rendering' }),
           el('dd', {}, el('a', { href: 'https://threejs.org', target: '_blank', rel: 'noopener', text: 'three.js' }), ' (MIT licence)'),
           el('dt', { text: 'Typeface' }),
