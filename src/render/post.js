@@ -495,20 +495,20 @@ export function createPost(renderer, fullscreen) {
     exposureMeter.measure(params.colorTexture, params.meterSync);
 
     // Moonlight is too faint to draw visible beams, so night skips the march.
-    const sunBeams = sharedUniforms.uNight.value < 0.99;
-    if (sunBeams) developUniforms.tVolumetric.value = volumetrics.render(params);
+    const beams = sharedUniforms.uNight.value < 0.99 ? sharedUniforms.uSunBeams.value : 0;
+    if (beams > 0) developUniforms.tVolumetric.value = volumetrics.render(params);
     // The march returns light as a fraction of the sun's colour, scene-linear: bring it to the
     // same exposure the materials use before adding it to display-referred colour.
     developUniforms.uVolumetricColor.value
       .copy(sharedUniforms.uSunColor.value)
-      .multiplyScalar(sunBeams ? sharedUniforms.uExposure.value * VOLUMETRIC_STRENGTH : 0);
+      .multiplyScalar(beams * sharedUniforms.uExposure.value * VOLUMETRIC_STRENGTH);
 
     developUniforms.tColor.value = params.colorTexture;
     developUniforms.tDepth.value = params.depthTexture;
     developUniforms.uInvViewProj.value.copy(params.invViewProj);
     developUniforms.uPrevViewProj.value.copy(params.prevViewProj);
     developUniforms.uSunUv.value.copy(params.sunUv);
-    developUniforms.uSunVisible.value = sunBeams ? params.sunVisible : 0;
+    developUniforms.uSunVisible.value = beams * params.sunVisible;
     developUniforms.uTime.value = params.time;
     developUniforms.uMotionBlur.value = params.motionBlur;
     developUniforms.uGrain.value = params.grain;

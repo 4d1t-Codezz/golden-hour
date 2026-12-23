@@ -275,6 +275,7 @@ const skyFragmentShader = /* glsl */ `
 ${LIGHTING_GLSL}
 ${OVERCAST_GLSL}
 uniform float uCloudCoverage;
+uniform vec3 uZenithColor, uUpperSkyColor;
 varying vec3 vDirection;
 uniform sampler2D uSunset;
 uniform float uPhotoReady, uDuskPhoto;
@@ -302,12 +303,10 @@ void main() {
   float cosSun = dot(dir, uSunDir);
   float towardSun = max(cosSun, 0.0);
 
-  // Clear golden-hour sky: a deep, saturated blue overhead that pales toward a bright horizon
-  // band, warmed around the sun's azimuth by forward scattering in the low air.
-  // Softer than a noon sky: evening blue overhead is deep but less saturated, and pales to a
-  // slightly lilac grey above the horizon band.
-  vec3 zenith = vec3(0.04, 0.1, 0.3);
-  vec3 upperSky = vec3(0.14, 0.21, 0.4);
+  // Clear sky: blue overhead that pales toward a bright horizon band, warmed around the sun's
+  // azimuth by forward scattering in the low air.
+  vec3 zenith = uZenithColor;
+  vec3 upperSky = uUpperSkyColor;
   // The sky is drawn as deep a blue as photographs show it. What surfaces mirror is the colour a
   // clear sky really has overhead, about 20 000 K: the deeper one made black paint and glass navy.
   if (uPass == PASS_PROBE) {

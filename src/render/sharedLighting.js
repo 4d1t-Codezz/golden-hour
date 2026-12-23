@@ -62,6 +62,12 @@ export const sharedUniforms = {
   uSunColor: { value: new THREE.Color(3.85, 2.96, 1.89) },
   // Clear-sky light: saturated blue, so shadows read cool against the warm sun.
   uSkyAmbient: { value: new THREE.Color(0.22, 0.265, 0.348) },
+  // The clear sky overhead, and lower down where it pales. Softer than a noon sky: evening blue
+  // overhead is deep but less saturated, and pales to a slightly lilac grey above the horizon band.
+  uZenithColor: { value: new THREE.Color(0.04, 0.1, 0.3) },
+  uUpperSkyColor: { value: new THREE.Color(0.14, 0.21, 0.4) },
+  // How much of the sunlight that hazy woodland air scatters near the camera is there, 0..1.
+  uSunBeams: { value: 1 },
   // Bounce from sunlit ground and foliage: warm olive.
   uGroundAmbient: { value: new THREE.Color(0.15, 0.135, 0.085) },
   // Aerial perspective away from the sun: the pale blue of clear distant air. Toward the sun
