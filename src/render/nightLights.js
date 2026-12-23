@@ -6,7 +6,7 @@ export const STREET_LAMPS = Object.freeze({
   spacing: 56,
   lateral: 8.26,
   height: 11.75,
-  intensity: 180,
+  intensity: 90,
   color: Object.freeze([1, 0.74, 0.44]),
 });
 

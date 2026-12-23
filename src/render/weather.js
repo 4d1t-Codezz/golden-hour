@@ -38,7 +38,8 @@ export function setWeather(preset, freeway) {
  */
 export const DUSK_PHOTO = Object.freeze({
   meanRadiance: Object.freeze([0.306, 0.309, 0.445]),
-  duskTint: Object.freeze([0.95, 0.74, 0.64]),
+  // Less blue than the photo and hardly less green: with less green its sky turned purple.
+  duskTint: Object.freeze([0.95, 0.85, 0.66]),
   nightTint: Object.freeze([0.006, 0.0065, 0.008]),
   // Share of the photo in the sky at full dusk; the rest is the analytic atmosphere.
   share: 0.91,
@@ -58,7 +59,7 @@ const CITY_GROUND_GLOW = [0.03, 0.025, 0.018];
 // Mean reflectance of asphalt, concrete and dry verge: what the ground throws back up.
 const GROUND_ALBEDO = [0.13, 0.12, 0.095];
 const DAY_HAZE = [0.27, 0.34, 0.46];
-const DUSK_HAZE = [0.24, 0.17, 0.165];
+const DUSK_HAZE = [0.24, 0.195, 0.165];
 const NIGHT_HAZE = [0.009, 0.011, 0.018];
 // The noon sun stands this far off the vertical (x, z), about 55 degrees up: diagonal to most of
 // the loop, so cars and buildings show a lit side and a shaded side instead of a bright top only.

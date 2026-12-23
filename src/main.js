@@ -254,7 +254,7 @@ async function main() {
   const start = track.lanePose(startS);
   const car = createVehicle(start.x, start.z, start.heading);
   let traffic=createTraffic(track,startS,true,session);
-  const fleet = await createFleet(probe.texture);
+  const fleet = await createFleet(probe, track);
   const exhaust = createExhaust();
   carModel.group.add(exhaust.group);
   const spray = createSpray();
@@ -457,7 +457,7 @@ async function main() {
     dynamicScale = null;
     if (probe.setSize(PROBE_SIZE_BY_TIER[key])) {
       carModel.setEnvMap(probe.texture, probe);
-      fleet.setEnvMap(probe.texture);
+      fleet.setEnvMap(probe.texture, probe);
       probe.renderAll(scene, probePosition());
     }
     ui.setSetting('quality', key);
