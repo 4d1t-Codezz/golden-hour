@@ -200,13 +200,19 @@ export function createRoadsideKit() {
         mesh.setColorAt(i, item.color);
       });
       if (!small) for (const layer of [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER]) mesh.layers.enable(layer);
-      const cell = new THREE.LOD();
-      cell.position.copy(centre);
-      cell.addLevel(mesh, 0);
-      if (reach) cell.addLevel(new THREE.Object3D(), reach);
-      group.add(cell);
+      mesh.position.copy(centre);
+      mesh.userData.reach = reach ?? Infinity;
+      group.add(mesh);
     }
     return group;
   }
   return { place, bar, finish };
+}
+
+/**
+ * Hides the cells of `roadside` (from finish()) whose parts are too small to see from `eye`. Once per
+ * frame for every view of the scene: THREE.LOD would decide it again for each shadow and reflection.
+ */
+export function showNearCells(roadside, eye) {
+  for (const cell of roadside.children) cell.visible = cell.position.distanceToSquared(eye) < cell.userData.reach ** 2;
 }

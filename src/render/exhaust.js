@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { withShared, LIGHTING_GLSL } from './sharedLighting.js';
+import { CAR_MODELS } from '../world/carModels.js';
 
 export function createExhaust() {
   const group = new T.Group();
@@ -93,9 +94,9 @@ export function createExhaust() {
       glow.uniforms.age.value=age;
       glow.uniforms.burst.value=active ? 1 : 0;
       glow.uniforms.size.value=.42+.38*burst+.06*Math.sin(age*37.);
+      const [x, y, z] = CAR_MODELS[model].exhaust;
       for (const mesh of group.children) {
-        const x = ({m4:.53,gt3:.125,svj:.21,'720s':.29})[model] ?? .34;
-        mesh.position.set(mesh.userData.side*x, ({svj:.49,'720s':.64})[model] ?? .25, model==='m4' ? -2.2 : -2.26);
+        mesh.position.set(mesh.userData.side * x, y, z);
         mesh.scale.z = 1.25 + .3*Math.sin(age*23+mesh.userData.side) + 1.1*burst;
         mesh.scale.x = 1.2 + .5*burst;
       }

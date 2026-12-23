@@ -50,14 +50,23 @@ export class EngineVoicing {
     this.bayBody = new Biquad();
     this.exhaustBoom = new Biquad();
     this.bayBoom = new Biquad();
-    this.target = perspectiveMix('chase');
+    this.view = 'chase';
+    this.frontEngine = false;
+    this.target = perspectiveMix(this.view);
     this.mix = { ...this.target };
     this.updateFilters();
   }
 
   /** Camera mode name (chaseCamera.js); the change glides in over the next blocks. */
   setPerspective(view) {
-    this.target = perspectiveMix(view);
+    this.view = view;
+    this.target = perspectiveMix(view, this.frontEngine);
+  }
+
+  /** Whether the engine sits ahead of the driver; glides in like a camera change. */
+  setFrontEngine(frontEngine) {
+    this.frontEngine = frontEngine;
+    this.setPerspective(this.view);
   }
 
   updateFilters() {

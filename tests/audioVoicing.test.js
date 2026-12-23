@@ -62,6 +62,15 @@ test('the onboard camera hears a darker, quieter exhaust and more of the engine 
   assert.equal(perspectiveMix('no such camera'), chase);
 });
 
+test('onboard a front-engined car the engine bay leads and the tailpipes are far behind', () => {
+  for (const view of ['hood', 'bumper']) {
+    const behind = perspectiveMix(view);
+    const ahead = perspectiveMix(view, true);
+    assert.ok(ahead.bay > behind.bay && ahead.exhaust < behind.exhaust, view);
+  }
+  assert.equal(perspectiveMix('chase', true), perspectiveMix('chase'), 'from outside the exhaust leads either way');
+});
+
 test('a camera switch glides the voicing instead of jumping', () => {
   const voicing = new EngineVoicing(SAMPLE_RATE);
   const tone = (t) => 0.3 * Math.sin(2 * Math.PI * 3000 * t);

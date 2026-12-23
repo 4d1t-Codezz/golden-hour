@@ -1,9 +1,12 @@
 export const release = {
-  version: '1.12.0',
-  title: 'Night Rain',
+  version: '1.13.0',
+  title: 'Real City',
   notes: [
-    'New Rain weather: drops rush at the screen as you speed up, ring the standing water, and stop when you enter a tunnel. You can hear it on the car.',
-    'A soaked road at night mirrors the street lamps in long streaks, and the rear tyres throw up spray.',
-    'The 720S has a dark tinted canopy instead of an empty glass shell.',
+    'Houston rebuilt: glass towers, brick offices, apartment blocks, parking garages and shops with real windows that light up from dusk.',
+    'New freeway: concrete and asphalt lanes, bridges with beams underneath, steel lamp posts, overhead signs, palms and trees.',
+    'New lighting. You can tell the colour of every car by day, at dusk and at night.',
+    'A real 720S replaces the old one, and the AMG Project ONE joins the garage.',
+    'Each car now has its own weight, power, gears, grip and engine sound.',
+    'Fixed the short freezes while driving.',
   ],
 };

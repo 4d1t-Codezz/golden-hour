@@ -34,7 +34,7 @@ export function pavementUniforms() {
   };
 }
 
-/** Needs GROUND_NOISE_GLSL for hash21. Lengths are metres; `road` is (across, along). */
+/** Needs LIGHTING_GLSL, and GROUND_NOISE_GLSL for hash21. Lengths are metres; `road` is (across, along). */
 export const PAVEMENT_GLSL = /* glsl */ `
 uniform sampler2D uAsphaltDetail, uConcreteDetail, uRoadWear;
 
@@ -115,7 +115,7 @@ Pavement layPavement(vec2 world, vec2 road, vec2 pixel, bool concrete, float tra
     float cut = max(stripe(toSlabJoint, 0.0, 0.007, pixel.y), stripe(boundary, 0.0, 0.008, pixel.x));
     float grime = max(gaussian(toSlabJoint / 0.16) * slabFade, gaussian(boundary / 0.09) * (1.0 - smoothstep(0.06, 0.3, pixel.x)));
     p.joints = min(1.0, cut + 0.24 * grime);
-    p.albedo = vec3(0.234, 0.229, 0.217) * tone * (1.0 + 0.85 * p.stone) * (1.0 + 0.04 * p.tracks - 0.48 * oil) * (1.0 - 0.72 * p.joints);
+    p.albedo = vec3(0.224, 0.22, 0.21) * tone * (1.0 + 0.85 * p.stone) * (1.0 + 0.04 * p.tracks - 0.48 * oil) * (1.0 - 0.72 * p.joints);
     p.roughness = 0.88 - 0.1 * p.tracks;
     // Grooves cut along the lanes to drain them. The pattern leaves before it could shimmer.
     const float GROOVE = 0.0191;
@@ -175,6 +175,28 @@ void paintMarking(inout Pavement p, vec3 color, float coverage) {
   p.roughness = mix(p.roughness, 0.6, paint);
   p.slope *= 1.0 - 0.6 * paint;
 }
+// Water fills the pores and takes about half the brightness of the bare road, but little of paint's.
+float soakedTone(bool concrete, float paint, float damp) {
+  return mix(1.0, mix(concrete ? 0.5 : 0.45, 0.85, paint), damp);
+}
+
+// Karis' fit of the split-sum environment BRDF: the share of the environment a surface reflects
+// for its F0, roughness and view angle; rough surfaces lose the grazing boost.
+float envBRDF(float f0, float roughness, float ndv) {
+  const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+  const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+  vec4 r = roughness * c0 + c1;
+  float a004 = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;
+  vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
+  return f0 * ab.x + ab.y;
+}
+
+// What a road mirrors where the planar mirror does not reach.
+vec3 analyticSkyReflection(vec3 dir) {
+  float up = clamp(dir.y, 0.0, 1.0);
+  return mix(hazeColor(dir), uSkyAmbient * 1.35, smoothstep(0.0, 0.45, up));
+}
+
 const vec3 WHITE_PAINT = vec3(0.58, 0.57, 0.53);
 const vec3 YELLOW_PAINT = vec3(0.56, 0.31, 0.03);
 

@@ -79,6 +79,9 @@ export function contains(ring, x, z) {
   return inside;
 }
 
+/** Whether `inner` lies wholly on `outer`, which matters on roofs with a corner missing. */
+export const encloses = (outer, inner) => inner.every((point) => contains(outer, ...point)) && !outer.some((point) => contains(inner, ...point));
+
 function crosses(a, b, c, d) {
   const side = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
   return side(a, b, c) > 0 !== side(a, b, d) > 0 && side(c, d, a) > 0 !== side(c, d, b) > 0;

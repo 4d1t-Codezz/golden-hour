@@ -106,6 +106,16 @@ vec3 lampColor(float warmth) {
   return warmth < 0.5 ? mix(COOL, NEUTRAL, warmth * 2.0) : mix(NEUTRAL, AMBER, warmth * 2.0 - 1.0);
 }
 
+// How far the lamps indoors are on: they come on while the sky is still bright, before the street's do.
+float lampsOn() {
+  return smoothstep(0.02, 0.3, uNight);
+}
+
+// One at dusk, when most people are still in and lamps look warm beside the blue daylight.
+float duskHour() {
+  return lampsOn() * (1.0 - smoothstep(0.72, 1.0, uNight));
+}
+
 // Street lamps and shop fronts light the ground and the foot of the walls at night, in pools.
 vec3 streetGlow(float pools) {
   return vec3(0.15, 0.09, 0.041) * uNight * pools * exp(-max(vWorld.y, 0.0) * 0.11);
@@ -128,6 +138,9 @@ vec3 skyLight(vec3 dir) {
       sky = mix(sky, photo * uDuskTint, uDuskPhoto);
     }
   }
+  // Neither the haze nor the photo holds how bright the sky is round a low sun, which sets west windows ablaze.
+  float low = 1.0 - smoothstep(0.1, 0.4, uSunDir.y);
+  sky += uSunColor * low * 4.0 * pow(max(dot(dir, uSunDir), 0.0), 42.0);
   return sky + vec3(0.052, 0.026, 0.013) * exp(-elevation * 11.0) * night;
 }
 
@@ -354,13 +367,15 @@ void main() {
       busy = mix(busy, rRoom.z, floorFade);
       // Shops side by side keep their own hours.
       if (rWear.w > 0.0) busy = rRoom.z;
+      busy = min(busy * (1.0 + 0.55 * duskHour()), 0.97);
       float draw = hash21(room + rRoom.x);
       float on = mix(step(draw, busy), busy, roomFade);
       float bright = 0.35 + 1.3 * pow(hash21(room + rRoom.x + 60.0), 2.0);
       bright = mix(bright, 0.8, roomFade);
-      float hue = clamp(rMood.y + (hash21(room + rRoom.x + 80.0) - 0.5) * 0.7, 0.0, 1.0);
-      vec3 lamp = lampColor(mix(hue, rMood.y, roomFade));
-      power = on * bright * (0.1 + 0.9 * uNight) * 0.95;
+      float warmth = rMood.y + 0.3 * duskHour();
+      float hue = warmth + (hash21(room + rRoom.x + 80.0) - 0.5) * 0.7;
+      vec3 lamp = lampColor(clamp(mix(hue, warmth, roomFade), 0.0, 1.0));
+      power = on * bright * (0.1 + 0.9 * lampsOn()) * (0.95 + 0.55 * duskHour());
       // Open parking decks have no glass and far weaker lamps than rooms do; shops light their goods, not the window.
       if (rGlass.a == 0.0) power *= 0.3;
       else if (rWear.w > 0.0) power *= 0.62;
@@ -387,7 +402,7 @@ void main() {
         vec3 cloth = mix(vec3(0.5, 0.47, 0.41), vec3(0.6, 0.6, 0.58), hash21(vec2(rRoom.x, 71.0)));
         float own = hash21(pane + rRoom.x + 210.0);
         cloth = mix(cloth * (0.72 + 0.4 * own), vec3(0.3, 0.2, 0.15), 0.8 * step(0.9, own) * (1.0 - paneFade));
-        vec3 clothLight = cloth * (ambient * 0.72 + sun * sunIn * 0.6) + lamp * power * 0.34;
+        vec3 clothLight = cloth * (ambient * 0.62 + sun * sunIn * 0.42) + lamp * power * 0.34;
         behindGlass = mix(behindGlass, clothLight, cover);
       }
     }
@@ -412,7 +427,7 @@ void main() {
       float glint = pow(max(dot(bounced, uSunDir), 0.0), spread) * spread * 0.016;
       reflection += uSunColor * min(glint, 14.0) * mix(sunIn, 1.0, 0.3) * shadow;
       reflection *= mix(rGlass.rgb, vec3(1.0), pow(1.0 - facing, 5.0));
-      float through = mix(0.86, 0.34, clamp(rGlass.a * 2.6, 0.0, 1.0));
+      float through = mix(0.86, 0.24, clamp(rGlass.a * 3.6, 0.0, 1.0));
       behindGlass = behindGlass * through * (1.0 - mirrorShare) * mix(vec3(1.0), rGlass.rgb, 0.45) + reflection * mirrorShare;
       panelColor = panelColor * (1.0 - mirrorShare) + reflection * mirrorShare * 0.8;
     }
