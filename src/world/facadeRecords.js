@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 
 /** How a face is drawn. Everything with windows is a FACADE; the rest are simpler finishes. */
-export const FINISH = Object.freeze({ FACADE: 0, PLAIN: 1, LOUVRE: 2, SIGN: 3, GLOW: 4, LOT: 5 });
+export const FINISH = Object.freeze({ FACADE: 0, PLAIN: 1, LOUVRE: 2, SIGN: 3, GLOW: 4, LOT: 5, CAR: 6 });
+
+/** Which face of a parked car a CAR quad is: the whole part of its `up` coordinate. */
+export const CAR_PART = Object.freeze({ SIDE: 0, FRONT: 1, REAR: 2, WINDOWS: 3, WINDSCREEN: 4 });
+/** The fraction left over runs between these from the foot of the face to its top, clear of the next part's number. */
+export const CAR_PART_SPAN = Object.freeze([0.005, 0.995]);
 
 /** Texels per record. Must match readRecord() in facadeMaterial.js. */
 export const RECORD_TEXELS = 9;

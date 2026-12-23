@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Group, Mesh, Points, Vector3 } from 'three';
 import { layLot, lotRecords } from '../src/world/cityLots.js';
 import { buildingRecords, raiseBuilding } from '../src/world/cityMassing.js';
 import { kerbAt, planCity } from '../src/world/cityPlan.js';
@@ -7,6 +8,7 @@ import { SIGN_WORDS } from '../src/world/citySigns.js';
 import { FacadeGeometry, signedArea } from '../src/world/facadeGeometry.js';
 import { FINISH, FacadeRecords, RECORD_TEXELS } from '../src/world/facadeRecords.js';
 import { LOOKS } from '../src/world/facadeLooks.js';
+import { showNearTiles } from '../src/world/houstonBuildings.js';
 import { footprints } from '../src/world/houstonFootprints.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
 import { contains, overlap, rectangle } from '../src/world/planShapes.js';
@@ -34,7 +36,7 @@ function raised(site) {
   const geometry = new FacadeGeometry(64);
   const records = new FacadeRecords();
   const add = (options) => records.add(options);
-  const top = raiseBuilding(site, { geometry, add, shared: buildingRecords(add) });
+  const top = raiseBuilding(site, { geometry, detail: geometry, add, shared: buildingRecords(add) });
   return { geometry, records, top };
 }
 
@@ -72,6 +74,13 @@ test('new plots fill gaps on both sides without touching another building, a bri
       if (seed !== lot.seed && Math.hypot(ring[0][0] - at.x, ring[0][1] - at.z) < 250) assert.ok(!overlap(plot, ring), `plot at ${lot.station}`);
     }
     for (const [x, z] of ramps) assert.ok(Math.hypot(x - at.x, z - at.z) > 11);
+  }
+});
+
+test('no two new plots in a row are of one kind', () => {
+  for (const side of [-1, 1]) {
+    const row = plan.lots.filter((lot) => lot.side === side).sort((a, b) => a.station - b.station);
+    for (const [i, lot] of row.slice(1).entries()) assert.notEqual(lot.kind, row[i].kind, `two of ${lot.kind} at ${Math.round(lot.station)} m`);
   }
 });
 
@@ -135,6 +144,35 @@ test('rooftop plant and penthouses stay on the roof of an L-shaped building', ()
   }
 });
 
+test('a building keeps its walls and its outline when its small parts are left out at a distance', () => {
+  const highest = ({ arrays, quads }) => Math.max(...Array.from({ length: quads * 4 }, (_, vertex) => arrays.position[vertex * 3 + 1]));
+  let [shape, small] = [0, 0];
+  for (const site of plan.sites.filter((_, i) => i % 7 === 0)) {
+    const [geometry, detail] = [new FacadeGeometry(64), new FacadeGeometry(64)];
+    const add = () => 0;
+    const top = raiseBuilding(site, { geometry, detail, add, shared: buildingRecords(add) });
+    const missing = top - highest(geometry);
+    assert.ok(missing < (site.height > 48 ? 1.5 : 6), `${site.look} loses ${missing.toFixed(1)} m of ${top.toFixed(1)} m`);
+    assert.ok(geometry.quads >= site.ring.length + 1, `${site.look} is not closed`);
+    shape += geometry.quads;
+    small += detail.quads;
+  }
+  assert.ok(small > 0.4 * (small + shape), `only ${small} of ${small + shape} quads are left out`);
+});
+
+test('the parked cars and small parts of the city are only drawn near the camera', () => {
+  const tile = (x, reach) => {
+    const geometry = new FacadeGeometry(1);
+    geometry.cap(rectangle([x, 0], [1, 0], 100, 100), 0, 0);
+    return Object.assign(new Mesh(geometry.build()), { userData: { reach } });
+  };
+  const city = new Group().add(tile(500, 900), tile(1000, 900), tile(5000, Infinity), new Points());
+  showNearTiles(city, new Vector3(-20, 2, 0));
+  assert.deepEqual(city.children.map(({ visible }) => visible), [true, false, true, true]);
+  showNearTiles(city, new Vector3(5000, 2, 0));
+  assert.deepEqual(city.children.map(({ visible }) => visible), [false, false, true, true]);
+});
+
 test('warehouses and shops open toward the freeway, not away from it', () => {
   const ring = [[0, 0], [0, 40], [60, 40], [60, 0]];
   for (const look of ['warehouse', 'retail']) {
@@ -195,7 +233,7 @@ test('the whole city fits the record numbers and a modest triangle budget', () =
   const records = new FacadeRecords();
   const add = (options) => records.add(options);
   const shared = buildingRecords(add);
-  for (const site of plan.sites) raiseBuilding(site, { geometry, add, shared });
+  for (const site of plan.sites) raiseBuilding(site, { geometry, detail: geometry, add, shared });
   const lots = lotRecords(add);
   for (const lot of plan.lots) layLot(lot, track, { geometry, signs: geometry, add }, lots);
   assert.ok(records.count < 65536, `${records.count} records`);

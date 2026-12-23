@@ -227,9 +227,10 @@ export function planCity(track, { footprints, crossings, ramps }) {
   for (const side of [-1, 1]) {
     const random = sceneryRandom(side < 0 ? 9001 : 4243);
     let s = 24;
+    let last = 'open';
     while (s < track.length - 60) {
       const district = districtAt(s);
-      const kind = random.weighted(PLOT_WEIGHTS[district]);
+      const kind = random.weighted({ ...PLOT_WEIGHTS[district], [last]: 0 });
       const plot = PLOTS[kind];
       const width = random.between(...plot.width);
       const depth = random.between(...plot.depth);
@@ -267,6 +268,7 @@ export function planCity(track, { footprints, crossings, ramps }) {
             front: [along[1] * side, -along[0] * side],
           });
         }
+        last = kind;
         lots.push({
           kind, side, station: middle, along, width, set, depth, kerb, seed,
           cars: plot.cars,

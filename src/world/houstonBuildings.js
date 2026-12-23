@@ -10,15 +10,19 @@ import { FacadeRecords } from './facadeRecords.js';
 import { loadFacadeSurfaces } from './facadeSurfaces.js';
 import { surfaceTexture } from './surfaceTexture.js';
 
+/** Buildings lower than this vanish behind their neighbours and the haze long before the towers do. */
+const LOW_HEIGHT = 20;
 /**
- * The city is merged into square tiles, small enough to cull and few enough to draw. Metres; far
- * ones hold little. Lots lie behind the barriers, out of sight of the wet road, the car's paint and
- * the shadow map, so theirs are only drawn for the eye.
+ * The city is merged into square tiles, `size` metres wide, small enough to cull and few enough to
+ * draw. Beyond `reach` metres from the camera what a tile holds is a few pixels tall at most, hazy
+ * and largely hidden, and is left out. Lots lie behind the barriers, out of sight of the wet road,
+ * the car's paint and the shadow map, so theirs are only drawn for the eye.
  */
 const TILES = {
-  near: { size: 500, capacity: 4096, layers: [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER] },
-  far: { size: 1200, capacity: 1024, layers: [LAYER.MIRROR, LAYER.PROBE] },
-  lots: { size: 500, capacity: 4096, layers: [] },
+  tall: { size: 1200, capacity: 1024, reach: Infinity, layers: [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER] },
+  low: { size: 800, capacity: 2048, reach: 4000, layers: [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER] },
+  detail: { size: 600, capacity: 2048, reach: 2000, layers: [LAYER.MIRROR, LAYER.SHADOW_CASTER] },
+  lots: { size: 600, capacity: 4096, reach: 900, layers: [] },
 };
 /** Red lights stand on everything taller than this. */
 const BEACON_HEIGHT = 62;
@@ -34,9 +38,9 @@ export async function createHoustonBuildings(track, { sites, lots }, clouds) {
   const add = (options) => records.add(options);
   const tiles = new Map();
   function tileAt(x, z, kind) {
-    const { size, capacity, layers } = TILES[kind];
+    const { size, capacity } = TILES[kind];
     const key = `${kind}/${Math.floor(x / size)}/${Math.floor(z / size)}`;
-    if (!tiles.has(key)) tiles.set(key, { layers, geometry: new FacadeGeometry(capacity) });
+    if (!tiles.has(key)) tiles.set(key, { kind, geometry: new FacadeGeometry(capacity) });
     return tiles.get(key).geometry;
   }
 
@@ -45,16 +49,16 @@ export async function createHoustonBuildings(track, { sites, lots }, clouds) {
   const beacons = [];
   for (const site of sites) {
     const [x, z] = site.ring[0];
-    const geometry = tileAt(x, z, site.near ? 'near' : 'far');
-    const top = raiseBuilding(site, { geometry, add, shared: buildings });
+    const geometry = tileAt(x, z, site.height < LOW_HEIGHT ? 'low' : 'tall');
+    const top = raiseBuilding(site, { geometry, detail: tileAt(x, z, 'detail'), add, shared: buildings });
     // Yards of neighbours overlap, so each lies a hair higher or lower than the next.
-    if (site.yard) geometry.cap(site.yard, YARD_Y - (site.seed % 7) * 0.012, yard);
+    if (site.yard) tileAt(x, z, 'lots').cap(site.yard, YARD_Y - (site.seed % 7) * 0.012, yard);
     if (top > BEACON_HEIGHT) beacons.push(...beaconsOn(site, top));
   }
   const shared = lotRecords(add);
   for (const lot of lots) {
     const { x, z } = track.lanePose(lot.station, lot.side * lot.kerb);
-    layLot(lot, track, { geometry: tileAt(x, z, 'lots'), signs: tileAt(x, z, 'near'), add }, shared);
+    layLot(lot, track, { geometry: tileAt(x, z, 'lots'), signs: tileAt(x, z, 'low'), add }, shared);
   }
 
   const material = createFacadeMaterial({
@@ -65,13 +69,22 @@ export async function createHoustonBuildings(track, { sites, lots }, clouds) {
     sunset: surfaceTexture('belfast-sunset.jpg'),
   });
   const group = new THREE.Group();
-  for (const { layers, geometry } of tiles.values()) {
+  for (const { kind, geometry } of tiles.values()) {
+    if (!geometry.quads) continue;
     const mesh = new THREE.Mesh(geometry.build(), material);
-    for (const layer of layers) mesh.layers.enable(layer);
+    for (const layer of TILES[kind].layers) mesh.layers.enable(layer);
+    mesh.userData.reach = TILES[kind].reach;
     group.add(mesh);
   }
   group.add(aviationLights(beacons));
   return group;
+}
+
+/** Leaves out the tiles of `city` (from createHoustonBuildings()) that are beyond their reach from `eye`. Once per frame. */
+export function showNearTiles(city, eye) {
+  for (const tile of city.children) {
+    if (tile.isMesh) tile.visible = tile.geometry.boundingSphere.distanceToPoint(eye) < tile.userData.reach;
+  }
 }
 
 /** The top of the building, and on very tall ones the corners half way up. */
