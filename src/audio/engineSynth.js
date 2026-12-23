@@ -1,5 +1,6 @@
-// Physically modelled flat-six, sample by sample. Plain JS with no Web Audio dependency, so the
-// audio worklet (engineWorklet.js) wraps it and node tests render it directly.
+// Physically modelled engine, sample by sample, built from a layout (engineLayouts.js). Plain JS
+// with no Web Audio dependency, so the audio worklet (engineWorklet.js) wraps it and node tests
+// render it directly.
 //
 // Signal flow:
 //   crank angle -> per-cylinder valve events (engineModel.cycleEvents)
@@ -7,7 +8,8 @@
 //     junction -> collector pipe -> open end (partial reflection) -> muffler -> exhaust out
 //     -> shock steepening at the tailpipe (the 1.5-4 kHz rasp)
 //   intake suction pulses -> runner waveguide -> throttle body (reflection set by the plate)
-//     -> airbox -> intake out, plus valvetrain ticks, block clatter and gearbox whine (the bay)
+//     -> airbox -> intake out, plus valvetrain ticks, block clatter, gearbox whine and, where the
+//     layout has them, turbocharger whistle and blow-off and electric motor whine (the bay)
 // Overrun afterfires are injected into the collector, so they ring through the same pipes.
 //
 // Every excitation is a smooth pulse or a resonator impulse response well below Nyquist, and
@@ -28,16 +30,16 @@ import {
   exhaustCutoff,
   firingFrequency,
   gearWhine,
-  GEAR_WHINE_ORDER,
-  PIPES,
+  turboWhistle,
+  motorWhine,
   EXHAUST_SOUND_SPEED,
   INTAKE_SOUND_SPEED,
   pipeDelaySamples,
   createRandom,
 } from './engineModel.js';
+import { DEFAULT_LAYOUT } from './engineLayouts.js';
 
 const TAU = 2 * Math.PI;
-const SLOTS = 6;
 // Limiter: the ECU cuts and restores the sparks in bursts at about this rate, never quite
 // regularly because the revs it reacts to bounce.
 const LIMITER_HZ = 15;
@@ -60,7 +62,17 @@ const ENVELOPE_FLOOR = 1e-3;
 // Output trims: set so a flat-out pull peaks near -6 dBFS before the master bus.
 const EXHAUST_TRIM = 0.42;
 const INTAKE_TRIM = 0.18;
+// Blow-off: lifting off this far with the compressors spun up this much vents the boost.
+const BLOW_OFF_THROTTLE = 0.15;
+const BLOW_OFF_SPOOL = 0.35;
+const BLOW_OFF_SECONDS = 0.11;
+// The vented air chuffs back through the slowing compressor.
+const BLOW_OFF_FLUTTER_HZ = 27;
 
+/** An oscillator phase that has advanced by less than one turn, back in 0..1. */
+const wrapPhase = (phase) => (phase >= 1 ? phase - 1 : phase);
+/** A sine drawn with parabolas: its 3 % of third harmonic suits a whine, at a fraction of the cost. */
+const roughSine = (phase) => (2 * phase - 1) * (4 - 4 * Math.abs(2 * phase - 1));
 const onePole = (hz, sampleRate) => 1 - Math.exp((-TAU * hz) / sampleRate);
 
 /** Transposed direct-form II biquad with RBJ cookbook designs. */
@@ -146,7 +158,7 @@ class Pipe {
   }
 }
 
-/** One smooth pulse per slot: raised-cosine attack, exponential decay, optional start delay. */
+/** One smooth pulse per cylinder slot: raised-cosine attack, exponential decay, optional start delay. */
 class PulseBank {
   constructor(count) {
     this.time = new Float64Array(count);
@@ -187,24 +199,26 @@ class PulseBank {
   }
 }
 
-export class FlatSixSynth {
-  constructor(sampleRate, seed = 0x5eed) {
+export class EngineSynth {
+  constructor(sampleRate, layout = DEFAULT_LAYOUT, seed = 0x5eed) {
+    this.layout = layout;
+    this.slots = layout.banks.length;
     this.sampleRate = sampleRate;
     this.dt = 1 / sampleRate;
     this.random = createRandom(seed);
-    this.events = cycleEvents();
+    this.events = cycleEvents(layout);
     this.eventIndex = 0;
     this.theta = 0;
-    this.rpm = 950;
+    this.rpm = layout.idleRpm;
 
     const exhaustDelay = (metres) => pipeDelaySamples(metres, sampleRate, EXHAUST_SOUND_SPEED);
-    this.headers = [new Pipe(exhaustDelay(PIPES.leftHeader)), new Pipe(exhaustDelay(PIPES.rightHeader))];
-    this.collector = new Pipe(exhaustDelay(PIPES.collector));
-    this.runner = new Pipe(pipeDelaySamples(PIPES.intakeRunner, sampleRate, INTAKE_SOUND_SPEED));
+    this.headers = [new Pipe(exhaustDelay(layout.pipes.leftHeader)), new Pipe(exhaustDelay(layout.pipes.rightHeader))];
+    this.collector = new Pipe(exhaustDelay(layout.pipes.collector));
+    this.runner = new Pipe(pipeDelaySamples(layout.pipes.intakeRunner, sampleRate, INTAKE_SOUND_SPEED));
 
-    this.exhaustPulses = new PulseBank(SLOTS);
-    this.exhaustBank = new Uint8Array(SLOTS);
-    this.intakePulses = new PulseBank(SLOTS);
+    this.exhaustPulses = new PulseBank(this.slots);
+    this.exhaustBank = new Uint8Array(this.slots);
+    this.intakePulses = new PulseBank(this.slots);
     this.popPulse = new PulseBank(1);
     this.pendingCrack = 0;
     this.limiterCount = 0;
@@ -227,14 +241,14 @@ export class FlatSixSynth {
 
     // Muffler: a chamber resonance, a low-pass that opens with flow and the radiation high-pass.
     this.mufflerBody = new Biquad();
-    this.mufflerBody.peaking(88, 0.9, 5, sampleRate);
+    this.mufflerBody.peaking(layout.muffler.body, 0.9, 5, sampleRate);
     this.mufflerTone = new Biquad();
     this.mufflerTone.lowpass(1500, 0.6, sampleRate);
     this.tailRadiation = new Biquad();
     this.tailRadiation.highpass(45, 0.7, sampleRate);
 
     this.airboxBody = new Biquad();
-    this.airboxBody.peaking(520, 1.2, 6, sampleRate);
+    this.airboxBody.peaking(layout.airbox, 1.2, 6, sampleRate);
     this.intakeRadiation = new Biquad();
     this.intakeRadiation.highpass(140, 0.7, sampleRate);
     this.intakeTone = new Biquad();
@@ -244,7 +258,7 @@ export class FlatSixSynth {
     // The rasp band: a band-pass for the 1.5-4 kHz howl and a low-pass so its spiky source
     // cannot step the output from one sample to the next.
     this.raspBand = new Biquad();
-    this.raspBand.bandpass(2600, 1.2, sampleRate);
+    this.raspBand.bandpass(layout.rasp.frequency, 1.2, sampleRate);
     this.raspTop = new Biquad();
     this.raspTop.lowpass(3500, 0.7, sampleRate);
 
@@ -271,7 +285,15 @@ export class FlatSixSynth {
     this.clatterEnvelope = 0;
     this.clatterDecay = Math.exp(-1 / (0.0016 * sampleRate));
 
-    this.state = { rpmFrac: 0, load: 0, throttle: 0, cut: 0, limiter: false, overrun: 0, maxRpm: 9500 };
+    this.whistlePhase = 0;
+    this.motorPhase = 0;
+    this.blowOff = 0;
+    this.blowOffDecay = Math.exp(-1 / (BLOW_OFF_SECONDS * sampleRate));
+    this.blowOffPhase = 0;
+    this.blowOffBand = new Biquad();
+    this.blowOffBand.bandpass(2300, 0.8, sampleRate);
+
+    this.state = { rpmFrac: 0, load: 0, throttle: 0, cut: 0, limiter: false, overrun: 0, maxRpm: 0 };
   }
 
   /** Queue a single exhaust crack (gear-shift ignition cut) for the next exhaust event. */
@@ -286,13 +308,13 @@ export class FlatSixSynth {
 
   onExhaustEvent(event) {
     const { rpmFrac, maxRpm, cut, limiter, overrun } = this.state;
-    const rpm = this.rpm;
+    const { layout, rpm } = this;
     let ignition = 1 - cut;
     if (limiter) {
       if (this.limiterCount >= this.limiterPeriod) {
         this.limiterCount = 0;
         const jitter = 1 + LIMITER_JITTER * (2 * this.random() - 1);
-        this.limiterPeriod = Math.max(4, Math.round((firingFrequency(rpm) / LIMITER_HZ) * jitter));
+        this.limiterPeriod = Math.max(4, Math.round((firingFrequency(rpm, layout) / LIMITER_HZ) * jitter));
       }
       if (this.limiterCount++ < this.limiterPeriod * LIMITER_DUTY) ignition = 0;
     } else {
@@ -300,15 +322,16 @@ export class FlatSixSynth {
       this.limiterPeriod = 0;
     }
 
-    let load = combustionLoad(rpm, this.state.load) * ignition;
+    let load = combustionLoad(rpm, this.state.load, layout) * ignition;
     // Overrun burble: with the fuel cut, a few cylinders still catch the lean mixture left in
     // their ports and fire weakly and irregularly.
     if (overrun > 0 && ignition > 0 && this.random() < overrun * BURBLE_CHANCE) load = Math.max(load, 0.1 + 0.3 * this.random());
     this.clatterImpulse(0.25 + 0.75 * load);
-    const pulse = exhaustPulse(rpm, load, maxRpm);
-    const variation = 1 + this.gaussian() * combustionVariation(rpmFrac, load);
-    const amplitude = pulse.amplitude * cylinderBalance(event.slot, rpmFrac) * Math.max(0.2, variation);
-    const delay = Math.max(0, 0.0003 + this.gaussian() * timingScatter(rpmFrac));
+    const pulse = exhaustPulse(rpm, load, maxRpm, layout);
+    const variation = 1 + this.gaussian() * combustionVariation(rpmFrac, load, layout);
+    const amplitude = pulse.amplitude * cylinderBalance(event.slot, rpmFrac, layout) * Math.max(0.2, variation) * layout.bankLevel[event.bank];
+    const travel = layout.primaries ? layout.primaries[event.slot] / EXHAUST_SOUND_SPEED : 0;
+    const delay = travel + Math.max(0, 0.0003 + this.gaussian() * timingScatter(rpmFrac));
     this.exhaustPulses.trigger(event.slot, amplitude, pulse.attack, pulse.decay, delay, this.sampleRate);
     this.exhaustBank[event.slot] = event.bank;
 
@@ -350,7 +373,7 @@ export class FlatSixSynth {
   }
 
   onIntakeEvent(event) {
-    const pulse = intakePulse(this.rpm, this.state.throttle, this.state.maxRpm);
+    const pulse = intakePulse(this.rpm, this.state.throttle, this.state.maxRpm, this.layout);
     this.intakePulses.trigger(event.slot, pulse.amplitude, pulse.attack, pulse.decay, 0, this.sampleRate);
   }
 
@@ -359,7 +382,7 @@ export class FlatSixSynth {
     else if (event.type === EVENT_INTAKE) {
       this.onIntakeEvent(event);
       // The injector clicks as it opens for the next charge; on the overrun the fuel is cut.
-      if (combustionLoad(this.rpm, this.state.load) > 0.02) this.clatterImpulse(0.35);
+      if (combustionLoad(this.rpm, this.state.load, this.layout) > 0.02) this.clatterImpulse(0.35);
     } else {
       this.tickImpulse += (0.5 + 0.5 * this.state.rpmFrac) * (0.7 + 0.6 * this.random());
       this.clatterImpulse(0.6);
@@ -379,41 +402,67 @@ export class FlatSixSynth {
     this.theta = theta;
   }
 
+  /** One sample of the turbochargers: the whistle, and the boost venting after a lift. */
+  turboSample({ frequency, level }, { blowOff }) {
+    this.whistlePhase = wrapPhase(this.whistlePhase + frequency * this.dt);
+    let sample = level * roughSine(this.whistlePhase);
+    if (this.blowOff > ENVELOPE_FLOOR) {
+      this.blowOffPhase = wrapPhase(this.blowOffPhase + BLOW_OFF_FLUTTER_HZ * this.dt);
+      const flutter = 1 - 1.4 * Math.abs(this.blowOffPhase - 0.5);
+      sample += this.blowOffBand.process((this.random() * 2 - 1) * this.blowOff * flutter) * blowOff;
+      this.blowOff *= this.blowOffDecay;
+    }
+    return sample;
+  }
+
   /**
-   * Renders one block. params: { rpm, maxRpm, load, throttle, cut, limiter, overrun };
+   * Renders one block. params: { rpm, maxRpm, load, throttle, cut, limiter, overrun }, plus
+   * { spool } (0..1) for a turbocharged engine and { speed } (m/s) for one with electric motors;
    * exhaustOut / bayOut: Float32Arrays of equal length (bayOut may be null).
    */
   render(params, exhaustOut, bayOut) {
     const sr = this.sampleRate;
     const dt = this.dt;
+    const { layout, slots } = this;
+    const { turbo, motors } = layout;
     const maxRpm = params.maxRpm;
     const targetRpm = Math.max(0, params.rpm);
     const state = this.state;
     state.maxRpm = maxRpm;
+    if (turbo && params.throttle < BLOW_OFF_THROTTLE && state.throttle >= BLOW_OFF_THROTTLE && params.spool > BLOW_OFF_SPOOL) {
+      this.blowOff = params.spool;
+      this.blowOffPhase = 0;
+    }
     state.load = params.load;
     state.throttle = params.throttle;
     state.cut = params.cut;
     state.limiter = params.limiter > 0.5;
-    state.overrun = params.overrun;
-    state.rpmFrac = rpmFraction(targetRpm, maxRpm);
+    state.overrun = Math.min(1, params.overrun * layout.overrun);
+    state.rpmFrac = rpmFraction(targetRpm, maxRpm, layout);
     const rpmFrac = state.rpmFrac;
 
-    const flowLoad = combustionLoad(targetRpm, params.load) * (1 - params.cut);
-    this.mufflerTone.lowpass(exhaustCutoff(rpmFrac, flowLoad), 0.6, sr);
-    const turbulenceDepth = 0.15 + 0.75 * flowLoad;
+    const flowLoad = combustionLoad(targetRpm, params.load, layout) * (1 - params.cut);
+    this.mufflerTone.lowpass(exhaustCutoff(rpmFrac, flowLoad, layout), 0.6, sr);
+    const turbulenceDepth = (0.15 + 0.75 * flowLoad) * layout.turbulence;
+    const raspRoughness = 1.6 * layout.turbulence;
     const throttleR = throttleReflection(params.throttle);
     const throttleTransmission = 1 - throttleR;
     const hissLevel = 0.012 * rpmFrac ** 1.5 * (0.3 + 0.7 * params.throttle);
-    const whineLevel = gearWhine(rpmFrac, params.load);
-    const whineIncrement = (targetRpm / 60) * GEAR_WHINE_ORDER * dt;
+    const whineLevel = gearWhine(rpmFrac, params.load) * layout.gearWhine.level;
+    const whineIncrement = (targetRpm / 60) * layout.gearWhine.order * dt;
     const whineHarmonic = whineIncrement * 2 < 0.45 ? 0.3 : 0;
     const rpmSmoothing = onePole(60, sr);
     // Rasp: second order in the pulse amplitude, so it already grows with load and revs; the
     // drive adds that faster, fuller flow also makes the pipe flow rougher.
-    const raspDrive = RASP_DRIVE * (0.35 + 0.65 * flowLoad) * (0.2 + 0.8 * rpmFrac);
+    const raspDrive = RASP_DRIVE * (0.35 + 0.65 * flowLoad) * (0.2 + 0.8 * rpmFrac) * layout.rasp.amount;
     // Clatter grows with revs through the event rate alone; each seating is a little softer at
     // speed, where the valve springs and oil film are working in their designed range.
-    const clatterLevel = 0.36 * (1 - 0.65 * rpmFrac);
+    const clatterLevel = 0.36 * (1 - 0.65 * rpmFrac) * layout.mechanical;
+    const tickLevel = 0.6 * layout.mechanical;
+    const exhaustTrim = EXHAUST_TRIM * layout.trim;
+    const intakeTrim = INTAKE_TRIM * layout.trim;
+    const whistle = turbo && turboWhistle(params.spool, params.load, layout);
+    const motor = motors && motorWhine(params.speed, params.load, layout);
     const [clatterA, clatterB, clatterC] = this.clatterModes;
 
     const [left, right] = this.headers;
@@ -435,7 +484,7 @@ export class FlatSixSynth {
       let sourceLeft = 0;
       let sourceRight = 0;
       let suction = 0;
-      for (let s = 0; s < SLOTS; s++) {
+      for (let s = 0; s < slots; s++) {
         if (pulses.active[s]) {
           const bank = this.exhaustBank[s];
           const value = pulses.next(s, dt) * (1 + turbulenceDepth * 2.2 * this.turbulence[bank]);
@@ -482,14 +531,14 @@ export class FlatSixSynth {
       this.previousRadiated = radiated;
       // Once a front is a shock it cannot steepen further, so the rasp saturates; the band
       // filters come after the saturation so the output stays band-limited.
-      let steepening = edge * Math.abs(radiated) * (1 + 1.6 * this.turbulence[1]) * raspDrive;
+      let steepening = edge * Math.abs(radiated) * (1 + raspRoughness * this.turbulence[1]) * raspDrive;
       steepening /= 1 + Math.abs(steepening) * RASP_SATURATION;
       const rasp = -this.raspTop.process(this.raspBand.process(steepening));
 
       this.popLow += (popValue - this.popLow) * this.popCoefficient;
       let exhaust = this.mufflerTone.process(this.mufflerBody.process(radiated));
       exhaust = this.tailRadiation.process(exhaust + rasp + 0.7 * this.popLow);
-      exhaustOut[i] = exhaust * EXHAUST_TRIM;
+      exhaustOut[i] = exhaust * exhaustTrim;
 
       if (!bayOut) continue;
 
@@ -501,7 +550,7 @@ export class FlatSixSynth {
       // Air volume velocity through the bore drives the airbox mouth.
       let induction = this.intakeTone.process(this.airboxBody.process(runnerAtThrottle * throttleTransmission));
       induction += this.hissBand.process((random() * 2 - 1) * hissLevel);
-      induction = this.intakeRadiation.process(induction) * INTAKE_TRIM;
+      induction = this.intakeRadiation.process(induction) * intakeTrim;
 
       // ---- Valvetrain and gearbox ----
       const impulse = this.tickImpulse;
@@ -512,7 +561,7 @@ export class FlatSixSynth {
       const yb = tickB.c1 * tickB.y1 + tickB.c2 * tickB.y2 + impulse * tickB.gain;
       tickB.y2 = tickB.y1;
       tickB.y1 = yb;
-      const ticks = (ya + 0.6 * yb) * 0.6;
+      const ticks = (ya + 0.6 * yb) * tickLevel;
 
       const burst = this.clatterEnvelope * (random() * 2 - 1);
       this.clatterEnvelope *= this.clatterDecay;
@@ -522,6 +571,11 @@ export class FlatSixSynth {
       if (whineLevel > 0 && whineIncrement < 0.45) {
         this.whinePhase = (this.whinePhase + whineIncrement) % 1;
         whine = whineLevel * (Math.sin(TAU * this.whinePhase) + whineHarmonic * Math.sin(2 * TAU * this.whinePhase));
+      }
+      if (whistle) whine += this.turboSample(whistle, turbo);
+      if (motor) {
+        this.motorPhase = wrapPhase(this.motorPhase + motor.frequency * dt);
+        whine += motor.level * roughSine(this.motorPhase);
       }
       bayOut[i] = induction + ticks + clatter + whine;
     }

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as vehicle from '../src/game/vehicle.js';
-import { FlatSixSynth } from '../src/audio/engineSynth.js';
+import { EngineSynth } from '../src/audio/engineSynth.js';
 import { driveTraces, engineTraces } from './gt3Reference.js';
 
 const reference = JSON.parse(readFileSync(new URL('./fixtures/gt3-reference.json', import.meta.url), 'utf8'));
@@ -21,6 +21,6 @@ test('the GT3 RS drives exactly as recorded before other cars got their own spec
 });
 
 test('the GT3 RS engine sounds exactly as recorded before other engines existed', () => {
-  const traces = engineTraces(() => new FlatSixSynth(48000));
+  const traces = engineTraces(() => new EngineSynth(48000));
   for (const name of Object.keys(reference.engine)) assertSame(traces[name], reference.engine[name], name);
 });
