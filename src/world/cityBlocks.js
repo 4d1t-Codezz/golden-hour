@@ -1,19 +1,41 @@
-import { PICKETS, lobbyRecord, plainRecord, secondCladding } from './facadeLooks.js';
+import { PICKETS, blankRecord, lobbyRecord, plainRecord, secondCladding, stairRecord } from './facadeLooks.js';
 import { SURFACE } from './facadeSurfaces.js';
 import { HOTEL_SIGNS } from './citySigns.js';
 import { oriented, widened } from './planShapes.js';
 import { GROUND, alongEdge, box, course, directionOf, edges, facesAway, lengthOf, longestFront, slab, wall, wallSign } from './wallParts.js';
 import { CORE, SECTION, divide, standForward } from './wallSections.js';
 
-/** A blank tower of another tone, with the hotel's name at its head. */
+/** Panels that a tower is clad in, and the glazed bay up its stairs. */
+const PANEL = { bay: 2.4, storey: 1.5 };
+const STAIRS = { width: 1.9, out: 0.35 };
+
+/** A tower of another tone, clad in panels, with a window up its stairs and the hotel's name at its head. */
 function raiseCore(build, edge, stretch, top) {
-  const { look, record, geometry, add, trim } = build;
-  const face = add(plainRecord({ ...record, ...look.core }));
-  const front = standForward(build, edge, stretch, CORE, top, face);
-  geometry.band(...front, GROUND, top, face);
+  const { look, record, add, trim } = build;
+  const cladding = { ...record, ...look.core };
+  const front = standForward(build, edge, stretch, CORE, top, add(plainRecord(cladding)));
+  wall(build, front, GROUND, top, add(blankRecord(cladding)), { ...PANEL, base: 0 });
   course(build.small, front, top - 0.3, top + 0.08, 0.15, trim);
-  const width = lengthOf(front) * 0.88;
-  wallSign(build, front, lengthOf(front) / 2, width, top - 0.9 - width / HOTEL_SIGNS[0].aspect, HOTEL_SIGNS, look.core.wall, 3);
+  const length = lengthOf(front);
+  const width = length * 0.88;
+  const foot = top - 0.9 - width / HOTEL_SIGNS[0].aspect;
+  wallSign(build, front, length / 2, width, foot, HOTEL_SIGNS, look.core.wall, 3);
+  glazeStairs(build, front, look.base, foot - 1.2);
+}
+
+/** A narrow bay of glass from landing to landing, beside the middle of a tower's front. */
+function glazeStairs(build, front, bottom, highest) {
+  const { look, random, record, geometry, add, trim } = build;
+  const storeys = Math.floor((highest - bottom) / look.storey);
+  if (storeys < 1) return;
+  const top = bottom + storeys * look.storey;
+  const middle = lengthOf(front) * random.pick([0.3, 0.7]);
+  const [a, b, wallA, wallB] = [[-1, STAIRS.out], [1, STAIRS.out], [-1, 0], [1, 0]].map(([side, out]) => alongEdge(front, middle + (side * STAIRS.width) / 2, out));
+  geometry.wall(a, b, bottom, top, add(stairRecord(random, record)), { bays: 1, storeys });
+  for (const side of [[wallA, a], [b, wallB]]) geometry.band(...side, bottom, top, trim);
+  const lid = oriented([wallA, wallB, b, a]);
+  geometry.cap(lid, top, trim);
+  geometry.cap(lid, bottom, trim, false);
 }
 
 /** Homes, offices, hotels and garages: a glazed ground floor where the look has one, and storeys of windows over it. */

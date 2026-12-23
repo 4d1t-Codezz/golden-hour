@@ -991,6 +991,8 @@ function splitByWheel(geometry) {
 const wheelName = (centre) => `wheel${centre.z > 0 ? 'Front' : 'Rear'}${centre.x > 0 ? 'Left' : 'Right'}`;
 
 const STRIPE_MODE = { none: 0, center: 1, twin: 2, side: 3, hood: 4 };
+// A gap between two panels is dark, but its painted walls still show the car's colour.
+const GAP_BRIGHTNESS = 1 / 3;
 
 /**
  * A rear-engined coupe from a glTF model: every node is baked into car space and merged by look,
@@ -1035,6 +1037,15 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     uDecal: { value: null },
     uDecalEnabled: { value: 0 },
     uDamage: { value: new THREE.Vector4() },
+  };
+  // The gaps between panels: matt, and without the stripes and the number, which break off there.
+  const gapUniforms = {
+    ...paintUniforms,
+    uPaintColor: { value: new THREE.Color() },
+    uAccentColor: { value: new THREE.Color() },
+    uStripeMode: { value: STRIPE_MODE.none },
+    uFinish: { value: new THREE.Vector4(0, 0.6, 0, 0) },
+    uDecalEnabled: { value: 0 },
   };
   const glassBlendColor = new THREE.Color();
   const numberDecal = createNumberDecal();
@@ -1085,6 +1096,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     const finish = finishParams(livery);
     paintUniforms.uPaintColor.value.set(livery.paint);
     paintUniforms.uAccentColor.value.set(livery.accent);
+    for (const color of ['uPaintColor', 'uAccentColor']) gapUniforms[color].value.copy(paintUniforms[color].value).multiplyScalar(GAP_BRIGHTNESS);
     paintUniforms.uStripeColor.value.set(livery.stripeColor);
     paintUniforms.uStripeMode.value = STRIPE_MODE[livery.stripes];
     paintUniforms.uFinish.value.set(finish.coat, finish.coatRoughness, finish.flake, finish.pearl);
@@ -1165,6 +1177,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     bodyParts.get('trim').geometries.push(rollCageGeometry(), thirdBrakeLightGeometry(), plateGeometry(CAR_MODELS.gt3.plate));
 
     const paintMaterial = makeMaterial('carPaint', PAINT_FRAGMENT_SHADER, { uniforms: paintUniforms });
+    const gapMaterial = makeMaterial('carGap', PAINT_FRAGMENT_SHADER, { uniforms: gapUniforms });
     const trimMaterial = makeMaterial('carTrim', PART_FRAGMENT_SHADER, { uniforms: partUniforms });
     const glassMaterial = makeMaterial('carGlass', GLASS_FRAGMENT_SHADER, GLASS_BLENDING);
     // The material keeps the Color instance, so setLivery only has to update it.
@@ -1201,7 +1214,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       scene.updateMatrixWorld(true);
       const toCar = new THREE.Matrix4();
       if (entry.scale) toCar.makeScale(...entry.scale).multiply(new THREE.Matrix4().makeTranslation(...entry.shift));
-      const looks = { paint: [], trim: [plateGeometry(entry.plate)], glass: [], lens: [] };
+      const looks = { paint: [], gap: [], trim: [plateGeometry(entry.plate)], glass: [], lens: [] };
       const wheelPieces = new Map(WHEEL_NAMES.map((wheel) => [wheel, []]));
       const tyres = new Map();
       scene.traverse((object) => {
@@ -1212,6 +1225,8 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
         const transform = toCar.clone().multiply(object.matrixWorld);
         if (role === 'paint' || role === 'accent') {
           looks.paint.push(bakeGeometry(object, transform, role === 'accent' ? PAINT_PART.ACCENT : PAINT_PART.BODY));
+        } else if (role === 'gap' || role === 'accent_gap') {
+          looks.gap.push(bakeGeometry(object, transform, role === 'accent_gap' ? PAINT_PART.ACCENT : PAINT_PART.BODY));
         } else if (role === 'glass' || role === 'lens') {
           looks[role].push(bakeGeometry(object, transform, 0));
         } else {
@@ -1232,7 +1247,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       const shell = new THREE.Group();
       shell.name = `car_${name}`;
       shell.visible = false;
-      const materials = { paint: paintMaterial, trim: trimMaterial, glass: glassMaterial, lens: lensMaterial };
+      const materials = { paint: paintMaterial, gap: gapMaterial, trim: trimMaterial, glass: glassMaterial, lens: lensMaterial };
       for (const [look, geometries] of Object.entries(looks)) {
         if (geometries.length) shell.add(new THREE.Mesh(mergeOrThrow(geometries, `${name} ${look}`), materials[look]));
       }

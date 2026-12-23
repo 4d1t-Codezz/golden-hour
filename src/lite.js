@@ -60,7 +60,6 @@ export function startLite(canvas) {
       saveSession(next);
       visible=traffic.update(0,car);
       resize();
-      pause(false);
     });
     menu.append(panel.element);
   }

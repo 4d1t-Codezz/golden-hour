@@ -57,14 +57,13 @@ const KIND_PHRASES = {
   car: 'a parked car',
 };
 
-// Each fix names what actually clears the fault. R only moves the car back onto the road, so it
-// is offered as a way out of a ditch, never as a repair.
-const REPAIR = 'Pause (Esc) -> Repair car';
-const FIX_COSMETIC = `Cosmetic only: safe to keep driving. ${REPAIR} restores the paint.`;
-const FIX_BODYWORK = `Safe to keep driving; you only lose a little top speed. ${REPAIR} straightens the panels.`;
-const FIX_MECHANICAL = `${REPAIR} fixes it (small time penalty). Stuck off the road? R puts you back on track, damage kept.`;
-const FIX_TYRE = `${REPAIR} fits a new tyre (small time penalty). Until then brake earlier: R does not change tyres.`;
-const FIX_OVERHEAT = `Ease off the throttle to limit the heat, then ${REPAIR} (small time penalty). R does not fix the radiator.`;
+// Shown right below the repair button of the damage report. R repairs too, but it gives up the
+// run, so it is offered only as the way out of a ditch.
+const FIX_COSMETIC = 'Cosmetic only: safe to keep driving. A repair restores the paint.';
+const FIX_BODYWORK = 'Safe to keep driving; you only lose a little top speed. A repair straightens the panels.';
+const FIX_MECHANICAL = 'A repair fixes it. Stuck off the road? R puts you back and repairs the car, but ends the run.';
+const FIX_TYRE = 'A repair fits a new tyre. Until then, brake earlier.';
+const FIX_OVERHEAT = 'Ease off the throttle to limit the heat, then repair the radiator.';
 
 const clamp01 = (value) => Math.min(1, Math.max(0, value));
 const ramp = (value, start, end) => clamp01((value - start) / (end - start));

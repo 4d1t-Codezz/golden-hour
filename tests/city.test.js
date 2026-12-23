@@ -9,6 +9,7 @@ import { contrast } from '../src/world/contrast.js';
 import { FacadeGeometry, signedArea } from '../src/world/facadeGeometry.js';
 import { FINISH, FacadeRecords, RECORD_TEXELS } from '../src/world/facadeRecords.js';
 import { LOOKS } from '../src/world/facadeLooks.js';
+import { TRAFFIC_TYPES } from '../src/game/trafficTypes.js';
 import { reachOf, showNearTiles } from '../src/world/houstonBuildings.js';
 import { footprints } from '../src/world/houstonFootprints.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
@@ -274,7 +275,7 @@ test('lots face up and records fit the vertex format', () => {
   const records = new FacadeRecords();
   const add = (options) => records.add(options);
   const shared = lotRecords(add);
-  for (const side of [-1, 1]) for (const lot of plan.lots.filter((lot) => lot.side === side).slice(0, 20)) layLot(lot, track, { geometry, signs: geometry, add }, shared);
+  for (const side of [-1, 1]) for (const lot of plan.lots.filter((lot) => lot.side === side).slice(0, 20)) layLot(lot, track, { geometry, signs: geometry, add, cars: [] }, shared);
   assertFacesOutward(geometry, 'lot');
   assert.ok(geometry.quads > 200);
   assert.ok(records.values.every(Number.isFinite));
@@ -288,7 +289,7 @@ test('the whole city fits the record numbers and a modest triangle budget', () =
   const shared = buildingRecords(add);
   for (const site of plan.sites) raiseBuilding(site, { geometry, detail: geometry, add, shared });
   const lots = lotRecords(add);
-  for (const lot of plan.lots) layLot(lot, track, { geometry, signs: geometry, add }, lots);
+  for (const lot of plan.lots) layLot(lot, track, { geometry, signs: geometry, add, cars: [] }, lots);
   assert.ok(records.count < 65536, `${records.count} records`);
   assert.ok(geometry.quads < 450000, `${geometry.quads} quads`);
 });
@@ -351,9 +352,15 @@ test('a hotel has a sign on a blank core of another tone that rises over the roo
     const upper = front.find(({ hasWindows, corners }) => hasWindows && corners[2][1] > site.height - 1);
     const middle = [0, 1].map((axis) => (sign.corners[0][axis] + sign.corners[3][axis]) / 2);
     const holds = ({ corners }) => [0, 1].every((axis) => { const [low, high] = span(corners.map((c) => c[axis])); return low < middle[axis] && high > middle[axis]; });
-    const core = front.find((face) => face.finish === FINISH.PLAIN && holds(face) && face.corners[2][1] > site.height + 1);
+    const core = front.find((face) => !face.hasWindows && face.finish !== FINISH.SIGN && holds(face) && face.corners[2][1] > site.height + 1);
     assert.ok(core && contrast(core.wall, upper.wall) > 1.25, `seed ${site.seed}: core ${core?.wall} beside ${upper.wall}`);
     assert.ok(core.corners[0][2] > upper.corners[0][2] + 0.5, 'the core stands forward');
+    // From the freeway it fills the view, so it must not be one flat tone from top to bottom.
+    assert.ok(core.joints > 0, `seed ${site.seed}: no joints on the core`);
+    const stairs = front.find(({ hasWindows, corners }) => hasWindows && corners[0][2] > core.corners[0][2]);
+    assert.ok(stairs, `seed ${site.seed}: no stair window`);
+    const [low, high] = span(stairs.corners.map((c) => c[1]));
+    assert.ok(high - low > site.height * 0.5 && high < Math.min(...sign.corners.map((c) => c[1])), 'the stair window ends below the sign');
     const base = front.find(({ hasWindows, corners }) => hasWindows && corners[0][1] < 0);
     assert.ok(contrast(base.wall, upper.wall) > 1.25, `seed ${site.seed}: base ${base.wall} below ${upper.wall}`);
     const cap = front.find(({ finish, corners }) => finish === FINISH.PLAIN && corners[0][2] > upper.corners[0][2] + 0.2 && corners[0][1] > site.height - 1 && corners[1][0] - corners[0][0] > 50);
@@ -462,6 +469,12 @@ test('nothing that stands off a wall by the freeway reaches over the street', ()
   assert.ok(looked > 5, `${looked} buildings stand that close`);
 });
 
+/** The four corners of a parked car, [x, z]. Models that the traffic does not have yet count as vans, the longest. */
+function outlineOf({ model, x, z, heading }) {
+  const { halfX, halfZ } = TRAFFIC_TYPES[model] ?? TRAFFIC_TYPES.van;
+  return rectangle([x, z], [Math.sin(heading), Math.cos(heading)], halfZ * 2, halfX * 2);
+}
+
 test('surveyed buildings by the freeway stand on pavement and grass, with stalls where there is room, and no car is parked in a wall or on the street', () => {
   const yards = plan.sites.filter(({ yard }) => yard);
   const seen = { stalls: 0, lawns: 0, cars: 0 };
@@ -469,14 +482,15 @@ test('surveyed buildings by the freeway stand on pavement and grass, with stalls
     const geometry = new FacadeGeometry(64);
     const records = new FacadeRecords();
     const add = (options) => records.add(options);
-    layYard(site, { geometry, add, isFree: plan.isFree }, lotRecords(add));
+    const cars = [];
+    layYard(site, { geometry, add, isFree: plan.isFree, cars }, lotRecords(add));
     assertFacesOutward(geometry, `yard of ${site.look} ${site.seed}`);
     const all = faces({ geometry, records });
     seen.stalls += all.filter(({ finish }) => finish === FINISH.LOT).length;
     seen.lawns += all.filter(({ finish, wall: [r, g, b] }) => finish === FINISH.PLAIN && g > r && r > b).length;
-    for (const { corners } of all.filter(({ finish }) => finish === FINISH.CAR)) {
+    for (const car of cars) {
       seen.cars++;
-      for (const [x, , z] of corners) {
+      for (const [x, z] of outlineOf(car)) {
         const at = track.project(x, z);
         assert.ok(!plan.isBuilt(x, z) && !contains(site.ring, x, z), `a car stands in a wall at ${Math.round(at.s)} m`);
         assert.ok(at.distance > kerbAt(at.s, Math.sign(at.lateral)), `a car stands on the street at ${Math.round(at.s)} m`);
@@ -489,4 +503,14 @@ test('surveyed buildings by the freeway stand on pavement and grass, with stalls
 test('signs use everyday words only', () => {
   const realNames = /walmart|target|mcdonald|whataburger|h-?e-?b|shell|exxon|chevron|buc-?ee|marriott|hilton|starbucks|kroger|costco|ikea|autozone|walgreens|cvs|public storage/i;
   for (const word of SIGN_WORDS) assert.doesNotMatch(word, realNames);
+});
+
+test('homes and hotels hang curtains, places of work hang blinds', () => {
+  for (const [look, hasCurtains] of [['apartments', true], ['hotel', true], ['house', true], ['punched', false], ['stripWindow', false], ['curtainWall', false]]) {
+    const { record } = LOOKS[look](sceneryRandom(5));
+    const records = new FacadeRecords();
+    const share = records.values[records.add(record) * RECORD_TEXELS * 4 + 30];
+    assert.equal(share < 0, hasCurtains, look);
+    assert.ok(Math.abs(share) > 0 && Math.abs(share) <= 1, look);
+  }
 });

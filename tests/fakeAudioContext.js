@@ -7,6 +7,9 @@ class FakeParam {
     this.value = value;
     /** Every smoothed change: { value, tau }. */
     this.glides = [];
+    // A signal can steer a parameter, but it is not heard through it.
+    this.inputs = [];
+    this.outputs = [];
   }
   setTargetAtTime(value, time, tau) {
     this.value = value;
@@ -30,16 +33,18 @@ class FakeNode {
     this.context = context;
     this.kind = kind;
     this.outputs = [];
+    this.inputs = [];
     for (const name of ['gain', 'frequency', 'Q', 'threshold', 'knee', 'ratio', 'attack', 'release', 'pan', 'playbackRate', 'delayTime']) {
       this[name] = new FakeParam(name === 'gain' ? 1 : 0);
     }
   }
   connect(node) {
     this.outputs.push(node);
-    node.inputs?.push(this);
+    node.inputs.push(this);
     return node;
   }
   disconnect(node) {
+    for (const output of this.outputs) if (!node || output === node) output.inputs = output.inputs.filter((input) => input !== this);
     this.outputs = node ? this.outputs.filter((output) => output !== node) : [];
   }
   start() {}

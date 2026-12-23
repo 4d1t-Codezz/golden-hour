@@ -6,10 +6,11 @@
 //   plate    rear number plate, metres and radians: its size [width, height], the middle of its face
 //            at [y, z], its lean (positive tips the top forward) and how deep its mount is
 //   credit   the model's source, shown in the credits
-// car.js draws each mesh by its role: 'paint', 'accent', 'glass', 'lens' or a PART name. GLBs from
-// scripts/prepare-car.py are already in car space and name every material after its role. The
-// others say how to get there: roles(material, node) reads the role from the model's own
-// lower-case material name and node name (null leaves the mesh out), scale and shift place it.
+// car.js draws each mesh by its role: 'paint', 'accent', the 'gap' and 'accent_gap' between panels of
+// each, 'glass', 'lens' or a PART name. GLBs from scripts/prepare-car.py are already in car space and
+// name every material after its role. The others say how to get there: roles(material, node) reads the
+// role from the model's own lower-case material name and node name (null leaves the mesh out), scale
+// and shift place it.
 
 const CC_BY = 'CC BY 4.0';
 const CC_BY_NC = 'CC BY-NC 4.0';

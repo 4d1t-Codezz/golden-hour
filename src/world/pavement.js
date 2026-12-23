@@ -31,12 +31,13 @@ export function pavementUniforms() {
     uAsphaltDetail: { value: dataTexture('road-asphalt.jpg') },
     uConcreteDetail: { value: dataTexture('road-concrete.jpg') },
     uRoadWear: { value: dataTexture('road-wear.jpg') },
+    uRoadPaint: { value: dataTexture('road-paint.jpg') },
   };
 }
 
 /** Needs LIGHTING_GLSL, and GROUND_NOISE_GLSL for hash21. Lengths are metres; `road` is (across, along). */
 export const PAVEMENT_GLSL = /* glsl */ `
-uniform sampler2D uAsphaltDetail, uConcreteDetail, uRoadWear;
+uniform sampler2D uAsphaltDetail, uConcreteDetail, uRoadWear, uRoadPaint;
 
 const float LANE_WIDTH = 3.7;
 // Sawn joints between concrete slabs, 15 feet apart.
@@ -178,13 +179,33 @@ Pavement layPavement(vec2 world, vec2 road, vec2 pixel, bool concrete, float tra
   return p;
 }
 
-// Thermoplastic marking: bright where fresh, worn off the high stones and thin where tyres cross.
-void paintMarking(inout Pavement p, vec3 color, float coverage) {
-  float worn = smoothstep(-0.32, 0.12, 0.35 + 0.8 * p.cloud - 0.95 * p.stone - 0.22 * p.tracks);
-  float paint = coverage * mix(0.35, 1.0, worn) * (1.0 - 0.5 * p.joints);
-  p.albedo = mix(p.albedo, color * (0.94 + 0.3 * p.stone), paint);
+// A stripe of paint around centre as (its share of the pixel, metres from here to its edge).
+vec2 markStripe(float x, float centre, float halfWidth, float footprint) {
+  return vec2(stripe(x, centre, halfWidth, footprint), halfWidth - abs(x - centre));
+}
+vec2 crossMarks(vec2 a, vec2 b) { return vec2(a.x * b.x, min(a.y, b.y)); }
+vec2 joinMarks(vec2 a, vec2 b) { return a.x > b.x ? a : b; }
+
+// Lays a thermoplastic marking, which cracks, flakes off and crumbles at its edges; see worn_paint() in
+// scripts/bake-ground.py. Returns how much of the pixel is still painted.
+float paintMarking(inout Pavement p, vec3 color, vec2 mark, vec2 road, vec2 pixel) {
+  if (mark.x <= 0.0) return 0.0;
+  const vec2 TILE = vec2(1.3, 5.3);
+  vec2 texels = pixel * uPixelScale / TILE;
+  vec3 worn = textureGrad(uRoadPaint, road / TILE, vec2(texels.x, 0.0), vec2(0.0, texels.y)).rgb;
+  // Some stretches are older than others; it goes first where tyres cross and off the highest stones.
+  float lost = clamp(0.15 - 0.75 * p.cloud + 0.12 * p.tracks + 0.25 * p.stone, 0.015, 0.6);
+  // Far away the picture blurs to its mean, and with it goes the threshold: only the share is left.
+  float far = smoothstep(0.02, 0.09, max(pixel.x, 0.2 * pixel.y));
+  float crumbled = 0.03 * max(worn.b - 0.45 + lost, 0.0);
+  float left = smoothstep(lost - 0.06, lost + 0.06, worn.r) * clamp((mark.y - crumbled) / max(pixel.x, 0.003) + 0.5, 0.0, 1.0);
+  // What came off has left a pale trace on the road.
+  left = mix(0.12, 1.0, mix(left, 1.0 - lost, far));
+  float paint = mark.x * left * (1.0 - 0.5 * p.joints);
+  p.albedo = mix(p.albedo, color * worn.g * (0.97 + 0.25 * p.stone), paint);
   p.roughness = mix(p.roughness, 0.6, paint);
   p.slope *= 1.0 - 0.6 * paint;
+  return paint;
 }
 // Water fills the pores and takes about half the brightness of the bare road, but little of paint's.
 float soakedTone(bool concrete, float paint, float damp) {
@@ -208,8 +229,8 @@ vec3 analyticSkyReflection(vec3 dir) {
   return mix(hazeColor(dir), uSkyAmbient * 1.35, smoothstep(0.0, 0.45, up));
 }
 
-const vec3 WHITE_PAINT = vec3(0.58, 0.57, 0.53);
-const vec3 YELLOW_PAINT = vec3(0.56, 0.31, 0.03);
+const vec3 WHITE_PAINT = vec3(0.68, 0.67, 0.63);
+const vec3 YELLOW_PAINT = vec3(0.63, 0.38, 0.06);
 
 // Grit and rubber crumbs that traffic throws clear of the lanes; amount is 0..1.
 void addDebris(inout Pavement p, float amount) {

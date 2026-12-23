@@ -15,10 +15,10 @@ export function createAudioStateTracker() {
   return {
     /**
      * car: vehicle.js state; controls: { throttle, ... };
-     * env: { grip, tunnel? (0..1), impact? (0..1, this frame's collision),
+     * env: { grip, tunnel? (0..1, how far a roof keeps the rain off), impact? (0..1, this frame's collision),
      *        scrape? (m/s the body slides along whatever it touches this frame),
      *        view? (camera mode name from chaseCamera.js),
-     *        along? (metres along the jointed freeway) }.
+     *        along? (metres along the freeway, for its joints, tunnels and bridges) }.
      */
     update(car, controls, env) {
       const throttle = clamp01(controls.throttle || 0);

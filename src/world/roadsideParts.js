@@ -3,18 +3,19 @@ import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeom
 import { STREET_LAMPS } from '../render/nightLights.js';
 
 /** What a surface is made of; the kit's shader (roadsideKit.js) reads it from every vertex. */
-export const FINISH = Object.freeze({ CONCRETE: 0, STEEL: 1, REFLECTOR: 2, LENS: 3, PANELS: 4, BLOCKS: 5, BARRIER: 6, PIPE: 7 });
+export const FINISH = Object.freeze({ CONCRETE: 0, STEEL: 1, REFLECTOR: 2, LENS: 3, PANELS: 4, BLOCKS: 5, BARRIER: 6, PIPE: 7, PARAPET: 8, RAIL: 9, TIMBER: 10, COLUMN: 11, CAP: 12 });
 
 /** Edges flatter than this are rounded, sharper ones stay creased. */
 const CREASE = 0.7;
 
-function finished(geometry, finish, smooth = false, thickness = 0) {
+/** `size` is what the shader must know of the whole part: the radius of a pipe or the height of a barrier. */
+function finished(geometry, finish, smooth = false, size = 0) {
   let g = geometry.index ? geometry.toNonIndexed() : geometry;
   g.deleteAttribute('uv');
   if (smooth) g = toCreasedNormals(g, CREASE);
   const { count } = g.attributes.position;
   g.setAttribute('finish', new THREE.Float32BufferAttribute(new Float32Array(count).fill(finish), 1));
-  g.setAttribute('thickness', new THREE.Float32BufferAttribute(new Float32Array(count).fill(thickness), 1));
+  g.setAttribute('size', new THREE.Float32BufferAttribute(new Float32Array(count).fill(size), 1));
   return g;
 }
 
@@ -22,7 +23,7 @@ function finished(geometry, finish, smooth = false, thickness = 0) {
  * A straight run with the cross-section `outline` ([x, y] pairs, anticlockwise seen from +z),
  * `length` metres long and centred on z = 0. Open outlines make a sheet with a front and a back.
  */
-export function run(outline, length, finish, { open = false, caps = !open, smooth = false } = {}) {
+export function run(outline, length, finish, { open = false, caps = !open, smooth = false, size = 0 } = {}) {
   const positions = [];
   const half = length / 2;
   const count = open ? outline.length - 1 : outline.length;
@@ -44,7 +45,7 @@ export function run(outline, length, finish, { open = false, caps = !open, smoot
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.computeVertexNormals();
-  return finished(geometry, finish, smooth);
+  return finished(geometry, finish, smooth, size);
 }
 
 /** Round part of the given radius, with normals pointing straight out: far away the shader widens it along them. */
@@ -64,19 +65,19 @@ const F_SHAPE = [[0.3, -0.12], [0.3, 0], [0.265, 0.075], [0.175, 0.255]];
 
 /** Concrete safety barrier with a bevelled top. */
 function barrier(height, length) {
-  return run(symmetric([...F_SHAPE, [0.105, height - 0.025], [0.08, height]]), length, FINISH.BARRIER);
+  return run(symmetric([...F_SHAPE, [0.105, height - 0.025], [0.08, height]]), length, FINISH.BARRIER, { size: height });
 }
 
-/** W-beam guardrail: two waves of steel on posts, `length` long, traffic on the -x side. */
+/** W-beam guardrail: two waves of steel on timber posts, `length` long, traffic on the -x side. */
 function guardrail(length) {
   const wave = [];
   for (let i = 0; i <= 14; i++) {
     const t = i / 14;
     wave.push([-0.045 * Math.cos(t * Math.PI * 4) - 0.02, 0.44 + 0.31 * t]);
   }
-  const parts = [run(wave, length, FINISH.STEEL, { open: true, smooth: true })];
+  const parts = [run(wave, length, FINISH.RAIL, { open: true, smooth: true })];
   for (let z = -length / 2 + 1; z < length / 2; z += 2) {
-    parts.push(box([0.12, 0.98, 0.08], [0.17, 0.27, z], FINISH.STEEL), box([0.1, 0.34, 0.1], [0.06, 0.59, z], FINISH.STEEL));
+    parts.push(box([0.18, 0.98, 0.17], [0.21, 0.27, z], FINISH.TIMBER), box([0.14, 0.34, 0.15], [0.05, 0.59, z], FINISH.TIMBER));
   }
   return mergeGeometries(parts);
 }
@@ -154,19 +155,30 @@ function girder() {
   return run(symmetric([[0.4, 0], [0.4, 0.18], [0.1, 0.36], [0.1, 0.98], [0.45, 1.08], [0.45, 1.2]]), 1, FINISH.CONCRETE);
 }
 
+/** Turns the upright sides of a bridge deck into parapets, which weather like the barriers beside the road. */
+function withParapets(deck, height) {
+  const { normal, finish, size } = deck.attributes;
+  for (let i = 0; i < normal.count; i++) {
+    if (Math.abs(normal.getX(i)) < 0.8) continue;
+    finish.setX(i, FINISH.PARAPET);
+    size.setX(i, height);
+  }
+  return deck;
+}
+
 /** Bridge deck with its overhangs and sloped parapets, 14 m wide and one metre long. */
 function deck() {
-  return run(symmetric([[7, 0], [7, 1.06], [6.78, 1.06], [6.72, 0.42], [6.62, 0.24]]), 1, FINISH.CONCRETE);
+  return withParapets(run(symmetric([[7, 0], [7, 1.06], [6.78, 1.06], [6.72, 0.42], [6.62, 0.24]]), 1, FINISH.CONCRETE), 1.06);
 }
 
 /** Flyover box girder with parapets, 13 m wide and one metre long. */
 function flyover() {
-  return run(symmetric([[2.6, -1.9], [3.4, -0.45], [6.3, -0.12], [6.5, -0.1], [6.5, 0.95], [6.26, 0.95], [6.1, 0.1]]), 1, FINISH.CONCRETE);
+  return withParapets(run(symmetric([[2.6, -1.9], [3.4, -0.45], [6.3, -0.12], [6.5, -0.1], [6.5, 0.95], [6.26, 0.95], [6.1, 0.1]]), 1, FINISH.CONCRETE), 0.95);
 }
 
 /** Bent cap: a beam across the columns that slims toward its ends; one metre long along x. */
 function cap() {
-  return run([[-0.5, 0.45], [-0.34, 0], [0.34, 0], [0.5, 0.45], [0.5, 1], [-0.5, 1]], 1, FINISH.CONCRETE).rotateY(Math.PI / 2);
+  return run([[-0.5, 0.45], [-0.34, 0], [0.34, 0], [0.5, 0.45], [0.5, 1], [-0.5, 1]], 1, FINISH.CAP).rotateY(Math.PI / 2);
 }
 
 /** Wall of stacked concrete panels, or of tall textured planks, one metre long. */
@@ -199,7 +211,7 @@ export const PARTS = Object.freeze({
   cellTower: { create: cellTower, reach: 2600 },
   plate: { create: () => box([1, 1, 1], [0, 0, 0], FINISH.STEEL), reach: 1600 },
   rib: { create: () => box([1, 1, 1], [0, 0, 0], FINISH.STEEL) },
-  column: { create: () => finished(new THREE.CylinderGeometry(0.5, 0.5, 1, 18, 1, true).translate(0, 0.5, 0), FINISH.CONCRETE, true), reach: 3000 },
+  column: { create: () => finished(new THREE.CylinderGeometry(0.5, 0.5, 1, 18, 1, true).translate(0, 0.5, 0), FINISH.COLUMN, true), reach: 3000 },
   girder: { create: girder, reach: 3000 },
   deck: { create: deck },
   flyover: { create: flyover },

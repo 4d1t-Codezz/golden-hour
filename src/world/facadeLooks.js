@@ -189,6 +189,7 @@ export const LOOKS = {
         lit: random.between(0.35, 0.55),
         warmth: random.between(0.6, 0.85),
         blinds: 0.6,
+        curtains: true,
         soil: 0.45,
       },
     };
@@ -217,6 +218,7 @@ export const LOOKS = {
         lit: random.between(0.35, 0.55),
         warmth: random.between(0.6, 0.8),
         blinds: 0.75,
+        curtains: true,
         joints: 0,
         soil: 0.35,
       },
@@ -325,6 +327,7 @@ export const LOOKS = {
         lit: 0.4,
         warmth: 0.85,
         blinds: 0.7,
+        curtains: true,
         soil: 0.35,
       },
     };
@@ -351,6 +354,23 @@ export function lobbyRecord(random, record) {
     blinds: 0.12,
     soil: 0.3,
     scale: 0.35,
+  };
+}
+
+/** The glass in front of a stairwell, where the light is always on: a floor's edge shows at every landing. */
+export function stairRecord(random, record) {
+  return {
+    ...lobbyRecord(random, record),
+    opening: [0.05, 0.95, 0, 1],
+    recess: 0.06,
+    panes: 2,
+    transom: 0,
+    spandrel: [0.12, 0.125, 0.13],
+    spandrelTop: 0.12,
+    roomBays: 1,
+    roomDepth: 3,
+    lit: 0.92,
+    blinds: 0,
   };
 }
 

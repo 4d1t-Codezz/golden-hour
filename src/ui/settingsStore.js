@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   masterVolume: 0.8,
   engineVolume: 1,
   effectsVolume: 0.85,
+  menuVolume: 0.7,
   // Where the music comes from: a key of MUSIC_SOURCES, or 'off'.
   music: 'off',
   showStats: false,
@@ -46,6 +47,7 @@ export function sanitizeSettings(input) {
     masterVolume: unit(source.masterVolume, d.masterVolume),
     engineVolume: unit(source.engineVolume, d.engineVolume),
     effectsVolume: unit(source.effectsVolume, d.effectsVolume),
+    menuVolume: unit(source.menuVolume, d.menuVolume),
     music: Object.hasOwn(MUSIC_SOURCES, source.music) ? source.music : d.music,
     showStats: bool(source.showStats, d.showStats),
   };

@@ -1,5 +1,6 @@
 // Small DOM building blocks shared by the menu screens. Every interactive widget is a native
 // element (button, input) so keyboard, gamepad focus and screen readers work without extra code.
+// data-sound names the menu sound of a click (audio/menuSounds.js); without one it is 'confirm'.
 
 /** el('div', { class: 'x', onclick }, child, 'text') */
 export function el(tag, attributes = {}, ...children) {
@@ -29,6 +30,17 @@ export function row(label, control, hint) {
   );
 }
 
+/** The same for a control as wide as the panel, which goes below its label. */
+export function stackedRow(label, control, hint) {
+  const node = row(label, control, hint);
+  node.classList.add('is-stacked');
+  return node;
+}
+
+export function group(title, ...rows) {
+  return el('div', { class: 'ui-group' }, el('h3', { class: 'ui-group-title', text: title }), ...rows);
+}
+
 /**
  * Segmented control. Left/Right move the choice when it has focus, so a gamepad d-pad can
  * change it without entering a sub-menu.
@@ -41,7 +53,7 @@ export function segmented(options, value, onChange, label) {
       class: 'ui-segment',
       role: 'radio',
       'data-value': optionValue,
-      'data-nav': 'row',
+      'data-sound': 'detent',
       text: optionLabel,
       onclick: () => set(optionValue, true),
     }),
@@ -63,10 +75,10 @@ export function segmented(options, value, onChange, label) {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     const index = options.findIndex((option) => String(option.value) === String(value));
     const nextIndex = Math.min(options.length - 1, Math.max(0, index + (event.key === 'ArrowRight' ? 1 : -1)));
-    if (nextIndex === index) return;
-    set(options[nextIndex].value, true);
-    buttons[nextIndex].focus();
     event.preventDefault();
+    if (nextIndex === index) return;
+    buttons[nextIndex].focus();
+    buttons[nextIndex].click();
   });
 
   return { element: root, set: (next) => set(next, false) };
@@ -79,15 +91,17 @@ export function toggle(checked, onChange, label) {
   // Enter toggles as well as Space, matching how every other menu item activates.
   input.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
-    input.checked = !input.checked;
-    onChange(input.checked);
     event.preventDefault();
+    if (!event.repeat) input.click();
   });
   return { element: input, set: (next) => (input.checked = next) };
 }
 
-/** Range slider with a live value read-out; `format` turns the value into the read-out text. */
-export function slider({ min, max, step, value, format, onInput, label }) {
+/**
+ * Range slider with a live value read-out; `format` turns the value into the read-out text. An
+ * arrow key goes to the next multiple of `stride`: by single steps the way would be too long.
+ */
+export function slider({ min, max, step, stride = step, value, format, onInput, label }) {
   const input = el('input', { type: 'range', class: 'ui-slider', min, max, step, 'aria-label': label });
   const output = el('output', { class: 'ui-slider-value' });
   function paint() {
@@ -100,6 +114,15 @@ export function slider({ min, max, step, value, format, onInput, label }) {
   input.addEventListener('input', () => {
     paint();
     onInput(Number(input.value));
+  });
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const before = input.value;
+    // The small share keeps a multiple that rounding left just short of itself from counting as one step.
+    const strides = Number(before) / stride;
+    input.value = stride * (event.key === 'ArrowRight' ? Math.floor(strides + 0.001) + 1 : Math.ceil(strides - 0.001) - 1);
+    if (input.value !== before) input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   return {
     element: el('div', { class: 'ui-slider-wrap' }, input, output),
@@ -121,7 +144,7 @@ export function colorField(swatches, value, onChange, label) {
       type: 'button',
       class: 'ui-swatch',
       role: 'radio',
-      'data-nav': 'row',
+      'data-sound': 'detent',
       'data-color': hex,
       title: hex,
       'aria-label': hex,
@@ -132,7 +155,7 @@ export function colorField(swatches, value, onChange, label) {
   const picker = el('input', { type: 'color', 'aria-label': `${label}: custom colour`, tabindex: '-1' });
   const custom = el(
     'label',
-    { class: 'ui-swatch ui-swatch-custom', title: 'Custom colour', tabindex: '0', 'data-nav': 'row' },
+    { class: 'ui-swatch ui-swatch-custom', title: 'Custom colour', tabindex: '0' },
     picker,
   );
   custom.addEventListener('keydown', (event) => {
@@ -162,10 +185,33 @@ export function colorField(swatches, value, onChange, label) {
   return { element: root, set: (hex) => set(hex, false) };
 }
 
-export function button(label, onClick, { variant = '', hint, icon } = {}) {
+/** A grid of cards of which one is chosen. options: [{ value, content }] */
+export function cards(options, onPick, label) {
+  const root = el('div', { class: 'ui-cards', role: 'radiogroup', 'aria-label': label });
+  const buttons = options.map(({ value, content }) =>
+    el('button', { type: 'button', class: 'ui-card', role: 'radio', 'data-value': value, 'data-sound': 'detent', onclick: () => onPick(value) }, content),
+  );
+  root.append(...buttons);
+  return {
+    element: root,
+    set(value) {
+      for (const card of buttons) {
+        const on = card.dataset.value === value;
+        card.classList.toggle('is-on', on);
+        card.setAttribute('aria-checked', String(on));
+      }
+    },
+    /** Marks one card as loading; null when it is done. */
+    setBusy(value) {
+      for (const card of buttons) card.setAttribute('aria-busy', String(card.dataset.value === value));
+    },
+  };
+}
+
+export function button(label, onClick, { variant = '', hint, icon, sound } = {}) {
   return el(
     'button',
-    { type: 'button', class: `ui-button ${variant}`.trim(), onclick: onClick },
+    { type: 'button', class: `ui-button ${variant}`.trim(), 'data-sound': sound, onclick: onClick },
     icon ? el('span', { class: 'ui-button-icon', 'aria-hidden': 'true', text: icon }) : null,
     el('span', { class: 'ui-button-label', text: label }),
     hint ? el('span', { class: 'ui-button-hint', text: hint }) : null,

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
+import { PATTERN_GLSL } from './patternGlsl.js';
 import { SIGN_ALBEDO } from './citySigns.js';
 import { DETAIL_RANGE, SURFACE_METRES } from './facadeSurfaces.js';
 import { CELL_RANGE } from './facadeGeometry.js';
@@ -17,9 +18,8 @@ export const LOT_LAMP_SPACING = 22;
  *
  * Anti-aliasing: a window is a pair of intervals, one across the bay and one up the storey. The
  * glass behind the reveal, the frames, the panel under it and the sun patch on it are intervals
- * too, only shifted. pulse() integrates an interval over the pixel exactly, so a facade fades to
- * its true average with distance and never shimmers, whatever its proportions. Only what is drawn
- * at random per window (lights, blinds) has to be faded to its mean by hand.
+ * too, only shifted. pulse() (patternGlsl.js) filters each exactly. Only what is drawn at random per
+ * window (lights, blinds) has to be faded to its mean by hand.
  */
 
 const vertexShader = /* glsl */ `
@@ -49,6 +49,7 @@ precision highp sampler2DArray;
 precision highp int;
 ${LIGHTING_GLSL}
 ${GROUND_NOISE_GLSL}
+${PATTERN_GLSL}
 
 uniform highp sampler2D uRecords;
 uniform sampler2DArray uSurfaces;
@@ -88,21 +89,6 @@ const float SURFACE_METRES[${SURFACE_METRES.length}] = float[](${SURFACE_METRES.
 const vec3 COOL = vec3(0.74, 0.88, 1.0);
 const vec3 NEUTRAL = vec3(1.0, 0.86, 0.66);
 const vec3 AMBER = vec3(1.0, 0.62, 0.3);
-
-// Share of a pixel w wide, centred on x, that lies inside [from, to] of the unit cells.
-float pulse(float x, float w, float from, float to) {
-  float inside = max(to - from, 0.0);
-  float first = floor(x - 0.5 * w);
-  vec2 ends = vec2(x - 0.5 * w, x + 0.5 * w) - first;
-  vec2 total = floor(ends) * inside + clamp(fract(ends) - from, 0.0, inside);
-  return (total.y - total.x) / w;
-}
-
-// A line of the given width (metres) round every whole number of a coordinate with unit metres.
-float seam(float x, float w, float metres, float width) {
-  float reach = 0.5 * width / metres;
-  return 1.0 - pulse(x, w, reach, 1.0 - reach);
-}
 
 vec3 lampColor(float warmth) {
   return warmth < 0.5 ? mix(COOL, NEUTRAL, warmth * 2.0) : mix(NEUTRAL, AMBER, warmth * 2.0 - 1.0);
@@ -185,11 +171,6 @@ vec3 mirrored(vec3 from, vec3 dir, float footprint) {
   return mix(street, light, smoothstep(-0.8, 0.8, reach));
 }
 
-// One where a coordinate lies in [from, to], with edges as soft as the pixel.
-float within(float x, float from, float to, float soft) {
-  return smoothstep(from - soft, from + soft, x) * (1.0 - smoothstep(to - soft, to + soft, x));
-}
-
 // Paints wheels, doors, lamps and windows on a parked car's face; returns how polished it is there.
 float drawCar(vec2 w, inout vec3 albedo) {
   int part = int(vCell.y);
@@ -221,6 +202,44 @@ float drawCar(vec2 w, inout vec3 albedo) {
   albedo = mix(albedo, vec3(0.5), within(metres.y, 0.26, 0.37, soft) * (1.0 - smoothstep(0.08, 0.08 + soft, across)));
   albedo = mix(albedo, vec3(0.012), dark);
   return rFrame.a * (1.0 - dark);
+}
+
+// What hangs behind a pane: how much of the view it takes, its tone against the building's own cloth,
+// whether a tenant brought it, its folds by day, and how brightly it glows by lamplight.
+struct Hanging { float cover; float tone; float odd; float relief; float glow; };
+
+// Office blinds, let down from the head of each pane to a height of their own.
+Hanging blind(vec2 pane, float up, float bottom, float top, float w, float fade) {
+  float hung = step(hash21(pane + rRoom.x + 130.0), rMood.z);
+  float drop = hung * (0.25 + 0.75 * hash21(pane + rRoom.x + 170.0));
+  float edge = mix(top, bottom, drop);
+  float cover = mix(smoothstep(edge - w * 0.5, edge + w * 0.5, up), rMood.z * 0.62, fade);
+  float own = hash21(pane + rRoom.x + 210.0);
+  return Hanging(cover, 0.72 + 0.4 * own, step(0.9, own) * (1.0 - fade), 1.0, 1.0);
+}
+
+// Curtains of a home or a hotel room, drawn from both sides of the window, some with a sheer one between
+// them. across and up run from 0 to 1 over the window, width is in metres, w is the pixel across.
+Hanging curtains(vec2 room, float across, float up, float width, float w, float fade) {
+  float own = hash21(room + rRoom.x + 210.0);
+  float draw = hash21(room + rRoom.x + 130.0);
+  float lean = hash21(room + rRoom.x + 170.0);
+  // Quite closed, or pushed aside, one further than the other.
+  float reach = draw < -rMood.z * 0.55 ? 0.5 : 0.09 + 0.2 * own;
+  vec2 sides = reach * vec2(0.65 + 0.7 * lean, 1.35 - 0.7 * lean);
+  float open = reach > 0.45 ? 0.0 : clamp(pulse(across, w, sides.x, 1.0 - sides.y), 0.0, 1.0);
+  float sheer = step(fract(draw * 7.0), 0.5) * 0.6;
+  float folds = sin(across * width * 48.0 + 3.0 * sin(across * 5.0 + own * 6.0)) * (1.0 - smoothstep(0.2, 0.5, w * width * 48.0 / 6.283));
+  // A lamp by the bed or on the ceiling lights the part of the cloth in front of it.
+  vec2 fromLamp = vec2(across - 0.15 - 0.7 * lean, (up - (own > 0.6 ? 1.05 : 0.35)) * 1.2);
+  float glow = 0.42 + 1.35 * exp(-dot(fromLamp, fromLamp) * 3.4);
+  Hanging h;
+  h.cover = mix(1.0 - open * (1.0 - sheer), -rMood.z * 0.75, fade);
+  h.tone = mix(0.8 + 0.35 * own, 1.15, open * (1.0 - fade));
+  h.odd = step(0.88, own) * (1.0 - open) * (1.0 - fade);
+  h.relief = 1.0 + 0.24 * folds * (1.0 - 0.6 * open);
+  h.glow = mix(glow * (1.0 + 0.2 * folds) * mix(0.8, 1.25, open), 1.0, fade);
+  return h;
 }
 
 // The lit or dark room behind a pane. at: position in cells on the glass; dir: metres across, up
@@ -381,6 +400,14 @@ void main() {
       float joint = max(seam(vCell.x, w.x, vCellSize.x, gap), seam(vCell.y, w.y, vCellSize.y, gap));
       albedo *= 1.0 - min(0.6 * rWear.x, 0.75) * joint;
     }
+    if (lo.y > 0.12 && endless.x < 0.5) {
+      // A sill of its own stone under each window, and its shadow on the wall.
+      vec2 over = vec2(0.07, 0.09) / vCellSize;
+      float wide = pulse(vCell.x, w.x, lo.x - over.x, hi.x + over.x) * has;
+      float sill = wide * pulse(vCell.y, w.y, lo.y - over.y, lo.y);
+      float under = wide * pulse(vCell.y, w.y, lo.y - 2.0 * over.y, lo.y - over.y);
+      albedo = mix(albedo, albedo * 0.45 + vec3(0.25, 0.24, 0.215), sill) * (1.0 - 0.4 * under);
+    }
     if (near > 0.0 && soil > 0.0 && lo.y > 0.02) {
       // Runs start under each sill, where the rain drips off the glass.
       float below = (lo.y - fract(vCell.y)) * vCellSize.y;
@@ -448,21 +475,24 @@ void main() {
         behindGlass = mix(flatRoom, roomLight(g, inward, power, lamp, footprint), traced);
       }
 
-      // Blinds hang from the head of the window to a height of their own.
-      if (rMood.z > 0.0) {
-        vec2 pane = vec2(floor(paneX), cellId.y);
-        float paneFade = smoothstep(0.3, 0.7, max(w.x / perPane, w.y));
-        float hung = step(hash21(pane + rRoom.x + 130.0), rMood.z);
-        float drop = hung * (0.25 + 0.75 * hash21(pane + rRoom.x + 170.0));
-        float edge = mix(glassHi, glassLo, drop);
-        float cover = smoothstep(edge - w.y * 0.5, edge + w.y * 0.5, fract(g.y));
-        cover = mix(cover, rMood.z * 0.62, paneFade);
-        // One kind for the whole building, aged differently, with the odd curtain a tenant brought along.
+      if (rMood.z != 0.0) {
+        // One kind of cloth for the whole building, aged differently, with the odd one a tenant brought along.
         vec3 cloth = mix(vec3(0.5, 0.47, 0.41), vec3(0.6, 0.6, 0.58), hash21(vec2(rRoom.x, 71.0)));
-        float own = hash21(pane + rRoom.x + 210.0);
-        cloth = mix(cloth * (0.72 + 0.4 * own), vec3(0.3, 0.2, 0.15), 0.8 * step(0.9, own) * (1.0 - paneFade));
-        vec3 clothLight = cloth * (ambient * 0.62 + sun * sunIn * 0.42) + lamp * power * 0.34;
-        behindGlass = mix(behindGlass, clothLight, cover);
+        // Under the head of the window the wall keeps the sky off.
+        float shaded = 0.62 + 0.38 * smoothstep(0.0, 0.45, (hi.y - fract(g.y)) * vCellSize.y);
+        vec3 daylight = (ambient * 0.62 + sun * sunIn * 0.42) * shaded;
+        vec3 lamplight = lamp * power * 0.34;
+        // WebGL has no ?: for structs.
+        Hanging hanging;
+        if (rMood.z < 0.0) {
+          vec2 opening = hi - lo;
+          vec2 inOpening = (fract(g) - lo) / opening;
+          hanging = curtains(cellId, inOpening.x, inOpening.y, opening.x * vCellSize.x, w.x / opening.x, cellFade);
+        } else {
+          hanging = blind(vec2(floor(paneX), cellId.y), fract(g.y), glassLo, glassHi, w.y, smoothstep(0.3, 0.7, max(w.x / perPane, w.y)));
+        }
+        cloth = mix(cloth * hanging.tone, vec3(0.3, 0.2, 0.15), 0.8 * hanging.odd);
+        behindGlass = mix(behindGlass, cloth * daylight * hanging.relief + lamplight * hanging.glow, hanging.cover);
       }
     }
 

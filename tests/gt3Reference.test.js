@@ -20,7 +20,7 @@ test('the GT3 RS drives exactly as recorded before other cars got their own spec
   for (const name of Object.keys(reference.drive)) assertSame(traces[name], reference.drive[name], name);
 });
 
-test('the GT3 RS engine sounds exactly as recorded before other engines existed', () => {
+test('the GT3 RS engine sounds exactly as last recorded, whatever happens to the other engines', () => {
   const traces = engineTraces(() => new EngineSynth(48000));
   for (const name of Object.keys(reference.engine)) assertSame(traces[name], reference.engine[name], name);
 });

@@ -2,10 +2,9 @@
 // close three-quarter "studio" view in the garage that the player turns by dragging. Pure maths
 // so main.js only copies the result onto its camera.
 
-// frameShift (metres, + = car further left on screen) keeps the car clear of the menus: the title
-// menu sits on the left, the garage editor on the right.
+// frameShift (metres, + = car further left on screen) keeps the car clear of the menus on the left.
 const TITLE = { radius: 7.4, height: 1.7, lookHeight: 0.55, startAngle: 2.64, speed: 0.043, frameShift: -1.7 };
-const GARAGE = { radius: 7.1, height: 1.35, lookHeight: 0.5, startAngle: 0.75, frameShift: 1.5 };
+const GARAGE = { radius: 7.1, height: 1.35, lookHeight: 0.5, startAngle: 0.75, frameShift: -1.5 };
 const MIN_CLEARANCE = 0.6;
 
 /**
