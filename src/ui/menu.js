@@ -5,6 +5,7 @@ import { release } from './release.js';
 // what the player asked for through callbacks and shows what main.js pushes in.
 import {freewayPanel} from './freewayPanel.js';
 import { createHud } from './hud.js';
+import { createMusicCard } from './musicCard.js';
 import { createSettingsPanel } from './settings.js';
 import { createGaragePanel } from './garage.js';
 import { createDamageReport } from './damagePanel.js';
@@ -23,6 +24,9 @@ const PAD_REPEAT_INTERVAL = 130;
 const PAD_STICK_THRESHOLD = 0.55;
 // Pixels: centres closer than this along the cross axis count as one row of controls.
 const ROW_TOLERANCE = 14;
+// Screens that leave the top right corner free for the music card.
+const MUSIC_SCREENS = new Set(['title', 'pause']);
+const MUSIC_KEYS = { KeyM: 'toggle', KeyN: 'next', KeyB: 'previous' };
 const PAD = { a: 0, b: 1, select: 8, start: 9, up: 12, down: 13, left: 14, right: 15 };
 
 const FOCUSABLE = 'button:not([disabled]), input:not([type="color"]):not([disabled]), select, [tabindex="0"]';
@@ -38,6 +42,8 @@ const DRIVING_KEYS = [
   ['Pause', 'Esc'],
   ['Damage report', 'Tab'],
   ['Hide / show HUD', 'H'],
+  ['Music: play / pause', 'M'],
+  ['Music: next / previous song', 'N', 'B'],
   ['Performance stats', 'F3'],
   ['Quality tier', '1 – 4'],
 ];
@@ -52,6 +58,8 @@ const PAD_KEYS = [
   ['Change camera', 'Y'],
   ['Pause', 'Start'],
   ['Damage report', 'View'],
+  ['Music: play / pause', 'D-pad ↑'],
+  ['Music: next / previous song', 'D-pad →', '←'],
   ['Menus: move / select / back', 'D-pad', 'A', 'B'],
 ];
 
@@ -98,6 +106,7 @@ function keyTable(title, rows) {
  * @param {() => void} [options.onQuitToMenu]
  * @param {(settings: object, key: string) => void} [options.onSettingsChange]
  * @param {(livery: object) => void} [options.onLiveryChange]
+ * @param {object} options.music the music player (music/musicPlayer.js)
  * @param {() => void} [options.onEnterGarage]
  * @param {() => void} [options.onExitGarage]
  * @param {(mode: string, screen: string|null) => void} [options.onModeChange]
@@ -107,6 +116,7 @@ export function createUI(options = {}) {
     root: host = document.body,
     storage = globalThis.localStorage,
     getDamageReport = () => [],
+    music,
   } = options;
   const call = (name, ...args) => options[name]?.(...args);
 
@@ -162,7 +172,12 @@ export function createUI(options = {}) {
   const pedals = el('div', {class:'ui-pedals'},
     el('div', {}, pedal('←','KeyA'), pedal('→','KeyD')),
     el('div', {}, pedal('Boost','ShiftLeft'), pedal('Brake','KeyS'), pedal('Gas','KeyW')));
-  root.append(toolbar, pedals);
+  const musicCard = createMusicCard({
+    player: music,
+    onSource: (source) => setSetting('music', source),
+    onToast: (message) => toast(message),
+  });
+  root.append(el('div', { class: 'ui-corner' }, musicCard.element, toolbar), pedals);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && mode === 'driving') open('pause');
   });
@@ -288,7 +303,7 @@ export function createUI(options = {}) {
   screen('damage', 'is-center', el('div', { class: 'ui-panel ui-panel-wide' }, header('Damage', 'Where the car is hurt and how to fix it'), el('div', { class: 'ui-scroll' }, soloReport.element)));
 
   // Settings
-  const settingsPanel = createSettingsPanel({ settings, onChange: (key, value) => setSetting(key, value) });
+  const settingsPanel = createSettingsPanel({ settings, musicSources: music.available, onChange: (key, value) => setSetting(key, value) });
   screen(
     'settings',
     'is-center',
@@ -376,6 +391,8 @@ export function createUI(options = {}) {
   attachOrbit(garageStage, garageView);
 
   host.append(root);
+  musicCard.element.hidden = true;
+  music.select(settings.music);
 
   // ---- Navigation --------------------------------------------------------------------------
   const topScreen = () => stack[stack.length - 1] ?? null;
@@ -383,6 +400,14 @@ export function createUI(options = {}) {
   function setMode(next) {
     mode = next;
     root.dataset.mode = next;
+  }
+
+  /** Everything that lies over the picture while driving, and that H hides. */
+  function showOverlay() {
+    const active = topScreen();
+    toolbar.hidden = mode !== 'driving' || !hudWanted;
+    hud.setVisible(mode === 'driving' && hudWanted);
+    musicCard.element.hidden = mode === 'loading' || !hudWanted || (active !== null && !MUSIC_SCREENS.has(active));
   }
 
   function render(focus = true) {
@@ -394,9 +419,8 @@ export function createUI(options = {}) {
       node.inert = !on;
     }
     root.dataset.screen = active ?? '';
-    toolbar.hidden = mode !== 'driving' || !hudWanted;
     pedals.hidden = mode !== 'driving';
-    hud.setVisible(mode === 'driving' && hudWanted);
+    showOverlay();
     // The full report repeats what the crash toasts said, and the toasts sit on top of its header.
     if (active === 'pause' || active === 'damage') toasts.replaceChildren();
     if (active === 'pause') pauseReport.render(getDamageReport());
@@ -492,12 +516,18 @@ export function createUI(options = {}) {
     if (next[key] === settings[key]) return;
     settings = next;
     saveSettings(storage, settings);
+    if (key === 'music') music.select(settings.music);
     settingsPanel.refresh(settings);
     hud.setUnits(settings.units);
     freewayRuns(bestRuns, settings.units);
     hud.setTier(settings.quality);
     hud.setStatsVisible(settings.showStats);
     call('onSettingsChange', settings, key);
+  }
+
+  function controlMusic(action) {
+    if (music.state.status === 'off') toast('Choose your music first: Music, top right');
+    else music[action]();
   }
 
   // ---- Keyboard ------------------------------------------------------------------------------
@@ -510,6 +540,7 @@ export function createUI(options = {}) {
       if (event.code === 'Escape') open('pause');
       else if (event.code === 'Tab') open('damage');
       else if (event.code === 'F3') setSetting('showStats', !settings.showStats);
+      else if (MUSIC_KEYS[event.code] && !event.repeat && !event.metaKey && !event.ctrlKey) controlMusic(MUSIC_KEYS[event.code]);
       else return;
       event.preventDefault();
       event.stopPropagation();
@@ -661,6 +692,10 @@ export function createUI(options = {}) {
       if (mode === 'driving') {
         if (pressed.start) open('pause');
         else if (pressed.select) open('damage');
+        // The D-pad alone: the stick steers the car.
+        if (padPressed('song', down(PAD.up), now)) controlMusic('toggle');
+        else if (padPressed('nextSong', down(PAD.right), now)) controlMusic('next');
+        else if (padPressed('previousSong', down(PAD.left), now)) controlMusic('previous');
       } else if (mode !== 'loading') {
         if (pressed.start && mode === 'paused') resume();
         else if (pressed.start && topScreen() === 'title') drive();
@@ -750,10 +785,13 @@ export function createUI(options = {}) {
     },
     toggleHud() {
       hudWanted = !hudWanted;
-      toolbar.hidden = !hudWanted;
-      hud.setVisible(mode === 'driving' && hudWanted);
+      showOverlay();
     },
     setSetting,
+    /** Where to draw glass behind the music card (a new object after each change), or null. */
+    get musicGlass() {
+      return musicCard.glass;
+    },
     /** True whenever the simulation should be frozen (loading, title, pause and its sub-screens). */
     isPaused: () => mode !== 'driving',
     get mode() {

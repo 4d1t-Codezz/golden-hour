@@ -28,6 +28,8 @@ import { createPlanarMirror, mirrorScale } from './render/mirror.js';
 import { createFullscreen } from './render/fullscreen.js';
 import { createTAA } from './render/taa.js';
 import { createPost } from './render/post.js';
+import { createGlassPanel } from './render/glassPanel.js';
+import { createMusicPlayer } from './music/musicPlayer.js';
 import { createGpuTimer } from './render/gpuTimer.js';
 import { createSparks } from './render/sparks.js';
 import { createSectionExposure } from './render/exposure.js';
@@ -139,8 +141,10 @@ async function main() {
     taa.reset();
     invalidated = true;
   }
+  const music = createMusicPlayer();
   const ui = createUI({
     session,
+    music,
     onFreeway(next) {
       if (rooms?.active && !rooms.hosting) {
         ui.toast('The host controls traffic and weather.');
@@ -232,6 +236,7 @@ async function main() {
   const fullscreen = createFullscreen();
   const taa = createTAA(renderer, fullscreen);
   const post = createPost(renderer, fullscreen);
+  const glassPanel = createGlassPanel(renderer, fullscreen);
   const gpuTimer = createGpuTimer(renderer);
 
   const camera = new THREE.PerspectiveCamera(ui.settings.fov, 1, CAMERA_NEAR, CAMERA_FAR);
@@ -240,6 +245,7 @@ async function main() {
 
   // ---- Car audio: browsers only allow an AudioContext to start from a user gesture ----------
   const audio = createCarAudio();
+  music.subscribe(({ playing }) => audio.setMusicPlaying(Boolean(playing)));
   const audioState = createAudioStateTracker();
   // Menus start audio from the Drive button instead; a click on the title screen must not.
   const startAudio = () => {
@@ -466,6 +472,7 @@ async function main() {
 
   // Anything that invalidates the converged image restarts the parked accumulation.
   let invalidated = true;
+  let drawnGlass = null;
 
   function setTier(key) {
     if (!QUALITY_TIERS[key]) return;
@@ -783,6 +790,11 @@ async function main() {
     const daylight = 1 - tunnel.tunnelFactorAt(x, y, z);
     sharedUniforms.uExposure.value = handSetExposure * post.autoExposure.update(dt, camera.position, handSetExposure, daylight);
 
+    if (ui.musicGlass !== drawnGlass) {
+      drawnGlass = ui.musicGlass;
+      invalidated = true;
+    }
+
     // ---- Parked detection ----
     const cameraMoved =
       camera.position.distanceToSquared(lastCameraPosition) > 1e-8 ||
@@ -920,6 +932,7 @@ async function main() {
         meterSync: scriptedClock,
       }),
     );
+    glassPanel.render(ui.musicGlass, size);
     gpuTimer.end();
 
     if (parked) accumulated++;
