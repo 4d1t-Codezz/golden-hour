@@ -98,6 +98,11 @@ vec3 lampColor(float warmth) {
   return warmth < 0.5 ? mix(COOL, NEUTRAL, warmth * 2.0) : mix(NEUTRAL, AMBER, warmth * 2.0 - 1.0);
 }
 
+// Street lamps and shop fronts light the ground and the foot of the walls at night, in pools.
+vec3 streetGlow(float pools) {
+  return vec3(0.15, 0.09, 0.041) * uNight * pools * exp(-max(vWorld.y, 0.0) * 0.11);
+}
+
 // The sky as the sky shader draws it, without the disk and at a fraction of the cost.
 vec3 skyLight(vec3 dir) {
   float elevation = max(dir.y, 0.0);
@@ -274,9 +279,7 @@ void main() {
     float shadow = sunFacing > 0.0 && uPass == PASS_MAIN ? sunShadow(vWorld) : 1.0;
     vec3 sun = uSunColor * max(sunFacing, 0.0) * shadow;
     vec3 ambient = ambientLight(n) * occlusion;
-    // Street lamps and shop fronts light the foot of a wall at night.
-    float pools = 0.45 + 0.55 * valueNoise(vec2(metres.x * 0.09, vRoom.x));
-    vec3 street = vec3(0.2, 0.12, 0.055) * uNight * pools * exp(-max(vWorld.y, 0.0) * 0.11);
+    vec3 street = streetGlow(0.45 + 0.55 * valueNoise(vec2(metres.x * 0.09, vRoom.x)));
     vec3 uplight = lampColor(vMood.y) * vWear.z * uNight * exp(-metres.y * 0.09);
 
     // The wall itself.
@@ -412,8 +415,7 @@ void main() {
       albedo *= 1.0 - 0.3 * oil;
       albedo = mix(albedo, vec3(0.5, 0.49, 0.45), clamp(max(bars, ends) * worn, 0.0, 1.0));
     }
-    float pools = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(dot(vWorld.xz, vec2(0.075, 0.1))), 4.0);
-    vec3 street = vec3(0.18, 0.108, 0.05) * uNight * pools * exp(-max(vWorld.y, 0.0) * 0.11);
+    vec3 street = streetGlow(0.35 + 0.65 * pow(0.5 + 0.5 * sin(dot(vWorld.xz, vec2(0.075, 0.1))), 4.0));
     if (finish == ${FINISH.LOT}) {
       vec2 toLamp = vec2(fract(metres.x / ${LOT_LAMP_SPACING.toFixed(1)}) - 0.5, fract(metres.y / vWear.w + 0.5) - 0.5) * vec2(${LOT_LAMP_SPACING.toFixed(1)}, vWear.w);
       street = vec3(1.0, 0.8, 0.56) * uNight * (0.15 + 1.9 / pow(1.0 + dot(toLamp, toLamp) / 42.0, 1.5));
