@@ -1,0 +1,250 @@
+import * as THREE from 'three';
+import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
+import { exitWidthAt } from './houstonExits.js';
+import { tunnelNear } from './freewayTunnels.js';
+import { soundWallAt } from './freewayStructures.js';
+import { ONCOMING, frontageAt } from './sideRoads.js';
+
+/**
+ * Trees and shrubs along the freeway. Each is a photograph of a detailed model on a card that turns
+ * to face the viewer, with the model's own normals, so thousands cost a few draw calls and still
+ * shade as solid crowns. scripts/bake-trees.py takes the pictures and scripts/pack-trees.py lays
+ * them out, in the order given here.
+ */
+const SPECIES = Object.freeze({
+  // Views in the atlas, side of the square picture in metres, how much of its width the tree needs,
+  // and range of sizes relative to the model.
+  oak: { first: 0, views: 6, frame: 24.4, width: 1, sizes: [0.42, 0.62] },
+  smallOak: { first: 6, views: 6, frame: 5.1, width: 1, sizes: [1.3, 2.1] },
+  myrtle: { first: 12, views: 4, frame: 3.6, width: 1, sizes: [1.2, 1.9] },
+  shrub: { first: 16, views: 6, frame: 2.5, width: 1, sizes: [0.7, 1.2] },
+  pine: { first: 22, views: 5, frame: 21.5, width: 0.52, sizes: [0.62, 1.05] },
+  palm: { first: 27, views: 3, frame: 11.5, width: 0.5, sizes: [0.75, 1.15] },
+});
+const LAYERS = 30;
+const TILE = 512;
+const COLUMNS = 6;
+const CHUNK_LENGTH = 240;
+
+const vertexShader = /* glsl */ `
+// Foot of the tree and the side of its picture in metres.
+attribute vec4 place;
+// Picture, share of its width to show (negative to mirror it), and two random numbers for its colour.
+attribute vec4 look;
+uniform int uPass;
+uniform vec3 uSunDir;
+varying vec3 vWorld, vRight, vUp, vFacing;
+varying vec3 vPicture;
+varying vec4 vLook;
+varying float vSize;
+void main() {
+  bool shadow = uPass == 2;
+  vec2 toViewer = shadow ? uSunDir.xz : cameraPosition.xz - place.xz;
+  vFacing = normalize(vec3(toViewer.x, 0.0, toViewer.y) + vec3(1e-5, 0.0, 0.0));
+  vRight = vec3(vFacing.z, 0.0, -vFacing.x);
+  vUp = vec3(0.0, 1.0, 0.0);
+  vec2 corner = position.xy;
+  vec3 foot = place.xyz;
+  if (shadow) {
+    // Tilted square to the light about the middle of the crown, so a high sun casts a round shadow.
+    vUp = normalize(cross(uSunDir, vRight));
+    foot.y += place.w * 0.55;
+    foot -= vUp * place.w * 0.55;
+  }
+  vWorld = foot + vRight * corner.x * abs(look.y) * place.w + vUp * corner.y * place.w;
+  vPicture = vec3(corner.x * look.y + 0.5, corner.y, look.x);
+  vLook = look;
+  vSize = place.w;
+  gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
+}`;
+
+const fragmentShader = /* glsl */ `
+precision highp sampler2DArray;
+${LIGHTING_GLSL}
+uniform sampler2DArray uTreeColor, uTreeShape;
+uniform float uWetness;
+varying vec3 vWorld, vRight, vUp, vFacing;
+varying vec3 vPicture;
+varying vec4 vLook;
+varying float vSize;
+void main() {
+  vec4 texel = texture(uTreeColor, vPicture);
+  // Averaging thin twigs in small versions of the picture would dissolve them; a lower threshold
+  // for those keeps the crown as full from afar as it is up close.
+  float shrink = length(fwidth(vPicture.xy)) * ${TILE.toFixed(1)};
+  if (texel.a < 0.5 / (1.0 + 0.25 * max(0.0, log2(max(shrink, 1.0))))) discard;
+  if (uPass == PASS_SHADOW) { gl_FragColor = vec4(1.0); return; }
+
+  vec3 albedo = srgbToLinear(texel.rgb);
+  float leaf = smoothstep(-0.004, 0.012, albedo.g - albedo.r);
+  // No two trees are quite the same green.
+  albedo *= 0.8 + 0.4 * vLook.z;
+  albedo.r *= 1.0 + leaf * 0.5 * (vLook.w - 0.45);
+
+  vec2 lean = texture(uTreeShape, vPicture).xy * 2.0 - 1.0;
+  lean.x *= sign(vLook.y);
+  vec3 n = normalize(vRight * lean.x + vUp * lean.y + vFacing * sqrt(max(0.05, 1.0 - dot(lean, lean))));
+
+  // The card stands in for a whole crown, so its shadow is looked up on the crown's sunny side.
+  vec3 crownEdge = vWorld + uSunDir * vSize * 0.4;
+  float sun = sunShadow(crownEdge);
+  vec3 ray = normalize(vWorld - cameraPosition);
+  float front = max(dot(n, uSunDir) * 0.85 + 0.15, 0.0);
+  float through = leaf * (0.3 * max(-dot(n, uSunDir), 0.0) + 0.5 * pow(max(dot(ray, uSunDir), 0.0), 5.0));
+  vec3 color = albedo * (ambientLightAt(n, vWorld) + uSunColor * front * sun);
+  color += albedo * vec3(1.35, 1.5, 0.45) * uSunColor * through * sun;
+  color += albedo * headlightDiffuse(n, vWorld);
+  // The glow of street lamps reaches the lower branches.
+  color += albedo * vec3(1.0, 0.72, 0.42) * uNight * 0.34 * (0.55 + 0.45 * lean.y) * (1.0 - smoothstep(5.0, 15.0, vWorld.y));
+  color *= mix(1.0, 0.75, uWetness);
+  gl_FragColor = finalColor(applyFog(color, vWorld), TAG_WORLD);
+}`;
+
+/** Uploads an atlas as one picture per layer, so that no picture bleeds into its neighbours. */
+function layered(atlases, tile, write) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = tile;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  const data = new Uint8Array(tile * tile * 4 * LAYERS);
+  for (let layer = 0; layer < LAYERS; layer++) {
+    const pixels = atlases.map((atlas) => {
+      context.drawImage(atlas, (layer % COLUMNS) * TILE, Math.floor(layer / COLUMNS) * TILE, TILE, TILE, 0, 0, tile, tile);
+      return context.getImageData(0, 0, tile, tile).data;
+    });
+    const out = data.subarray(layer * tile * tile * 4);
+    // Rows run upward in a texture.
+    for (let y = 0; y < tile; y++)
+      for (let x = 0; x < tile; x++) write(out, ((tile - 1 - y) * tile + x) * 4, pixels, (y * tile + x) * 4);
+  }
+  const texture = new THREE.DataArrayTexture(data, tile, tile, LAYERS);
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** The pictures of every tree: { color, shape }, or null if they are missing. */
+export async function loadTreePictures() {
+  const load = (name) => new THREE.ImageLoader().loadAsync(new URL(`../../assets/environment/roadside-trees-${name}.webp`, import.meta.url).href);
+  try {
+    const [color, shape] = await Promise.all([load('color'), load('shape')]);
+    return {
+      color: layered([color, shape], TILE, (out, to, [rgb, cover], from) => {
+        for (let c = 0; c < 3; c++) out[to + c] = rgb[from + c];
+        out[to + 3] = cover[from + 2];
+      }),
+      shape: layered([shape], TILE / 2, (out, to, [normal], from) => {
+        for (let c = 0; c < 2; c++) out[to + c] = normal[from + c];
+      }),
+    };
+  } catch (error) {
+    console.warn('Roadside trees unavailable', error);
+    return null;
+  }
+}
+
+/**
+ * Where everything grows: { species, s, lateral, ... } in groups that change along the route the way
+ * planting does, from oaks to pine woods to rows of palms. `isBuilt(x, z)` marks ground taken by buildings.
+ */
+export function plantTrees(track, crossings, isBuilt = () => false) {
+  let seed = 1451;
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const between = (a, b) => a + (b - a) * random();
+  const plants = [];
+  function plant(species, s, lateral) {
+    const { first, views, frame, width, sizes } = SPECIES[species];
+    const at = track.lanePose(s, lateral);
+    // On the inside of a bend, or where the loop passes itself, this may be on another road.
+    if (track.project(at.x, at.z).distance < Math.abs(lateral) - 2 || isBuilt(at.x, at.z)) return;
+    plants.push({
+      species, s, lateral, x: at.x, z: at.z,
+      size: frame * between(...sizes),
+      layer: first + Math.floor(random() * views),
+      width: random() < 0.5 ? -width : width,
+      tint: random(),
+      warmth: random(),
+    });
+  }
+  const underBridge = (s, margin) => crossings.some((station) => Math.abs(station - s) < margin);
+
+  for (let s = 0; s < track.length; s += 260) {
+    const downtown = s > 11900 && s < 15600;
+    for (const side of [-1, 1]) {
+      const theme = random();
+      const tall = downtown ? 'palm' : theme < 0.45 ? 'oak' : theme < 0.8 ? 'pine' : 'palm';
+      const spacing = { oak: 13, pine: 7.5, palm: 15 }[tall] * (downtown ? 1.6 : 1);
+      const rows = tall === 'palm' ? 1 : 2;
+      for (let row = 0; row < rows; row++) {
+        for (let along = between(0, spacing); along < 260; along += spacing * between(0.6, 1.6)) {
+          const station = s + along;
+          // The streets that cross come down to the ground here.
+          if (station >= track.length || underBridge(station, 13)) continue;
+          const wall = soundWallAt(side, station);
+          const edge = side < 0 ? -ONCOMING[0] + (wall ? 9 : 5.5) : frontageAt(station)[1] + (wall ? 8 : 4);
+          const species = tall === 'oak' && random() < 0.35 ? 'smallOak' : tall === 'pine' && random() < 0.22 ? 'oak' : tall;
+          plant(species, station, side * (edge + row * 7.5 + between(0, tall === 'palm' ? 0.8 : 6)));
+        }
+      }
+      // Undergrowth fills in below the tall trees.
+      if (tall !== 'palm') {
+        for (let along = between(0, 9); along < 260; along += between(3, 14)) {
+          const station = s + along;
+          if (station >= track.length || underBridge(station, 13) || soundWallAt(side, station)) continue;
+          plant(random() < 0.75 ? 'shrub' : 'myrtle', station, side * ((side < 0 ? -ONCOMING[0] : frontageAt(station)[1]) + between(3, 13)));
+        }
+      }
+    }
+    // Between the freeway and the frontage road, where there is room.
+    const strip = random();
+    for (let along = 0; along < 260 && strip < 0.75; along += strip < 0.3 ? between(9, 13) : between(2.4, 9)) {
+      const station = s + along;
+      const inner = 11 + exitWidthAt(station) + 2.6;
+      const outer = frontageAt(station)[0] - 1.8;
+      if (station >= track.length || outer - inner < 1.5 || underBridge(station, 12) || tunnelNear(station, 8)) continue;
+      plant(strip < 0.3 ? 'myrtle' : strip < 0.38 ? 'palm' : 'shrub', station, between(inner, outer));
+    }
+    // Hedges in the median, with gaps.
+    if (random() < 0.7) {
+      for (let along = between(0, 60); along < between(150, 260); along += between(1.7, 3.4)) {
+        const station = s + along;
+        if (station >= track.length || underBridge(station, 5) || tunnelNear(station, 8)) continue;
+        plant('shrub', station, -13.7 + between(-0.35, 0.35));
+      }
+    }
+  }
+  return plants;
+}
+
+/** Everything plantTrees() chose, in stretches that can be culled. */
+export function createRoadsideTrees(track, crossings, pictures, isBuilt) {
+  const group = new THREE.Group();
+  group.name = 'trees';
+  const material = new THREE.ShaderMaterial({
+    uniforms: withShared({ uTreeColor: { value: pictures.color }, uTreeShape: { value: pictures.shape } }),
+    vertexShader,
+    fragmentShader,
+    // Cards turned toward the sun for the shadow pass may show it their back.
+    side: THREE.DoubleSide,
+  });
+  const chunks = Map.groupBy(plantTrees(track, crossings, isBuilt), ({ s }) => Math.floor(s / CHUNK_LENGTH));
+  for (const plants of chunks.values()) {
+    const geometry = new THREE.InstancedBufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3));
+    geometry.setIndex([0, 1, 2, 0, 2, 3]);
+    geometry.setAttribute('place', new THREE.InstancedBufferAttribute(new Float32Array(plants.flatMap(({ x, z, size }) => [x, -0.12, z, size])), 4));
+    geometry.setAttribute('look', new THREE.InstancedBufferAttribute(new Float32Array(plants.flatMap(({ layer, width, tint, warmth }) => [layer, width, tint, warmth])), 4));
+    geometry.instanceCount = plants.length;
+    const box = new THREE.Box3();
+    for (const { x, z, size } of plants) box.expandByPoint(new THREE.Vector3(x - size, 0, z - size)).expandByPoint(new THREE.Vector3(x + size, size, z + size));
+    geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const mesh = new THREE.Mesh(geometry, material);
+    for (const layer of [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER]) mesh.layers.enable(layer);
+    group.add(mesh);
+  }
+  return group;
+}

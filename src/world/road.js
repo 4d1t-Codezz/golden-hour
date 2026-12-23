@@ -1,22 +1,29 @@
-import { surfaceTexture } from './surfaceTexture.js';
 import * as THREE from 'three';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
+import { PAVEMENT_GLSL, isConcreteAt, pavementUniforms } from './pavement.js';
 
 import { createTrack } from './track.js';
 
 const CROSS_SEGMENTS = 1;
 const RINGS_PER_CHUNK = 144;
-const TARGET_DASH_PERIOD = 12;
+// Ten-foot stripes and thirty-foot gaps.
+const TARGET_DASH_PERIOD = 12.19;
+// Above this height the road stands on piers (see houston.js).
+const DECK_HEIGHT = 3.4;
 
 const roadVertexShader = /* glsl */ `
 attribute vec2 travel;
+// 1 where the road is concrete, and 1 where it is a bridge deck.
+attribute vec2 build;
 varying vec3 vWorldPos;
 varying vec2 vUv;
 varying vec2 vTravel;
+varying vec2 vBuild;
 
 void main() {
   vTravel = travel;
+  vBuild = build;
   vec4 worldPos = modelMatrix * vec4(position, 1.0);
   vWorldPos = worldPos.xyz;
   vUv = uv;
@@ -27,9 +34,10 @@ void main() {
 const roadFragmentShader = /* glsl */ `
 ${LIGHTING_GLSL}
 ${GROUND_NOISE_GLSL}
+${PAVEMENT_GLSL}
 
-uniform sampler2D uAsphalt, uAsphaltNormal;
 varying vec2 vTravel;
+varying vec2 vBuild;
 uniform sampler2D uMirrorMap;
 uniform mat4 uMirrorMatrix;
 uniform float uMirrorEnabled;
@@ -42,24 +50,6 @@ varying vec3 vWorldPos;
 varying vec2 vUv;
 
 const float PI = 3.14159265;
-
-// Coverage of a stripe |x - centre| < halfWidth, filtered over the pixel footprint so distant
-// lines thin out smoothly instead of breaking into dashes of aliasing.
-float stripe(float x, float centre, float halfWidth, float footprint) {
-  float aa = max(footprint, 1e-4);
-  return clamp((halfWidth - abs(x - centre)) / aa + 0.5, 0.0, 1.0);
-}
-
-// A thin crack where a noise field crosses zero. |field| / fwidth(field) is the distance to the
-// zero line in pixels, so the crack keeps a constant width in metres. A width in field units made
-// cracks swell into thick black worms wherever the noise was flat, which read as cables on the
-// road. Cracks narrower than a pixel fade instead of aliasing into bright-dark stair steps.
-float crackLine(float field, float widthMetres, float footprint) {
-  float distancePixels = abs(field) / max(fwidth(field), 1e-6);
-  float widthPixels = widthMetres / footprint;
-  float line = 1.0 - smoothstep(widthPixels * 0.5, widthPixels * 0.5 + 1.0, distancePixels);
-  return line * clamp(widthPixels * 0.6, 0.0, 1.0);
-}
 
 // Interleaved gradient noise: a cheap per-pixel rotation for the blur kernel that TAA averages out.
 float interleavedGradientNoise(vec2 pixel) {
@@ -115,6 +105,9 @@ float envBRDF(float f0, float roughness, float ndv) {
   vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
   return f0 * ab.x + ab.y;
 }
+
+// Solid lines either side of the five lanes.
+const float EDGE_LINE = 9.25;
 
 const vec3 LAMP_COLOR = vec3(1.0, 0.74, 0.44);
 // Street lamps stand every 56 m, 8.26 m either side of the centre line (see houston.js).
@@ -175,182 +168,72 @@ void main() {
   float absAcross = abs(across);
   float along = vUv.y;
   float footprint = max(length(fwidth(world)), 1e-4);
-  // Small details (cracks, stones, leaves) fade out once they shrink below a few pixels.
-  float detailFade = 1.0 - smoothstep(0.03, 0.12, footprint);
+  // Measured in world space: tens of kilometres in, a float station is too coarse to differentiate.
+  vec2 pixel = max(vec2(fwidth(across), abs(dot(dFdx(world), vTravel)) + abs(dot(dFdy(world), vTravel))), vec2(1e-4));
+  bool concrete = vBuild.x > 0.5;
 
-  // --- Layout ---------------------------------------------------------------------------------
-  // Wheel tracks sit 0.85 m either side of each lane centre: rubbered darker, polished smoother
-  // and slightly sunken, so they are where the water collects.
-  bool freeway = uHalfWidth > 9.0;
-  float laneOffset = freeway ? mod(across + 1.85, 3.7) - 1.85 : absAcross - uHalfWidth * 0.5;
-  float trackOffset = (abs(laneOffset) - 0.85) / 0.3;
-  float tracks = exp(-trackOffset * trackOffset) * (0.75 + 0.25 * valueNoise(vec2(along * 0.05, across)));
-  float edgeZone = smoothstep(uHalfWidth - 1.2, uHalfWidth, absAcross);
+  // --- Surface --------------------------------------------------------------------------------
+  float lanes = 1.0 - smoothstep(EDGE_LINE - 0.1, EDGE_LINE + 0.25, absAcross);
+  Pavement p = layPavement(world, vec2(across, along), pixel, concrete, lanes, step(0.5, vBuild.y));
+  // Rumble strip: grooves milled across the shoulder every foot.
+  float strip = stripe(absAcross, EDGE_LINE + 0.52, 0.19, pixel.x);
+  float groove = mix(0.5, 0.5 + 0.5 * cos(along * 6.2831853 / 0.305), 1.0 - smoothstep(0.08, 0.2, pixel.y));
+  p.albedo *= 1.0 - 0.5 * strip * groove * groove;
+  addDebris(p, smoothstep(EDGE_LINE + 0.1, uHalfWidth + 0.2, absAcross));
 
-  float grain = fbmFiltered(world * 5.0, footprint * 5.0, 3);
-  float blotches = fbmFiltered(world * 0.11, footprint * 0.11, 4);
-  float stains = fbmFiltered(world * 0.6 + 17.0, footprint * 0.6, 3);
-  float age = fbmFiltered(world * 0.02 + 5.0, footprint * 0.02, 2);
-
-  // --- Base asphalt: weathered grey binder with light aggregate showing through -------------------
-  // Light aggregate stones; each lattice cell may hold one round stone at a jittered position (a
-  // bare cell test would read as square pixels close to the camera).
-  vec2 stoneGrid = world * 22.0;
-  vec2 stoneCell = floor(stoneGrid);
-  vec2 stoneCentre = 0.5 + (vec2(hash21(stoneCell + vec2(37.0, 0.0)), hash21(stoneCell + vec2(0.0, 53.0))) - 0.5) * 0.4;
-  float stoneRadius = 0.16 + 0.14 * hash21(stoneCell + vec2(91.0, 17.0));
-  float stoneEdge = max(footprint * 22.0, 0.04);
-  float stoneShape = 1.0 - smoothstep(stoneRadius - stoneEdge, stoneRadius + stoneEdge, length(fract(stoneGrid) - stoneCentre));
-  float stoneFade = 1.0 - smoothstep(0.02, 0.06, footprint);
-  float stones = step(0.75, hash21(stoneCell)) * stoneShape * stoneFade;
-  // Their average contribution stands in for them once they are sub-pixel.
-  float stoneAverage = 0.2 * 0.17 * (1.0 - stoneFade);
-
-  vec3 binder = srgbToLinear(vec3(0.235, 0.235, 0.232)) * (1.0 + 0.08 * age);
-  vec3 asphalt = binder * (1.0 + 0.24 * grain + (freeway ? 0.05 : 0.13) * blotches);
-  asphalt += srgbToLinear(vec3(0.44, 0.43, 0.41)) * (stones * (0.4 + 0.6 * hash21(stoneCell + 5.0)) + stoneAverage) * 0.15;
-  // Metre-wide stains suit a quiet country road; heavy traffic wears a freeway to an even grey.
-  asphalt = mix(asphalt, asphalt * 0.72, smoothstep(0.25, 0.7, stains) * (freeway ? 0.16 : 0.5));
-  asphalt *= mix(1.0, 0.79, tracks);
-  vec3 surface = texture2D(uAsphalt, world * .31).rgb;
-  // The photo adds stone-scale variation; a wide range tiles into visible light and dark blotches.
-  asphalt *= mix(vec3(.82), vec3(1.3), smoothstep(.012, .12, surface));
-
-  if (freeway) {
-    // Lane pours, darker sealing compound and expansion joints across the deck.
-    float joint = abs(fract(along/6.1+.035*floor(across/3.7+.5))-.5)*6.1;
-    float seal = 1.-smoothstep(.008,.023+footprint*.6,joint);
-    float seam = smoothstep(1.8,1.85,abs(laneOffset));
-    float slab = hash21(vec2(floor((across+1.85)/3.7),floor(along/67.)));
-    asphalt *= (.97+.19*slab)*(1.-.33*seal*detailFade-.19*seam);
-    asphalt += vec3(.012,.013,.014)*(.4+.6*grain);
-  }
-  // --- Repairs: rectangular patches of newer, blacker asphalt with tar-sealed seams --------------
-  float cellLength = 17.0;
-  float cellIndex = floor(along / cellLength);
-  float laneSide = across > 0.0 ? 1.0 : 0.0;
-  vec2 patchKey = vec2(cellIndex, laneSide);
-  float hasPatch = step(0.72, hash21(patchKey + 7.0));
-  float patchStart = hash21(patchKey + 13.0) * cellLength * 0.5;
-  float patchLength = 2.5 + hash21(patchKey + 19.0) * (cellLength * 0.5 - 2.5);
-  // Most patches cover the wheel tracks of one lane; a few run across the whole width.
-  bool fullWidth = hash21(patchKey + 23.0) > 0.8;
-  float patchInner = fullWidth ? -uHalfWidth : 0.3 + hash21(patchKey + 29.0) * 0.6;
-  float patchOuter = fullWidth ? uHalfWidth : uHalfWidth - 0.4 - hash21(patchKey + 31.0) * 0.8;
-  float localAlong = along - cellIndex * cellLength;
-  float sideAcross = fullWidth ? across : absAcross;
-  vec2 patchDistance = vec2(
-    min(localAlong - patchStart, patchStart + patchLength - localAlong),
-    min(sideAcross - patchInner, patchOuter - sideAcross)
-  );
-  float patchEdgeDistance = min(patchDistance.x, patchDistance.y);
-  float patchAA = max(footprint, 0.01);
-  float repairPatch = hasPatch * smoothstep(-patchAA, patchAA, patchEdgeDistance);
-  float patchSeam = hasPatch * (1.0 - smoothstep(0.04, 0.04 + patchAA, abs(patchEdgeDistance)));
-  vec3 freshAsphalt = srgbToLinear(vec3(0.17, 0.17, 0.175)) * (1.0 + 0.15 * grain);
-  asphalt = mix(asphalt, freshAsphalt, repairPatch * .42);
-
-  // --- Cracks ----------------------------------------------------------------------------------
-  // Mostly longitudinal cracks (traffic and frost open them along the road) in old, unpatched
-  // areas; denser block cracking along the edges; a few transverse cracks; and the centre joint.
-  // Some older cracks have been sealed with glossy tar. Road coordinates are stretched along the
-  // road so the noise isolines run with it.
-  vec2 roadCoords = vec2(across, along);
-  float crackZone = smoothstep(-0.1, 0.35, age + blotches * 0.4) * (1.0 - repairPatch);
-  // Real cracks run in short broken runs; an unbroken noise isoline loops across the lane like a cable.
-  float network = crackLine(fbmFiltered(roadCoords * vec2(0.9, 0.22) + 71.0, footprint * 0.9, 3), 0.008, footprint) * crackZone
-    * smoothstep(0.55, 0.8, valueNoise(roadCoords * vec2(1.1, 0.6) + 17.0));
-  float blockCracks = crackLine(fbmFiltered(world * 1.3 + 9.0, footprint * 1.3, 2), 0.01, footprint)
-    * edgeZone * smoothstep(0.0, 0.3, blotches + 0.2) * (1.0 - repairPatch);
-  float transverseCell = floor(along / 11.0);
-  float transversePos = transverseCell * 11.0 + 2.0 + hash21(vec2(transverseCell, 3.0)) * 7.0
-    + (valueNoise(vec2(across * 1.3, transverseCell)) - 0.5) * 0.35;
-  float transverse = step(0.55, hash21(vec2(transverseCell, 5.0)))
-    * stripe(along, transversePos, 0.012, fwidth(along) * 1.5)
-    * smoothstep(0.0, 0.4, valueNoise(vec2(across * 0.6, transverseCell * 3.1)) - 0.25) * (1.0 - repairPatch);
-  float centreJoint = stripe(across + (valueNoise(vec2(along * 0.4, 0.0)) - 0.5) * 0.12, 0.0, 0.01, fwidth(across) * 1.5)
-    * smoothstep(-0.2, 0.2, fbmFiltered(vec2(along * 0.05, 1.0), 0.0, 2));
-  float cracks = max(max(network, blockCracks), max(transverse, centreJoint)) * detailFade;
-  // Kept rare, partly opaque and broken into short runs, for the same reason.
-  float sealedCracks = crackLine(fbmFiltered(roadCoords * vec2(0.7, 0.09) + 33.0, footprint * 0.7, 3), 0.02, footprint)
-    * smoothstep(0.3, 0.55, -age) * smoothstep(0.45, 0.7, valueNoise(roadCoords * vec2(0.6, 0.12) + 91.0)) * detailFade * 0.6;
-  sealedCracks = max(sealedCracks, patchSeam * 0.9);
-  asphalt *= 1.0 - 0.4 * cracks;
-  asphalt = mix(asphalt, asphalt * 0.6, sealedCracks);
-
-  // --- Markings: worn white paint, scrubbed away where the tyres run ----------------------------
-  float acrossFootprint = fwidth(across);
-  float alongFootprint = fwidth(along);
+  // --- Markings -------------------------------------------------------------------------------
+  float laneOffset = mod(across + 0.5 * LANE_WIDTH, LANE_WIDTH) - 0.5 * LANE_WIDTH;
+  float insideLanes = 1.0 - step(EDGE_LINE - 0.75, absAcross);
+  // The joint between slabs runs just beside the stripe, as it does on a real freeway.
+  float line = laneOffset + LANE_WIDTH * 0.5 - 0.13;
   float dashPhase = fract(along / uDashPeriod) * uDashPeriod;
-  float dashOn = stripe(dashPhase, 2.25, 2.25, alongFootprint);
-  float centreLine = stripe(across, 0.0, 0.07, acrossFootprint) * dashOn;
-  float edgeLines = stripe(absAcross, uHalfWidth - 0.3, 0.075, acrossFootprint);
-  if (freeway) {
-    centreLine = stripe(abs(laneOffset), 1.85, .09, acrossFootprint) * dashOn * (1.0-step(8.5,absAcross));
-    edgeLines = stripe(absAcross,9.25,.09,acrossFootprint);
+  float dash = stripe(dashPhase, 1.53, 1.53, pixel.y);
+  if (concrete) {
+    // White on pale concrete is hard to see, so its stripes stand on a black band.
+    float backing = stripe(line, 0.0, 0.125, pixel.x) * stripe(dashPhase, 1.9, 1.95, pixel.y) * insideLanes;
+    p.albedo = mix(p.albedo, vec3(0.038), 0.72 * backing * (0.8 + 0.8 * p.cloud));
   }
-  float wear = smoothstep(-0.45, 0.35, fbmFiltered(world * 0.9 + 41.0, footprint * 0.9, 4)) * (0.65 + 0.35 * grain);
-  // Speckled loss of paint at close range: the aggregate shows through. Fine (1.25 cm) and only
-  // partial, because full-depth 2.5 cm holes read as a blocky checkerboard in the garage close-up.
-  wear *= mix(1.0, 0.55 + 0.45 * step(0.3, hash21(floor(world * 80.0))), stoneFade * 0.6);
-  wear *= 0.85 + 0.15 * grain;
-  if (freeway) wear = .48 + .52*wear;
-  float paint = max(centreLine, edgeLines) * wear * (1.0 - repairPatch * 0.85) * (1.0 - cracks);
-  vec3 paintColor = srgbToLinear(vec3(0.78, 0.77, 0.73));
-  if (freeway && across < -9.0) paintColor = vec3(.95,.52,.04);
-  vec3 albedo = mix(asphalt, paintColor * (0.85 + 0.15 * grain), paint);
-
-  // --- Leaf litter blown against the edges -------------------------------------------------------
-  vec2 leafGrid = world * 7.0;
-  vec2 leafCell = floor(leafGrid);
-  vec2 leafCentre = 0.5 + (vec2(hash21(leafCell + 3.0), hash21(leafCell + 11.0)) - 0.5) * 0.5;
-  // Each leaf is a randomly turned, randomly sized ellipse so the scatter has no visible lattice.
-  float leafAngle = hash21(leafCell + 17.0) * PI;
-  vec2 leafOffset = mat2(cos(leafAngle), sin(leafAngle), -sin(leafAngle), cos(leafAngle)) * (fract(leafGrid) - leafCentre);
-  float leafSize = 0.1 + 0.14 * hash21(leafCell + 23.0);
-  float leafShape = 1.0 - smoothstep(leafSize * 0.7, leafSize, length(leafOffset * vec2(1.0, 1.8)));
-  float leafDensity = smoothstep(uHalfWidth - 1.6, uHalfWidth - 0.1, absAcross) * smoothstep(-0.2, 0.4, stains + 0.2);
-  float leaves = leafShape * step(1.0 - leafDensity * 0.6, hash21(leafCell + 5.0)) * stoneFade;
-  // Far away the scattered leaves average into a brownish tint on the edges.
-  float leafCover = mix(leafDensity * 0.12, leaves, stoneFade) * 0.85;
-  vec3 leafTint = mix(srgbToLinear(vec3(0.33, 0.25, 0.15)), srgbToLinear(vec3(0.22, 0.18, 0.12)), hash21(leafCell + 9.0));
-  albedo = mix(albedo, leafTint, leafCover);
+  float paint = stripe(line, 0.0, 0.078, pixel.x) * dash * insideLanes;
+  float edgeLine = stripe(absAcross, EDGE_LINE, 0.08, pixel.x);
+  paintMarking(p, across < 0.0 ? YELLOW_PAINT : WHITE_PAINT, edgeLine);
+  paintMarking(p, WHITE_PAINT, paint);
+  // Raised reflective markers on their dark adhesive pads, halfway along each gap.
+  float markerAlong = dashPhase - 0.5 * (3.06 + uDashPeriod);
+  float studs = stripe(line, 0.0, 0.055, pixel.x) * stripe(markerAlong, 0.0, 0.055, pixel.y) * insideLanes;
+  float pad = stripe(line, 0.0, 0.085, pixel.x) * stripe(markerAlong, 0.0, 0.095, pixel.y) * insideLanes;
+  p.albedo = mix(p.albedo, vec3(0.03), 0.8 * pad);
+  p.albedo = mix(p.albedo, vec3(0.62, 0.62, 0.58), studs);
+  vec3 albedo = p.albedo;
+  paint = max(paint, edgeLine);
 
   // --- Water ------------------------------------------------------------------------------------
-  // After rain, low spots and worn tyre tracks hold the last standing water.
-  float puddleField = fbmFiltered(world * 0.09 + 3.0, footprint * 0.09, 4) * 0.95
-    + tracks * 0.28 + edgeZone * 0.3 + cracks * 0.15 - repairPatch * 0.1;
+  // After rain, low spots and the sunken tyre tracks hold the last standing water.
+  float shoulder = smoothstep(uHalfWidth - 1.2, uHalfWidth, absAcross);
+  float wide = texture2D(uRoadWear, world / 97.0).b - 0.5;
+  float puddleField = 1.1 * p.cloud + 0.7 * wide + p.tracks * 0.28 + shoulder * 0.3 + p.joints * 0.12;
   // A narrow edge (in field units, widened to the pixel footprint) keeps puddle rims crisp up
   // close without aliasing far away.
   float puddleEdge = max(0.025, fwidth(puddleField));
-  float puddle = smoothstep(0.29 - puddleEdge, 0.29 + puddleEdge, puddleField) * (1.0 - leafCover * 0.8);
-  float pooled = smoothstep(.18,.55,puddleField);
-  puddle = mix(puddle * (freeway ? .08 : .29), freeway ? pooled * (.60 + .22 * uRain) : smoothstep(.12,.21,puddleField), uWetness);
+  float puddle = smoothstep(0.29 - puddleEdge, 0.29 + puddleEdge, puddleField);
+  puddle = mix(puddle * 0.08, smoothstep(0.18, 0.55, puddleField) * (0.6 + 0.22 * uRain), uWetness);
   // Soaked rim: the asphalt around standing water stays darkest longest.
   float soaked = smoothstep(0.12, 0.38, puddleField);
-  float dryness = smoothstep(-0.05, 0.3, fbmFiltered(world * 0.035 + 61.0, footprint * 0.035, 3) + 0.25 * blotches - 0.3 * tracks);
+  float dryness = smoothstep(-0.25, 0.3, wide + 0.4 * p.cloud - 0.2 * p.tracks);
   // A freeway drains and dries evenly under traffic: only faint damp patches remain when dry.
-  float patchy = freeway ? mix(.4, 1., uWetness) : 1.;
-  float damp = clamp(.085 + patchy * (.26 * (1.0 - dryness) + .25 * soaked) + .38 * uWetness, 0.0, 1.0);
-  // Water darkens porous asphalt far more than it darkens paint or leaves.
-  albedo *= mix(1.0, mix(0.45, 0.85, max(paint, leafCover)), damp);
+  float damp = clamp(0.03 + mix(0.12, 1.0, uWetness) * (0.26 * (1.0 - dryness) + 0.25 * soaked) + 0.38 * uWetness, 0.0, 1.0);
+  // Water darkens porous asphalt far more than it darkens paint.
+  albedo *= mix(1.0, mix(concrete ? 0.56 : 0.45, 0.85, paint), damp);
   albedo *= mix(1.0, 0.7, puddle);
 
-  // Dry asphalt is rough; a water film fills its texture only partly (the aggregate still pokes
-  // through), so damp asphalt stays fairly rough and blurs what it reflects. Only standing water
-  // is a mirror.
-  float dryRoughness = clamp(0.82 + 0.1 * grain - 0.12 * tracks - 0.1 * paint + 0.08 * leafCover - 0.2 * sealedCracks, 0.4, 1.0);
-  float roughness = mix(dryRoughness, 0.26 + 0.08 * grain, damp);
+  // A water film fills the texture only partly (the aggregate still pokes through), so a damp road
+  // stays fairly rough and blurs what it reflects. Only standing water is a mirror.
+  float roughness = mix(p.roughness - 0.25 * p.stone, 0.3 - 0.1 * p.stone, damp);
   // Falling rain keeps standing water moving, so it smears the lights it reflects a little.
   roughness = clamp(mix(roughness, 0.015 + 0.03 * uRain, puddle), 0.015, 1.0);
 
   // --- Normal ---------------------------------------------------------------------------------
-  float bumpFade = 1.0 - smoothstep(0.1, 0.4, footprint * 2.0);
-  // Kept shallow: with a sun this low, steep micro-normals would turn the grain into noisy lighting.
-  // Standing water is calm and flat: no ripples, so puddles hold a clean image.
-  vec2 bumpGrad = valueNoiseGrad(world * 2.0).yz * 2.0 * 0.035 + valueNoiseGrad(world * 9.0).yz * 9.0 * 0.005;
-  vec2 asphaltGrain = texture2D(uAsphaltNormal,world*.31).rg*2.-1.;
-  vec2 slope = (bumpGrad*(freeway ? .3 : .72) + .14*asphaltGrain) * bumpFade * (1.0-puddle);
+  // Standing water is calm and flat: no texture, so puddles hold a clean image.
+  vec2 slope = p.slope * 0.42 * (1.0 - puddle) * (1.0 - 0.5 * damp);
   // Rain: every drop rings the water film. Sub-pixel in the distance, where the rougher water
   // above stands in for it; none under a tunnel roof.
   if (uRain > 0.0) {
@@ -399,15 +282,15 @@ void main() {
   vec3 glint = uSunColor * (distribution * visibility * sunFresnel * NdotL * shadow);
   glint = compressHighlights(glint, 0.055, 0.24) * (1.0 - 0.83 * uNight);
 
-  vec3 diffuse = shadeDiffuse(albedo, n, vWorldPos, 1.0 - 0.3 * cracks);
+  vec3 diffuse = shadeDiffuse(albedo, n, vWorldPos, 1.0 - 0.3 * p.joints);
   vec3 color = diffuse * (1.0 - reflectWeight) + reflection * reflectWeight + glint;
 
   // Rain lays an unbroken film, which draws the lamps out into long, sharp streaks.
   float streakRoughness = mix(.42, .26, max(damp, puddle)) - .08 * uRain;
-  float insideTunnel = freeway && uPass == PASS_MAIN ? 1.0 - tunnelSkyVisibility(vWorldPos) : 0.0;
+  float insideTunnel = uPass == PASS_MAIN ? 1.0 - tunnelSkyVisibility(vWorldPos) : 0.0;
   if (insideTunnel > 0.0) {
     vec3 strips = vec3(STRIP_SPACING, uTunnelLampLateral, 6.0);
-    color += lampStreaks(strips, uTunnelLampColor * .55, n, viewDir, along, across, streakRoughness, f0) * insideTunnel * (1.-.7*leafCover);
+    color += lampStreaks(strips, uTunnelLampColor * .55, n, viewDir, along, across, streakRoughness, f0) * insideTunnel;
   }
   if (uNight > 0.0) {
     // Pools under the two rows of lamps and the two dipped beams in chassis space.
@@ -416,15 +299,13 @@ void main() {
     vec2 lampOffset = vec2((mod(along+28.,56.)-28.) / 13., (absAcross-8.) / 5.5);
     float pool = exp(-dot(lampOffset,lampOffset))*(.72+.28*valueNoise(vec2(along*.071,across*.12)));
     // Street lamps stop at a tunnel portal; the tunnel's own rows are in the diffuse light.
-    float street = float(freeway)*tunnelSkyVisibility(vWorldPos);
+    float street = tunnelSkyVisibility(vWorldPos);
     // A wet road throws the dipped beams forward, away from the driver, so their pool looks dimmer.
     vec3 light = vec3(1.6,1.72,1.86)*beam*(1.-.35*uRain) + LAMP_COLOR*2.4*pool*street;
-    // Retroreflective studs between lane stripes catch the dipped beams.
-    float studs = stripe(abs(laneOffset),1.85,.087,acrossFootprint)
-      * stripe(dashPhase,6.4,.115,alongFootprint)*(1.-step(8.5,absAcross));
+    // The markers throw the dipped beams straight back.
     color += vec3(.84,.89,.96)*studs*beam*2.2*uNight;
     color += uNight*(albedo*light + light*.021*(.12 + .88*(1.-roughness))*(.25 + .75*puddle));
-    if (freeway && uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), LAMP_COLOR, n, viewDir, along, across, streakRoughness, f0) * uNight * street * (1. + 1.5 * uRain) * (1.-.7*leafCover);
+    if (uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), LAMP_COLOR, n, viewDir, along, across, streakRoughness, f0) * uNight * street * (1. + 1.5 * uRain);
   }
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);
@@ -444,6 +325,7 @@ function buildRibbonGeometry(track, start, stop) {
   const uvs = new Float32Array(rings * columns * 2);
   const normals = new Float32Array(rings * columns * 3);
   const travel = new Float32Array(rings * columns * 2);
+  const build = new Float32Array(rings * columns * 2);
   const step = length / count;
 
   for (let r = 0; r < rings; r++) {
@@ -475,6 +357,8 @@ function buildRibbonGeometry(track, start, stop) {
       normals[k * 3 + 2] = nz;
       travel[k * 2] = tx;
       travel[k * 2 + 1] = tz;
+      build[k * 2] = Number(isConcreteAt(((start + r) % count) * step));
+      build[k * 2 + 1] = Number(heights[i] > DECK_HEIGHT);
       uvs[k * 2] = u;
       uvs[k * 2 + 1] = (start + r) * step;
     }
@@ -502,6 +386,7 @@ function buildRibbonGeometry(track, start, stop) {
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geometry.setAttribute('travel', new THREE.BufferAttribute(travel, 2));
+  geometry.setAttribute('build', new THREE.BufferAttribute(build, 2));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeBoundingSphere();
@@ -516,13 +401,9 @@ function buildRibbonGeometry(track, start, stop) {
 export function createRoad({ track = createTrack() } = {}) {
   const { length } = track;
 
-  const surface = surfaceTexture('asphalt.jpg');
-  const asphaltNormal = surfaceTexture('asphalt-normal.jpg');
-  asphaltNormal.colorSpace = THREE.NoColorSpace;
   const material = new THREE.ShaderMaterial({
     uniforms: withShared({
-      uAsphalt: { value: surface },
-      uAsphaltNormal: { value: asphaltNormal },
+      ...pavementUniforms(),
       uMirrorMap: { value: null },
       uMirrorMatrix: { value: new THREE.Matrix4() },
       uMirrorEnabled: { value: 0 },
