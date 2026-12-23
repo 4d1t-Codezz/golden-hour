@@ -16,12 +16,8 @@ const FAR_MIN_TRIANGLES = 60;
 
 const models = [
   'concrete-overpass',
-  'office-tower',
-  'apartment-block',
-  'mixed-tenant-block',
   'plane-tree',
   'ginkgo-tree',
-  'helsinki',
 ];
 
 const vertexShader = `
@@ -38,7 +34,7 @@ const fragmentShader = `
 ${LIGHTING_GLSL}
 uniform sampler2D albedoMap, normalMap, emissionMap;
 uniform vec3 baseColor, emission;
-uniform float alphaCutoff, aerial, vegetation;
+uniform float alphaCutoff, vegetation;
 varying vec3 world, worldNormal;
 varying vec2 assetUv;
 void main() {
@@ -65,7 +61,6 @@ void main() {
   vec3 local = vec3(.21,.13,.064) * (.31 + .69 * pools) * uNight;
   vec3 color = shadeDiffuse(albedo, normal, world, .91);
   color += albedo * local * (1. - vegetation * .52) * (1. - smoothstep(15., 34., world.y));
-  color = mix(color, albedo * mix(vec3(.87,.85,.81), vec3(.038,.048,.062), uNight), aerial*.94);
   vec3 lamps = emission;
   #ifdef EMISSION
     lamps *= texture2D(emissionMap, assetUv).rgb;
@@ -91,7 +86,6 @@ function materialFor(source, name) {
       baseColor: { value: source.color ?? new THREE.Color(1, 1, 1) },
       emission: { value: (source.emissive ?? new THREE.Color(0)).clone().multiplyScalar(source.emissiveIntensity ?? 1) },
       alphaCutoff: { value: source.alphaTest || 0.01 },
-      aerial: { value: Number(name === 'helsinki') },
       vegetation: { value: Number(name.endsWith('-tree')) },
     }),
   });
@@ -138,24 +132,6 @@ export function freewayModels(track, assets, crossings) {
     place('concrete-overpass', station, -13.4, track.roadHeightAt(station) + 0.62, 0.04 * Math.sin(station), 3.35, 1.07, 1.05);
   }
 
-  // Existing textured buildings provide close detail. The distant city still
-  // follows the surveyed Houston footprint and height data.
-  for (const [station, lateral, yaw, name, scale] of [
-    [13120, 64, -0.31, 'mixed-tenant-block', 1.12],
-    [13158, -60, 0.45, 'apartment-block', 1.08],
-    [13280, 97, -0.24, 'office-tower', 1.24],
-    [13378, -86, 0.1, 'office-tower', 0.96],
-    [13468, 211, -0.28, 'helsinki', 1.05],
-    [13423, 91, 0.2, 'apartment-block', 0.78],
-    [13508, 95, -0.17, 'mixed-tenant-block', 1.04],
-    [13564, 113, 0.34, 'apartment-block', 0.98],
-    [13612, -80, -0.16, 'apartment-block', 1.05],
-    [13960, 97, 0.4, 'office-tower', 1.37],
-    [14360, -60, 1.3, 'mixed-tenant-block', 1.3],
-    [15060, 78, -0.4, 'apartment-block', 1.1],
-  ])
-    place(name, station, lateral, name === 'helsinki' ? -2.8 : -0.12, yaw, scale);
-
   let seed = 1451;
   function random() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -198,7 +174,7 @@ export function freewayModels(track, assets, crossings) {
     for (const mesh of instancedParts(name, prototypes.get(name), matrices)) {
       mesh.layers.enable(LAYER.MIRROR);
       mesh.layers.enable(LAYER.PROBE);
-      if (name !== 'helsinki') mesh.layers.enable(LAYER.SHADOW_CASTER);
+      mesh.layers.enable(LAYER.SHADOW_CASTER);
       group.add(mesh);
     }
   }
