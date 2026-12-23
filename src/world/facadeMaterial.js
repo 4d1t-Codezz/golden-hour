@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
+import { SIGN_ALBEDO } from './citySigns.js';
 import { DETAIL_RANGE, SURFACE_METRES } from './facadeSurfaces.js';
 import { CELL_RANGE } from './facadeGeometry.js';
 import { CAR_PART, CAR_PART_SPAN, FINISH, RECORD_TEXELS, RECORD_TEXTURE_WIDTH } from './facadeRecords.js';
@@ -300,6 +301,9 @@ void main() {
     // Rain carries dirt down the wall in narrow runs.
     float runs = valueNoise(vec2(metres.x * 2.7 + rRoom.x, metres.y * 0.16));
     albedo *= 1.0 - near * soil * 0.28 * smoothstep(0.45, 0.95, runs);
+    // It also splashes earth on to the foot.
+    float splash = 1.0 - smoothstep(0.0, 0.5 + 0.9 * valueNoise(vec2(metres.x * 1.4 + rRoom.x, 5.0)), vWorld.y);
+    albedo *= mix(vec3(1.0), vec3(0.74, 0.66, 0.56), near * soil * splash);
   }
   albedo *= mix(1.0, 0.62 + 0.38 * foot, soil);
 
@@ -372,8 +376,9 @@ void main() {
     float bayTone = hash21(floor(vCell) + rRoom.x + 11.0);
     albedo *= 1.0 + (0.06 + 0.1 * rWear.x) * (bayTone - 0.5) * (1.0 - cellFade);
     if (rWear.x > 0.0) {
-      float joint = max(seam(vCell.x, w.x, vCellSize.x, 0.035), seam(vCell.y, w.y, vCellSize.y, 0.035));
-      albedo *= 1.0 - 0.6 * joint * rWear.x;
+      float gap = 0.035 * max(rWear.x, 1.0);
+      float joint = max(seam(vCell.x, w.x, vCellSize.x, gap), seam(vCell.y, w.y, vCellSize.y, gap));
+      albedo *= 1.0 - min(0.6 * rWear.x, 0.75) * joint;
     }
     if (near > 0.0 && soil > 0.0 && lo.y > 0.02) {
       // Runs start under each sill, where the rain drips off the glass.
@@ -495,7 +500,7 @@ void main() {
   } else if (finish == ${FINISH.SIGN}) {
     // Lit from inside at night; the wall shows between loose letters. Cells are texture coordinates.
     vec4 ink = texture2D(uSigns, vCell, texelBias());
-    vec3 face = mix(rWall.rgb, ink.rgb * 0.62, ink.a);
+    vec3 face = mix(rWall.rgb, ink.rgb * ${SIGN_ALBEDO}, ink.a);
     color = shadeDiffuse(face, n, vWorld, 0.95) + ink.rgb * ink.a * uNight * rWear.w;
   } else {
     float polish = rFrame.a;

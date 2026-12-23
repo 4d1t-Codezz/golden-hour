@@ -55,7 +55,7 @@ for species, views in VIEWS.items():
         cover = color[..., 3:]
         occlusion = np.clip(data[..., 2:3] / max(1e-6, np.percentile(data[..., 2][cover[..., 0] > 0.5], 90)), 0, 1)
         # Darkening in display space, which is what the picture is stored in.
-        dark = (0.3 + 0.7 * occlusion) ** (1 / 2.2)
+        dark = (0.15 + 0.85 * occlusion) ** (1 / 2.2)
         at = np.s_[slot // COLUMNS * SIZE:(slot // COLUMNS + 1) * SIZE, slot % COLUMNS * SIZE:(slot % COLUMNS + 1) * SIZE]
         color_atlas[at] = spread(color[..., :3] * dark * cover, cover)
         shape_atlas[at] = np.concatenate([spread(data[..., :2] * cover, cover), cover], 2)

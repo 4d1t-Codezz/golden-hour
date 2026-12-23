@@ -107,6 +107,53 @@ test('every downloaded car stands on its own four wheels, lit and glazed', async
   }
 });
 
+test('every car wears one rear number plate, readable from behind and in front of its panel', async () => {
+  const { car } = await loadGarage();
+  const PLATE = 22;
+  const back = new THREE.Vector3(0, 0, -1);
+  const [a, b, c, normal] = Array.from({ length: 4 }, () => new THREE.Vector3());
+  for (const id of Object.keys(CAR_MODELS)) {
+    await car.setModel(id);
+    car.group.updateMatrixWorld(true);
+    const face = new THREE.Box3();
+    let triangles = 0;
+    for (const { geometry } of shown(car.group).filter((mesh) => mesh.material.name === 'carTrim')) {
+      const { aPart, position, uv } = geometry.attributes;
+      for (let i = 0; i < geometry.index.count; i += 3) {
+        const corners = [0, 1, 2].map((k) => geometry.index.getX(i + k));
+        if (aPart.getX(corners[0]) !== PLATE) continue;
+        [a, b, c].forEach((point, k) => point.fromBufferAttribute(position, corners[k]));
+        THREE.Triangle.getNormal(a, b, c, normal);
+        if (normal.dot(back) < 0.9) continue;
+        triangles++;
+        [a, b, c].forEach((point) => face.expandByPoint(point));
+        // Seen from behind, the car's left (+x) is on the left: that is where the text starts.
+        for (const [p, q] of [[0, 1], [1, 2], [2, 0]]) {
+          const across = position.getX(corners[q]) - position.getX(corners[p]);
+          const up = position.getY(corners[q]) - position.getY(corners[p]);
+          const u = uv.getX(corners[q]) - uv.getX(corners[p]);
+          const v = uv.getY(corners[q]) - uv.getY(corners[p]);
+          assert.ok(Math.abs(across) < 1e-4 ? Math.abs(u) < 1e-4 : u * across < 0, `${id} plate is mirrored`);
+          assert.ok(Math.abs(up) < 1e-4 ? Math.abs(v) < 1e-4 : v * up > 0, `${id} plate is upside down`);
+        }
+      }
+    }
+    assert.equal(triangles, 2, `${id} has one plate`);
+    const size = face.getSize(new THREE.Vector3());
+    const middle = face.getCenter(new THREE.Vector3());
+    assert.ok(Math.abs(middle.x) < 0.01 && middle.y > 0.35 && middle.y < 0.9 && middle.z < -1.9, `${id} plate at ${middle.toArray()}`);
+    assert.ok(size.x > 0.3 && size.x < 0.53 && size.y > 0.09 && size.y < 0.16, `${id} plate measures ${size.toArray()}`);
+
+    // Looking forward from behind the car, the plate is what is seen first.
+    for (const [x, y] of [[0, 0], [-0.48, -0.45], [0.48, -0.45], [-0.48, 0.45], [0.48, 0.45]]) {
+      const from = new THREE.Vector3(middle.x + x * size.x, middle.y + y * size.y, -5);
+      const [hit] = new THREE.Raycaster(from, new THREE.Vector3(0, 0, 1)).intersectObjects(shown(car.group), false);
+      assert.equal(hit.object.geometry.attributes.aPart.getX(hit.face.a), PLATE, `${id} plate is covered at ${x}, ${y}`);
+      assert.equal(hit.object.material.name, 'carTrim', id);
+    }
+  }
+});
+
 test('a wheel rolls once per its own circumference and the front pair steers', async () => {
   const { car } = await loadGarage();
   await car.setModel('svj');

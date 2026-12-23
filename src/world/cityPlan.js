@@ -159,6 +159,7 @@ function surveyed(track, { footprints, crossings, ramps }) {
     const reach = Math.hypot(bounds.width, bounds.depth) / 2;
     const at = track.project(...centre);
     let distance = at.distance;
+    let room = Infinity;
     if (at.distance < reach + 60) {
       const corners = ring.flatMap(([x, z], i) => {
         const [nextX, nextZ] = ring[(i + 1) % ring.length];
@@ -169,6 +170,7 @@ function surveyed(track, { footprints, crossings, ramps }) {
       const underStreet = ({ s, distance: away }) => away < STREET_REACH && crossings.some((station) => Math.abs(station - s) < streetClearance(away));
       if (corners.some(underStreet)) continue;
       distance = Math.min(...corners.map((corner) => corner.distance));
+      room = Math.min(...corners.map((corner) => corner.distance - kerbAt(corner.s, Math.sign(corner.lateral))));
     }
     if (nearAny(ramps, ring, RAMP_CLEARANCE)) continue;
     const random = sceneryRandom(id * 31 + 5);
@@ -185,21 +187,22 @@ function surveyed(track, { footprints, crossings, ramps }) {
       seed: id,
       look,
       near: distance < NEAR_DISTANCE,
+      room,
       front: [(road.x - centre[0]) / away, (road.z - centre[1]) / away],
     });
   }
   return sites;
 }
 
-/** Paved ground round a building, as far out as the streets allow; nothing where there is no room. */
+/** Ground that belongs to a building, `margin` metres wider than it and as far out as the streets allow; nothing where there is no room. */
 function yardRound({ ring, look, seed }, track) {
   if (look === 'house') return null;
   const [cx, cz] = centroid(ring);
   const reach = Math.max(...ring.map(([x, z]) => Math.hypot(x - cx, z - cz)));
   const { width, depth, along, centre } = boundingRectangle(ring);
   for (const margin of [18, 11, 5]) {
-    const yard = rectangle(centre, along, width + margin * (1 + (seed % 3) * 0.4), depth + margin * 1.3);
-    if (reach > 300 || yard.every(([x, z]) => { const at = track.project(x, z); return at.distance > kerbAt(at.s, Math.sign(at.lateral)) + 0.5; })) return yard;
+    const yard = { centre, along, width: width + margin * (1 + (seed % 3) * 0.4), depth: depth + margin * 1.3, margin };
+    if (reach > 300 || rectangle(centre, along, yard.width, yard.depth).every(([x, z]) => { const at = track.project(x, z); return at.distance > kerbAt(at.s, Math.sign(at.lateral)) + 0.5; })) return yard;
   }
   return null;
 }
@@ -207,7 +210,7 @@ function yardRound({ ring, look, seed }, track) {
 /**
  * Plans the whole city: `sites` to build on, and `lots`, the paved ground with parked cars and
  * signs in front of the new plots that fill the gaps along the freeway. `isBuilt(x, z)` tells
- * whoever plants trees where a building or a lot stands.
+ * whoever plants trees where a building or a lot stands, and `isFree(ring)` whether none does within an outline.
  *
  * @param {{ footprints: Array, crossings: number[], ramps: Array<[number, number]> }} given
  *   crossings: stations of the bridges over the freeway; ramps: points along the flyovers.
@@ -303,7 +306,7 @@ export function planCity(track, { footprints, crossings, ramps }) {
             seed: Math.round(s * 11 + lateral) + (side > 0 ? 5 : 2),
             near: lateral - depth < NEAR_DISTANCE,
             front: [along[1] * side, -along[0] * side],
-            yard: plaza,
+            yard: { centre: [pose.x, pose.z], along, width: width + 14, depth: depth + 14, margin: 14 },
           });
         }
       }
@@ -337,5 +340,5 @@ export function planCity(track, { footprints, crossings, ramps }) {
       }
     }
   }
-  return { sites, lots, isBuilt: (x, z) => built.holds(x, z) };
+  return { sites, lots, isBuilt: (x, z) => built.holds(x, z), isFree: (ring) => built.isFree(ring) };
 }
