@@ -5,11 +5,14 @@ import { createFreewayGround } from '../src/world/freewayGround.js';
 import { buildFreewaySides } from '../src/world/freewayStructures.js';
 import { tunnelNear } from '../src/world/freewayTunnels.js';
 import { planSigns } from '../src/world/highwaySigns.js';
+import { planMasts } from '../src/world/masts.js';
 import { exitWidthAt } from '../src/world/houstonExits.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
 import { buildFlyovers, buildOverpass } from '../src/world/overpasses.js';
 import { createRoadsideKit } from '../src/world/roadsideKit.js';
-import { PARTS } from '../src/world/roadsideParts.js';
+import { FINISH, PARTS } from '../src/world/roadsideParts.js';
+import { ONCOMING, frontageAt } from '../src/world/sideRoads.js';
+import { buildUtilityLines, planUtilityLines } from '../src/world/utilityLines.js';
 
 const track = createHoustonTrack();
 const HALF_ROAD = 10.6;
@@ -76,6 +79,59 @@ test('bridges span the road and its ramps with room for trucks', () => {
   }
   buildFlyovers(track, kit, track.sections[1].start - 760);
   assertRoadClear(kit);
+});
+
+test('utility lines stand beside the frontage road and hang above it', () => {
+  const crossings = [440, 1170, 9200];
+  const interchanges = [15961];
+  const lines = planUtilityLines(track, crossings, interchanges);
+  assert.ok(lines.length > 5);
+  for (const s of lines.flat()) {
+    assert.ok(!tunnelNear(s, 20) && crossings.every((station) => Math.abs(station - s) > 20), `a pole at ${s} is in the way`);
+    assert.ok(Math.abs(s - interchanges[0]) > 300, `a pole at ${s} is below the interchange`);
+  }
+  const kit = createRoadsideKit();
+  const underWires = buildUtilityLines(track, kit, crossings, interchanges);
+  for (const { name, point } of vertices(kit)) {
+    const { s, lateral } = track.project(point.x, point.z);
+    if (point.y < 6) assert.ok(lateral > frontageAt(s)[1], `${name} stands in the frontage road at ${s.toFixed(0)}`);
+  }
+  const [s] = lines[2];
+  const pole = track.lanePose(s, frontageAt(s)[1] + 3);
+  const median = track.lanePose(s, ONCOMING[1]);
+  assert.ok(underWires(pole.x, pole.z) && !underWires(median.x, median.z));
+});
+
+test('thin pipes can be widened along their normals without tearing', () => {
+  for (const [name, { create }] of Object.entries(PARTS)) {
+    const { position, normal, finish } = create().attributes;
+    const normals = new Map();
+    for (let i = 0; i < position.count; i++) {
+      if (finish.getX(i) !== FINISH.PIPE) continue;
+      const key = [position.getX(i), position.getY(i), position.getZ(i)].map((v) => v.toFixed(4)).join();
+      const here = new THREE.Vector3().fromBufferAttribute(normal, i);
+      const first = normals.get(key) ?? here;
+      normals.set(key, first);
+      assert.ok(first.dot(here) > 0.99, `${name} has a creased edge`);
+    }
+  }
+});
+
+test('masts stand on open ground, clear of every road, ramp and building', () => {
+  const interchanges = [4161, 15961];
+  const ramps = [[0, 0]];
+  const beside = track.lanePose(interchanges[0], 17.5);
+  ramps.push([beside.x, beside.z]);
+  const masts = planMasts(track, interchanges, ramps, () => false);
+  assert.ok(masts.some(({ part }) => part === 'highMast') && masts.some(({ part }) => part === 'cellTower'));
+  for (const { x, z } of masts) {
+    const { s, lateral } = track.project(x, z);
+    assert.ok(lateral > HALF_ROAD + exitWidthAt(s) + 3 || lateral < ONCOMING[0] - 3, `a mast in the road at ${s.toFixed(0)}`);
+    const [near, far] = frontageAt(s);
+    assert.ok(lateral < near - 1.5 || lateral > far + 1.5, `a mast in the frontage road at ${s.toFixed(0)}`);
+    for (const [rampX, rampZ] of ramps) assert.ok(Math.hypot(rampX - x, rampZ - z) > 11, `a mast through a ramp at ${s.toFixed(0)}`);
+  }
+  assert.deepEqual(planMasts(track, interchanges, ramps, () => true), []);
 });
 
 test('sign bridges keep clear of tunnels and bridges, and their signs never overlap', () => {

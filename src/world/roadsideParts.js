@@ -7,11 +7,13 @@ export const FINISH = Object.freeze({ CONCRETE: 0, STEEL: 1, REFLECTOR: 2, LENS:
 /** Edges flatter than this are rounded, sharper ones stay creased. */
 const CREASE = 0.7;
 
-function finished(geometry, finish, smooth = false) {
+function finished(geometry, finish, smooth = false, thickness = 0) {
   let g = geometry.index ? geometry.toNonIndexed() : geometry;
   g.deleteAttribute('uv');
   if (smooth) g = toCreasedNormals(g, CREASE);
-  g.setAttribute('finish', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(finish), 1));
+  const { count } = g.attributes.position;
+  g.setAttribute('finish', new THREE.Float32BufferAttribute(new Float32Array(count).fill(finish), 1));
+  g.setAttribute('thickness', new THREE.Float32BufferAttribute(new Float32Array(count).fill(thickness), 1));
   return g;
 }
 
@@ -43,6 +45,9 @@ export function run(outline, length, finish, { open = false, caps = !open, smoot
   geometry.computeVertexNormals();
   return finished(geometry, finish, smooth);
 }
+
+/** Round part of the given radius, with normals pointing straight out: far away the shader widens it along them. */
+const pipe = (geometry, radius) => finished(geometry, FINISH.PIPE, false, radius);
 
 function box([w, h, d], [x, y, z], finish) {
   return finished(new THREE.BoxGeometry(w, h, d).translate(x, y, z), finish);
@@ -80,14 +85,61 @@ function lampPost(reach) {
   const path = new THREE.CatmullRomCurve3([[0, 10.6, 0], [-0.12, 11.3, 0], [-reach * 0.45, 11.85, 0], [-reach + 0.3, 11.98, 0]].map((p) => new THREE.Vector3(...p)));
   const head = run([[-0.44, 0.02], [-0.4, -0.05], [0.36, -0.06], [0.44, 0], [0.4, 0.07], [-0.36, 0.09]], 0.32, FINISH.STEEL);
   return mergeGeometries([
-    finished(new THREE.CylinderGeometry(0.07, 0.125, 10.9, 10, 1, true).translate(0, 5.45, 0), FINISH.PIPE, true),
-    finished(new THREE.TubeGeometry(path, 9, 0.048, 7), FINISH.PIPE, true),
+    pipe(new THREE.CylinderGeometry(0.07, 0.125, 10.9, 10, 1, true).translate(0, 5.45, 0), 0.1),
+    pipe(new THREE.TubeGeometry(path, 9, 0.048, 7), 0.048),
     head.translate(-reach, 11.95, 0),
     box([0.62, 0.03, 0.24], [-reach - 0.02, 11.885, 0], FINISH.LENS),
     box([0.34, 0.5, 0.34], [0, 0.25, 0], FINISH.STEEL),
     finished(new THREE.CylinderGeometry(0.33, 0.33, 0.7, 12).translate(0, -0.3, 0), FINISH.CONCRETE, true),
   ]);
 }
+
+/** Wooden pole with a crossarm for three wires, 11 m tall; the arm lies along x. */
+function utilityPole() {
+  const insulator = (x) => finished(new THREE.CylinderGeometry(0.035, 0.055, 0.2, 6).translate(x, 10.87, 0.1), FINISH.CONCRETE, true);
+  return mergeGeometries([
+    finished(new THREE.CylinderGeometry(0.11, 0.17, 11.6, 8).translate(0, 5.3, 0), FINISH.CONCRETE, true),
+    box([2.5, 0.13, 0.1], [0, 10.7, 0.15], FINISH.CONCRETE),
+    ...[-1.1, 0.35, 1.1].map(insulator),
+  ]);
+}
+
+/** Transformer hanging on a utility pole. */
+function transformer() {
+  const can = (radius, height, y, x = 0.42) => finished(new THREE.CylinderGeometry(radius, radius, height, 12).translate(x, y, 0), FINISH.STEEL, true);
+  return mergeGeometries([can(0.25, 0.85, 8.6), can(0.28, 0.05, 9.04), can(0.035, 0.24, 9.18, 0.32), can(0.035, 0.24, 9.18, 0.52)]);
+}
+
+/** Lighting mast of an interchange: a 36 m pole with a ring of eight floodlights at its top. */
+export const HIGH_MAST_HEIGHT = 36;
+function highMast() {
+  const parts = [
+    pipe(new THREE.CylinderGeometry(0.13, 0.36, HIGH_MAST_HEIGHT, 12, 1, true).translate(0, HIGH_MAST_HEIGHT / 2, 0), 0.24),
+    pipe(new THREE.TorusGeometry(1.05, 0.05, 6, 20).rotateX(Math.PI / 2).translate(0, HIGH_MAST_HEIGHT - 0.5, 0), 0.05),
+    finished(new THREE.CylinderGeometry(0.5, 0.55, 0.9, 12).translate(0, 0, 0), FINISH.CONCRETE, true),
+  ];
+  for (let i = 0; i < 8; i++) {
+    const place = (geometry) => geometry.rotateY((i * Math.PI) / 4);
+    parts.push(place(box([0.62, 0.3, 0.42], [1.35, HIGH_MAST_HEIGHT - 0.62, 0], FINISH.STEEL)), place(box([0.5, 0.03, 0.34], [1.35, HIGH_MAST_HEIGHT - 0.79, 0], FINISH.LENS)));
+  }
+  return mergeGeometries(parts);
+}
+
+/** Mobile phone tower: a 33 m pole with three faces of antennas around a triangular platform. */
+function cellTower() {
+  const parts = [finished(new THREE.CylinderGeometry(0.28, 0.6, 33.5, 14).translate(0, 16.45, 0), FINISH.STEEL, true)];
+  for (const height of [32, 28.6]) {
+    for (let side = 0; side < 3; side++) {
+      const place = (geometry) => geometry.rotateY((side * Math.PI * 2) / 3);
+      parts.push(place(box([0.12, 0.14, 3.7], [1.35, height - 0.9, 0], FINISH.STEEL)), place(box([1.3, 0.1, 0.12], [0.75, height - 0.9, 0], FINISH.STEEL)));
+      for (const z of [-1.6, -0.55, 0.55, 1.6]) parts.push(place(box([0.16, 2.2, 0.34], [1.5, height, z], FINISH.STEEL)));
+    }
+  }
+  return mergeGeometries(parts);
+}
+
+/** Bar one metre long along z and one in radius; `sides` around it. */
+const bar = (sides) => pipe(new THREE.CylinderGeometry(1, 1, 1, sides, 1, true).rotateX(Math.PI / 2), 1);
 
 /** Prestressed girder, one metre long: the road's own weight sits on a wide bottom flange. */
 function girder() {
@@ -131,7 +183,12 @@ export const PARTS = Object.freeze({
   lampPost: { create: () => lampPost(LAMP_REACH), reach: 2000 },
   reflector: { create: () => box([0.02, 0.1, 0.1], [0, 0, 0], FINISH.REFLECTOR), reach: 420, small: true },
   lens: { create: () => box([1, 1, 1], [0, 0, 0], FINISH.LENS), reach: 1200 },
-  tube: { create: () => finished(new THREE.CylinderGeometry(1, 1, 1, 8, 1, true).rotateX(Math.PI / 2), FINISH.PIPE, true), reach: 1600 },
+  tube: { create: () => bar(8), reach: 1600 },
+  wire: { create: () => bar(4), reach: 520, small: true },
+  utilityPole: { create: utilityPole, reach: 1100 },
+  transformer: { create: transformer, reach: 600, small: true },
+  highMast: { create: highMast, reach: 2600 },
+  cellTower: { create: cellTower, reach: 2600 },
   plate: { create: () => box([1, 1, 1], [0, 0, 0], FINISH.STEEL), reach: 1600 },
   column: { create: () => finished(new THREE.CylinderGeometry(0.5, 0.5, 1, 18, 1, true).translate(0, 0.5, 0), FINISH.CONCRETE, true), reach: 3000 },
   girder: { create: girder, reach: 3000 },

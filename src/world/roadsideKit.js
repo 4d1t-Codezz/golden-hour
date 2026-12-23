@@ -18,6 +18,8 @@ const float SCREEN_HEIGHT = 1100.0;
 // that cross it), which way it points along it (1, -1, or 0 if across), and metres right of the
 // centre line, counted as if no ramp pushed the lamps outward.
 attribute vec3 station;
+// Radius of a pipe in the part's own units.
+attribute float thickness;
 varying vec3 vWorld, vNormal, vTint;
 // The part's own frame, unturned: metres across it, above its foot and along it.
 varying vec3 vLocal, vLocalNormal;
@@ -34,10 +36,9 @@ void main() {
   vNormal = normalize(mat3(placed) * (normal / (scale * scale)));
   vCover = 1.0;
   if (finish == ${FINISH.PIPE.toFixed(1)} && uPass != 2) {
-    // A pipe thinner than a pixel breaks into flickering dashes. It is drawn one pixel wide instead
-    // and blended with the sky by as much as it was widened. Pipes scaled to size say how thick
-    // they are; lamp posts are built to scale.
-    float radius = scale.x < 0.9 ? scale.x : 0.06;
+    // A pipe thinner than a pixel breaks into flickering dashes. It is drawn one pixel wide instead,
+    // and the fragment shader leaves out as much of it as it was widened.
+    float radius = thickness * scale.x;
     float pixel = 2.0 * distance(world.xyz, cameraPosition) / (projectionMatrix[1][1] * SCREEN_HEIGHT);
     float widened = max(radius, 0.6 * pixel);
     world.xyz += vNormal * (widened - radius);
@@ -74,6 +75,8 @@ float seams(float x, float period, float halfWidth, float pixel) {
 
 void main() {
   if (uPass == PASS_SHADOW) { gl_FragColor = vec4(1.0); return; }
+  // What lies behind a widened pipe shows through; TAA averages the pattern out.
+  if (vCover < interleavedGradientNoise(gl_FragCoord.xy + uTime * 61.0)) discard;
   int finish = int(vFinish + 0.5);
   vec3 n = normalize(vNormal);
   vec3 view = normalize(cameraPosition - vWorld);
@@ -136,7 +139,7 @@ void main() {
     // Bridges hang above the lamps' beams; what reaches them comes off the road and their own lights.
     lit += color * (vStation < 0.0 ? STREET_LAMP_COLOR * 0.16 * uNight : streetLight(vRoad, normalize(vRoadNormal), 0.0));
   }
-  gl_FragColor = finalColor(mix(hazeColor(-view), applyFog(lit, vWorld), max(vCover, 0.3)), TAG_WORLD);
+  gl_FragColor = finalColor(applyFog(lit, vWorld), TAG_WORLD);
 }`;
 
 /**
@@ -166,14 +169,14 @@ export function createRoadsideKit() {
   }
 
   /** A round bar from one point to another. */
-  function bar(from, to, radius, { station = -1, color = 0x8d9194 } = {}) {
+  function bar(from, to, radius, { part = 'tube', station = -1, color = 0x8d9194 } = {}) {
     const direction = new THREE.Vector3().subVectors(to, from);
     const length = direction.length();
     position.addVectors(from, to).multiplyScalar(0.5);
     matrix.lookAt(direction, new THREE.Vector3(), Math.abs(direction.y) > length * 0.99 ? new THREE.Vector3(1, 0, 0) : UP);
     quaternion.setFromRotationMatrix(matrix);
     size.set(radius, radius, length);
-    push('tube', [station, 0, 0], color);
+    push(part, [station, 0, 0], color);
   }
 
   function finish() {
