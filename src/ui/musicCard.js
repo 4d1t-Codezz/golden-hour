@@ -12,6 +12,7 @@ const icon = (name) => el('span', { class: 'ui-music-icon', 'aria-hidden': 'true
 
 const SAFE_COVER = /^(https:|blob:|data:image\/)/;
 const CORNER = 26;
+const TINT_SIZE = 24;
 
 /** What to say, and what the button does, while there is no song to show. */
 function explain({ status, source }) {
@@ -29,6 +30,25 @@ function explain({ status, source }) {
 }
 
 /**
+ * The cover's colours as a soft round glow. Drawn this small, the browser blurs it by enlarging
+ * it: a CSS blur would be computed again for every frame of the game.
+ */
+function paintTint(canvas, cover) {
+  const context = canvas.getContext('2d');
+  const middle = TINT_SIZE / 2;
+  const glow = context.createRadialGradient(middle, middle, middle * 0.25, middle, middle, middle);
+  glow.addColorStop(0, '#000');
+  glow.addColorStop(1, 'transparent');
+  context.globalCompositeOperation = 'copy';
+  context.filter = 'saturate(1.7) blur(2px)';
+  context.drawImage(cover, 0, 0, TINT_SIZE, TINT_SIZE);
+  context.filter = 'none';
+  context.globalCompositeOperation = 'destination-in';
+  context.fillStyle = glow;
+  context.fillRect(0, 0, TINT_SIZE, TINT_SIZE);
+}
+
+/**
  * The now-playing card in the corner of the screen. The renderer draws the glass behind it
  * (render/glassPanel.js), at the place `glass` tells.
  */
@@ -39,7 +59,7 @@ export function createMusicCard({ player, onSource, onToast }) {
   let songKey = null;
   let rect = null;
 
-  const tint = el('img', { class: 'ui-music-tint', alt: '', 'aria-hidden': 'true' });
+  const tint = el('canvas', { class: 'ui-music-tint', width: TINT_SIZE, height: TINT_SIZE, 'aria-hidden': 'true' });
   const cover = el('img', { alt: '' });
   const coverButton = el('button', { type: 'button', class: 'ui-music-cover', 'aria-label': 'Music options', onclick: () => setOpen(!open) }, icon('note'), cover);
   const titleText = el('span');
@@ -92,12 +112,11 @@ export function createMusicCard({ player, onSource, onToast }) {
   function setCover(url) {
     const safe = SAFE_COVER.test(url ?? '') ? url : '';
     if (cover.getAttribute('src') === safe) return;
-    for (const image of [cover, tint]) {
-      image.hidden = !safe;
-      if (safe) image.src = safe;
-      else image.removeAttribute('src');
-    }
+    cover.hidden = tint.hidden = !safe;
+    if (safe) cover.src = safe;
+    else cover.removeAttribute('src');
   }
+  cover.addEventListener('load', () => paintTint(tint, cover));
   cover.addEventListener('error', () => setCover(null));
 
   function announceSong() {

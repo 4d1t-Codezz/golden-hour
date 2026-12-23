@@ -1485,11 +1485,8 @@ body:has(.ui[data-mode="driving"]) .credit { display: none; }
   top: -60px;
   width: 240px;
   height: 240px;
-  object-fit: cover;
-  filter: blur(34px) saturate(1.7);
   opacity: 0.42;
   pointer-events: none;
-  mask-image: radial-gradient(closest-side, #000 30%, transparent);
 }
 .ui-music-main {
   display: flex;
