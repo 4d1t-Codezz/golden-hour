@@ -447,6 +447,7 @@ export function createUI(options = {}) {
 
   function transition(change) {
     const before = topScreen();
+    musicCard.close();
     rememberFocus();
     change();
     const after = topScreen();
