@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createFullscreenMaterial } from './fullscreen.js';
 import { sharedUniforms } from './sharedLighting.js';
 import { VOLUMETRIC, VOLUMETRIC_UPSAMPLE_GLSL, createVolumetricLight } from './volumetrics.js';
+import { OCCLUSION, OCCLUSION_UPSAMPLE_GLSL, createAmbientOcclusion } from './ambientOcclusion.js';
 import { createAutoExposure } from './autoExposure.js';
 import { createExposureMeter } from './exposureMeter.js';
 
@@ -13,6 +14,7 @@ import { createExposureMeter } from './exposureMeter.js';
  *   4. glow: halos of three widths and the night streaks, gathered at quarter resolution, where
  *      their many taps cost a sixteenth of what they would on the canvas
  *   5. develop to the canvas: motion blur, bloom, sun shafts, sharpening, grade, vignette, grain
+ *   +  contact shading at a third of the render resolution (ambientOcclusion.js)
  *   +  meter: the frame's luminance at 64x36, for the eye adaptation (exposureMeter.js)
  *
  * Input colours are already filmic tone-mapped by finalColor() and gamma-encoded 8-bit (alpha =
@@ -149,6 +151,8 @@ uniform float uRainRush;
 varying vec2 vUv;
 ${BLOOM_ENCODING_GLSL}
 ${VOLUMETRIC_UPSAMPLE_GLSL}
+${OCCLUSION_UPSAMPLE_GLSL}
+uniform vec2 uPlanes;
 
 const int MOTION_TAPS = 8;
 const float MAX_BLUR_UV = 0.035;
@@ -362,10 +366,20 @@ void main() {
 
   vec3 linearColor = pow(col, vec3(2.2));
 
+  float depth = texture(tDepth, vUv).r;
+  if (uOcclusion > 0.0 && depth < 0.99999) {
+    // Only light from all around is blocked. How much of a finished pixel that is can be told from
+    // its brightness: what the sun, a lamp or its own light strikes is far brighter than the shade.
+    float direct = smoothstep(0.12, 0.7, luma(linearColor));
+    // The car's own model already carries its creases.
+    float share = (1.0 - 0.75 * direct) * mix(0.5, 1.0, step(0.25, source.a));
+    float away = uPlanes.x * uPlanes.y / (uPlanes.y - depth * (uPlanes.y - uPlanes.x));
+    linearColor *= mix(1.0, contactLight(vUv, away), uOcclusion * share);
+  }
+
   vec3 glow = decodeBloom(texture(tGlow, vUv).rgb);
   // Sunlight scattered by the air between the camera and the surface: the beams through the
   // canopy. Added before bloom so the brightest beams glow a little.
-  float depth = texture(tDepth, vUv).r;
   if (uVolumetricColor.r > 0.0) {
     float pixelDistance = depth >= 0.99999 ? ${(VOLUMETRIC.maxDistance * 4).toFixed(1)} : viewDistance(depth);
     linearColor += volumetricLight(vUv, pixelDistance);
@@ -477,8 +491,12 @@ export function createPost(renderer, fullscreen) {
     tVolumetric: { value: null },
     uVolumetricTexel: { value: new THREE.Vector2(1, 1) },
     uVolumetricColor: { value: new THREE.Color() },
+    tOcclusion: { value: null },
+    uOcclusion: { value: OCCLUSION.strength },
+    uPlanes: { value: new THREE.Vector2() },
   };
   const volumetrics = createVolumetricLight(renderer, fullscreen);
+  const occlusion = createAmbientOcclusion(renderer, fullscreen);
 
   const autoExposure = createAutoExposure();
   const exposureMeter = createExposureMeter(renderer, fullscreen, autoExposure);
@@ -523,6 +541,11 @@ export function createPost(renderer, fullscreen) {
       .copy(sharedUniforms.uSunColor.value)
       .multiplyScalar(beams * sharedUniforms.uExposure.value * VOLUMETRIC_STRENGTH);
 
+    if (developUniforms.uOcclusion.value > 0) {
+      developUniforms.tOcclusion.value = occlusion.render(params.depthTexture, params.camera);
+      developUniforms.uPlanes.value.set(params.camera.near, params.camera.far);
+    }
+
     developUniforms.tColor.value = params.colorTexture;
     developUniforms.tDepth.value = params.depthTexture;
     developUniforms.uInvViewProj.value.copy(params.invViewProj);
@@ -538,5 +561,13 @@ export function createPost(renderer, fullscreen) {
     fullscreen.render(renderer, developMaterial, null);
   }
 
-  return { setSize, render, autoExposure };
+  return {
+    setSize,
+    render,
+    autoExposure,
+    /** 0 switches contact shading off, together with its cost. */
+    setContactShading(strength) {
+      developUniforms.uOcclusion.value = strength;
+    },
+  };
 }

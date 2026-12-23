@@ -937,6 +937,7 @@ async function main() {
       post.render({
         colorTexture: resolved,
         depthTexture: sceneTarget.depthTexture,
+        camera,
         invViewProj,
         prevViewProj,
         sunUv,
