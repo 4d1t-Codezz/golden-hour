@@ -15,12 +15,12 @@ before(async () => {
     }
   };
   globalThis.registerProcessor = (name, processor) => {
-    if (name === 'flat-six-engine') Engine = processor;
+    if (name === 'car-engine') Engine = processor;
   };
   await import('../src/audio/engineWorklet.js');
 });
 
-const DEFAULTS = { rpm: 950, maxRpm: 9500, load: 0, throttle: 0, cut: 0, limiter: 0, overrun: 0 };
+const DEFAULTS = { rpm: 950, maxRpm: 9500, load: 0, throttle: 0, cut: 0, limiter: 0, overrun: 0, spool: 0, speed: 0 };
 
 /** params may be an object or a function of time (seconds) returning one. */
 function render(engine, seconds, params) {
@@ -220,4 +220,18 @@ test('the overrun burbles: a lifted engine fires irregular lean burns between th
     return Math.sqrt(levels.reduce((a, b) => a + (b - mean) ** 2, 0) / levels.length) / mean;
   };
   assert.ok(steadiness(0.8) > steadiness(0) * 2);
+});
+
+test('picking another car swaps the engine without a click', () => {
+  const engine = new Engine();
+  const pull = { rpm: 7800, load: 1, throttle: 1 };
+  const flatSix = render(engine, 0.6, pull).exhaust;
+  engine.port.onmessage({ data: { type: 'engine', engine: 'v12' } });
+  const v12 = render(engine, 0.6, pull).exhaust;
+  // 7800 rpm: a six fires at 390 Hz, a V12 at 780 Hz.
+  assert.ok(powerDb(flatSix, 390) > powerDb(flatSix, 780));
+  assert.ok(powerDb(v12, 780) > powerDb(v12, 390) + 3);
+  const largestStep = (signal) => signal.reduce((most, x, i) => (i ? Math.max(most, Math.abs(x - signal[i - 1])) : most), 0);
+  const across = new Float32Array([...flatSix.slice(-BLOCK), ...v12.slice(0, 4 * BLOCK)]);
+  assert.ok(largestStep(across) <= Math.max(largestStep(flatSix), largestStep(v12)));
 });

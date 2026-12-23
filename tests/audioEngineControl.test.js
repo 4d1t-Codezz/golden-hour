@@ -103,3 +103,15 @@ test('any upshift on power above the crack threshold cracks; gentle or low-rev o
   assert.equal(crackAt(CRACK_MIN_RPM - 500, 1), 0);
   assert.equal(crackAt(7000, 0.3), 0, 'a lazy part-throttle shift');
 });
+
+test('each engine cracks its upshifts from its own revs: the Corvette V8 tops out where the flat-six starts', () => {
+  const crackAt = (rpm, maxRpm, engine) => {
+    const control = createEngineControl();
+    const pull = { rpm, maxRpm, throttle: 1, load: 1, shifting: false, engine };
+    control.update(pull, 1 / 60);
+    return control.update({ ...pull, shifting: true, shiftUp: true }, 1 / 60).crack;
+  };
+  assert.equal(crackAt(5000, 9500, 'flatSix'), 0);
+  assert.ok(crackAt(5000, 6900, 'crossPlaneV8') > 0);
+  assert.equal(crackAt(6400, 6900, 'crossPlaneV8') > crackAt(5000, 6900, 'crossPlaneV8'), true);
+});

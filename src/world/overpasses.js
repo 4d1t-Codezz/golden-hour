@@ -71,9 +71,10 @@ export function buildOverpass(track, kit, station) {
   return { nameSign: at(7.08, SLAB + 0.5, -3.7), lights };
 }
 
-/** Curved ramps of the interchanges, two levels sweeping over the freeway on single piers. */
+/** Curved ramps of the interchanges, two levels sweeping over the freeway on single piers. Returns points [x, z] along the decks. */
 export function buildFlyovers(track, kit, station) {
   const p = track.lanePose(station, 0);
+  const deck = [];
   for (const tier of [0, 1]) {
     const yaw = p.heading + (tier ? -0.91 : 1.29);
     for (let i = -23; i <= 23; i++) {
@@ -85,6 +86,7 @@ export function buildFlyovers(track, kit, station) {
         z: p.z + 420 * (Math.sin(angle) - Math.sin(yaw)),
         heading: angle,
       };
+      deck.push([pose.x, pose.z]);
       kit.place('flyover', pose, { pitch: -0.014, scale: [1, 1, 10.36], color: CONCRETE });
       if (i % 4 || track.project(pose.x, pose.z).distance <= 35) continue;
       const top = pose.y - 1.9;
@@ -92,4 +94,5 @@ export function buildFlyovers(track, kit, station) {
       kit.place('column', { ...pose, y: -0.4 }, { scale: [2, top - 1, 2], color: CONCRETE });
     }
   }
+  return deck;
 }

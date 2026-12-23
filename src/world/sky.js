@@ -16,14 +16,12 @@ import { LAYER, LIGHTING_GLSL, withShared, sharedUniforms } from '../render/shar
  *   a   = cloud coverage (1 - transmittance)
  */
 
-const PANORAMA_WIDTH = 1024;
-const PANORAMA_HEIGHT = 512;
+const PANORAMA_WIDTH = 1536;
+const PANORAMA_HEIGHT = 768;
 // Brightest storable cloud radiance (linear). High enough that the forward-scattering silver
 // lining next to the low sun is not clipped flat; 8-bit gamma encoding keeps the darker bases
 // precise anyway.
 const CLOUD_RANGE = 4.0;
-// Fraction of the sky (cumulus slab) that forms cloud; under 0.5 leaves a hazy, broken sky.
-
 // The bake is split into strips, each flushed on its own, so a slow GPU never sees one huge
 // draw that could trip the driver's watchdog.
 const BAKE_STRIPS = 8;
@@ -54,12 +52,12 @@ const float CLOUD_TOP = 3000.0;
 const float CIRRUS_ALTITUDE = 8500.0;
 // Longest stretch of the cumulus slab marched along one ray; near the horizon the slab is
 // tens of kilometres long and aerial perspective has faded it anyway.
-const float MAX_MARCH_LENGTH = 32000.0;
-const int MARCH_STEPS = 56;
-const int LIGHT_STEPS = 6;
+const float MAX_MARCH_LENGTH = 24000.0;
+const int MARCH_STEPS = 96;
+const int LIGHT_STEPS = 4;
 const float EXTINCTION = 0.018;   // per metre at density 1
 const float SUN_SCALE = 0.27;     // keeps a sunlit cloud near white against the engine's sun
-const float AMBIENT_SCALE = 0.95;
+const float AMBIENT_SCALE = 0.6;
 const float AERIAL_FADE_DISTANCE = 40000.0;
 
 vec3 directionFromPanoramaUv(vec2 uv) {
@@ -102,7 +100,12 @@ float valueNoise(vec3 p) {
     u.z);
 }
 
+// Every octave is turned against the last one and against the world axes: aligned noise cells gave
+// the clouds straight edges and square corners.
+const mat3 OCTAVE_TURN = mat3(0.0, 0.8, 0.6, -0.8, 0.36, -0.48, -0.6, -0.48, 0.64);
+
 float fbm(vec3 p, int octaves) {
+  p = OCTAVE_TURN * p;
   float sum = 0.0;
   float amplitude = 0.5;
   float norm = 0.0;
@@ -110,11 +113,24 @@ float fbm(vec3 p, int octaves) {
     if (i >= octaves) break;
     sum += amplitude * valueNoise(p);
     norm += amplitude;
-    // Rotate-free lacunarity slightly off 2 to avoid lattice-aligned artefacts.
-    p = p * 2.03 + vec3(17.1, 3.7, 9.2);
+    p = OCTAVE_TURN * p * 2.03 + vec3(17.1, 3.7, 9.2);
     amplitude *= 0.5;
   }
   return sum / norm;
+}
+
+// Round heads packed together: positive on a head, negative in the creases between heads, about 0
+// on average. Heads stay near the middle of their cell, so the eight cells around p are enough.
+float billows(vec3 p) {
+  p = OCTAVE_TURN * p;
+  vec3 corner = floor(p - 0.5);
+  float nearest = 1.0;
+  for (int i = 0; i < 8; i++) {
+    vec3 cell = corner + vec3(float(i & 1), float((i >> 1) & 1), float(i >> 2));
+    vec3 toHead = cell + 0.2 + 0.6 * vec3(hash13(cell), hash13(cell + 19.7), hash13(cell + 47.3)) - p;
+    nearest = min(nearest, dot(toHead, toHead));
+  }
+  return 0.33 - nearest;
 }
 
 float heightFraction(vec3 p) {
@@ -124,23 +140,21 @@ float heightFraction(vec3 p) {
   return (altitude - CLOUD_BOTTOM) / (CLOUD_TOP - CLOUD_BOTTOM);
 }
 
-// Cumulus density: a large-scale weather map decides where clouds may form and how tall they
-// grow; a 3D fbm gives the billows; a fine fbm erodes the edges (only on the view ray).
+// Cumulus density. A cloud is a flat-based dome: a map of footprints says how tall it grows at each
+// point, round heads push its surface in and out, and a fine noise frays it (view ray only).
 float cumulusDensity(vec3 p, bool withDetail) {
   float h = heightFraction(p);
   if (h <= 0.0 || h >= 1.0) return 0.0;
-  float weather = fbm(vec3(p.xz / 18000.0, 0.37), 2);
-  float coverage = clamp(uCoverage + (weather - 0.5) * 1.1, 0.0, 0.95);
-  if (coverage < 0.02) return 0.0;
-  float cloudTop = 0.3 + 0.7 * coverage;
-  float profile = smoothstep(0.0, 0.07, h) * (1.0 - smoothstep(cloudTop * 0.55, cloudTop, h));
-  float shape = fbm(p / 2300.0, withDetail ? 4 : 3) * profile;
-  float density = clamp((shape - (1.0 - coverage)) / max(coverage, 1e-3), 0.0, 1.0);
-  if (withDetail && density > 0.0) {
-    float detail = fbm(p / 520.0 + vec3(5.3, 1.9, 7.7), 2);
-    density = clamp(density - (1.0 - detail) * 0.22 * (1.0 - density), 0.0, 1.0);
-  }
-  return density;
+  float footprint = fbm(vec3(p.xz / 7000.0, 0.37), withDetail ? 4 : 3) - mix(0.79, 0.26, uCoverage);
+  if (footprint <= -0.01) return 0.0;
+  float heads = billows(p / 800.0);
+  if (withDetail) heads += 0.45 * billows(p / 290.0) + 0.25 * (fbm(p / 170.0, 2) - 0.5);
+  footprint += 0.03 * heads;
+  if (footprint <= 0.0) return 0.0;
+  float top = sqrt(min(footprint / 0.2, 1.0)) * 0.75;
+  // The heads shrink with the cloud, so it thins out at the rim instead of ending in a wall.
+  float surface = top - h + 0.4 * heads * min(top * 1.5, 1.0);
+  return smoothstep(0.0, 0.2, surface) * smoothstep(0.0, 0.06, h);
 }
 
 // Henyey-Greenstein scaled so an isotropic medium gives 1.
@@ -156,12 +170,12 @@ float cloudPhase(float cosTheta) {
 float sunOpticalDepth(vec3 p) {
   float depth = 0.0;
   float t = 0.0;
-  float stepLength = 60.0;
+  float stepLength = 80.0;
   for (int i = 0; i < LIGHT_STEPS; i++) {
     float mid = t + stepLength * 0.5;
     depth += cumulusDensity(p + uSunDir * mid, false) * stepLength;
     t += stepLength;
-    stepLength *= 1.7;
+    stepLength *= 2.2;
   }
   return depth * EXTINCTION;
 }
@@ -205,8 +219,8 @@ void main() {
       // the low sun renders as a flat dark-grey blot instead of a glowing, translucent mass.
       vec3 sunLight = uSunColor * SUN_SCALE * (
         exp(-lightDepth) * phase +
-        0.45 * exp(-lightDepth * 0.3) * cloudPhase(cosTheta * 0.6) +
-        0.24 * exp(-lightDepth * 0.08) * cloudPhase(cosTheta * 0.3));
+        0.4 * exp(-lightDepth * 0.3) * cloudPhase(cosTheta * 0.6) +
+        0.14 * exp(-lightDepth * 0.08) * cloudPhase(cosTheta * 0.3));
       // Dark edges facing the viewer when looking away from the sun ("powder" effect).
       float powder = mix(1.0, 1.0 - exp(-sigma * 400.0), 0.5 - 0.5 * cosTheta);
       float h = clamp(heightFraction(p), 0.0, 1.0);

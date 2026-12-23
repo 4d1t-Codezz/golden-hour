@@ -35,7 +35,7 @@ for feature in json.loads(Path(sys.argv[2]).read_text())['features']:
 
 with (root / 'scripts/houston-landmarks.csv').open() as landmark_file:
     sites = [
-        (project([(float(row['lon']), float(row['lat']))])[0], float(row['height_m']), int(row['profile']))
+        (project([(float(row['lon']), float(row['lat']))])[0], float(row['height_m']), int(row['profile']), row['design'])
         for row in csv.DictReader(landmark_file)
         if -95.495 < float(row['lon']) < -95.328 and 29.705 < float(row['lat']) < 29.793
     ]
@@ -62,24 +62,26 @@ for feature in json.loads(Path(sys.argv[1]).read_text()):
                 h, form = height, 0 if height > 35 else form
         rows.append([h, form, xy.tolist(), center.tolist()])
 used = set()
-for place, height, form in sites:
+for place, height, form, design in sites:
     # Use the matching survey outline when available. Buildings missing from
     # the lidar sample get a coordinate-accurate massing approximation.
     candidates = [(float(np.linalg.norm(np.array(row[3])-place)), i) for i,row in enumerate(rows) if i not in used and min(np.ptp(np.array(row[2]),axis=0)) > 18]
     distance, row = min(candidates)
     if distance < 44:
         rows[row][0:2] = [height, form]
+        rows[row].append(design)
         used.add(row)
     else:
         width = 18 + height * .085
         ring = np.array([[-1,-.7],[-1,.7],[-.72,1],[.75,1],[1,.7],[1,-.7],[.75,-1],[-.72,-1]])
-        rows.append([height, form, np.round(place + ring * width, 1).tolist(), place.tolist()])
+        rows.append([height, form, np.round(place + ring * width, 1).tolist(), place.tolist(), design])
         used.add(len(rows)-1)
 
 dest = root / 'src/world/houstonFootprints.js'
 with dest.open('w') as out:
     out.write('// Derived from Houston-area aerial LiDAR and building height records. See README.\nexport const footprints = [\n')
-    for height, form, ring, _ in rows:
-        out.write(json.dumps([round(height,1),form,ring], separators=(',',':'))+',\n')
+    for height, form, ring, _, *design in rows:
+        # Landmarks end with their look and outline, e.g. "curtainWall wedge" (see cityPlan.js).
+        out.write(json.dumps([round(height,1),form,ring,*filter(None,design)], separators=(',',':'))+',\n')
     out.write('];\n')
 print(f'Exported {len(rows)} building footprints')

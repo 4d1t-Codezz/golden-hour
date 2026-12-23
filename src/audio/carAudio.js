@@ -1,4 +1,4 @@
-// Procedural car audio: a physically modelled flat-six in an AudioWorklet (engineWorklet.js ->
+// Procedural car audio: a physically modelled engine in an AudioWorklet (engineWorklet.js ->
 // engineSynth.js: combustion pulses through exhaust and intake waveguides, voiced for small
 // speakers and the camera's perspective by engineVoicing.js) plus tyre, road, wind, scrape and
 // impact layers, a generated tunnel reverb and a master compressor, limiter and soft clipper.
@@ -249,6 +249,8 @@ export function createCarAudio() {
   let scrapeSpeed = 0;
   let scrapeHeld = 0;
   let view = 'chase';
+  // The worklet starts out as the flat-six.
+  let engineName = 'flatSix';
   let reverbIdle = 0;
   let reverbConnected = false;
   let clock = 0;
@@ -278,7 +280,7 @@ export function createCarAudio() {
     context.resume().catch(() => {});
     starting = (async () => {
       await context.audioWorklet.addModule(new URL('./engineWorklet.js', import.meta.url));
-      engineNode = new AudioWorkletNode(context, 'flat-six-engine', {
+      engineNode = new AudioWorkletNode(context, 'car-engine', {
         numberOfInputs: 0,
         numberOfOutputs: 1,
         outputChannelCount: [2],
@@ -445,6 +447,10 @@ export function createCarAudio() {
     const params = engineNode.parameters;
 
     // ---- Engine: rpm, load, shifts, limiter and overrun all come from the simulation ----
+    if (state.engine && state.engine !== engineName) {
+      engineName = state.engine;
+      engineNode.port.postMessage({ type: 'engine', engine: engineName });
+    }
     const engine = engineControl.update(
       { ...state, rpm: state.rpm ?? 950, maxRpm: state.maxRpm ?? 9500, throttle: state.throttle ?? 0, load: state.load ?? state.throttle ?? 0 },
       dt,
@@ -457,6 +463,8 @@ export function createCarAudio() {
     set(params.get('cut'), engine.cut, 0.004);
     set(params.get('limiter'), engine.limiter, 0.004);
     set(params.get('overrun'), engine.overrun, MEDIUM);
+    set(params.get('spool'), state.spool ?? 0, FAST);
+    set(params.get('speed'), Math.abs(state.speed ?? 0), FAST);
 
     const tunnel = tunnelMix(state.tunnel ?? 0);
     set(nodes.engineDry.gain, tunnel.dry, SLOW);

@@ -1,39 +1,62 @@
 /**
  * The freeway's street lamps: two rows, one lamp every `spacing` metres, `lateral` metres either
- * side of the centre line. `intensity` is irradiance over pi times the square of the distance.
+ * side of the centre line. A lamp gives intensity / (distance squared + softening) of irradiance over
+ * pi; the softening stands for the size of the lantern.
  */
 export const STREET_LAMPS = Object.freeze({
   spacing: 56,
   lateral: 8.26,
   height: 11.75,
-  intensity: 180,
+  intensity: 90,
+  softening: 30,
   color: Object.freeze([1, 0.74, 0.44]),
 });
 
-/** Street lamps that light the bodywork at once; matches the array size in sharedLighting.js. */
-export const LAMP_COUNT = 4;
-// Metres over which a lamp hands over to the next one, so reflections never pop on the paint.
+/** Array sizes in sharedLighting.js: lamps that light the player's car, and lamps of one bridge. */
+export const LAMP_COUNT = 8;
+export const BRIDGE_LAMP_COUNT = 3;
+// Metres beyond which a lamp adds nothing visible to a car, and over which it fades in before that.
+const LAMP_REACH = 70;
 const HANDOVER = 20;
 
 /**
- * Writes the lamps nearest to (x, z) into `out` as Vector4s: world position plus a 0..1 weight.
- * A lamp's weight reaches zero at the distance of the first lamp left out.
+ * Lamps from their flattened positions. One that hangs lower is a weaker model, chosen so that the
+ * road under every lamp gets the same light.
  */
-export function nearestLamps(positions, x, z, out) {
-  const nearest = [];
+export function rateLamps(positions, roadHeightAt) {
+  const { height, softening } = STREET_LAMPS;
+  const lamps = [];
   for (let i = 0; i < positions.length; i += 3) {
-    const distance = Math.hypot(positions[i] - x, positions[i + 2] - z);
-    if (nearest.length > LAMP_COUNT && distance >= nearest[LAMP_COUNT].distance) continue;
-    nearest.push({ i, distance });
-    nearest.sort((a, b) => a.distance - b.distance);
-    nearest.length = Math.min(nearest.length, LAMP_COUNT + 1);
+    const [x, y, z] = positions.slice(i, i + 3);
+    const mounting = Math.min(height, y - roadHeightAt(x, z));
+    lamps.push({
+      x, y, z,
+      strength: (mounting ** 2 + softening) / (height ** 2 + softening),
+      underBridge: mounting < height * 0.75,
+    });
   }
-  const cutoff = nearest[LAMP_COUNT]?.distance ?? Infinity;
-  out.forEach((lamp, k) => {
-    const found = nearest[k];
-    if (!found) return lamp.set(0, 0, 0, 0);
-    const { i, distance } = found;
-    return lamp.set(positions[i], positions[i + 1], positions[i + 2], Math.min(1, (cutoff - distance) / HANDOVER));
+  return lamps;
+}
+
+/**
+ * Writes the lamps nearest to a car into `out` as Vector4s: world position plus strength. A lamp
+ * fades to nothing toward `reach`, or toward the first lamp left out if that is nearer, so
+ * reflections never pop on the paint.
+ */
+export function nearestLamps(lamps, { x, z }, out, reach = LAMP_REACH) {
+  const nearest = [];
+  for (const lamp of lamps) {
+    const distance = Math.hypot(lamp.x - x, lamp.z - z);
+    if (distance >= (nearest[out.length]?.distance ?? reach)) continue;
+    nearest.push({ lamp, distance });
+    nearest.sort((a, b) => a.distance - b.distance);
+    nearest.length = Math.min(nearest.length, out.length + 1);
+  }
+  const cutoff = nearest[out.length]?.distance ?? reach;
+  out.forEach((slot, k) => {
+    if (!nearest[k]) return slot.set(0, 0, 0, 0);
+    const { lamp, distance } = nearest[k];
+    return slot.set(lamp.x, lamp.y, lamp.z, lamp.strength * Math.min(1, (cutoff - distance) / HANDOVER));
   });
 }
 

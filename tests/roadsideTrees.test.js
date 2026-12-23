@@ -10,6 +10,13 @@ const track = createHoustonTrack();
 const crossings = [440, 13200, 23070];
 const plants = plantTrees(track, crossings);
 
+test('nothing grows where a building stands', () => {
+  const built = (x) => x > 0;
+  const kept = plantTrees(track, crossings, built);
+  assert.ok(kept.length > 0 && kept.length < plants.length);
+  assert.ok(kept.every(({ x }) => x <= 0));
+});
+
 test('nothing grows on a road', () => {
   assert.ok(plants.length > 5000);
   for (const { s, lateral, species } of plants) {

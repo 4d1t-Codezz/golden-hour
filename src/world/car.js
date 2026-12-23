@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
+import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
 import { DEFAULT_LIVERY, finishParams, roundelColor, sanitizeLivery } from '../game/livery.js';
 
 // Car space: origin on the ground midway between the axles, +y up, +z forward, +x is the car's
@@ -432,12 +433,7 @@ void main() {
 `;
 
 const CAR_COMMON_GLSL = /* glsl */ `
-// Prefiltered environment from probe.js: linear radiance, level = roughness * uEnvMaxLod.
-uniform samplerCube uEnvMap;
-uniform float uEnvEnabled;
-uniform float uEnvMaxLod;
-// Where the probe's faces were rendered from (world space), for the ground parallax below.
-uniform vec3 uEnvCenter;
+${VEHICLE_GLSL}
 
 varying float vPart;
 varying vec2 vUv;
@@ -446,20 +442,8 @@ varying vec3 vWorldNormal;
 varying vec3 vLocalPos;
 varying vec3 vLocalNormal;
 
-#define CAR_PI 3.14159265
 // Metallic flakes per metre of paint (about 4 mm cells).
 #define FLAKE_CELLS_PER_METRE 260.0
-// The sun disk is about half a degree across: no highlight is sharper than that, and a tighter
-// lobe would only flicker between TAA samples.
-#define SUN_MIN_ALPHA 0.008
-// Peak of D * V * cos for the sun, so a mirror-smooth coat gives a hot pin-point that blooms
-// instead of an unbounded value that TAA's history clamp turns into sparkles.
-#define SUN_SPEC_MAX 120.0
-
-vec3 safeNormalize(vec3 v) {
-  float len = length(v);
-  return len > 1e-6 ? v / len : vec3(0.0, 1.0, 0.0);
-}
 
 // The model's surfaces are double-sided sheets, so back faces shade with the flipped normal.
 vec3 surfaceNormal() {
@@ -467,116 +451,8 @@ vec3 surfaceNormal() {
   return gl_FrontFacing ? n : -n;
 }
 
-// Before the probe exists an analytic sky/ground split keeps the paint from rendering black.
-vec3 analyticEnvironment(vec3 dir) {
-  vec3 sky = mix(uFogColor, uSkyAmbient * 1.6, smoothstep(0.0, 0.7, dir.y));
-  return mix(uGroundAmbient * 0.7, sky, smoothstep(-0.06, 0.04, dir.y));
-}
-
-// The probe is a cube rendered from one point, so it treats everything as infinitely far away.
-// That is right for the sky and the treeline but not for the road a metre below: a sill would
-// reflect the asphalt beside the probe instead of the dark patch under itself. Downward rays are
-// therefore intersected with the ground plane under the car (car space y = 0), and the probe is
-// looked up toward that hit point instead.
-vec3 probeDirection(vec3 dir) {
-  vec3 localPos = (uCarMatrixInv * vec4(vWorldPos, 1.0)).xyz;
-  vec3 localDir = mat3(uCarMatrixInv) * dir;
-  if (localDir.y > -1e-3) return dir;
-  float travel = min(max(localPos.y, 0.02) / -localDir.y, 400.0);
-  return normalize(vWorldPos + dir * travel - uEnvCenter);
-}
-
-vec3 envRadiance(vec3 dir, float roughness) {
-  if (uEnvEnabled < 0.5) return analyticEnvironment(dir);
-  return textureLod(uEnvMap, probeDirection(dir), roughness * uEnvMaxLod).rgb;
-}
-
-// Lagarde & de Rousiers' specular occlusion from an ambient occlusion term: cavities lose their
-// grazing reflections first, so the lower body stops glowing with reflected sky.
-float specularOcclusion(float ndv, float ao, float roughness) {
-  return clamp(pow(ndv + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
-}
-
-// Prefiltered reflection for a roughness, along the lobe's dominant direction (rough lobes lean
-// toward the normal), faded where it would point into the surface. ng is the geometric normal:
-// a perturbed shading normal (flakes) can reflect below the horizon, which must not show sky.
-vec3 envSpecular(vec3 n, vec3 ng, vec3 v, float roughness) {
-  vec3 r = reflect(-v, n);
-  float smoothness = 1.0 - roughness;
-  vec3 dir = normalize(mix(n, r, smoothness * (sqrt(smoothness) + roughness)));
-  float horizon = clamp(1.0 + 1.3 * dot(r, ng), 0.0, 1.0);
-  return envRadiance(dir, roughness) * horizon * horizon;
-}
-
-// Diffuse light from the environment: the roughest prefiltered level is close to the cosine-
-// weighted average radiance, so green verges, dark asphalt and blue sky tint the body the way
-// they would in reality instead of one grey ambient colour. Half of it stays the world's shared
-// ambient: the rest of the scene is lit by that, and a car lit by the probe alone (which sees the
-// dark canopy and road) sits visibly darker and duller than everything around it.
-vec3 envIrradiance(vec3 n) {
-  vec3 ambient = ambientLightAt(n, vWorldPos);
-  if (uEnvEnabled < 0.5) return ambient;
-  return mix(ambient, textureLod(uEnvMap, probeDirection(n), uEnvMaxLod).rgb, 0.5);
-}
-
-float fresnelSchlick(float f0, float cosTheta) {
-  return f0 + (1.0 - f0) * pow(1.0 - cosTheta, 5.0);
-}
-
-// Karis' analytic fit of the split-sum environment BRDF: the share of the prefiltered environment
-// a surface reflects for its F0, roughness and view angle. Rough surfaces lose the grazing boost.
-vec3 envBRDF(vec3 f0, float roughness, float ndv) {
-  const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
-  const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
-  vec4 r = roughness * c0 + c1;
-  float a004 = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;
-  vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
-  return f0 * ab.x + ab.y;
-}
-
-// Geometric specular anti-aliasing (Kaplanyan & Hoffman / Tokuyoshi): where the normal turns a
-// lot within one pixel, widen the lobe by that variance, so highlights on tight curves and panel
-// edges stay solid under TAA instead of crawling. Call in uniform control flow (derivatives).
-float specularAlpha(vec3 n, float roughness) {
-  vec3 dx = dFdx(n);
-  vec3 dy = dFdy(n);
-  float variance = 0.25 * (dot(dx, dx) + dot(dy, dy));
-  float alpha = roughness * roughness;
-  return sqrt(clamp(alpha * alpha + min(2.0 * variance, 0.18), 0.0, 1.0));
-}
-
-// GGX sun highlight with height-correlated Smith visibility and Schlick Fresnel.
-vec3 sunSpecular(vec3 n, vec3 v, float alpha, vec3 f0, float shadow) {
-  float ndl = dot(n, uSunDir);
-  if (ndl <= 0.0 || shadow <= 0.0) return vec3(0.0);
-  float a = max(alpha, SUN_MIN_ALPHA);
-  float a2 = a * a;
-  vec3 h = normalize(v + uSunDir);
-  float ndh = max(dot(n, h), 0.0);
-  float ndv = max(dot(n, v), 1e-3);
-  float d = (ndh * a2 - ndh) * ndh + 1.0;
-  float distribution = a2 / (CAR_PI * d * d);
-  float lambdaV = ndl * sqrt(ndv * ndv * (1.0 - a2) + a2);
-  float lambdaL = ndv * sqrt(ndl * ndl * (1.0 - a2) + a2);
-  float visibility = 0.5 / max(lambdaV + lambdaL, 1e-5);
-  vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
-  return uSunColor * fresnel * (min(distribution * visibility * ndl, SUN_SPEC_MAX) * shadow);
-}
-
-// shadeDiffuse() also applies the car's own contact shadow, which would darken the car itself;
-// the car only takes the sun shadow from the atlas (trees) plus the environment's light.
-vec3 carDiffuse(vec3 albedo, vec3 n, float occlusion, float shadow) {
-  float ndl = max(dot(n, uSunDir), 0.0);
-  return albedo * (envIrradiance(n) * occlusion + uSunColor * ndl * shadow);
-}
-
 float sunShadowFor(vec3 n, vec3 worldPos) {
   return dot(n, uSunDir) > 0.0 ? sunShadow(worldPos) : 1.0;
-}
-
-// The lower body sees mostly dark road rather than sky.
-float groundOcclusion(float height) {
-  return mix(0.45, 1.0, smoothstep(0.12, 0.7, height));
 }
 
 vec3 hash33(vec3 p) {
@@ -585,39 +461,18 @@ vec3 hash33(vec3 p) {
   return fract((p.xxy + p.yxx) * p.zyx);
 }
 
-// Street lamps passing overhead: soft light plus a streak that slides along the panels.
-vec3 streetLampLight(vec3 albedo, vec3 n, vec3 v, float alpha, vec3 f0) {
-  vec3 sum = vec3(0.0);
-  if (uNight <= 0.0) return sum;
-  // A lamp head is an area light, so even mirror-smooth clearcoat shows it as a broad streak.
-  float a = max(alpha, 0.045);
-  float a2 = a * a;
+// All the light a surface of the car returns. shadeDiffuse() would also apply the car's own contact
+// shadow, which darkens the car itself; the car only takes the sun shadow from the atlas (trees,
+// bridges). lampAccess is the share of the street lamps that reaches it: less inside the cabin.
+vec3 shadeVehicle(VehicleSurface s, vec3 n, vec3 v, float occlusion, float shadow, float lampAccess) {
+  float height = (uCarMatrixInv * vec4(vWorldPos, 1.0)).y;
+  vec3 color = environmentLight(s, n, v, occlusion, vWorldPos, height) + sunLight(s, n, v, shadow);
+  if (uNight <= 0.0) return color;
+  float weight = uNight * lampAccess * tunnelSkyVisibility(vWorldPos);
   for (int i = 0; i < uStreetLamps.length(); i++) {
-    vec3 toLamp = uStreetLamps[i].xyz - vWorldPos;
-    float distanceSquared = dot(toLamp, toLamp);
-    vec3 l = toLamp / sqrt(distanceSquared);
-    float ndl = dot(n, l);
-    if (ndl <= 0.0) continue;
-    // Lamps throw their light down in a cone.
-    float falloff = uStreetLamps[i].w * smoothstep(0.12, 0.75, l.y) * 330.0 / (distanceSquared + 60.0);
-    vec3 h = normalize(v + l);
-    float ndh = max(dot(n, h), 0.0);
-    float d = ndh * ndh * (a2 - 1.0) + 1.0;
-    vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
-    sum += (albedo * 0.62 + fresnel * min(a2 / (d * d) * 0.25 / a, 9.0)) * ndl * falloff;
+    color += lampLight(s, n, v, uStreetLamps[i].xyz - vWorldPos, uStreetLamps[i].w * weight);
   }
-  return sum * vec3(1.0, 0.68, 0.35) * uNight;
-}
-
-// Dielectric or metal surface: diffuse, prefiltered environment reflection and the sun.
-vec3 shadeSurface(vec3 albedo, float metallic, float roughness, vec3 n, vec3 v, float occlusion, float shadow) {
-  float alpha = specularAlpha(n, roughness);
-  float ndv = max(dot(n, v), 1e-3);
-  vec3 f0 = mix(vec3(0.04), albedo, metallic);
-  vec3 color = carDiffuse(albedo * (1.0 - metallic), n, occlusion, shadow);
-  vec3 reflected = envSpecular(n, n, v, roughness) * specularOcclusion(ndv, occlusion, roughness) * envBRDF(f0, roughness, ndv);
-  return color + reflected + sunSpecular(n, v, alpha, f0, shadow)
-    + streetLampLight(albedo * (1.0 - metallic), n, v, alpha, f0) * occlusion;
+  return color;
 }
 
 vec4 carOutput(vec3 color) {
@@ -722,16 +577,13 @@ float zoneDamage(vec3 p) {
 
 /**
  * Car paint, layered like the real thing:
- *  - Pigment: diffuse colour lit by the sun and by the environment probe's irradiance.
- *  - Aluminium flakes (metallic finishes): a tinted metallic lobe that gives the colour its
- *    brightness falloff ("flop") toward grazing angles, plus individual ~4 mm flakes that catch
- *    the sun as sparkle. Flakes are hashed in car space, so TAA (which reprojects car pixels with
- *    the car) sees them hold still; once a flake is smaller than a pixel the sparkle fades to its
- *    average instead of shimmering.
+ *  - Pigment, aluminium flakes and clear coat: paintSurface() in vehicleGlsl.js, lit by the sun, the
+ *    street lamps and the environment probe. The coat has its own sharp highlight and reflection;
+ *    satin and matte coats blur them into a soft sheen.
+ *  - Individual ~4 mm flakes (metallic finishes) that catch the sun as sparkle. Flakes are hashed in
+ *    car space, so TAA (which reprojects car pixels with the car) sees them hold still; once a flake
+ *    is smaller than a pixel the sparkle fades to its average instead of shimmering.
  *  - Pearl mica shifts the hue toward grazing angles.
- *  - Clear coat: a sharp dielectric layer over everything, with its own (unperturbed) normal,
- *    the prefiltered probe at its roughness and a crisp GGX sun highlight. What it reflects is
- *    taken from the layers below. Satin and matte coats blur it into a soft sheen.
  * Stripes and the number roundel are solid colours under the same coat; damage dirties the
  * pigment and scuffs through the coat.
  */
@@ -747,7 +599,6 @@ void main() {
   float shadow = sunShadowFor(n, vWorldPos);
   vec3 p = vLocalPos;
   float occlusion = groundOcclusion(p.y);
-  float ndv = max(dot(n, v), 1e-3);
   bool accent = vPart > 0.5;
 
   vec3 color = accent ? uAccentColor : uPaintColor;
@@ -781,42 +632,24 @@ void main() {
   }
 
   if (pearl > 0.0) {
-    float grazing = pow(1.0 - ndv, 2.0) * pearl;
+    float grazing = pow(1.0 - max(dot(n, v), 0.0), 2.0) * pearl;
     color = mix(color, color.gbr * 0.35 + color * 0.75 + 0.01, grazing * 0.7);
   }
 
-  // Derivative-based terms first, in uniform control flow.
-  float coatAlpha = specularAlpha(n, max(coatRoughness, 0.03));
-  const float FLAKE_ROUGHNESS = 0.38;
-  float flakeAlpha = specularAlpha(n, FLAKE_ROUGHNESS);
+  VehicleSurface surface = paintSurface(color, flake, coat, coatRoughness, n);
+
+  // Individual flakes: about a sixth face the right way to glint at any moment. Tinted by the
+  // paint and kept faint: brighter, near-white glints read as dust or grain on the body panels
+  // rather than as metallic depth.
   vec3 flakeCell = floor(p * FLAKE_CELLS_PER_METRE);
   vec3 flakeRandom = hash33(flakeCell);
   float flakeFootprint = length(fwidth(p)) * FLAKE_CELLS_PER_METRE;
   float flakeDetail = 1.0 - smoothstep(0.5, 1.5, flakeFootprint);
-
-  // Pigment, darkened where flakes cover it.
-  vec3 base = carDiffuse(color * (1.0 - 0.45 * flake), n, occlusion, shadow);
-
-  // Flake layer: a tinted metal lobe. F0 a little brighter than the pigment so the colour flops
-  // from bright face-on to deep at the edges, like real metallic paint.
-  vec3 flakeF0 = min(color * 1.6 + 0.03, vec3(1.0));
-  float flakeOcclusion = specularOcclusion(ndv, occlusion, FLAKE_ROUGHNESS);
-  vec3 flakeLayer = envSpecular(n, n, v, FLAKE_ROUGHNESS) * envBRDF(flakeF0, FLAKE_ROUGHNESS, ndv) * flakeOcclusion;
-  flakeLayer += sunSpecular(n, v, flakeAlpha, flakeF0, shadow);
-  // Individual flakes: about a sixth face the right way to glint at any moment. Tinted by the
-  // paint and kept faint: brighter, near-white glints read as dust or grain on the body panels
-  // rather than as metallic depth.
   vec3 flakeNormal = normalize(n + (flakeRandom - 0.5) * 0.55);
-  float glinting = step(0.83, hash33(flakeCell + 17.0).x) * flakeDetail;
-  vec3 sparkle = sunSpecular(flakeNormal, v, 0.09, mix(flakeF0, vec3(1.0), 0.15), shadow) * glinting * 0.3;
-  base += (flakeLayer + sparkle) * flake;
+  float glinting = step(0.83, hash33(flakeCell + 17.0).x) * flakeDetail * flake * shadow;
+  vec3 sparkle = specularLobe(flakeNormal, v, uSunDir, 0.09, mix(surface.f0, vec3(1.0), 0.15)) * uSunColor * glinting * 0.1;
 
-  // Clear coat on top, with the geometric normal: sharp sky, treeline and sun.
-  float coatRough = max(coatRoughness, 0.03);
-  float coatFresnel = envBRDF(vec3(0.04), coatRough, ndv).x * coat;
-  vec3 coatReflection = envSpecular(n, n, v, coatRough) * specularOcclusion(ndv, occlusion, coatRough);
-  vec3 coatSun = sunSpecular(n, v, coatAlpha, vec3(0.04), shadow) * coat;
-  gl_FragColor = carOutput(base * (1.0 - coatFresnel) + coatReflection * coatFresnel + coatSun);
+  gl_FragColor = carOutput(shadeVehicle(surface, n, v, occlusion, shadow, 1.0) + sparkle);
 }
 `;
 
@@ -833,14 +666,11 @@ void main() {
   vec3 v = normalize(cameraPosition - vWorldPos);
   float shadow = sunShadowFor(n, vWorldPos);
   float occlusion = groundOcclusion(vLocalPos.y);
-  vec3 albedo = srgbToLinear(texture2D(uMap, vUv).rgb);
-  float ndv = max(dot(n, v), 1e-3);
-  float coatAlpha = specularAlpha(n, 0.04);
-  float coatFresnel = envBRDF(vec3(0.04), 0.04, ndv).x;
-  vec3 base = shadeSurface(albedo, 0.0, uRoughness, n, v, occlusion, shadow);
-  vec3 coat = envSpecular(n, n, v, 0.04) * specularOcclusion(ndv, occlusion, 0.04) * coatFresnel;
-  coat += sunSpecular(n, v, coatAlpha, vec3(0.04), shadow);
-  gl_FragColor = carOutput(base * (1.0 - coatFresnel) + coat);
+  VehicleSurface surface = plainSurface(srgbToLinear(texture2D(uMap, vUv).rgb), 0.0, uRoughness, n);
+  surface.coat = 1.0;
+  surface.coatRoughness = 0.04;
+  surface.coatAlpha = specularAlpha(n, 0.04);
+  gl_FragColor = carOutput(shadeVehicle(surface, n, v, occlusion, shadow, 1.0));
 }
 `;
 
@@ -856,7 +686,7 @@ void main() {
   vec3 n = surfaceNormal();
   vec3 v = normalize(cameraPosition - vWorldPos);
   float shadow = sunShadowFor(n, vWorldPos);
-  gl_FragColor = carOutput(shadeSurface(vec3(0.03), 0.5, 0.5, n, v, 0.6, shadow));
+  gl_FragColor = carOutput(shadeVehicle(plainSurface(vec3(0.03), 0.5, 0.5, n), n, v, 0.6, shadow, 1.0));
 }
 `;
 
@@ -868,19 +698,19 @@ void main() {
 const GLASS_FRAGMENT_SHADER = /* glsl */ `
 ${LIGHTING_GLSL}
 ${CAR_COMMON_GLSL}
+// Radiance of the cabin seen through a window, as a share of the skylight.
+const float CABIN_BRIGHTNESS = 0.03;
 
 void main() {
   ${shadowPassEarlyOut}
   vec3 n = surfaceNormal();
   vec3 v = normalize(cameraPosition - vWorldPos);
-  float alpha = specularAlpha(n, 0.0);
-  // F0 a little above physical (0.04): on screen, glass that reflects nothing head-on reads as a
-  // hole in the body. The cabin behind is dark, so the sky and treeline dominate, as on a real
-  // tinted window.
-  float f = fresnelSchlick(0.06, clamp(dot(n, v), 0.0, 1.0));
-  vec3 reflection = envSpecular(n, n, v, 0.0) * f;
-  reflection += sunSpecular(n, v, alpha, vec3(0.06), sunShadowFor(n, vWorldPos));
-  gl_FragColor = vec4(carOutput(reflection).rgb, TAG_CAR);
+  // Two faces of the pane reflect, so its F0 is above a single surface's 0.04. The cabin behind is
+  // dark, so the sky and treeline dominate, as on a real tinted window.
+  VehicleSurface pane = plainSurface(vec3(0.0), 0.0, 0.0, n);
+  pane.f0 = vec3(0.06);
+  vec3 reflection = shadeVehicle(pane, n, v, 1.0, sunShadowFor(n, vWorldPos), 1.0);
+  gl_FragColor = vec4(overlay(reflection, CABIN_BRIGHTNESS * uSkyAmbient.g), TAG_CAR);
 }
 `;
 
@@ -906,22 +736,20 @@ export function windowTransmission(tint) {
   return linear ** (1 / 2.2);
 }
 
-// Clear lamp covers, blended over the lamps behind them. Only the colour is blended: the material
-// tag already in the target's alpha is kept (see LENS_BLENDING).
+// Clear lamp covers: a reflection added over the lamps behind them. The material tag already in the
+// target's alpha is kept.
 const LENS_FRAGMENT_SHADER = /* glsl */ `
 ${LIGHTING_GLSL}
 ${CAR_COMMON_GLSL}
+const float LAMP_BRIGHTNESS = 0.05;
 
 void main() {
   ${shadowPassEarlyOut}
   vec3 n = surfaceNormal();
   vec3 v = normalize(cameraPosition - vWorldPos);
-  float shadow = sunShadowFor(n, vWorldPos);
-  float alpha = specularAlpha(n, 0.0);
-  float f = fresnelSchlick(0.04, max(dot(n, v), 1e-3));
-  // Blended with alpha max(f, 0.15), so the sun term is divided by it to land at full strength.
-  vec3 reflection = envSpecular(n, n, v, 0.0) + sunSpecular(n, v, alpha, vec3(0.04), shadow) / max(f, 0.15);
-  gl_FragColor = vec4(carOutput(reflection).rgb, max(f, 0.15));
+  VehicleSurface cover = plainSurface(vec3(0.0), 0.0, 0.0, n);
+  vec3 reflection = shadeVehicle(cover, n, v, 1.0, sunShadowFor(n, vWorldPos), 1.0);
+  gl_FragColor = vec4(overlay(reflection, LAMP_BRIGHTNESS), 0.0);
 }
 `;
 
@@ -930,8 +758,8 @@ const LENS_BLENDING = {
   depthWrite: false,
   blending: THREE.CustomBlending,
   blendEquation: THREE.AddEquation,
-  blendSrc: THREE.SrcAlphaFactor,
-  blendDst: THREE.OneMinusSrcAlphaFactor,
+  blendSrc: THREE.OneFactor,
+  blendDst: THREE.OneFactor,
   blendSrcAlpha: THREE.ZeroFactor,
   blendDstAlpha: THREE.OneFactor,
 };
@@ -955,12 +783,12 @@ void main() {
   float shadow = sunShadowFor(n, vWorldPos);
   int part = int(vPart + 0.5);
 
-  // Satin black plastic (bumpers, splitter, skirts). Darker and a little glossier than a
-  // textbook 0.02 / 0.55: under the golden-hour exposure that read as grey primer.
-  vec3 albedo = vec3(0.008);
+  // Satin black plastic (bumpers, splitter, skirts).
+  vec3 albedo = TRIM_ALBEDO;
   float metallic = 0.0;
-  float roughness = 0.42;
+  float roughness = TRIM_ROUGHNESS;
   float occlusion = 1.0;
+  float lampAccess = 1.0;
   vec3 emission = vec3(0.0);
   float brake = uLights.x;
   float frontLamps = uLampHealth.x;
@@ -1004,18 +832,20 @@ void main() {
   } else if (part == ${PART.TAIL_LIGHT}) {
     albedo = vec3(0.3, 0.01, 0.01);
     roughness = 0.2;
-    emission = vec3(3.2, 0.012, 0.006) * mix(0.12, 1.0, rearLamps);
+    // Light guides are brightest looking straight into them. By day they glow at running-lamp level.
+    float guide = mix(0.45, 1.1, abs(dot(n, v)));
+    emission = TAIL_LAMP * guide * mix(0.4, 1.0, uLights.z) * mix(0.12, 1.0, rearLamps);
   } else if (part == ${PART.BRAKE_LIGHT}) {
     // Unlit: a smoked red lens. Lit: bright enough to bloom.
     albedo = vec3(0.06, 0.003, 0.003);
     roughness = 0.2;
-    emission = mix(vec3(0.05, 0.002, 0.001), vec3(7.0, 0.16, 0.08) * rearLamps, brake);
+    emission = mix(TAIL_LAMP * 0.04, BRAKE_LAMP * rearLamps, brake);
   } else if (part == ${PART.THIRD_BRAKE_LIGHT}) {
     // Black glass until the brakes go on, then a row of individual LEDs.
     albedo = vec3(0.006);
     roughness = 0.08;
     float bars = smoothstep(0.15, 0.35, abs(fract(vLocalPos.x * 70.0) - 0.5));
-    emission = vec3(6.0, 0.14, 0.07) * brake * rearLamps * mix(0.35, 1.0, bars);
+    emission = BRAKE_LAMP * brake * rearLamps * mix(0.35, 1.0, bars);
   } else if (part == ${PART.DRL}) {
     albedo = vec3(0.8);
     roughness = 0.2;
@@ -1026,8 +856,8 @@ void main() {
     roughness = 0.2;
     emission = vec3(0.35, 0.36, 0.4) * uLights.z * frontLamps;
   } else if (part == ${PART.TYRE}) {
-    albedo = vec3(0.028, 0.028, 0.03);
-    roughness = 0.85;
+    albedo = vec3(0.034, 0.034, 0.035);
+    roughness = 0.8;
   } else if (part == ${PART.RIM}) {
     albedo = uWheelColor;
     metallic = 1.0;
@@ -1053,10 +883,13 @@ void main() {
     roughness = part == ${PART.CAGE} ? 0.4 : 0.8;
     if (part == ${PART.CAGE}) albedo = vec3(0.06, 0.06, 0.065);
     occlusion = 0.35;
+    lampAccess = 0.35;
     shadow *= 0.35;
   }
 
-  gl_FragColor = carOutput(shadeSurface(albedo, metallic, roughness, n, v, occlusion, shadow) + emission);
+  VehicleSurface surface = plainSurface(albedo, metallic, roughness, n);
+  if (part == ${PART.SATIN_BLACK}) surface.layer = TRIM_SHEEN;
+  gl_FragColor = carOutput(shadeVehicle(surface, n, v, occlusion, shadow, lampAccess) + emission);
 }
 `;
 
@@ -1097,12 +930,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
   group.add(bodyPivot);
 
   // Shared by reference across every car material: one assignment updates them all.
-  const envUniforms = {
-    uEnvMap: { value: null },
-    uEnvEnabled: { value: 0 },
-    uEnvMaxLod: { value: 5 },
-    uEnvCenter: { value: new THREE.Vector3() },
-  };
+  const envUniforms = createEnvironmentUniforms();
   const rollUniform = { value: 0 };
   const partUniforms = {
     uPlate: { value: registration() },
@@ -1493,15 +1321,9 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     applyDamage();
   }
 
-  /**
-   * cubeTexture: prefiltered linear radiance (probe.js), level = roughness * maxLod. center: a
-   * Vector3 the probe keeps at its capture point; it is shared by reference, so it stays current.
-   */
-  function setEnvMap(cubeTexture, { maxLod = 5, center = null } = {}) {
-    envUniforms.uEnvMap.value = cubeTexture || null;
-    envUniforms.uEnvEnabled.value = cubeTexture ? 1 : 0;
-    envUniforms.uEnvMaxLod.value = maxLod;
-    if (center) envUniforms.uEnvCenter.value = center;
+  /** Points every material at the reflection probe; see setEnvironment(). */
+  function setEnvMap(cubeTexture, probe) {
+    setEnvironment(envUniforms, cubeTexture, probe);
   }
 
   return {

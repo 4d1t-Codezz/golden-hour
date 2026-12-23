@@ -164,9 +164,9 @@ export async function loadTreePictures() {
 
 /**
  * Where everything grows: { species, s, lateral, ... } in groups that change along the route the way
- * planting does, from oaks to pine woods to rows of palms.
+ * planting does, from oaks to pine woods to rows of palms. `isBuilt(x, z)` marks ground taken by buildings.
  */
-export function plantTrees(track, crossings) {
+export function plantTrees(track, crossings, isBuilt = () => false) {
   let seed = 1451;
   const random = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -178,7 +178,7 @@ export function plantTrees(track, crossings) {
     const { first, views, frame, width, sizes } = SPECIES[species];
     const at = track.lanePose(s, lateral);
     // On the inside of a bend, or where the loop passes itself, this may be on another road.
-    if (track.project(at.x, at.z).distance < Math.abs(lateral) - 2) return;
+    if (track.project(at.x, at.z).distance < Math.abs(lateral) - 2 || isBuilt(at.x, at.z)) return;
     plants.push({
       species, s, lateral, x: at.x, z: at.z,
       size: frame * between(...sizes),
@@ -239,7 +239,7 @@ export function plantTrees(track, crossings) {
 }
 
 /** Everything plantTrees() chose, in stretches that can be culled. */
-export function createRoadsideTrees(track, crossings, pictures) {
+export function createRoadsideTrees(track, crossings, pictures, isBuilt) {
   const group = new THREE.Group();
   group.name = 'trees';
   const material = new THREE.ShaderMaterial({
@@ -249,7 +249,7 @@ export function createRoadsideTrees(track, crossings, pictures) {
     // Cards turned toward the sun for the shadow pass may show it their back.
     side: THREE.DoubleSide,
   });
-  const chunks = Map.groupBy(plantTrees(track, crossings), ({ s }) => Math.floor(s / CHUNK_LENGTH));
+  const chunks = Map.groupBy(plantTrees(track, crossings, isBuilt), ({ s }) => Math.floor(s / CHUNK_LENGTH));
   for (const plants of chunks.values()) {
     const geometry = new THREE.InstancedBufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3));

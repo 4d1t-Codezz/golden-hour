@@ -1,12 +1,13 @@
-import { freewayModels, loadFreewayModels } from './freewayModels.js';
+import { planCity } from './cityPlan.js';
 import { createFreewayTunnels, tunnelNear } from './freewayTunnels.js';
 import { createFreewayGround } from './freewayGround.js';
 import { buildFreewaySides } from './freewayStructures.js';
 import { buildSigns } from './highwaySigns.js';
 import { buildFlyovers, buildOverpass } from './overpasses.js';
-import { createRoadsideKit } from './roadsideKit.js';
+import { createRoadsideKit, showNearCells } from './roadsideKit.js';
 import { createRoadsideTrees, loadTreePictures } from './roadsideTrees.js';
 import { createHoustonBuildings } from './houstonBuildings.js';
+import { footprints } from './houstonFootprints.js';
 import * as T from 'three';
 import { createRoad } from './road.js';
 import { createSky } from './sky.js';
@@ -61,7 +62,7 @@ function lampHalos(positions) {
 }
 
 export async function createHouston(renderer) {
-  const [assets, treePictures] = await Promise.all([loadFreewayModels(renderer), loadTreePictures()]);
+  const treePictures = await loadTreePictures();
   const sky = createSky(renderer),
     track = createHoustonTrack(),
     road = createRoad({ track });
@@ -74,9 +75,8 @@ export async function createHouston(renderer) {
   const lamps = buildFreewaySides(track, kit, crossings);
   const bridges = crossings.map((station) => buildOverpass(track, kit, station));
   for (const { lights } of bridges) lamps.push(...lights);
-  for (const station of [track.length - 920, ...track.sections.slice(1).map((section) => section.start - 760)]) {
-    buildFlyovers(track, kit, station);
-  }
+  const ramps = [track.length - 920, ...track.sections.slice(1).map((section) => section.start - 760)]
+    .flatMap((station) => buildFlyovers(track, kit, station));
   const signs = buildSigns(track, kit, crossings, bridges.map(({ nameSign }) => nameSign));
 
   const { put, finish } = scenery();
@@ -86,13 +86,15 @@ export async function createHouston(renderer) {
     put(style, p.x, p.y + y, p.z, w, h, d, p.heading, col, pitch);
   }
   const tunnel = createFreewayTunnels(track, block);
-  const models = freewayModels(track, assets);
+  const city = planCity(track, { footprints, crossings, ramps });
+  const buildings = await createHoustonBuildings(track, city, sky.cloudTexture);
   const empty = {
     update() {},
     forceUpdate() {},
     instanceCounts: () => ({ trunks: 0, cards: 0, plants: 0, visible: 0, scattered: 0 }),
   };
   const terrain = { extent: 8200, heightAt: (x, z) => track.project(x, z).height, surfaceGripAt: () => 1 };
+  const roadside = kit.finish();
   return {
     sky,
     track,
@@ -102,10 +104,12 @@ export async function createHouston(renderer) {
     vegetation: empty,
     tunnel,
     objects: [
-      sky.mesh, road.mesh, createSideRoads(track), createFreewayGround(track), kit.finish(), signs, finish(), lampHalos(lamps),
-      ...(treePictures ? [createRoadsideTrees(track, crossings, treePictures)] : []), models, createHoustonBuildings(),
+      sky.mesh, road.mesh, createSideRoads(track), createFreewayGround(track), roadside, signs, finish(), lampHalos(lamps),
+      ...(treePictures ? [createRoadsideTrees(track, crossings, treePictures, city.isBuilt)] : []), buildings,
     ],
     colliders: [],
     lamps,
+    /** Call once per frame, before drawing, with the camera's position. */
+    prepareView: (eye) => showNearCells(roadside, eye),
   };
 }

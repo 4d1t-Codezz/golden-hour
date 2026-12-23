@@ -35,6 +35,8 @@ export function createAudioStateTracker() {
         limiter: typeof car.limiterCut === 'boolean' ? car.limiterCut : undefined,
         shiftEvent: car.shiftEvent ?? 0,
         speed: car.speed || 0,
+        engine: car.spec?.engine,
+        spool: car.turboSpool ?? 0,
         wheelSlip,
         surface: env.surface ?? surfaceFromGrip(env.grip ?? 1),
         tunnel: finite(env.tunnel) ? env.tunnel : 0,
