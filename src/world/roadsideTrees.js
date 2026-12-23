@@ -81,10 +81,12 @@ varying vec4 vLook;
 varying float vSize;
 varying vec2 vRoad;
 varying float vSun;
+// What a leaf lets through is yellower than what it reflects.
+const vec3 THROUGH_LEAVES = vec3(1.1, 1.38, 0.45);
 void main() {
   vec4 texel = texture(uTreeColor, vPicture, texelBias());
   vec3 albedo = srgbToLinear(texel.rgb);
-  float leaf = smoothstep(0.76, 0.92, albedo.g / max(albedo.r, 1e-3));
+  float leaf = smoothstep(0.9, 1.04, albedo.g / max(albedo.r, 1e-3));
   // Sprays of leaves are finer than the picture. A photo of grass stands in for them: it frays the
   // outlines, opens gaps near the rim and breaks up flat clumps, and fades to its average with distance.
   float leaves = texture2D(uGroundCover, vPicture.xy * vSize / 7.0 + vLook.zw).r - 0.5;
@@ -107,13 +109,13 @@ void main() {
 
   vec3 ray = normalize(vWorld - cameraPosition);
   float front = max(dot(n, uSunDir) * 0.85 + 0.15, 0.0);
-  float through = leaf * (0.25 * max(-dot(n, uSunDir), 0.0) + 0.5 * pow(max(dot(ray, uSunDir), 0.0), 5.0));
+  float through = leaf * (0.25 * max(-dot(n, uSunDir), 0.0) + 0.28 * pow(max(dot(ray, uSunDir), 0.0), 5.0));
   vec3 color = albedo * (ambientLightAt(n, vWorld) + uSunColor * front * vSun);
   // Without a strong sun the open sky lights a crown from all sides, and what is behind it glows
   // through the leaves. In full sun the eye adapts to the lit leaves, and the gaps stay dark.
   float soft = leaf * tunnelSkyVisibility(vWorld) * (1.0 - smoothstep(0.4, 1.8, uSunColor.g));
-  color += albedo * soft * (uSkyAmbient * 2.2 * max(lean.y, 0.0) + vec3(1.05, 1.5, 0.4) * 0.75 * hazeColor(ray));
-  color += albedo * vec3(1.05, 1.5, 0.4) * uSunColor * through * vSun;
+  color += albedo * soft * (uSkyAmbient * 2.2 * max(lean.y, 0.0) + THROUGH_LEAVES * 0.75 * hazeColor(ray));
+  color += albedo * THROUGH_LEAVES * uSunColor * through * vSun;
   color += albedo * headlightDiffuse(n, vWorld);
   // Lamps light the side of the crown that faces the road, and some of it from inside.
   vec3 toRoad = vec3(-sign(vRoad.x) * 0.6, 0.5 + 0.5 * lean.y, 0.3);

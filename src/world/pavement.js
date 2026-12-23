@@ -114,9 +114,15 @@ Pavement layPavement(vec2 world, vec2 road, vec2 pixel, bool concrete, float tra
   float size = 3.0 + (concrete ? 5.0 : 13.0) * hash21(vec2(cell, lane + 5.0));
   float local = along - cell * 46.0;
   vec2 inside = vec2(1.72 - abs(fromLane), size * 0.5 - abs(local - start - size * 0.5));
-  float edge = min(inside.x, inside.y);
+  // The cut wanders by a few centimetres, and the tar run into it is wider in some places than in others.
+  // Streaks run along the road, so they may only bend the sides of the patch: its ends would come out torn.
+  float wander = inside.x < inside.y ? fineStreak : 0.0;
+  float edge = min(inside.x, inside.y) + 0.22 * wander + 0.12 * grain;
   float repaired = hasPatch * smoothstep(-0.5, 0.5, edge / max(footprint, 0.01)) * traffic;
-  float sealed = hasPatch * traffic * stripe(edge, 0.0, 0.03, footprint);
+  float sealed = hasPatch * traffic * stripe(edge, 0.0, max(0.015, 0.045 + 0.2 * wander), footprint);
+  // Old patches have bleached almost to the colour of the road, and tyres wear the tar off their stones.
+  repaired *= mix(1.0, 0.45, hash21(vec2(cell, lane + 7.0)));
+  float patchTone = (1.0 + 1.1 * p.stone) * (1.0 + 0.3 * p.tracks);
   // Cracks filled with tar, on some stretches.
   float tar = texture2D(uRoadWear, road / vec2(18.5, 37.0)).r * step(concrete ? 0.78 : 0.62, hash21(vec2(floor(along / 37.0), 3.0)));
 
@@ -131,7 +137,7 @@ Pavement layPavement(vec2 world, vec2 road, vec2 pixel, bool concrete, float tra
     // Rubber and oil take the brightness of bare concrete wherever wheels and engines pass.
     vec3 bare = mix(vec3(0.216, 0.209, 0.196), vec3(0.164, 0.163, 0.158), min(p.tracks + oil, 1.0));
     p.albedo = bare * tone * (1.0 + 0.95 * p.stone) * (1.0 - 0.15 * p.tracks - 0.5 * oil);
-    p.albedo = mix(p.albedo, vec3(0.07, 0.07, 0.071) * (1.0 + 1.1 * p.stone), repaired * 0.85) * (1.0 - 0.78 * p.joints);
+    p.albedo = mix(p.albedo, vec3(0.07, 0.07, 0.071) * tone * patchTone, repaired * 0.85) * (1.0 - 0.78 * p.joints);
     p.roughness = 0.88 - 0.1 * p.tracks;
     // Grooves cut along the lanes to drain them. The pattern leaves before it could shimmer.
     const float GROOVE = 0.0191;
@@ -145,7 +151,7 @@ Pavement layPavement(vec2 world, vec2 road, vec2 pixel, bool concrete, float tra
     p.joints = min(1.0, max(max(0.7 * seam, tar), sealed));
     tone *= 1.0 + 0.24 * pull;
     p.albedo = vec3(0.118, 0.1165, 0.113) * tone * (1.0 + 1.5 * p.stone) * (1.0 - 0.12 * p.tracks - 0.4 * oil);
-    p.albedo = mix(p.albedo, vec3(0.06, 0.06, 0.062) * (1.0 + 1.1 * p.stone), repaired * 0.75);
+    p.albedo = mix(p.albedo, vec3(0.06, 0.06, 0.062) * tone * patchTone, repaired * 0.75);
     p.albedo = mix(p.albedo, vec3(0.022), 0.8 * p.joints);
     p.roughness = 0.86 - 0.1 * p.tracks - 0.3 * tar;
   }

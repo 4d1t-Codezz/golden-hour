@@ -273,32 +273,32 @@ def pine(height, bare, radius, widest, lopsided):
     needles.build('pine needles', 'bulge')
 
 
-def palm():
-    """Fan palm of the kind planted along Houston's frontage roads."""
+def palm(height, fronds, skirt):
+    """Fan palm of the kind planted along Houston's frontage roads. The skirt is of dead fronds."""
     wood, leaves = Mesh(), Mesh()
-    height = 9.6
     steps = np.linspace(0, 1, 40)
     trunk = [np.array([0.35 * t * t, 0.1 * math.sin(3 * t), height * t]) for t in steps]
-    radii = [0.24 - 0.07 * t + 0.1 * max(0, 0.06 - t) / 0.06 + 0.012 * (i % 2) for i, t in enumerate(steps)]
+    radii = [0.2 - 0.05 * t + 0.1 * max(0, 0.06 - t) / 0.06 + 0.012 * (i % 2) for i, t in enumerate(steps)]
     wood.tube(trunk, radii, (0.2, 0.165, 0.125), 14)
     top = trunk[-1]
-    for i in range(64):
-        age = i / 63
-        angle = i * 2.39996 + rng.normal(0, 0.15)
-        # Young fronds stand up in the middle; old ones hang, and the oldest are brown.
-        pitch = 1.35 - 2.35 * age + rng.normal(0, 0.09)
+    for i in range(fronds + skirt):
+        dead = i >= fronds
+        age = i / (fronds - 1)
+        angle = i * 2.39996 + rng.normal(0, 0.2)
+        # Young fronds stand up in the middle and old ones droop. Dead ones hang against the trunk.
+        pitch = rng.uniform(-1.4, -1.1) if dead else 1.4 - 2.0 * age ** 0.85 + rng.normal(0, 0.12)
         out_ = np.array([math.cos(angle) * math.cos(pitch), math.sin(angle) * math.cos(pitch), math.sin(pitch)])
-        base = top + np.array([0, 0, 0.25 - 0.75 * age])
-        reach = rng.uniform(0.95, 1.35)
-        stem = [base + out_ * reach * k - np.array([0, 0, 0.22 * k * k]) for k in np.linspace(0, 1, 5)]
-        dead = age > 0.86
-        wood.tube(stem, np.linspace(0.026, 0.013, 5), (0.24, 0.17, 0.09) if dead else (0.16, 0.2, 0.07), 4)
+        base = top - np.array([0, 0, rng.uniform(0.2, 1.1) if dead else 0.45 * age - 0.1])
+        reach = rng.uniform(0.5, 0.8) if dead else rng.uniform(1.05, 1.6)
+        stem = [base + out_ * reach * k - np.array([0, 0, 0.3 * k * k]) for k in np.linspace(0, 1, 6)]
+        wood.tube(stem, np.linspace(0.028, 0.014, 6), (0.22, 0.165, 0.1) if dead else (0.17, 0.2, 0.08), 4)
         heading = unit(stem[-1] - stem[-2])
-        across = unit(np.cross(heading, [0, 0, 1]) + rng.normal(0, 0.1, 3))
-        green = shades((0.3, 0.215, 0.12) if dead else (0.085, 0.135, 0.045), 1, 0.15)[0]
-        for blade in np.linspace(-2.0, 2.0, 38):
-            direction = heading * math.cos(blade) + across * math.sin(blade) + rng.normal(0, 0.04, 3)
-            leaves.blade(stem[-1], direction, rng.uniform(0.75, 0.95) * (1 - 0.14 * abs(blade) / 2), 0.05, 0.35 + 0.3 * age, green, out_ + [0, 0, 0.35])
+        across = unit(np.cross(heading, [0, 0, 1]) + rng.normal(0, 0.25, 3))
+        green = shades((0.27, 0.2, 0.125) if dead else (0.105, 0.138, 0.05), 1, 0.2)[0]
+        # The blades of a fan are joined near the stem and part toward their tips, which hang.
+        for blade in np.linspace(-1.5, 1.5, 30) * (0.45 if dead else 1):
+            direction = heading * math.cos(blade) + across * math.sin(blade) + rng.normal(0, 0.03, 3)
+            leaves.blade(stem[-1], direction, rng.uniform(0.7, 0.92) * (1 - 0.2 * abs(blade) / 1.5), 0.05, 0.25 + 0.35 * age, green, out_ + [0, 0, 0.35])
     wood.build('palm wood')
     leaves.build('palm leaves', 'bulge')
 
@@ -315,7 +315,8 @@ SPECIES = {
     'pine-a': (pine, (21, 0.42, 3.5, 0.32, 0.0), 3),
     'pine-b': (pine, (16, 0.24, 3.0, 0.1, 0.0), 2),
     'pine-c': (pine, (23, 0.55, 4.3, 0.5, 0.25), 2),
-    'palm': (palm, (), 3),
+    'palm-a': (palm, (9.6, 44, 0), 2),
+    'palm-b': (palm, (9.2, 38, 34), 1),
 }
 grow, details, views = SPECIES[species]
 grow(*details)
