@@ -278,6 +278,8 @@ void main() {
   vec2 metres = vCell * vCellSize;
   // A little wider than the pixel: a box of exactly one pixel still lets fins about as fine as that beat into moire.
   vec2 w = max(fwidth(vCell) * 1.4, vec2(1e-5));
+  // Stripes about two pixels apart beat against the pixel grid, so they are blurred together sooner.
+  w *= 1.0 + smoothstep(0.45, 0.7, w);
   float footprint = max(length(fwidth(vWorld)), 1e-4);
   int layer = int(rWall.a + 0.5);
   vec2 offset = vec2(hash21(vec2(rRoom.x, 3.0)), hash21(vec2(rRoom.x, 8.0)));
