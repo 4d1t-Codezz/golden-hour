@@ -6,7 +6,6 @@ import { createSignTexture } from './citySigns.js';
 import { FacadeGeometry } from './facadeGeometry.js';
 import { createFacadeMaterial } from './facadeMaterial.js';
 import { FacadeRecords } from './facadeRecords.js';
-import { loadFacadeSurfaces } from './facadeSurfaces.js';
 import { surfaceTexture } from './surfaceTexture.js';
 
 /** Buildings lower than this vanish behind their neighbours and the haze long before the towers do. */
@@ -56,9 +55,11 @@ export function raiseCity(track, { sites, lots, isFree }, { add, tileAt }) {
   return beacons;
 }
 
-/** The city around the freeway. `clouds` is the sky's baked cloud panorama, which the glass mirrors. */
-export async function createHoustonBuildings(track, city, clouds) {
-  const surfaces = await loadFacadeSurfaces();
+/**
+ * The city around the freeway. `surfaces` come from loadFacadeSurfaces(); `clouds` is the sky's baked
+ * cloud panorama, which the glass mirrors.
+ */
+export function createHoustonBuildings(track, city, { surfaces, clouds }) {
   const records = new FacadeRecords();
   const tiles = new Map();
   function tileAt(x, z, kind) {

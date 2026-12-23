@@ -1,4 +1,5 @@
 import { planCity } from './cityPlan.js';
+import { loadFacadeSurfaces } from './facadeSurfaces.js';
 import { createFreewayTunnels, tunnelNear } from './freewayTunnels.js';
 import { createFreewayGround } from './freewayGround.js';
 import { buildFreewaySides } from './freewayStructures.js';
@@ -15,7 +16,6 @@ import { buildUtilityLines } from './utilityLines.js';
 import { createRoad } from './road.js';
 import { createSky } from './sky.js';
 import { createHoustonTrack } from './houstonTrack.js';
-import { scenery } from './roadside.js';
 import { createSideRoads } from './sideRoads.js';
 import { lampColors } from '../render/nightLights.js';
 import { LAYER, withShared } from '../render/sharedLighting.js';
@@ -86,17 +86,12 @@ export async function createHouston(renderer) {
   const underWires = buildUtilityLines(track, kit, crossings, interchanges);
   const signs = buildSigns(track, kit, crossings, bridges.map(({ nameSign }) => nameSign));
 
-  const { put, finish } = scenery();
-  function block(s, x, y, w, h, d, col, style = 0) {
-    const p = track.lanePose(s, x);
-    const pitch = -Math.atan((track.roadHeightAt(s + 2) - track.roadHeightAt(s - 2)) / 4);
-    put(style, p.x, p.y + y, p.z, w, h, d, p.heading, col, pitch);
-  }
-  const tunnel = createFreewayTunnels(track, block);
+  const surfaces = await loadFacadeSurfaces();
+  const tunnel = createFreewayTunnels(track, surfaces);
   const city = planCity(track, { footprints, crossings, ramps });
   // Too high up to light a car's paint, so they stay out of `lamps`.
   const mastLights = buildMasts(track, kit, interchanges, ramps, city.isBuilt);
-  const buildings = await createHoustonBuildings(track, city, sky.cloudTexture);
+  const buildings = createHoustonBuildings(track, city, { surfaces, clouds: sky.cloudTexture });
   const empty = {
     update() {},
     forceUpdate() {},
@@ -114,7 +109,7 @@ export async function createHouston(renderer) {
     vegetation: empty,
     tunnel,
     objects: [
-      sky.mesh, road.mesh, createSideRoads(track), createFreewayGround(track), roadside, signs, finish(), lampHalos(withColors([...lamps, ...mastLights])),
+      sky.mesh, road.mesh, createSideRoads(track), createFreewayGround(track), roadside, signs, tunnel.group, lampHalos(withColors([...lamps, ...mastLights])),
       ...(treePictures ? [createRoadsideTrees(track, crossings, treePictures, (x, z) => city.isBuilt(x, z) || underWires(x, z))] : []), buildings,
     ],
     colliders: [],
