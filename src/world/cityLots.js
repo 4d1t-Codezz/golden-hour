@@ -1,6 +1,6 @@
 import { BILLBOARD_SIGNS, PYLON_SIGNS } from './citySigns.js';
 import { ASPHALT_LOT, CONCRETE_APRON, LAWN, METAL_TRIM, STEEL } from './facadeLooks.js';
-import { FINISH } from './facadeRecords.js';
+import { CAR_PART, CAR_PART_SPAN, FINISH } from './facadeRecords.js';
 import { LOT_LAMP_SPACING, STALL_WIDTH } from './facadeMaterial.js';
 import { SURFACE } from './facadeSurfaces.js';
 import { oriented, rectangle } from './planShapes.js';
@@ -32,8 +32,8 @@ export function lotRecords(add) {
     pylon: add({ finish: FINISH.SIGN, wall: [0.3, 0.3, 0.3], scale: 1.6 }),
     billboard: add({ finish: FINISH.SIGN, wall: [0.3, 0.3, 0.3], scale: 0.85 }),
     paints: CAR_PAINTS.map((wall) => add({ finish: FINISH.PLAIN, wall, surface: SURFACE.STUCCO, gloss: 0.8, soil: 0, glow: LOT_LIGHT })),
-    carGlass: add({ finish: FINISH.PLAIN, wall: [0.02, 0.022, 0.025], surface: SURFACE.STUCCO, gloss: 1, soil: 0, glow: LOT_LIGHT }),
-    tyres: add({ finish: FINISH.PLAIN, wall: [0.022, 0.022, 0.022], surface: SURFACE.STUCCO, soil: 0 }),
+    bodies: CAR_PAINTS.map((wall) => add({ finish: FINISH.CAR, wall, surface: SURFACE.STUCCO, gloss: 0.8, soil: 0, glow: LOT_LIGHT })),
+    shade: add({ finish: FINISH.PLAIN, wall: [0.022, 0.022, 0.022], surface: SURFACE.STUCCO, soil: 0 }),
   };
 }
 
@@ -95,38 +95,34 @@ const CAR_SHAPES = [
   { length: 4.7, width: 1.92, belt: 1, roof: 1.72, foot: [-0.49, 0.25], top: [-0.42, 0.1] },
   { length: 5.8, width: 2, belt: 1.08, roof: 1.9, foot: [-0.08, 0.27], top: [-0.05, 0.14] },
 ];
-const WHEEL = 0.68;
 
-/** A car seen from across a lot: body, sloped cabin, wheels and the shade under it. */
-function parkCar(geometry, centre, heading, random, { paints, carGlass, tyres }) {
+/** A car seen from across a lot. The shader draws the wheels, doors, lamps and windows on its faces. */
+function parkCar(geometry, centre, heading, random, { paints, bodies, shade }) {
   const { length, width, belt, roof, foot, top } = random.pick(CAR_SHAPES);
-  const paint = random.pick(paints);
+  const colour = Math.floor(random.next() * paints.length);
+  const [paint, body] = [paints[colour], bodies[colour]];
   const outline = ([from, to], wide) => {
     const middle = ((from + to) / 2) * length;
     return rectangle([centre[0] + heading[0] * middle, centre[1] + heading[1] * middle], heading, (to - from) * length, wide);
   };
-  const body = outline([-0.5, 0.5], width);
-  geometry.cap(outline([-0.51, 0.51], width + 0.1), LOT_Y + 0.02, tyres);
+  const ahead = ([nx, nz]) => nx * heading[0] + nz * heading[1];
+  const sides = outline([-0.5, 0.5], width);
+  geometry.cap(outline([-0.51, 0.51], width + 0.1), LOT_Y + 0.02, shade);
   const shoulder = belt * 0.72;
   const deck = outline([-0.475, 0.465], width - 0.2);
-  body.forEach((a, i) => geometry.band(a, body[(i + 1) % 4], 0.27, shoulder, paint));
-  slopeTo(geometry, body, shoulder, deck, belt, paint);
+  slopeTo(geometry, sides, LOT_Y, sides, shoulder, body, (normal) => (Math.abs(ahead(normal)) < 0.5 ? CAR_PART.SIDE : ahead(normal) > 0 ? CAR_PART.FRONT : CAR_PART.REAR));
+  slopeTo(geometry, sides, shoulder, deck, belt, paint);
   geometry.cap(deck, belt, paint);
   const [base, crown] = [outline(foot, width - 0.24), outline(top, width - 0.5)];
-  slopeTo(geometry, base, belt, crown, roof, carGlass);
+  slopeTo(geometry, base, belt, crown, roof, body, (normal) => (Math.abs(ahead(normal)) < 0.5 ? CAR_PART.WINDOWS : CAR_PART.WINDSCREEN));
   geometry.cap(crown, roof, paint);
-  for (const axle of [-0.3, 0.3]) {
-    const wheels = outline([axle - WHEEL / 2 / length, axle + WHEEL / 2 / length], width + 0.03);
-    // The two faces along the car; the others are inside it.
-    wheels.forEach((a, i) => {
-      const next = wheels[(i + 1) % 4];
-      if (Math.hypot(next[0] - a[0], next[1] - a[1]) < 1) geometry.band(a, next, LOT_Y, WHEEL, tyres);
-    });
-  }
 }
 
-/** Four faces leaning in from one outline to a smaller one above it. */
-function slopeTo(geometry, foot, bottom, head, top, record) {
+/**
+ * Four faces from one outline to another above it, upright or leaning in. Each is one cell, and
+ * `partOf(outward)` says which part of a car it is.
+ */
+function slopeTo(geometry, foot, bottom, head, top, record, partOf = () => 0) {
   for (let i = 0; i < 4; i++) {
     const [a, b] = [foot[i], foot[(i + 1) % 4]];
     const [c, d] = [head[i], head[(i + 1) % 4]];
@@ -134,8 +130,10 @@ function slopeTo(geometry, foot, bottom, head, top, record) {
     const rise = top - bottom;
     const run = ((a[0] + b[0] - c[0] - d[0]) * -(b[1] - a[1]) + (a[1] + b[1] - c[1] - d[1]) * (b[0] - a[0])) / (2 * span);
     const lean = Math.hypot(run, rise);
-    const normal = [(-(b[1] - a[1]) / span) * (rise / lean), run / lean, ((b[0] - a[0]) / span) * (rise / lean)];
-    geometry.quad([[a[0], bottom, a[1], 0, 0], [b[0], bottom, b[1], span, 0], [c[0], top, c[1], 0, lean], [d[0], top, d[1], span, lean]], normal, 1, 1, record);
+    const outward = [-(b[1] - a[1]) / span, (b[0] - a[0]) / span];
+    const normal = [outward[0] * (rise / lean), run / lean, outward[1] * (rise / lean)];
+    const [low, high] = CAR_PART_SPAN.map((share) => partOf(outward) + share);
+    geometry.quad([[a[0], bottom, a[1], 0, low], [b[0], bottom, b[1], 1, low], [c[0], top, c[1], 0, high], [d[0], top, d[1], 1, high]], normal, span, lean, record);
   }
 }
 
