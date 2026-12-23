@@ -64,6 +64,8 @@ uniform sampler2DArray uSurfaces;
 uniform sampler2D uSigns;
 uniform sampler2D uCloudMap;
 uniform sampler2D uSunset;
+uniform float uDuskPhoto;
+uniform vec3 uDuskTint;
 
 varying vec3 vWorld;
 varying vec2 vCell;
@@ -96,22 +98,11 @@ vec3 lampColor(float warmth) {
   return warmth < 0.5 ? mix(COOL, NEUTRAL, warmth * 2.0) : mix(NEUTRAL, AMBER, warmth * 2.0 - 1.0);
 }
 
-// Light on a wall, a deck or a roof. An upright face looks half at the ground, and sunlit ground is
-// by day its strongest light after the sun itself.
-vec3 surroundingLight(vec3 n) {
-  float down = 0.5 - 0.5 * n.y;
-  return ambientLight(n) + uSunColor * max(uSunDir.y, 0.0) * vec3(0.15, 0.14, 0.12) * down;
-}
-
-vec3 litSurface(vec3 albedo, vec3 n, float occlusion) {
-  return shadeDiffuse(albedo, n, vWorld, occlusion) + albedo * (surroundingLight(n) - ambientLight(n)) * occlusion;
-}
-
 // The sky as the sky shader draws it, without the disk and at a fraction of the cost.
 vec3 skyLight(vec3 dir) {
   float elevation = max(dir.y, 0.0);
   float clearAir = 1.0 - exp(-elevation * 9.0);
-  vec3 body = uSkyAmbient * vec3(0.8, 0.93, 1.18) * mix(1.15, 0.6, smoothstep(0.0, 0.75, elevation));
+  vec3 body = uSkyAmbient * vec3(0.8, 0.93, 1.18) * mix(0.8, 0.45, smoothstep(0.0, 0.75, elevation));
   float night = smoothstep(0.8, 1.0, uNight);
   vec3 sky = mix(hazeColor(dir), body * mix(1.0, 0.12, night), clearAir);
   if (uPass == PASS_MAIN) {
@@ -119,10 +110,9 @@ vec3 skyLight(vec3 dir) {
     vec4 clouds = textureLod(uCloudMap, vec2(turn + 0.5, sqrt(asin(min(elevation, 1.0)) / (0.5 * PI))), 0.0);
     float cover = clouds.a * smoothstep(0.0, 0.07, elevation);
     sky = mix(sky, pow(clouds.rgb, vec3(2.2)) * 4.0 / max(clouds.a, 0.05) * mix(1.0, 0.3, uNight), cover);
-    float dusk = (1.0 - smoothstep(0.09, 0.5, uSunDir.y)) * (1.0 - night);
-    if (dusk > 0.0) {
+    if (uDuskPhoto > 0.0) {
       vec3 photo = textureLod(uSunset, vec2(0.63 - turn, 0.5 + asin(elevation) / PI), 2.0).rgb;
-      sky = mix(sky, photo * vec3(1.21, 0.93, 0.79), dusk * 0.9);
+      sky = mix(sky, photo * uDuskTint, uDuskPhoto);
     }
   }
   return sky + vec3(0.052, 0.026, 0.013) * exp(-elevation * 11.0) * night;
@@ -283,10 +273,10 @@ void main() {
     }
     float shadow = sunFacing > 0.0 && uPass == PASS_MAIN ? sunShadow(vWorld) : 1.0;
     vec3 sun = uSunColor * max(sunFacing, 0.0) * shadow;
-    vec3 ambient = surroundingLight(n) * occlusion;
+    vec3 ambient = ambientLight(n) * occlusion;
     // Street lamps and shop fronts light the foot of a wall at night.
     float pools = 0.45 + 0.55 * valueNoise(vec2(metres.x * 0.09, vRoom.x));
-    vec3 street = vec3(0.34, 0.2, 0.09) * uNight * pools * exp(-max(vWorld.y, 0.0) * 0.11);
+    vec3 street = vec3(0.2, 0.12, 0.055) * uNight * pools * exp(-max(vWorld.y, 0.0) * 0.11);
     vec3 uplight = lampColor(vMood.y) * vWear.z * uNight * exp(-metres.y * 0.09);
 
     // The wall itself.
@@ -317,7 +307,7 @@ void main() {
       vec3 jamb = -sign(slope.x) * tangent;
       float side = (hole.x - seen.x) * hole.y + 1e-4;
       float ends = hole.x * max(hole.y - seen.y, 0.0) + 1e-4;
-      vec3 jambLight = surroundingLight(jamb) * 0.6 + uSunColor * max(dot(jamb, uSunDir), 0.0) * step(0.0, sunFacing) * 0.7 * shadow;
+      vec3 jambLight = ambientLight(jamb) * 0.6 + uSunColor * max(dot(jamb, uSunDir), 0.0) * step(0.0, sunFacing) * 0.7 * shadow;
       vec3 endLight = slope.y > 0.0
         ? uGroundAmbient * 0.6 + sun * 0.12
         : uSkyAmbient * 0.6 + uSunColor * max(uSunDir.y, 0.0) * step(0.0, sunFacing) * 0.6 * shadow;
@@ -402,7 +392,7 @@ void main() {
     // Lit from inside at night; the wall shows between loose letters. Cells are texture coordinates.
     vec4 ink = texture2D(uSigns, vCell);
     vec3 face = mix(vWall.rgb, ink.rgb * 0.62, ink.a);
-    color = litSurface(face, n, 0.95) + ink.rgb * ink.a * uNight * vWear.w;
+    color = shadeDiffuse(face, n, vWorld, 0.95) + ink.rgb * ink.a * uNight * vWear.w;
   } else {
     if (finish == ${FINISH.LOUVRE}) {
       // Level slats, or upright pickets when the count is negative.
@@ -423,12 +413,12 @@ void main() {
       albedo = mix(albedo, vec3(0.5, 0.49, 0.45), clamp(max(bars, ends) * worn, 0.0, 1.0));
     }
     float pools = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(dot(vWorld.xz, vec2(0.075, 0.1))), 4.0);
-    vec3 street = vec3(0.3, 0.18, 0.085) * uNight * pools * exp(-max(vWorld.y, 0.0) * 0.11);
+    vec3 street = vec3(0.18, 0.108, 0.05) * uNight * pools * exp(-max(vWorld.y, 0.0) * 0.11);
     if (finish == ${FINISH.LOT}) {
       vec2 toLamp = vec2(fract(metres.x / ${LOT_LAMP_SPACING.toFixed(1)}) - 0.5, fract(metres.y / vWear.w + 0.5) - 0.5) * vec2(${LOT_LAMP_SPACING.toFixed(1)}, vWear.w);
       street = vec3(1.0, 0.8, 0.56) * uNight * (0.15 + 1.9 / pow(1.0 + dot(toLamp, toLamp) / 42.0, 1.5));
     }
-    color = litSurface(albedo, n, occlusion) + albedo * street;
+    color = shadeDiffuse(albedo, n, vWorld, occlusion) + albedo * street;
     color += albedo * lampColor(vMood.y) * vWear.z * uNight;
     if (vFrame.a > 0.0) {
       vec3 sheen = skyLight(normalize(reflect(dir, n) + vec3(0.0, 0.2, 0.0)));
