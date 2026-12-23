@@ -6,6 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
 import { DEFAULT_LIVERY, finishParams, roundelColor, sanitizeLivery } from '../game/livery.js';
+import { CAR_MODELS, carModelOrDefault } from './carModels.js';
 
 // Car space: origin on the ground midway between the axles, +y up, +z forward, +x is the car's
 // LEFT side (so the right-hand side is -x, matching vehicle.js where positive steer turns right).
@@ -898,7 +899,39 @@ void main() {
 /** onProgress(fraction) follows the download when the server reports its size. */
 function loadCarModel(url, onProgress = null) {
   const progress = onProgress && ((event) => event.lengthComputable && onProgress(event.loaded / event.total));
-  return new GLTFLoader().loadAsync(url, progress || undefined).then((gltf) => gltf.scene);
+  return new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url, progress || undefined).then((gltf) => gltf.scene);
+}
+
+// Roles (see carModels.js) that belong to the wheels rather than the body.
+const WHEEL_ROLES = new Set(['TYRE', 'RIM', 'RIM_CENTRE', 'DISC', 'CALIPER', 'BRAKE_SHIELD']);
+
+/** Splits geometry that holds all four wheels into one geometry per wheel, keyed by wheel name. */
+function splitByWheel(geometry) {
+  const { index, attributes } = geometry;
+  const corner = new THREE.Vector3();
+  const wheels = new Map();
+  for (let i = 0; i < index.count; i += 3) {
+    const name = wheelName(corner.fromBufferAttribute(attributes.position, index.getX(i)));
+    if (!wheels.has(name)) wheels.set(name, { vertices: new Map(), index: [] });
+    const wheel = wheels.get(name);
+    for (let c = i; c < i + 3; c++) {
+      const vertex = index.getX(c);
+      // Only this wheel's vertices are copied; keeping the shared arrays would upload them 4 times.
+      if (!wheel.vertices.has(vertex)) wheel.vertices.set(vertex, wheel.vertices.size);
+      wheel.index.push(wheel.vertices.get(vertex));
+    }
+  }
+  return new Map([...wheels].map(([name, wheel]) => {
+    const piece = new THREE.BufferGeometry().setIndex(wheel.index);
+    for (const [key, attribute] of Object.entries(attributes)) {
+      const size = attribute.itemSize;
+      const array = new Float32Array(wheel.vertices.size * size);
+      for (const [from, to] of wheel.vertices) for (let c = 0; c < size; c++) array[to * size + c] = attribute.array[from * size + c];
+      piece.setAttribute(key, new THREE.BufferAttribute(array, size));
+    }
+    piece.computeBoundingBox();
+    return [name, piece];
+  }));
 }
 
 const wheelName = (centre) => `wheel${centre.z > 0 ? 'Front' : 'Rear'}${centre.x > 0 ? 'Left' : 'Right'}`;
@@ -916,7 +949,7 @@ const STRIPE_MODE = { none: 0, center: 1, twin: 2, side: 3, hood: 4 };
  * `group` is returned straight away and filled in when the model has loaded (`ready`); every
  * setter may be called before then and takes effect once it has.
  */
-export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_URL, onProgress) } = {}) {
+export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_URL, onProgress), loadModel = loadCarModel } = {}) {
   const group = new THREE.Group();
   group.name = 'car';
   const bodyPivot = new THREE.Group();
@@ -956,7 +989,6 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
   const wheels = [];
   const wheelCompression = [0, 0, 0, 0];
   const wheelCamber = [0, 0, 0, 0];
-  let wheelRadius = 0;
   let steerAngle = 0;
   let rollDistance = 0;
   let livery = sanitizeLivery(DEFAULT_LIVERY);
@@ -981,8 +1013,9 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
   };
 
   function applyWheels() {
-    if (!wheelRadius) return;
-    const roll = (rollDistance / wheelRadius) % (Math.PI * 2);
+    if (!wheels.length) return;
+    // One angle for all four: the shader that holds the calipers still knows a single roll.
+    const roll = (rollDistance / wheels[0].radius) % (Math.PI * 2);
     wheels.forEach((wheel, i) => {
       // Turning right yaws the wheel toward -x, the car's right side.
       wheel.pivot.rotation.y = wheel.isFront ? -steerAngle : 0;
@@ -1035,7 +1068,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     const tyreBoxes = tyres.map((mesh) => new THREE.Box3().setFromObject(mesh));
     const centres = tyreBoxes.map((box) => box.getCenter(new THREE.Vector3()));
     const groundY = Math.min(...tyreBoxes.map((box) => box.min.y));
-    wheelRadius = Math.max(...tyreBoxes.map((box) => box.max.y - box.min.y)) / 2;
+    const stockRadius = Math.max(...tyreBoxes.map((box) => box.max.y - box.min.y)) / 2;
     const frontZ = Math.max(...centres.map((c) => c.z));
     const rearZ = Math.min(...centres.map((c) => c.z));
     const centreX = centres.reduce((sum, c) => sum + c.x, 0) / centres.length;
@@ -1108,139 +1141,87 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     const loading = new Map();
     let selectedModel;
     const stockWheels = [];
-    const externalWheels = new Map();
-    const imported = {
-      m4: {
-        file: 'bmw_m4.glb', wheelSpan: [.77,.366,1.295,-1.348],
-        scale: [.228,.238,.231], shift: [.673,0,-.08],
-        wheel: /rim|caliper/,
-        roles: name => (/body15|zx1|livery/.test(name)) ? 'paint'
-          : name.includes('windows') ? 'glass'
-          : name.includes('redlight') ? PART.TAIL_LIGHT
-          : name.includes('led') ? PART.DRL
-          : name.includes('headlight') ? 'lens'
-          : name.includes('logo') ? PART.BADGE
-          : name.includes('chrome') ? PART.DARK_CHROME : PART.SATIN_BLACK,
-      },
-      svj: {
-        file: 'aventador-svj.glb', wheelSpan: [.89,.345,1.25,-1.25],
-        scale: [1,1,.934], shift: [0,-.006,.1215],
-        wheel: /tires|hubcap|wheel_screw|brake_/,
-        roles: name => name === 'body' ? 'paint'
-          : name === 'window_glass' ? 'glass'
-          : name === 'red_lights' ? PART.TAIL_LIGHT
-          : name === 'front_light' ? PART.DRL
-          : name === 'gold' || name === 'aluminum' ? PART.DARK_CHROME
-          : name === 'emblem' ? PART.BADGE
-          : name === 'exhaust' ? PART.EXHAUST
-          : name.includes('glass') || name.includes('lens') ? 'lens'
-          : name.includes('carbon') ? PART.GLOSS_BLACK : PART.SATIN_BLACK,
-        skip: /^(mirror|undercarriage)$/,
-      },
-      '720s': {
-        file: 'road-720s.glb', scale: [1,1,1], shift:[0,0,0],
-        // The model has no cabin, so clear glass shows an empty shell: its canopy is dark tinted
-        // glass instead, as on the real car, and the roof panel under it is left out.
-        roles: name => name === 'paint' ? name
-          : ({glass: PART.GLOSS_BLACK, tail: PART.TAIL_LIGHT, drl: PART.DRL, alloy: PART.DARK_CHROME, exhaust: PART.EXHAUST})[name] ?? PART.SATIN_BLACK,
-        skip: /^accent$/,
-      },
-    };
+    const importedWheels = new Map();
     async function loadImported(name) {
-      const entry = imported[name];
-      const url = new URL('../../assets/car/' + entry.file, import.meta.url).href;
-      const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url);
+      const entry = CAR_MODELS[name];
+      const scene = await loadModel(new URL(`../../assets/car/${entry.file}`, import.meta.url).href);
       scene.updateMatrixWorld(true);
-      const shell = new THREE.Group();
-      const toCar = new THREE.Matrix4().makeScale(...entry.scale)
-        .multiply(new THREE.Matrix4().makeTranslation(...entry.shift));
-      const paintParts = [], windowParts = [], lensParts = [];
-      const trim = [];
-      const parts = new Map(WHEEL_NAMES.map(name => [name, []]));
-      scene.traverse(object => {
+      const toCar = new THREE.Matrix4();
+      if (entry.scale) toCar.makeScale(...entry.scale).multiply(new THREE.Matrix4().makeTranslation(...entry.shift));
+      const looks = { paint: [], trim: [], glass: [], lens: [] };
+      const wheelPieces = new Map(WHEEL_NAMES.map((wheel) => [wheel, []]));
+      const tyres = new Map();
+      scene.traverse((object) => {
         if (!object.isMesh) return;
-        const material = object.material.name.toLowerCase();
-        if (entry.skip?.test(material)) return;
+        const material = object.material.name;
+        const role = entry.roles ? entry.roles(material.toLowerCase(), object.parent.name) : material;
+        if (role === null) return;
         const transform = toCar.clone().multiply(object.matrixWorld);
-        const wheelGroup = name==='svj' && /Wheels_|Brake_|Tires_/.test(object.parent.name);
-        if (entry.wheel?.test(material) || wheelGroup) {
-          const part = /caliper|brake_2|brake_wire/.test(material) ? PART.CALIPER
-            : /rim001|tires/.test(material) ? PART.TYRE : material.includes('disk') ? PART.DISC : PART.RIM;
-          const geometry = bakeGeometry(object, transform, part);
-          const vertices = geometry.attributes.position;
-          const indices = new Map(WHEEL_NAMES.map(name => [name, []]));
-          const array = geometry.index.array;
-          const centre = new THREE.Vector3();
-          for (let i = 0; i < array.length; i += 3) {
-            centre.set(vertices.getX(array[i]), 0, vertices.getZ(array[i]));
-            indices.get(wheelName(centre)).push(array[i], array[i + 1], array[i + 2]);
+        if (role === 'paint' || role === 'accent') {
+          looks.paint.push(bakeGeometry(object, transform, role === 'accent' ? PAINT_PART.ACCENT : PAINT_PART.BODY));
+        } else if (role === 'glass' || role === 'lens') {
+          looks[role].push(bakeGeometry(object, transform, 0));
+        } else {
+          if (!Object.hasOwn(PART, role)) throw new Error(`${entry.label}: unknown role ${role}`);
+          const geometry = bakeGeometry(object, transform, PART[role]);
+          if (!WHEEL_ROLES.has(role)) {
+            looks.trim.push(geometry);
+            return;
           }
-          for (const [name, index] of indices) {
-            if (!index.length) continue;
-            const piece = geometry.clone();
-            piece.setIndex(index);
-            parts.get(name).push(piece);
+          for (const [wheel, piece] of splitByWheel(geometry)) {
+            wheelPieces.get(wheel).push(piece);
+            if (role === 'TYRE') tyres.set(wheel, (tyres.get(wheel) ?? new THREE.Box3()).union(piece.boundingBox));
           }
-          return;
         }
-        const role = entry.roles(material);
-        const geometry = bakeGeometry(object, transform, typeof role === 'number' ? role : Number(role==='accent'));
-        if (role === 'paint' || role === 'accent') paintParts.push(geometry);
-        else if (role === 'glass') windowParts.push(geometry);
-        else if (role === 'lens') lensParts.push(geometry);
-        else trim.push(geometry);
       });
-      for (const [list, material, label] of [
-        [paintParts, paintMaterial, 'Body panels'], [windowParts, glassMaterial, 'Cabin glazing'],
-        [trim, trimMaterial, 'Trim and lights'], [lensParts, lensMaterial, 'Lamp lenses'],
-      ]) if (list.length) shell.add(new THREE.Mesh(mergeOrThrow(list,label),material));
-      const customWheels = [];
-      if (entry.wheelSpan && [...parts.values()].every(pieces => pieces.length)) {
-        const [halfWidth,restY,front,rear] = entry.wheelSpan;
-        for (const wheelId of WHEEL_NAMES) {
-          const isFront = wheelId.includes('Front');
-          const isLeft = wheelId.includes('Left');
-          const centre = new THREE.Vector3(isLeft ? halfWidth : -halfWidth, restY, isFront ? front : rear);
-          const pivot = new THREE.Group();
-          pivot.position.copy(centre);
-          const spin = new THREE.Group();
-          for (const geometry of parts.get(wheelId)) geometry.translate(-centre.x, -centre.y, -centre.z);
-          spin.add(new THREE.Mesh(mergeOrThrow(parts.get(wheelId), wheelId), wheelMaterial));
-          pivot.add(spin);
-          pivot.visible = false;
-          pivot.traverse(object => object.layers.enable(LAYER.MIRROR));
-          group.add(pivot);
-          customWheels.push({ pivot, spin, isFront, isLeft, restY });
-        }
-        externalWheels.set(name,customWheels);
-      }
-      shell.traverse(object => object.layers.enable(LAYER.MIRROR));
+      if (tyres.size !== 4) throw new Error(`${entry.label}: expected 4 tyres, found ${tyres.size}`);
+
+      const shell = new THREE.Group();
+      shell.name = `car_${name}`;
       shell.visible = false;
+      const materials = { paint: paintMaterial, trim: trimMaterial, glass: glassMaterial, lens: lensMaterial };
+      for (const [look, geometries] of Object.entries(looks)) {
+        if (geometries.length) shell.add(new THREE.Mesh(mergeOrThrow(geometries, `${name} ${look}`), materials[look]));
+      }
+      shell.traverse((object) => object.layers.enable(LAYER.MIRROR));
       variants.set(name, shell);
       body.add(shell);
+
+      const radius = Math.max(...[...tyres.values()].map((box) => box.max.y - box.min.y)) / 2;
+      const set = WHEEL_NAMES.map((wheel) => {
+        const tyre = tyres.get(wheel);
+        const hub = tyre.getCenter(new THREE.Vector3());
+        const pieces = wheelPieces.get(wheel).map((geometry) => geometry.translate(-hub.x, -hub.y, -hub.z));
+        // Some models float an axle a few centimetres; every tyre belongs on the road.
+        hub.y = (tyre.max.y - tyre.min.y) / 2;
+        return addWheel(`${name}_${wheel}`, hub, mergeOrThrow(pieces, `${name} ${wheel}`), radius);
+      });
+      for (const wheel of set) {
+        wheel.pivot.visible = false;
+        wheel.pivot.traverse((object) => object.layers.enable(LAYER.MIRROR));
+      }
+      importedWheels.set(name, set);
     }
-    setModel = async (name) => {
+    setModel = async (requested) => {
+      const name = carModelOrDefault(requested);
       selectedModel = name;
-      if (Object.hasOwn(imported,name) && !variants.has(name)) {
-        if (!loading.has(name)) loading.set(name,loadImported(name).finally(()=>loading.delete(name)));
+      if (CAR_MODELS[name].file && !variants.has(name)) {
+        if (!loading.has(name)) loading.set(name, loadImported(name).finally(() => loading.delete(name)));
         await loading.get(name);
+        // Another car may have been picked while this one downloaded.
         if (selectedModel !== name) return;
       }
-      if (['sera','corsa'].includes(name) && !variants.has(name)) {
+      if (['sera', 'corsa'].includes(name) && !variants.has(name)) {
         const shell = berlinetta(PART, asCarGeometry, mergeOrThrow, paintMaterial, trimMaterial, name === 'corsa');
-        shell.traverse(object => object.layers.enable(LAYER.MIRROR));
+        shell.traverse((object) => object.layers.enable(LAYER.MIRROR));
         variants.set(name, shell);
         body.add(shell);
       }
       for (const mesh of stock) mesh.visible = !variants.has(name);
       for (const [key, shell] of variants) shell.visible = key === name;
-      const custom = externalWheels.get(name);
-      for (const wheel of stockWheels) {
-        wheel.pivot.visible = !custom;
-        wheel.pivot.position.x = wheel.restX + (name === '720s' ? (wheel.isLeft ? .091 : -.091) : 0);
-      }
-      for (const [key, set] of externalWheels) for (const wheel of set) wheel.pivot.visible = name === key;
-      wheels.splice(0, wheels.length, ...(custom || stockWheels));
+      const selected = importedWheels.get(name) ?? stockWheels;
+      for (const set of [stockWheels, ...importedWheels.values()]) for (const wheel of set) wheel.pivot.visible = set === selected;
+      wheels.splice(0, wheels.length, ...selected);
       applyDamage();
     };
 
@@ -1249,22 +1230,24 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       uniforms: { ...partUniforms, uRoll: rollUniform },
       defines: { WHEEL: 1 },
     });
-    for (const name of WHEEL_NAMES) {
-      const { centre, geometries } = wheelParts.get(name);
+    function addWheel(name, hub, geometry, radius) {
       const pivot = new THREE.Group();
       pivot.name = name;
-      pivot.position.copy(centre).applyMatrix4(toCarSpace);
+      pivot.position.copy(hub);
       const spin = new THREE.Group();
       spin.name = `${name}Spin`;
-      const mesh = new THREE.Mesh(mergeOrThrow(geometries, name), wheelMaterial);
+      const mesh = new THREE.Mesh(geometry, wheelMaterial);
       mesh.name = `${name}Mesh`;
       spin.add(mesh);
       pivot.add(spin);
       group.add(pivot);
-      const wheel = { pivot, spin, isFront: centre.z > 0, isLeft: centre.x > 0, restY: pivot.position.y, restX: pivot.position.x };
-      wheels.push(wheel);
-      stockWheels.push(wheel);
+      return { pivot, spin, isFront: hub.z > 0, isLeft: hub.x > 0, restY: hub.y, radius };
     }
+    for (const name of WHEEL_NAMES) {
+      const { centre, geometries } = wheelParts.get(name);
+      stockWheels.push(addWheel(name, centre.clone().applyMatrix4(toCarSpace), mergeOrThrow(geometries, name), stockRadius));
+    }
+    wheels.push(...stockWheels);
 
     group.traverse((object) => object.layers.enable(LAYER.MIRROR));
     applyDamage();

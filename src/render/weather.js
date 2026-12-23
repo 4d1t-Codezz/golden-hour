@@ -61,6 +61,10 @@ const GROUND_ALBEDO = [0.13, 0.12, 0.095];
 const DAY_HAZE = [0.27, 0.34, 0.46];
 const DUSK_HAZE = [0.24, 0.195, 0.165];
 const NIGHT_HAZE = [0.009, 0.011, 0.018];
+// Low cloud throws the lamp light of the city back down, onto surfaces and into the haze.
+const CITY_GLOW_FROM_CLOUD = [0.024, 0.02, 0.014];
+// Rain and mist fade the distance to the cloud near the horizon, which is darker than overhead.
+const OVERCAST_HORIZON = 0.75;
 // The noon sun stands this far off the vertical (x, z), about 55 degrees up: diagonal to most of
 // the loop, so cars and buildings show a lit side and a shaded side instead of a bright top only.
 const NOON_LEAN = { x: 0.35, up: 0.82, z: -0.45 };
@@ -129,7 +133,8 @@ export function houstonLight({ hour, sky }) {
   // Cloud scatters the sunlight it stops into an even, nearly white light.
   const overcast = [grey * 1.25, grey * 1.3, grey * 1.38];
   const ambient = rgb((c) => skylight[c] + (overcast[c] - skylight[c]) * cloudiness);
-  light.uSkyAmbient.value.setRGB(...rgb((c) => ambient[c] + CITY_SKY_GLOW[c] * night));
+  const cloudGlow = rgb((c) => CITY_GLOW_FROM_CLOUD[c] * cloudiness * night);
+  light.uSkyAmbient.value.setRGB(...rgb((c) => ambient[c] + CITY_SKY_GLOW[c] * night + cloudGlow[c]));
   const sunColor = light.uSunColor.value.toArray();
   light.uGroundAmbient.value.setRGB(
     ...rgb((c) => GROUND_ALBEDO[c] * (ambient[c] + sunColor[c] * sun.y) + CITY_GROUND_GLOW[c] * night),
@@ -138,7 +143,7 @@ export function houstonLight({ hour, sky }) {
   light.uFogColor.value.setRGB(
     ...rgb((c) => {
       const lit = DAY_HAZE[c] * (1 - night) * (1 - duskPhoto) + ((DUSK_HAZE[c] * duskTint[c]) / DUSK_PHOTO.duskTint[c]) * duskPhoto;
-      return lit + NIGHT_HAZE[c] * night;
+      return lit + (overcast[c] * OVERCAST_HORIZON - lit) * cloudiness + NIGHT_HAZE[c] * night + cloudGlow[c];
     }),
   );
   light.uFogDensity.value = 1 / (rain ? 720 : mist ? 970 : haze ? 1600 : 2350 + day * 1350);

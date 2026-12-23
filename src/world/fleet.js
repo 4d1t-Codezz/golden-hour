@@ -221,16 +221,24 @@ void main() {
   if(k==7) { base=vec3(.4,.14,.02); rough=.2; emission=vec3(.56,.19,.026)*(.1+.55*uNight); }
   if(k==8) { base=vec3(.039,.036,.031); rough=.8; }
   if(k==9) {
-    // Cargo box: white panels with a seam every 1.2 m, and the slats of the roll-up rear door.
-    float door=step(.7,abs(normalize(normalWorld).y)<.5 && local.z<-3.86 ? 1. : 0.);
-    float at=mix(local.z/1.2,local.y*3.6,door);
-    float width=max(fwidth(at)*1.2,mix(.012,.05,door));
+    // Cargo box: white panels with a seam every 1.2 m, dirtier toward the road.
+    float at=local.z/1.2;
+    float width=max(fwidth(at)*1.2,.012);
     float seam=1.-smoothstep(width*.5,width,abs(fract(at)-.5));
-    base=vec3(.56,.57,.56)*(1.-.45*seam*clamp(.3/width,0.,1.));
-    base*=.86+.14*smoothstep(1.,1.9,local.y);
-    rough=.4;
+    base=vec3(.5,.497,.48)*(1.-.45*seam*clamp(.3/width,0.,1.));
+    base*=.7+.3*smoothstep(.9,2.3,local.y+.12*sin(local.x*11.)*sin(local.x*4.3+local.z));
+    // Riveted sheet: any glossier and the whole side mirrors the setting sun.
+    rough=.6;
   }
   if(k==10) base=vec3(.61,.65,.68);
+  if(k==11) {
+    // Reflective tape, red and white by turns round the box. It throws the headlights back.
+    float at=(local.x+local.z)/.46, width=max(fwidth(at),1e-3);
+    float red=mix(clamp((.3-abs(fract(at)-.3))/width+.5,0.,1.),.6,smoothstep(.3,.8,width));
+    base=mix(vec3(.45),vec3(.4,.018,.014),red);
+    rough=.3;
+    emission=base*2.*uNight*headlightBeam((uCarMatrixInv*vec4(world,1.)).xyz);
+  }
   if(signalSide*local.x>.46 && (k==5 || k==7)) emission=vec3(2.6,.62,.02);
 
   // Factory paint with a little metallic flake, as most road cars have.
@@ -417,7 +425,7 @@ export async function createFleet(probe, track) {
         float contact = 1.-smoothstep(.04,.24,length(wheel*vec2(1.1,1.8)));
         float shadow = .58*body + .22*contact;
         vec2 tail = vec2((abs(point.x)-.68)/.46, (point.y+2.65)/(1.1+uWetness));
-        float red = exp(-dot(tail,tail))*(.26*uNight+.3*brakeLevel)*(.62+uWetness);
+        float red = exp(-dot(tail,tail))*(.26*uNight+.3*brakeLevel);
         vec2 beam = vec2(point.x/1.55, (point.y-4.6)/2.35);
         float head = exp(-dot(beam,beam))*.13*uNight;
         float alpha = shadow + red + head;

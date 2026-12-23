@@ -39,8 +39,14 @@ void main() {
 }
 `;
 
+// How far a cloud coverage has closed into one unbroken deck, 0..1.
+const OVERCAST_GLSL = /* glsl */ `
+float overcast(float coverage) { return smoothstep(0.6, 0.9, coverage); }
+`;
+
 const cloudBakeFragmentShader = /* glsl */ `
 ${LIGHTING_GLSL}
+${OVERCAST_GLSL}
 varying vec2 vUv;
 uniform float uCoverage;
 uniform float uCloudRange;
@@ -203,6 +209,10 @@ void main() {
   // Interleaved-gradient jitter hides slicing without the blotchy look of white noise.
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 
+  // An unbroken deck is thicker in some places than in others, which shows as broad grey mottling.
+  float closed = overcast(uCoverage);
+  float glowThrough = mix(1.0, 0.45 + 1.1 * fbm(vec3((dir * tStart).xz / 2400.0, 5.3), 4), closed);
+
   vec3 scattered = vec3(0.0);
   float coverage = 0.0;
   float transmittance = 1.0;
@@ -227,7 +237,10 @@ void main() {
       // Skylight on the cloud. In hazy air the sky around the low sun is itself bright and warm,
       // so the sun-facing half of the dome adds a share of sun colour.
       vec3 skylight = uSkyAmbient * 1.5 + uSunColor * 0.06 * (0.6 + 0.4 * cosTheta);
-      vec3 ambient = mix(uGroundAmbient * 1.6, skylight, h) * AMBIENT_SCALE;
+      // Broken cloud has dark bases, lit only by the ground. An unbroken deck glows through: it is the
+      // sky that lights everything below, so it cannot be darker than what it lights.
+      vec3 fromBelow = mix(uGroundAmbient * 1.6, skylight, closed);
+      vec3 ambient = mix(fromBelow, skylight, h) * AMBIENT_SCALE * glowThrough;
       float segmentTransmittance = exp(-sigma * stepLength);
       float aerial = exp(-t / AERIAL_FADE_DISTANCE);
       float absorbed = transmittance * (1.0 - segmentTransmittance) * aerial;
@@ -260,6 +273,8 @@ void main() {
 
 const skyFragmentShader = /* glsl */ `
 ${LIGHTING_GLSL}
+${OVERCAST_GLSL}
+uniform float uCloudCoverage;
 varying vec3 vDirection;
 uniform sampler2D uSunset;
 uniform float uPhotoReady, uDuskPhoto;
@@ -294,6 +309,8 @@ void main() {
   // applyFog's colour at infinite distance, so fogged terrain melts into the horizon seamlessly.
   vec3 haze = hazeColor(dir);
   vec3 skyBody = mix(upperSky, zenith, smoothstep(0.0, 0.7, elevation));
+  // No blue shows through the thin spots of an unbroken deck.
+  skyBody = mix(skyBody, uSkyAmbient, overcast(uCloudCoverage));
   // The horizon band is thin in clear air: optical depth falls off quickly with elevation.
   float clearAir = 1.0 - exp(-elevation * 9.0);
   vec3 sky = mix(haze, skyBody * mix(vec3(1.),vec3(.012,.014,.022),uNight), clearAir);

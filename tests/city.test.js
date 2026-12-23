@@ -9,8 +9,9 @@ import { FINISH, FacadeRecords, RECORD_TEXELS } from '../src/world/facadeRecords
 import { LOOKS } from '../src/world/facadeLooks.js';
 import { footprints } from '../src/world/houstonFootprints.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
-import { overlap, rectangle } from '../src/world/planShapes.js';
+import { contains, overlap, rectangle } from '../src/world/planShapes.js';
 import { sceneryRandom } from '../src/world/random.js';
+import { ONCOMING, frontageAt } from '../src/world/sideRoads.js';
 
 const track = createHoustonTrack();
 const crossings = [13200, 440, 1170, 1900];
@@ -42,6 +43,20 @@ test('every building stands clear of the freeway and the streets beside it', () 
     for (const [x, z] of ring) {
       const at = track.project(x, z);
       assert.ok(at.distance > kerbAt(at.s, Math.sign(at.lateral)), `${look} at ${Math.round(at.s)} m, ${at.lateral.toFixed(1)} m out`);
+    }
+  }
+});
+
+test('no wall reaches over a carriageway, also between the corners of a long building on a bend', () => {
+  for (const { ring, look } of plan.sites) {
+    if (track.project(...ring[0]).distance > 200) continue;
+    for (const [i, [ax, az]] of ring.entries()) {
+      const [bx, bz] = ring[(i + 1) % ring.length];
+      const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / 6);
+      for (let step = 0; step < steps; step++) {
+        const at = track.project(ax + ((bx - ax) * step) / steps, az + ((bz - az) * step) / steps);
+        assert.ok(at.lateral < ONCOMING[0] || at.lateral > frontageAt(at.s)[1], `${look} stands on the road at ${Math.round(at.s)} m, ${at.lateral.toFixed(1)} m out`);
+      }
     }
   }
 });
@@ -101,6 +116,21 @@ test('walls face outward and reach the surveyed height', () => {
       const { geometry, top } = raised(site);
       assert.ok(top >= Math.min(height, 6), `${look} ${height} m reaches ${top}`);
       assertFacesOutward(geometry, `${look} ${height} m`);
+    }
+  }
+});
+
+test('rooftop plant and penthouses stay on the roof of an L-shaped building', () => {
+  const ring = [[0, 0], [0, 60], [22, 60], [22, 20], [70, 20], [70, 0]];
+  assert.ok(signedArea(ring) < 0);
+  for (const height of [30, 130]) {
+    for (let seed = 1; seed < 40; seed++) {
+      const { geometry } = raised({ ring, height, look: 'stripWindow', form: height > 48 ? 'slab' : undefined, seed, near: true, front: [0, 1] });
+      const { position } = geometry.arrays;
+      for (let vertex = 0; vertex < geometry.quads * 4; vertex++) {
+        const [x, y, z] = position.slice(vertex * 3, vertex * 3 + 3);
+        if (y > height + 1.5) assert.ok(contains(ring, x, z), `seed ${seed}: something hangs in the air at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+      }
     }
   }
 });

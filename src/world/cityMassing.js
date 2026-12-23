@@ -2,7 +2,7 @@ import { FINISH } from './facadeRecords.js';
 import { FLAT_ROOF, LOOKS, LOUVRE_WALL, METAL_TRIM, PICKETS, dockRecord, lobbyRecord, plainRecord, shopFrontRecord } from './facadeLooks.js';
 import { SURFACE } from './facadeSurfaces.js';
 import { HOTEL_SIGNS, SHOP_SIGNS, STORE_SIGNS } from './citySigns.js';
-import { boundingRectangle, centroid, cutCorners, oriented, rectangle, scaled } from './planShapes.js';
+import { boundingRectangle, centroid, contains, cutCorners, encloses, oriented, rectangle, scaled } from './planShapes.js';
 import { sceneryRandom } from './random.js';
 
 const GROUND = -0.4;
@@ -117,6 +117,7 @@ function rooftopPlant(build, ring, y) {
     const v = random.between(-0.2, 0.2) * bounds.depth;
     const centre = [bounds.centre[0] + bounds.along[0] * u - bounds.along[1] * v, bounds.centre[1] + bounds.along[1] * u + bounds.along[0] * v];
     const rise = random.between(2.2, 4.4);
+    if (!encloses(ring, rectangle(centre, bounds.along, width, depth))) continue;
     box(build, centre, bounds.along, width, depth, y - 0.5, y + rise, wall, build.roof);
     top = Math.max(top, y + rise);
   }
@@ -356,7 +357,9 @@ const FORMS = { slab: 3, notched: 2, chamfered: 2, setback: 2, wedge: 1, stepped
 function raiseTower(build) {
   const { site, look, random, geometry, add, record, centre } = build;
   const { height } = site;
-  const form = site.form ?? random.weighted(FORMS);
+  const drawn = site.form ?? random.weighted(FORMS);
+  // Set-backs shrink the outline about its middle, which would push a wing of an angled plan into the air.
+  const form = encloses(site.ring, scaled(site.ring, centre, 0.6)) ? drawn : 'slab';
   const bounds = boundingRectangle(site.ring);
   const width = Math.min(bounds.width, bounds.depth);
   const base = Math.max(look.base, 5);
@@ -391,11 +394,13 @@ function raiseTower(build) {
   };
   const penthouse = (outline, share, rise) => {
     const inner = scaled(outline, centre, share);
+    if (!encloses(outline, inner)) return;
     plainShell(build, inner, y, y + rise, louvre);
     geometry.cap(inner, y + rise, build.roof);
     y += rise;
   };
   const mast = (rise) => {
+    if (!contains(site.ring, ...centre)) return;
     box(build, centre, bounds.along, 1.1, 1.1, y, y + rise * 0.6, build.trim);
     box(build, centre, bounds.along, 0.45, 0.45, y + rise * 0.6, y + rise, build.trim);
     y += rise;

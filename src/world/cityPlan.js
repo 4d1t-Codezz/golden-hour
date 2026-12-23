@@ -1,6 +1,7 @@
 import { exitWidthAt } from './houstonExits.js';
 import { boundingRectangle, centroid, contains, oriented, overlap, rectangle } from './planShapes.js';
 import { sceneryRandom } from './random.js';
+import { ONCOMING, frontageAt } from './sideRoads.js';
 
 /** Within this distance of the freeway a building is worth relief, balconies and rooftop plant. */
 const NEAR_DISTANCE = 170;
@@ -11,7 +12,7 @@ const GRID = 80;
 
 /** Outer edge of the surface street beside the freeway, metres from the centre line. */
 export function kerbAt(s, side) {
-  return side < 0 ? 31 : Math.max(26 + 4 * Math.sin(s / 260) + 9.6, 11 + exitWidthAt(s));
+  return side < 0 ? 1 - ONCOMING[0] : Math.max(frontageAt(s)[1] + 0.8, 11 + exitWidthAt(s));
 }
 
 /**
@@ -34,7 +35,7 @@ const DISTRICTS = [
   { from: 26800, name: 'suburb' },
   { from: 28000, name: 'uptown' },
 ];
-export const districtAt = (s) => DISTRICTS.findLast(({ from }) => s >= from).name;
+const districtAt = (s) => DISTRICTS.findLast(({ from }) => s >= from).name;
 
 /** What goes up on an empty plot beside the freeway. Ranges are metres; `set` is the depth of the lot in front. */
 const PLOTS = {
