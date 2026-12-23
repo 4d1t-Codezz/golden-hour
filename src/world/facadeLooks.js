@@ -354,6 +354,23 @@ export function lobbyRecord(random, record) {
   };
 }
 
+/** The glass in front of a stairwell, where the light is always on: a floor's edge shows at every landing. */
+export function stairRecord(random, record) {
+  return {
+    ...lobbyRecord(random, record),
+    opening: [0.05, 0.95, 0, 1],
+    recess: 0.06,
+    panes: 2,
+    transom: 0,
+    spandrel: [0.12, 0.125, 0.13],
+    spandrelTop: 0.12,
+    roomBays: 1,
+    roomDepth: 3,
+    lit: 0.92,
+    blinds: 0,
+  };
+}
+
 /** Shop windows under a canopy. */
 export function shopFrontRecord(random, record) {
   return {

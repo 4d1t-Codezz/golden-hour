@@ -351,9 +351,15 @@ test('a hotel has a sign on a blank core of another tone that rises over the roo
     const upper = front.find(({ hasWindows, corners }) => hasWindows && corners[2][1] > site.height - 1);
     const middle = [0, 1].map((axis) => (sign.corners[0][axis] + sign.corners[3][axis]) / 2);
     const holds = ({ corners }) => [0, 1].every((axis) => { const [low, high] = span(corners.map((c) => c[axis])); return low < middle[axis] && high > middle[axis]; });
-    const core = front.find((face) => face.finish === FINISH.PLAIN && holds(face) && face.corners[2][1] > site.height + 1);
+    const core = front.find((face) => !face.hasWindows && face.finish !== FINISH.SIGN && holds(face) && face.corners[2][1] > site.height + 1);
     assert.ok(core && contrast(core.wall, upper.wall) > 1.25, `seed ${site.seed}: core ${core?.wall} beside ${upper.wall}`);
     assert.ok(core.corners[0][2] > upper.corners[0][2] + 0.5, 'the core stands forward');
+    // From the freeway it fills the view, so it must not be one flat tone from top to bottom.
+    assert.ok(core.joints > 0, `seed ${site.seed}: no joints on the core`);
+    const stairs = front.find(({ hasWindows, corners }) => hasWindows && corners[0][2] > core.corners[0][2]);
+    assert.ok(stairs, `seed ${site.seed}: no stair window`);
+    const [low, high] = span(stairs.corners.map((c) => c[1]));
+    assert.ok(high - low > site.height * 0.5 && high < Math.min(...sign.corners.map((c) => c[1])), 'the stair window ends below the sign');
     const base = front.find(({ hasWindows, corners }) => hasWindows && corners[0][1] < 0);
     assert.ok(contrast(base.wall, upper.wall) > 1.25, `seed ${site.seed}: base ${base.wall} below ${upper.wall}`);
     const cap = front.find(({ finish, corners }) => finish === FINISH.PLAIN && corners[0][2] > upper.corners[0][2] + 0.2 && corners[0][1] > site.height - 1 && corners[1][0] - corners[0][0] > 50);
