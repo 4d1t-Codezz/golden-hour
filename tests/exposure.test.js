@@ -95,6 +95,14 @@ test('tone curve maps black to black, stays below white and rises monotonically'
   assert.ok(mid > 0.16 && mid < 0.26, `mid-grey mapped to ${mid}`);
 });
 
+test('sunlit silver paint stays apart from white paint, and shade stays as light as it was', () => {
+  // Scene values of paint facing the midday sun and in the shade, at the exposure for full sun.
+  const display = (value) => 255 * toneMap([value, value, value])[1] ** (1 / 2.2);
+  const [silver, white, silverInShade] = [1.22, 2.6, 0.175].map(display);
+  assert.ok(white < 240 && white - silver > 22, `silver ${silver.toFixed(0)}, white ${white.toFixed(0)}`);
+  assert.ok(silverInShade > 92, `silver in the shade ${silverInShade.toFixed(0)}`);
+});
+
 test('tone curve keeps a saturated colour saturated in the mid-tones', () => {
   const [r, g, b] = toneMap([0.1, 0.4, 0.05]);
   assert.ok(g > r * 2 && g > b * 2);

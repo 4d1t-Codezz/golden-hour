@@ -284,6 +284,8 @@ uniform float uCloudRange;
 uniform float uCloudDriftPeriod;
 
 const float PI = 3.14159265359;
+const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
+const float MIRRORED_SATURATION = 0.55;
 
 vec4 sampleClouds(vec3 dir) {
   float azimuth = atan(dir.x, dir.z);
@@ -306,6 +308,12 @@ void main() {
   // slightly lilac grey above the horizon band.
   vec3 zenith = vec3(0.04, 0.1, 0.3);
   vec3 upperSky = vec3(0.14, 0.21, 0.4);
+  // The sky is drawn as deep a blue as photographs show it. What surfaces mirror is the colour a
+  // clear sky really has overhead, about 20 000 K: the deeper one made black paint and glass navy.
+  if (uPass == PASS_PROBE) {
+    zenith = mix(vec3(dot(zenith, LUMINANCE)), zenith, MIRRORED_SATURATION);
+    upperSky = mix(vec3(dot(upperSky, LUMINANCE)), upperSky, MIRRORED_SATURATION);
+  }
   // applyFog's colour at infinite distance, so fogged terrain melts into the horizon seamlessly.
   vec3 haze = hazeColor(dir);
   vec3 skyBody = mix(upperSky, zenith, smoothstep(0.0, 0.7, elevation));

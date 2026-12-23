@@ -55,6 +55,18 @@ function svjRole(material, node) {
 
 export const CAR_MODELS = Object.freeze({
   // First because JavaScript lists whole-number keys before all others, wherever they stand.
+  '488': {
+    label: '488 GTB',
+    file: 'ferrari-488.glb',
+    exhaust: [0.345, 0.35, -2.06],
+    credit: {
+      title: 'Ferrari 488GTB 2015',
+      author: 'Jayakrishnan Marath',
+      url: 'https://sketchfab.com/3d-models/ferrari-488gtb-2015-f523b51c1c4a4a8d8b04773aa54efde9',
+      licence: CC_BY,
+      changes: 'New materials, wheel rig and cabin, simplified.',
+    },
+  },
   gt3: {
     label: '911 GT3 RS',
     exhaust: [0.125, 0.25, -2.26],

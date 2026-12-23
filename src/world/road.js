@@ -108,16 +108,19 @@ const float STRIP_SPACING = 17.0;
 
 // Two rows of lamps beyond this point (row = spacing, distance from the centre line, height) mirrored in the asphalt. Rough tarmac smears each one into a long
 // streak toward the camera, which the blurred planar mirror is far too soft to show.
-vec3 lampStreaks(vec3 row, vec3 lampColor, vec3 n, vec3 viewDir, float along, float across, float roughness, float f0) {
+vec3 lampStreaks(vec3 row, bool tunnelStrips, vec3 n, vec3 viewDir, float along, float across, float roughness, float f0) {
   vec2 right = vec2(-vTravel.y, vTravel.x);
   float heading = dot(viewDir.xz, vTravel) > 0.0 ? -1.0 : 1.0;
   float toNext = row.x - mod(along * heading, row.x);
   float a2 = roughness * roughness * roughness * roughness;
   float ndv = max(dot(n, viewDir), 0.02);
   float sum = 0.0;
+  vec3 light = vec3(0.0);
   for (int k = 0; k < LAMPS_AHEAD; k++) {
+    float reach = heading * (toNext + row.x * float(k));
+    vec3 lampColor = tunnelStrips ? uTunnelLampColor * .55 : streetLampColor(along + reach);
     for (float side = -1.0; side <= 1.0; side += 2.0) {
-      vec2 flatOffset = vTravel * heading * (toNext + row.x * float(k)) + right * (side * row.y - across);
+      vec2 flatOffset = vTravel * reach + right * (side * row.y - across);
       vec3 toLamp = vec3(flatOffset.x, row.z, flatOffset.y);
       float distanceSquared = dot(toLamp, toLamp);
       vec3 l = toLamp / sqrt(distanceSquared);
@@ -127,10 +130,12 @@ vec3 lampStreaks(vec3 row, vec3 lampColor, vec3 n, vec3 viewDir, float along, fl
       float ndl = max(dot(n, l), 0.0);
       float grazing = 1.0 - max(dot(h, viewDir), 0.0);
       float fresnel = f0 + (1.0 - f0) * grazing * grazing * grazing * grazing * grazing;
-      sum += a2 / (PI * d * d) * fresnel * ndl / (4.0 * max(ndl, ndv) * ndv + 0.02) * 46.0 / (distanceSquared + 300.0);
+      float streak = a2 / (PI * d * d) * fresnel * ndl / (4.0 * max(ndl, ndv) * ndv + 0.02) * 46.0 / (distanceSquared + 300.0);
+      sum += streak;
+      light += lampColor * streak;
     }
   }
-  return lampColor * sum / (1.0 + 2.2 * sum);
+  return light / (1.0 + 2.2 * sum);
 }
 
 // One raindrop per lattice cell, each on its own clock: a ring that spreads from a jittered centre
@@ -284,7 +289,7 @@ void main() {
   float insideTunnel = uPass == PASS_MAIN ? 1.0 - openSky : 0.0;
   if (insideTunnel > 0.0) {
     vec3 strips = vec3(STRIP_SPACING, uTunnelLampLateral, 6.0);
-    color += lampStreaks(strips, uTunnelLampColor * .55, n, viewDir, along, across, streakRoughness, f0) * insideTunnel;
+    color += lampStreaks(strips, true, n, viewDir, along, across, streakRoughness, f0) * insideTunnel;
   }
   if (uNight > 0.0) {
     vec3 local = (uCarMatrixInv * vec4(vWorldPos,1.)).xyz;
@@ -296,7 +301,7 @@ void main() {
     // The markers throw the dipped beams straight back.
     color += vec3(.84,.89,.96)*studs*beam*2.2*uNight;
     color += albedo*light + light*.021*(.12 + .88*(1.-roughness))*(.25 + .75*puddle);
-    if (uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), STREET_LAMP_COLOR, n, viewDir, along, across, streakRoughness, f0) * uNight * openSky * (1. + 1.5 * uRain);
+    if (uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), false, n, viewDir, along, across, streakRoughness, f0) * uNight * openSky * (1. + 1.5 * uRain);
   }
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);

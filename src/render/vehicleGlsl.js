@@ -180,12 +180,12 @@ vec3 sunLight(VehicleSurface s, vec3 n, vec3 v, float shadow) {
   return directLight(s, n, v, uSunDir, SUN_MIN_ALPHA) * uSunColor * shadow;
 }
 
-// One street lamp: warm light whose highlight slides along the panels as the car passes under it.
-vec3 lampLight(VehicleSurface s, vec3 n, vec3 v, vec3 toLamp, float weight) {
+// One street lamp: light whose highlight slides along the panels as the car passes under it.
+vec3 lampLight(VehicleSurface s, vec3 n, vec3 v, vec3 toLamp, vec3 lampColor, float weight) {
   vec3 l;
   float irradiance = streetLampIrradiance(toLamp, l) * weight;
   if (irradiance <= 1e-3) return vec3(0.0);
-  return directLight(s, n, v, l, LAMP_MIN_ALPHA) * STREET_LAMP_COLOR * irradiance;
+  return directLight(s, n, v, l, LAMP_MIN_ALPHA) * lampColor * irradiance;
 }
 
 vec3 environmentLight(VehicleSurface s, vec3 n, vec3 v, float occlusion, vec3 worldPos, float height) {
@@ -227,6 +227,10 @@ VehicleSurface paintSurface(vec3 color, float flake, float coat, float coatRough
   return VehicleSurface(color * (1.0 - 0.6 * flake), flakeColor, FLAKE_ROUGHNESS, flake,
     coat, coatRough, specularAlpha(n, FLAKE_ROUGHNESS), specularAlpha(n, coatRough));
 }
+
+// Tinted window. The tint swallows most of what the pane's second face reflects, so this is hardly
+// above a single surface's 0.04: some 5 % until the view gets grazing, and the dark cabin wins.
+const vec3 TINTED_GLASS_F0 = vec3(0.045);
 
 // Glass and clear lamp covers are blended over what is behind them in a target that already holds
 // tone-mapped, gamma-encoded colour. Adding an encoded reflection to that brightens far too much

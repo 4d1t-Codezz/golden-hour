@@ -3,10 +3,13 @@ import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { HOUSTON_EXITS, exitWidthAt } from './houstonExits.js';
 import { FREEWAY_TUNNELS, tunnelNear } from './freewayTunnels.js';
 import { buildGantry } from './freewayStructures.js';
-import { WHITE, arrow, face, shield, text } from './signPainting.js';
+import { arrow, face, placard, shield, text } from './signPainting.js';
 
-/** Picture detail: about one texel per screen pixel when a sign is 15 m away. */
-const TEXELS_PER_METRE = 72;
+/**
+ * Texels per metre: about one per screen pixel when a sign over the road is 15 m away. The small ones
+ * beside the road are passed at 6 m.
+ */
+const detailOf = ([width]) => (width < 2 ? 180 : 72);
 const ATLAS_WIDTH = 2048;
 const MILE = 1609.34;
 
@@ -89,11 +92,10 @@ const messageBoard = (lines) => ({
 const speedLimit = (value) => ({
   size: [1.22, 1.52],
   draw(g) {
-    face(g, 0, 0, 1.22, 1.52, WHITE, '#15140f');
-    g.fillStyle = '#15140f';
-    text(g, 'SPEED', 0.61, 0.38, 0.25, { align: 'center' });
-    text(g, 'LIMIT', 0.61, 0.63, 0.25, { align: 'center' });
-    text(g, value, 0.61, 1.34, 0.72, { align: 'center', weight: 700 });
+    placard(g, 1.22, 1.52);
+    text(g, 'SPEED', 0.61, 0.356, 0.284, { align: 'center', max: 0.98, weight: 700 });
+    text(g, 'LIMIT', 0.61, 0.66, 0.284, { align: 'center', max: 0.98, weight: 700 });
+    text(g, value, 0.61, 1.372, 0.71, { align: 'center', weight: 700 });
   },
 });
 
@@ -191,8 +193,8 @@ function paintAtlas(signs) {
   let y = 0;
   let shelf = 0;
   for (const [key, { size }] of distinct) {
-    const w = Math.ceil(size[0] * TEXELS_PER_METRE) + 4;
-    const h = Math.ceil(size[1] * TEXELS_PER_METRE) + 4;
+    const w = Math.ceil(size[0] * detailOf(size)) + 4;
+    const h = Math.ceil(size[1] * detailOf(size)) + 4;
     if (x + w > ATLAS_WIDTH) {
       x = 0;
       y += shelf;
@@ -206,9 +208,9 @@ function paintAtlas(signs) {
   canvas.width = ATLAS_WIDTH;
   canvas.height = y + shelf;
   const g = canvas.getContext('2d');
-  for (const [key, { draw }] of distinct) {
+  for (const [key, { size, draw }] of distinct) {
     const slot = slots.get(key);
-    g.setTransform(TEXELS_PER_METRE, 0, 0, TEXELS_PER_METRE, slot.x, slot.y);
+    g.setTransform(detailOf(size), 0, 0, detailOf(size), slot.x, slot.y);
     draw(g);
   }
   return { canvas, slots };
@@ -235,7 +237,7 @@ varying vec2 vUv;
 varying float vGlow;
 varying vec3 vWorld, vNormal;
 void main() {
-  vec4 texel = texture2D(uSigns, vUv);
+  vec4 texel = texture2D(uSigns, vUv, texelBias());
   // The corners between a sign's panels are cut away.
   if (texel.a < 0.5) discard;
   vec3 albedo = srgbToLinear(texel.rgb) * 0.82;
@@ -286,12 +288,13 @@ export function buildSigns(track, kit, crossings, bridgeSigns) {
     // Seen by a driver travelling forward, right is (-forward.z, forward.x).
     const right = [-forward[1], forward[0]];
     const slot = slots.get(key);
+    const detail = detailOf(sign.size);
     const corner = (u, v) => {
       const x = (u - 0.5) * w;
       positions.push(pose.x + right[0] * x, pose.y + (0.5 - v) * h, pose.z + right[1] * x);
       normals.push(-forward[0], 0, -forward[1]);
       glows.push(sign.glows ? 1 : 0);
-      uvs.push((slot.x + u * w * TEXELS_PER_METRE) / canvas.width, 1 - (slot.y + v * h * TEXELS_PER_METRE) / canvas.height);
+      uvs.push((slot.x + u * w * detail) / canvas.width, 1 - (slot.y + v * h * detail) / canvas.height);
     };
     for (const [u, v] of [[0, 1], [1, 1], [1, 0], [0, 1], [1, 0], [0, 0]]) corner(u, v);
     kit.place('plate', { ...pose, x: pose.x + forward[0] * 0.05, z: pose.z + forward[1] * 0.05 }, { scale: [w * 0.97, h * 0.97, 0.04], color: 0x9ea2a4 });

@@ -78,7 +78,7 @@ Pavement layPavement(vec2 world, vec2 road, vec2 pixel, bool concrete, float tra
   // The second lookup is larger and turned, so the photo's repeat never lines up.
   const float FINE = 0.47;
   const mat2 COARSE = mat2(0.118, 0.071, -0.071, 0.118);
-  vec2 dx = dFdx(world), dy = dFdy(world);
+  vec2 dx = dFdx(world) * uPixelScale, dy = dFdy(world) * uPixelScale;
   vec3 fine, coarse;
   if (concrete) {
     fine = textureGrad(uConcreteDetail, world * FINE, dx * FINE, dy * FINE).rgb;

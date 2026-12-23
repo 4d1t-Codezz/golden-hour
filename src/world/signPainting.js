@@ -1,7 +1,7 @@
 /** Lettering and symbols of highway signs, drawn on a 2D canvas whose units are metres. */
 
 const GREEN = '#00583a';
-export const WHITE = '#eef1ea';
+const WHITE = '#eef1ea';
 const FONT = '"Overpass", "Interstate", "Helvetica Neue", Arial, sans-serif';
 
 export const text = (g, words, x, y, size, { align = 'left', max, weight = 600 } = {}) => {
@@ -22,6 +22,22 @@ export function face(g, x, y, w, h, fill = GREEN, line = WHITE) {
   g.roundRect(x + 0.055, y + 0.055, w - 0.11, h - 0.11, 0.19);
   g.fill();
   g.fillStyle = WHITE;
+}
+
+/** White sign for rules, with a thin black line just inside its edge; leaves black as the colour to write in. */
+export function placard(g, w, h) {
+  const LINE = 0.032;
+  const MARGIN = 0.02;
+  g.fillStyle = WHITE;
+  g.beginPath();
+  g.roundRect(0, 0, w, h, 0.076);
+  g.fill();
+  g.fillStyle = g.strokeStyle = '#15140f';
+  g.lineWidth = LINE;
+  const inset = MARGIN + LINE / 2;
+  g.beginPath();
+  g.roundRect(inset, inset, w - 2 * inset, h - 2 * inset, 0.05);
+  g.stroke();
 }
 
 /** Interstate shield, `size` metres square, centred on x with its top at y. */

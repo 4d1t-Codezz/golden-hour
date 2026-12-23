@@ -9,8 +9,46 @@ export const STREET_LAMPS = Object.freeze({
   height: 11.75,
   intensity: 90,
   softening: 30,
-  color: Object.freeze([1, 0.74, 0.44]),
 });
+
+/**
+ * Lamp colours, all equally bright, as a camera balanced for 4300 K records them: LED of 4000 K, and
+ * high-pressure sodium. Pure sodium light would leave paint no colour of its own, so two fifths of LED
+ * light are mixed into it. The town's side streets and porches have some of every kind.
+ */
+export const LAMP_COLORS = Object.freeze({
+  led: Object.freeze([0.83, 0.766, 0.689]),
+  sodium: Object.freeze([1.301, 0.662, 0.325]),
+  town: Object.freeze([1, 0.74, 0.44]),
+});
+
+/**
+ * Stations between which the freeway has LED lamps: from the West Loop's interchange with the Katy
+ * Freeway to the one with the Southwest Freeway. The West Loop, on both sides of the start line,
+ * still has its sodium lamps.
+ */
+const LED_STRETCH = Object.freeze({ start: 4161, end: 28836 });
+
+/** Colour of the freeway lamp at a station. The only place that decides it, with its GLSL twin. */
+export function streetLampColor(station) {
+  return station > LED_STRETCH.start && station < LED_STRETCH.end ? LAMP_COLORS.led : LAMP_COLORS.sodium;
+}
+
+/** streetLampColor() for shaders; part of LIGHTING_GLSL. */
+export const LAMP_COLOR_GLSL = /* glsl */ `
+const vec3 LED_LAMP_COLOR = vec3(${LAMP_COLORS.led.join(', ')});
+const vec3 SODIUM_LAMP_COLOR = vec3(${LAMP_COLORS.sodium.join(', ')});
+vec3 streetLampColor(float station) {
+  return station > ${LED_STRETCH.start.toFixed(1)} && station < ${LED_STRETCH.end.toFixed(1)} ? LED_LAMP_COLOR : SODIUM_LAMP_COLOR;
+}
+`;
+
+/** Colours, flattened, of lamps at flattened positions. `stationAt` finds the station of a place. */
+export function lampColors(positions, stationAt) {
+  const colors = [];
+  for (let i = 0; i < positions.length; i += 3) colors.push(...streetLampColor(stationAt(positions[i], positions[i + 2])));
+  return colors;
+}
 
 /** Array sizes in sharedLighting.js: lamps that light the player's car, and lamps of one bridge. */
 export const LAMP_COUNT = 8;
@@ -20,10 +58,10 @@ const LAMP_REACH = 70;
 const HANDOVER = 20;
 
 /**
- * Lamps from their flattened positions. One that hangs lower is a weaker model, chosen so that the
- * road under every lamp gets the same light.
+ * Lamps from their flattened positions and colours. One that hangs lower is a weaker model, chosen so
+ * that the road under every lamp gets the same light.
  */
-export function rateLamps(positions, roadHeightAt) {
+export function rateLamps({ positions, colors }, roadHeightAt) {
   const { height, softening } = STREET_LAMPS;
   const lamps = [];
   for (let i = 0; i < positions.length; i += 3) {
@@ -31,6 +69,7 @@ export function rateLamps(positions, roadHeightAt) {
     const mounting = Math.min(height, y - roadHeightAt(x, z));
     lamps.push({
       x, y, z,
+      color: colors.slice(i, i + 3),
       strength: (mounting ** 2 + softening) / (height ** 2 + softening),
       underBridge: mounting < height * 0.75,
     });
@@ -39,8 +78,8 @@ export function rateLamps(positions, roadHeightAt) {
 }
 
 /**
- * Writes the lamps nearest to a car into `out` as Vector4s: world position plus strength. A lamp
- * fades to nothing toward `reach`, or toward the first lamp left out if that is nearer, so
+ * Writes the lamps nearest to a car into `out`: `at`, the world position plus strength, and `color`. A
+ * lamp fades to nothing toward `reach`, or toward the first lamp left out if that is nearer, so
  * reflections never pop on the paint.
  */
 export function nearestLamps(lamps, { x, z }, out, reach = LAMP_REACH) {
@@ -54,19 +93,27 @@ export function nearestLamps(lamps, { x, z }, out, reach = LAMP_REACH) {
   }
   const cutoff = nearest[out.length]?.distance ?? reach;
   out.forEach((slot, k) => {
-    if (!nearest[k]) return slot.set(0, 0, 0, 0);
+    if (!nearest[k]) {
+      slot.at.set(0, 0, 0, 0);
+      return;
+    }
     const { lamp, distance } = nearest[k];
-    return slot.set(lamp.x, lamp.y, lamp.z, lamp.strength * Math.min(1, (cutoff - distance) / HANDOVER));
+    slot.at.set(lamp.x, lamp.y, lamp.z, lamp.strength * Math.min(1, (cutoff - distance) / HANDOVER));
+    slot.color.set(...lamp.color);
   });
 }
 
 /**
  * Where the street lamps stand as seen from a vehicle at station `s`, `lateral` metres right of the
  * centre line and driving with (dir 1) or against (dir -1) the road: metres ahead to the next pair
- * of lamps, and metres it is right of the centre line in its own direction of travel.
+ * of lamps, metres it is right of the centre line in its own direction of travel, and the stations of
+ * that next pair and of the pair behind.
  */
 export function streetLampFrame({ s, lateral, dir }) {
   const { spacing } = STREET_LAMPS;
   const past = ((s % spacing) + spacing) % spacing;
-  return dir < 0 ? { ahead: past, across: -lateral } : { ahead: spacing - past, across: lateral };
+  const before = s - past;
+  return dir < 0
+    ? { ahead: past, across: -lateral, next: before, behind: before + spacing }
+    : { ahead: spacing - past, across: lateral, next: before + spacing, behind: before };
 }

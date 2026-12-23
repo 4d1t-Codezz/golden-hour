@@ -7,6 +7,7 @@ import {
   meterSceneKey,
 } from '../src/render/autoExposure.js';
 import { inverseToneCurve, toneCurve } from '../src/render/sharedLighting.js';
+import { houstonLight } from '../src/render/weather.js';
 
 const WIDTH = 16;
 const HEIGHT = 9;
@@ -124,4 +125,21 @@ test('a jump of the camera snaps to the next measurement and drops stale readbac
   const value = auto.update(1 / 60, { x: 500, y: 0, z: 0 }, 3.2);
   const expected = autoExposureMultiplier(neutral / 4, 3.2);
   assert.ok(Math.abs(value - expected) < 0.03 * expected, `${value} vs ${expected}`);
+});
+
+test('in full sun a car keeps its brightness whatever stands behind it', () => {
+  const exposureAt = (sceneKey, sunlight) => {
+    const eye = createAutoExposure();
+    eye.measureKey(sceneKey, eye.epoch);
+    return 2.18 * eye.update(0, { x: 0, y: 0, z: 0 }, 2.18, sunlight);
+  };
+  houstonLight({ hour: 13, sky: 'clear' });
+  const betweenDarkFacades = exposureAt(0.11, 1);
+  const onTheOpenRoad = exposureAt(0.25, 1);
+  assert.ok(Math.abs(betweenDarkFacades / onTheOpenRoad - 1) < 0.05, `${betweenDarkFacades} and ${onTheOpenRoad}`);
+  // No sunlight gets into a tunnel, and there is little of it at dusk: the eye opens up as before.
+  const unlimited = 2.18 * autoExposureMultiplier(0.05, 2.18);
+  assert.ok(Math.abs(exposureAt(0.05, 0) - unlimited) < 1e-9);
+  houstonLight({ hour: 19, sky: 'clear' });
+  assert.ok(Math.abs(exposureAt(0.05, 1) - unlimited) < 1e-9);
 });

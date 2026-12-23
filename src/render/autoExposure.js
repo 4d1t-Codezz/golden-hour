@@ -1,4 +1,4 @@
-import { inverseToneCurve } from './sharedLighting.js';
+import { inverseToneCurve, sharedUniforms } from './sharedLighting.js';
 
 /**
  * Metered eye adaptation on top of the hand-set exposure (base x section x tunnel). The post
@@ -19,6 +19,9 @@ export const AUTO_EXPOSURE = Object.freeze({
   strength: 0.45,
   minMultiplier: 0.6,
   maxMultiplier: 2.0,
+  // Exposed value of a white card held into the sun, at most. Without this limit dark facades around
+  // the road opened the eye until silver paint in the sun turned white.
+  sunlitWhite: 3.6,
   // Weighted share of the darkest and brightest samples left out: black tyres and the sun disk
   // must not drive the exposure.
   lowTrim: 0.04,
@@ -85,6 +88,14 @@ export function autoExposureMultiplier(sceneKey, biasExposure) {
   return Math.min(Math.max(multiplier, AUTO_EXPOSURE.minMultiplier), AUTO_EXPOSURE.maxMultiplier);
 }
 
+const luminance = ({ r, g, b }) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+/** Highest exposure for a place that the share `sunlight` (0..1) of the daylight reaches. */
+function sunlitExposureLimit(sunlight) {
+  const daylight = luminance(sharedUniforms.uSunColor.value) + luminance(sharedUniforms.uSkyAmbient.value);
+  return AUTO_EXPOSURE.sunlitWhite / Math.max(sunlight * daylight, 1e-9);
+}
+
 /**
  * Smoothed adaptation state. measure() and measureKey() take readings (tagged with the epoch current when they
  * were requested); update() advances the eye once per frame and returns the multiplier.
@@ -105,7 +116,8 @@ export function createAutoExposure() {
     measureKey(key, epoch) {
       if (epoch === state.epoch) sceneKey = key;
     },
-    update(dt, position, biasExposure) {
+    /** `sunlight` is the share of the daylight that reaches the camera: 0 deep inside a tunnel. */
+    update(dt, position, biasExposure, sunlight = 0) {
       if (lastPosition) {
         const dx = position.x - lastPosition.x;
         const dy = position.y - lastPosition.y;
@@ -118,7 +130,9 @@ export function createAutoExposure() {
       }
       lastPosition = { x: position.x, y: position.y, z: position.z };
       if (sceneKey === null) return current ?? 1;
-      const target = Math.log(autoExposureMultiplier(sceneKey, biasExposure));
+      const target = Math.log(
+        Math.min(autoExposureMultiplier(sceneKey, biasExposure), sunlitExposureLimit(sunlight) / biasExposure),
+      );
       if (current === null || snapPending) {
         snapPending = false;
         current = Math.exp(target);

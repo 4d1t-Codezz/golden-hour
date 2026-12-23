@@ -163,10 +163,13 @@ attribute float role;
 attribute vec3 axle;
 // Of each vehicle: brake light (0 to 1), metres from the player, wheel angle, indicator (-1, 0, 1).
 attribute vec4 state;
-attribute vec2 street;
+// The street lamps around it: metres to the next pair, metres it is off the middle of the road, and
+// the stations of the next pair and of the pair behind.
+attribute vec4 street;
 varying float part, brake, distanceToDriver, signalSide;
 varying vec3 paint, world, normalWorld, local, nextLamp;
 varying vec2 travel;
+flat varying vec2 lampStations;
 void main() {
   vec3 p=position, n=normal;
   if(axle.z>.5) {
@@ -182,6 +185,7 @@ void main() {
   // The lamp ahead on the vehicle's right (its -x side); the other three follow from it.
   travel=normalize(instanceMatrix[2].xz);
   vec2 right=vec2(-travel.y,travel.x);
+  lampStations=street.zw;
   nextLamp=instanceMatrix[3].xyz+vec3(0.,LAMP_HEIGHT,0.);
   nextLamp.xz+=travel*street.x+right*(LAMP_LATERAL-street.y);
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
@@ -193,6 +197,7 @@ ${VEHICLE_GLSL}
 varying float part, brake, distanceToDriver, signalSide;
 varying vec3 paint, world, normalWorld, local, nextLamp;
 varying vec2 travel;
+flat varying vec2 lampStations;
 
 // The two pairs of street lamps the vehicle is between. A pair fades out before the vehicle has
 // passed the next one, so none ever switches on or off. Under a bridge its own lamps take over: the
@@ -201,10 +206,10 @@ vec3 streetLamps(VehicleSurface s, vec3 N, vec3 V) {
   vec3 sum=vec3(0.);
   float open=1.;
   for(int i=0;i<uBridgeLamps.length();i++) {
-    vec4 lamp=uBridgeLamps[i];
-    if(lamp.w<=0.) continue;
-    vec3 toLamp=lamp.xyz-world;
-    sum+=lampLight(s,N,V,toLamp,lamp.w);
+    StreetLamp lamp=uBridgeLamps[i];
+    if(lamp.at.w<=0.) continue;
+    vec3 toLamp=lamp.at.xyz-world;
+    sum+=lampLight(s,N,V,toLamp,lamp.color,lamp.at.w);
     // Along the road, unless the bridge is somewhere off to the side of it.
     float away=max(abs(dot(toLamp.xz,travel)),length(toLamp.xz)-16.);
     open=min(open,smoothstep(6.,14.,away));
@@ -216,11 +221,12 @@ vec3 streetLamps(VehicleSurface s, vec3 N, vec3 V) {
     float back=float(pair)*LAMP_SPACING;
     float weight=open*(1.-smoothstep(.6*LAMP_SPACING,LAMP_SPACING,abs(ahead-back)));
     if(weight<=0.) continue;
+    vec3 lampColor=streetLampColor(lampStations[pair]);
     vec3 toLamp=nextLamp-world;
     toLamp.xz-=travel*back;
-    sum+=lampLight(s,N,V,toLamp,weight);
+    sum+=lampLight(s,N,V,toLamp,lampColor,weight);
     toLamp.xz+=left;
-    sum+=lampLight(s,N,V,toLamp,weight);
+    sum+=lampLight(s,N,V,toLamp,lampColor,weight);
   }
   return sum;
 }
@@ -267,7 +273,7 @@ void main() {
   // Factory paint with a little metallic flake, as most road cars have.
   VehicleSurface painted=paintSurface(paint,.35,1.,.05,N);
   VehicleSurface surface=plainSurface(base,metallic,rough,N);
-  if(k==1) surface.f0=vec3(.06);
+  if(k==1) surface.f0=TINTED_GLASS_F0;
   if(k==2) surface.layer=TRIM_SHEEN;
   if(k==0) surface=painted;
 
@@ -353,7 +359,7 @@ export async function createFleet(probe, track) {
   function vehicleMesh(shape, name) {
     const geometry = new T.BufferGeometry().setIndex(shape.index);
     for (const [attribute, vertices] of Object.entries(shape.attributes)) geometry.setAttribute(attribute, vertices);
-    for (const [attribute, size] of [['state', 4], ['street', 2]]) {
+    for (const [attribute, size] of [['state', 4], ['street', 4]]) {
       geometry.setAttribute(
         attribute,
         new T.InstancedBufferAttribute(new Float32Array(CAPACITY * size), size).setUsage(T.DynamicDrawUsage),
@@ -565,13 +571,13 @@ export async function createFleet(probe, track) {
       const wheelAngle = ((-(car.s || 0) * (car.dir || 1)) / wheelRadius) % (Math.PI * 2);
       const flash = car.merge && car.merge.time % 0.76 < 0.39;
       const indicator = flash ? Math.sign(car.lane - car.merge.lane) : 0;
-      const { ahead, across } = streetLampFrame(roadPosition(car, track));
+      const { ahead, across, next, behind } = streetLampFrame(roadPosition(car, track));
       for (const mesh of new Set([levels[level], reflections[level]])) {
         const i = mesh.count++;
         mesh.setMatrixAt(i, dummy.matrix);
         mesh.setColorAt(i, color);
         mesh.geometry.attributes.state.setXYZW(i, brakeLight, car.distance, wheelAngle, indicator);
-        mesh.geometry.attributes.street.setXY(i, ahead, across);
+        mesh.geometry.attributes.street.setXYZW(i, ahead, across, next, behind);
       }
       if (car.distance > 0 && car.distance < 315 && glows.count < CAPACITY * 2) {
         const front = car.dir < 0;

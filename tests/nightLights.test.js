@@ -1,9 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Vector4 } from 'three';
-import { LAMP_COUNT, STREET_LAMPS, nearestLamps, rateLamps, streetLampFrame } from '../src/render/nightLights.js';
+import { Vector3, Vector4 } from 'three';
+import {
+  LAMP_COLOR_GLSL,
+  LAMP_COUNT,
+  STREET_LAMPS,
+  lampColors,
+  nearestLamps,
+  rateLamps,
+  streetLampColor,
+  streetLampFrame,
+} from '../src/render/nightLights.js';
+import { createHoustonTrack } from '../src/world/houstonTrack.js';
 
-const slots = () => Array.from({ length: LAMP_COUNT }, () => new Vector4());
+const slots = () => Array.from({ length: LAMP_COUNT }, () => ({ at: new Vector4(), color: new Vector3() }));
 const level = () => 0;
 // Street lamps along z with a bridge between two pairs and three lamps under it.
 const BRIDGE = 25;
@@ -11,7 +21,9 @@ const road = [];
 for (let z = -560; z <= 560; z += STREET_LAMPS.spacing)
   for (const side of [-1, 1]) road.push(side * STREET_LAMPS.lateral, STREET_LAMPS.height, z);
 for (const x of [-7.4, 0, 7.4]) road.push(x, 5.3, BRIDGE);
-const lamps = rateLamps(road, level);
+/** Lamps of one stretch of road, all of one colour. */
+const plain = (positions) => ({ positions, colors: lampColors(positions, () => 0) });
+const lamps = rateLamps(plain(road), level);
 
 test('every lamp near the car shines at full strength, also where a bridge adds more of them', () => {
   for (let z = -60; z <= 110; z += 1) {
@@ -19,8 +31,8 @@ test('every lamp near the car shines at full strength, also where a bridge adds 
     nearestLamps(lamps, { x: 3.7, z }, out);
     for (const lamp of lamps) {
       if (Math.hypot(lamp.x - 3.7, lamp.z - z) > 45) continue;
-      const slot = out.find(({ x, y, z: at }) => x === lamp.x && y === lamp.y && at === lamp.z);
-      assert.ok(slot && Math.abs(slot.w - lamp.strength) < 1e-9, `lamp at ${lamp.x}, ${lamp.z} seen from ${z}`);
+      const slot = out.find(({ at }) => at.x === lamp.x && at.y === lamp.y && at.z === lamp.z);
+      assert.ok(slot && Math.abs(slot.at.w - lamp.strength) < 1e-9, `lamp at ${lamp.x}, ${lamp.z} seen from ${z}`);
     }
   }
 });
@@ -30,7 +42,7 @@ test('no lamp switches on or off while driving', () => {
   for (let z = -100; z <= 150; z += 1) {
     const out = slots();
     nearestLamps(lamps, { x: 3.7, z }, out);
-    const now = new Map(out.map((lamp) => [`${lamp.x},${lamp.z}`, lamp.w]));
+    const now = new Map(out.map(({ at }) => [`${at.x},${at.z}`, at.w]));
     for (const key of before ? new Set([...before.keys(), ...now.keys()]) : [])
       assert.ok(Math.abs((now.get(key) ?? 0) - (before.get(key) ?? 0)) < 0.11, `lamp ${key} jumps at ${z}`);
     before = now;
@@ -39,7 +51,7 @@ test('no lamp switches on or off while driving', () => {
 
 test('a lamp under a bridge lights the road below it like a street lamp, and is known as one', () => {
   const hill = (x, z) => (z === BRIDGE ? 4 : 0);
-  const [street, bridge] = rateLamps([0, STREET_LAMPS.height, 0, 0, 9.3, BRIDGE], hill);
+  const [street, bridge] = rateLamps(plain([0, STREET_LAMPS.height, 0, 0, 9.3, BRIDGE]), hill);
   const below = ({ strength }, height) => (strength * STREET_LAMPS.intensity) / (height ** 2 + STREET_LAMPS.softening);
   assert.equal(street.strength, 1);
   assert.ok(Math.abs(below(bridge, 5.3) / below(street, STREET_LAMPS.height) - 1) < 1e-9);
@@ -48,13 +60,76 @@ test('a lamp under a bridge lights the road below it like a street lamp, and is 
 
 test('missing lamps give no light', () => {
   const out = slots();
-  nearestLamps(rateLamps([1, STREET_LAMPS.height, 3], level), { x: 0, z: 0 }, out);
-  assert.deepEqual(out.map((lamp) => lamp.w), [1, ...Array(LAMP_COUNT - 1).fill(0)]);
+  nearestLamps(rateLamps(plain([1, STREET_LAMPS.height, 3]), level), { x: 0, z: 0 }, out);
+  assert.deepEqual(out.map(({ at }) => at.w), [1, ...Array(LAMP_COUNT - 1).fill(0)]);
 });
 
 test('traffic finds the lamps ahead of it whichever way it drives', () => {
   const { spacing } = STREET_LAMPS;
-  assert.deepEqual(streetLampFrame({ s: 3 * spacing + 10, lateral: 3.7, dir: 1 }), { ahead: spacing - 10, across: 3.7 });
+  assert.deepEqual(streetLampFrame({ s: 3 * spacing + 10, lateral: 3.7, dir: 1 }), { ahead: spacing - 10, across: 3.7, next: 4 * spacing, behind: 3 * spacing });
   // Against the road the next lamp is the one behind that station, and left and right swap.
-  assert.deepEqual(streetLampFrame({ s: 3 * spacing + 10, lateral: -19.5, dir: -1 }), { ahead: 10, across: 19.5 });
+  assert.deepEqual(streetLampFrame({ s: 3 * spacing + 10, lateral: -19.5, dir: -1 }), { ahead: 10, across: 19.5, next: 3 * spacing, behind: 4 * spacing });
+});
+
+const track = createHoustonTrack();
+const luminance = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+/** Runs the GLSL twin of streetLampColor(): its syntax is JavaScript's but for the types. */
+const shaderLampColor = new Function(
+  'station',
+  `const vec3 = (...rgb) => rgb;
+  ${LAMP_COLOR_GLSL.replace(/vec3 streetLampColor\(float station\) \{([^}]*)\}/, '$1').replaceAll('const vec3 ', 'const ')}`,
+);
+
+test('shaders and scripts give every lamp the same colour', () => {
+  for (let station = -STREET_LAMPS.spacing; station <= track.length + STREET_LAMPS.spacing; station += 7) {
+    const script = streetLampColor(station);
+    shaderLampColor(station).forEach((value, c) => assert.ok(Math.abs(value - script[c]) < 1e-3, `at ${station}`));
+  }
+});
+
+test('the lamps change colour at two interchanges, and not where the loop starts over', () => {
+  // As houston.js places them.
+  const interchanges = [track.length - 920, ...track.sections.slice(1).map(({ start }) => start - 760)];
+  const changes = [];
+  for (let station = 1; station <= track.length; station++) {
+    if (streetLampColor(station) !== streetLampColor(station - 1)) changes.push(station);
+  }
+  assert.equal(changes.length, 2);
+  for (const change of changes) {
+    assert.ok(interchanges.some((station) => Math.abs(station - change) < STREET_LAMPS.spacing), `change at ${change}`);
+  }
+  // The last lamp before the start line, and stations counted on beyond either end of the loop.
+  for (const station of [track.length - 1, track.length + 30, -30]) assert.equal(streetLampColor(station), streetLampColor(0));
+});
+
+test('sodium and LED lamps are equally bright, and only the LED ones are nearly white', () => {
+  const [sodium, led] = [streetLampColor(0), streetLampColor(13000)];
+  assert.ok(Math.abs(luminance(sodium) / luminance(led) - 1) < 0.02);
+  assert.ok(led[2] / led[0] > 0.75 && sodium[2] / sodium[0] < 0.35);
+});
+
+test('the light on a car blends from one lamp colour to the other', () => {
+  // A straight road whose lamps change colour halfway.
+  const change = 4161;
+  const positions = [];
+  for (let z = change - 600; z < change + 600; z += STREET_LAMPS.spacing)
+    for (const side of [-1, 1]) positions.push(side * STREET_LAMPS.lateral, STREET_LAMPS.height, z);
+  const colored = rateLamps({ positions, colors: lampColors(positions, (x, z) => z) }, level);
+  let before = null;
+  const blues = [];
+  for (let z = change - 300; z <= change + 300; z += 1) {
+    const out = slots();
+    nearestLamps(colored, { x: 3.7, z }, out);
+    const light = [0, 0, 0];
+    for (const { at, color } of out) {
+      const received = at.w / ((at.x - 3.7) ** 2 + at.y ** 2 + (at.z - z) ** 2 + STREET_LAMPS.softening);
+      color.toArray().forEach((value, c) => (light[c] += value * received));
+    }
+    const blue = light[2] / light[0];
+    if (before !== null) assert.ok(Math.abs(blue - before) < 0.03, `jumps from ${before} to ${blue} at ${z}`);
+    before = blue;
+    blues.push(blue);
+  }
+  assert.ok(blues[0] < 0.35 && blues.at(-1) > 0.75, `${blues[0]} to ${blues.at(-1)}`);
 });
