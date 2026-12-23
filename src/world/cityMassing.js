@@ -1,5 +1,5 @@
 import { FINISH } from './facadeRecords.js';
-import { FLAT_ROOF, LOOKS, LOUVRE_WALL, METAL_TRIM, lobbyRecord, plainRecord } from './facadeLooks.js';
+import { FLAT_ROOF, HEDGE, LOOKS, LOUVRE_WALL, METAL_TRIM, lobbyRecord, plainRecord } from './facadeLooks.js';
 import { SURFACE } from './facadeSurfaces.js';
 import { blockWalls } from './cityBlocks.js';
 import { loadingDocks, shopFronts } from './cityStores.js';
@@ -11,15 +11,16 @@ const PARAPETS = [0.5, 0.95, 1.3];
 const CROWN_LIGHTS = [[0.85, 0.93, 1], [1, 0.78, 0.5], [0.35, 0.55, 1], [1, 1, 1], [0.7, 0.4, 1]];
 
 /** Records every building shares. */
-export const buildingRecords = (add) => ({ trim: add(METAL_TRIM), roof: add(FLAT_ROOF) });
+export const buildingRecords = (add) => ({ trim: add(METAL_TRIM), roof: add(FLAT_ROOF), hedge: add(HEDGE) });
 
 /**
  * Turns one planned building into surfaces. `add(options)` files a facade record and returns its
  * number; `shared` comes from buildingRecords(). Returns the highest point, for aviation lights.
  * `detail` gets the parts too small to see from afar, so that they can be left out there.
  *
- * site: { ring, height, look, seed, form, near, front }. `near` buildings stand by the freeway and
- * get relief that is only worth its triangles there; `front` is the plan direction of the road.
+ * site: { ring, height, look, seed, form, near, front, room }. `near` buildings stand by the freeway
+ * and get relief that is only worth its triangles there; `front` is the plan direction of the road,
+ * and `room` the metres to the nearest kerb, where that is close.
  */
 export function raiseBuilding(site, { geometry, detail, add, shared }) {
   const random = sceneryRandom(site.seed * 7919 + 17);

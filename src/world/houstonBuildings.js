@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import { LAYER, withShared } from '../render/sharedLighting.js';
-import { layLot, lotRecords } from './cityLots.js';
+import { layLot, layYard, lotRecords } from './cityLots.js';
 import { buildingRecords, raiseBuilding } from './cityMassing.js';
 import { createSignTexture } from './citySigns.js';
-import { ASPHALT_YARD } from './facadeLooks.js';
 import { FacadeGeometry } from './facadeGeometry.js';
 import { createFacadeMaterial } from './facadeMaterial.js';
 import { FacadeRecords } from './facadeRecords.js';
@@ -34,16 +33,33 @@ export function reachOf(kind, tallest) {
 
 /** Red lights stand on everything taller than this. */
 const BEACON_HEIGHT = 62;
-const YARD_Y = -0.02;
 
 /**
- * The city around the freeway, as laid out by planCity(). `clouds` is the sky's baked cloud
- * panorama, which the glass mirrors.
+ * Builds the city that planCity() laid out into the geometry that `tileAt(x, z, kind)` hands out,
+ * and returns the aviation lights that belong on it.
  */
-export async function createHoustonBuildings(track, { sites, lots }, clouds) {
+export function raiseCity(track, { sites, lots, isFree }, { add, tileAt }) {
+  const buildings = buildingRecords(add);
+  const ground = lotRecords(add);
+  const beacons = [];
+  for (const site of sites) {
+    const [x, z] = site.ring[0];
+    const geometry = tileAt(x, z, site.height < LOW_HEIGHT ? 'low' : 'tall');
+    const top = raiseBuilding(site, { geometry, detail: tileAt(x, z, 'detail'), add, shared: buildings });
+    if (site.yard) layYard(site, { geometry: tileAt(x, z, 'lots'), add, isFree }, ground);
+    if (top > BEACON_HEIGHT) beacons.push(...beaconsOn(site, top));
+  }
+  for (const lot of lots) {
+    const { x, z } = track.lanePose(lot.station, lot.side * lot.kerb);
+    layLot(lot, track, { geometry: tileAt(x, z, 'lots'), signs: tileAt(x, z, 'low'), add }, ground);
+  }
+  return beacons;
+}
+
+/** The city around the freeway. `clouds` is the sky's baked cloud panorama, which the glass mirrors. */
+export async function createHoustonBuildings(track, city, clouds) {
   const surfaces = await loadFacadeSurfaces();
   const records = new FacadeRecords();
-  const add = (options) => records.add(options);
   const tiles = new Map();
   function tileAt(x, z, kind) {
     const { size, capacity } = TILES[kind];
@@ -51,23 +67,7 @@ export async function createHoustonBuildings(track, { sites, lots }, clouds) {
     if (!tiles.has(key)) tiles.set(key, { kind, geometry: new FacadeGeometry(capacity) });
     return tiles.get(key).geometry;
   }
-
-  const yard = add({ ...ASPHALT_YARD });
-  const buildings = buildingRecords(add);
-  const beacons = [];
-  for (const site of sites) {
-    const [x, z] = site.ring[0];
-    const geometry = tileAt(x, z, site.height < LOW_HEIGHT ? 'low' : 'tall');
-    const top = raiseBuilding(site, { geometry, detail: tileAt(x, z, 'detail'), add, shared: buildings });
-    // Yards of neighbours overlap, so each lies a hair higher or lower than the next.
-    if (site.yard) tileAt(x, z, 'lots').cap(site.yard, YARD_Y - (site.seed % 7) * 0.012, yard);
-    if (top > BEACON_HEIGHT) beacons.push(...beaconsOn(site, top));
-  }
-  const shared = lotRecords(add);
-  for (const lot of lots) {
-    const { x, z } = track.lanePose(lot.station, lot.side * lot.kerb);
-    layLot(lot, track, { geometry: tileAt(x, z, 'lots'), signs: tileAt(x, z, 'low'), add }, shared);
-  }
+  const beacons = raiseCity(track, city, { add: (options) => records.add(options), tileAt });
 
   const material = createFacadeMaterial({
     records: records.texture(),

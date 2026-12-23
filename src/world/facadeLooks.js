@@ -8,7 +8,7 @@ import { contrast } from './contrast.js';
  */
 const PRECAST = [[0.46, 0.42, 0.35], [0.53, 0.51, 0.47], [0.37, 0.34, 0.3], [0.3, 0.235, 0.19], [0.44, 0.36, 0.3], [0.4, 0.39, 0.38]];
 const STONE = [[0.2, 0.105, 0.085], [0.13, 0.13, 0.135], [0.34, 0.26, 0.225], [0.33, 0.33, 0.33], [0.45, 0.4, 0.34], [0.24, 0.2, 0.18]];
-const BRICKS = [[0.26, 0.13, 0.09], [0.2, 0.1, 0.075], [0.33, 0.21, 0.15], [0.41, 0.31, 0.225], [0.16, 0.093, 0.075], [0.29, 0.165, 0.12]];
+const BRICKS = [[0.32, 0.17, 0.12], [0.28, 0.15, 0.11], [0.37, 0.24, 0.17], [0.44, 0.34, 0.25], [0.26, 0.165, 0.13], [0.34, 0.2, 0.145]];
 const RENDER = [[0.56, 0.5, 0.4], [0.6, 0.57, 0.52], [0.5, 0.39, 0.27], [0.42, 0.24, 0.15], [0.36, 0.38, 0.33], [0.6, 0.6, 0.58], [0.47, 0.44, 0.4], [0.3, 0.33, 0.36]];
 const LIMESTONES = [[0.54, 0.47, 0.35], [0.5, 0.45, 0.37]];
 const PANELS = [[0.5, 0.51, 0.52], [0.14, 0.16, 0.19], [0.56, 0.55, 0.51], [0.27, 0.13, 0.08], [0.33, 0.35, 0.36], [0.2, 0.24, 0.27]];
@@ -43,6 +43,16 @@ function masonry(random) {
     { wall: random.pick(BRICKS), surface: random.pick([SURFACE.BRICK, SURFACE.RED_BRICK]) },
     { wall: random.pick(LIMESTONES), surface: SURFACE.LIMESTONE },
   ]);
+}
+
+/** Another cladding for the parts of a building that stand forward, near enough in tone to belong to it. */
+export function secondCladding(random, { wall }) {
+  const claddings = [
+    ...BRICKS.map((tone) => ({ wall: tone, surface: SURFACE.BRICK })),
+    ...RENDER.map((tone) => ({ wall: tone, surface: SURFACE.STUCCO })),
+    ...PRECAST.map((tone) => ({ wall: tone, surface: SURFACE.PLASTER, joints: 1 })),
+  ];
+  return { joints: 0, ...random.pick(claddings.filter((cladding) => { const step = contrast(cladding.wall, wall); return step > 1.3 && step < 3.2; })) };
 }
 
 const render = (random) => ({ wall: random.pick(RENDER), surface: random.pick([SURFACE.STUCCO, SURFACE.PLASTER]) });
@@ -377,5 +387,5 @@ export const PICKETS = Object.freeze({ finish: FINISH.LOUVRE, wall: [0.16, 0.165
 export const FLAT_ROOF = Object.freeze({ finish: FINISH.PLAIN, wall: [0.3, 0.29, 0.27], surface: SURFACE.GRAVEL, soil: 0 });
 export const ASPHALT_LOT = Object.freeze({ finish: FINISH.LOT, wall: [0.085, 0.084, 0.085], surface: SURFACE.ASPHALT, soil: 0 });
 export const LAWN = Object.freeze({ finish: FINISH.PLAIN, wall: [0.07, 0.085, 0.035], surface: SURFACE.LAWN, soil: 0 });
-export const ASPHALT_YARD = Object.freeze({ finish: FINISH.PLAIN, wall: [0.105, 0.103, 0.1], surface: SURFACE.ASPHALT, soil: 0 });
+export const HEDGE = Object.freeze({ finish: FINISH.PLAIN, wall: [0.042, 0.06, 0.022], surface: SURFACE.LAWN, soil: 0 });
 export const CONCRETE_APRON = Object.freeze({ finish: FINISH.PLAIN, wall: [0.3, 0.285, 0.26], surface: SURFACE.PAVING, soil: 0 });

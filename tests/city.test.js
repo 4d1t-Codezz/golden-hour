@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Group, Mesh, Points, Vector3 } from 'three';
-import { layLot, lotRecords } from '../src/world/cityLots.js';
+import { layLot, layYard, lotRecords } from '../src/world/cityLots.js';
 import { buildingRecords, raiseBuilding } from '../src/world/cityMassing.js';
 import { kerbAt, planCity } from '../src/world/cityPlan.js';
 import { BILLBOARD_SIGNS, FASCIA_SIGNS, PYLON_SIGNS, SIGN_WORDS, signOn } from '../src/world/citySigns.js';
@@ -160,9 +160,11 @@ test('rooftop plant and penthouses stay on the roof of an L-shaped building', ()
     for (let seed = 1; seed < 40; seed++) {
       const { geometry } = raised({ ring, height, look: 'stripWindow', form: height > 48 ? 'slab' : undefined, seed, near: true, front: [0, 1] });
       const { position } = geometry.arrays;
+      const grounded = Array.from({ length: geometry.quads * 4 }, (_, vertex) => position.slice(vertex * 3, vertex * 3 + 3)).filter(([, y]) => y < 0).map(([x, , z]) => [x, z]);
       for (let vertex = 0; vertex < geometry.quads * 4; vertex++) {
         const [x, y, z] = position.slice(vertex * 3, vertex * 3 + 3);
-        if (y > height + 1.5) assert.ok(contains(ring, x, z), `seed ${seed}: something hangs in the air at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+        // Sections of the front may stand off the outline, but then they come up from the ground.
+        if (y > height + 1.5) assert.ok(contains(ring, x, z) || grounded.some(([footX, footZ]) => Math.hypot(x - footX, z - footZ) < 0.2), `seed ${seed}: something hangs in the air at ${x.toFixed(1)}, ${z.toFixed(1)}`);
       }
     }
   }
@@ -330,6 +332,72 @@ test('a hotel has a sign on a blank core of another tone that rises over the roo
     const cap = front.find(({ finish, corners }) => finish === FINISH.PLAIN && corners[0][2] > upper.corners[0][2] + 0.2 && corners[0][1] > site.height - 1 && corners[1][0] - corners[0][0] > 50);
     assert.ok(cap, `seed ${site.seed} has no cap along its roof`);
   }
+});
+
+const BLOCK_LOOKS = ['apartments', 'punched', 'stripWindow', 'curtainWall', 'piers', 'lowOffice', 'hotel', 'garage'];
+
+test('no wall toward the freeway runs on for more than about 40 m without a change of plane or tone', () => {
+  for (const width of [48, 66, 100, 190]) {
+    for (const site of blocks({ looks: BLOCK_LOOKS.filter((look) => look !== 'hotel' || width < 80), width, seeds: 12 })) {
+      const front = faces(raised(site)).filter(({ normal, corners }) => normal[2] > 0.9 && corners[2][1] - corners[0][1] > 5);
+      const runs = front.map(({ corners, wall }) => ({ from: corners[0][0], to: corners[1][0], key: [corners[0][2].toFixed(1), corners[2][1].toFixed(1), ...wall].join() })).sort((a, b) => a.from - b.from);
+      for (const { from, to } of runs) assert.ok(to - from <= 42, `${site.look} ${site.seed}: ${(to - from).toFixed(0)} m of ${width} in one piece`);
+      for (const [i, run] of runs.entries()) {
+        const next = runs.slice(i + 1).find(({ from }) => Math.abs(from - run.to) < 0.1);
+        assert.ok(!next || next.key !== run.key, `${site.look} ${site.seed}: two sections alike side by side`);
+      }
+      assert.ok(Math.max(...runs.map(({ to }) => to)) - Math.min(...runs.map(({ from }) => from)) > width - 0.1, 'the wall has no hole');
+    }
+  }
+});
+
+test('a long block has a way in, under a canopy', () => {
+  for (const site of blocks({ looks: BLOCK_LOOKS.filter((look) => look !== 'garage'), width: 66, seeds: 12 })) {
+    const canopy = faces(raised(site)).find(({ normal, corners }) => normal[1] < -0.9 && corners.every(([, y]) => y > 2.4 && y < 5) && Math.max(...corners.map(([, , z]) => z)) > 25.5);
+    assert.ok(canopy, `${site.look} ${site.seed}`);
+  }
+});
+
+test('nothing that stands off a wall by the freeway reaches over the street', () => {
+  let looked = 0;
+  for (const site of plan.sites) {
+    if (!site.near || site.height > 48) continue;
+    const room = Math.min(...site.ring.map(([x, z]) => { const at = track.project(x, z); return at.distance - kerbAt(at.s, Math.sign(at.lateral)); }));
+    if (room > 6) continue;
+    looked++;
+    const { geometry } = raised(site);
+    for (let vertex = 0; vertex < geometry.quads * 4; vertex++) {
+      const [x, y, z] = geometry.arrays.position.slice(vertex * 3, vertex * 3 + 3);
+      if (y > 5) continue;
+      const at = track.project(x, z);
+      assert.ok(at.distance > kerbAt(at.s, Math.sign(at.lateral)) - 0.5, `${site.look} ${site.seed} at ${Math.round(at.s)} m`);
+    }
+  }
+  assert.ok(looked > 5, `${looked} buildings stand that close`);
+});
+
+test('surveyed buildings by the freeway stand on pavement and grass, with stalls where there is room, and no car is parked in a wall or on the street', () => {
+  const yards = plan.sites.filter(({ yard }) => yard);
+  const seen = { stalls: 0, lawns: 0, cars: 0 };
+  for (const site of yards) {
+    const geometry = new FacadeGeometry(64);
+    const records = new FacadeRecords();
+    const add = (options) => records.add(options);
+    layYard(site, { geometry, add, isFree: plan.isFree }, lotRecords(add));
+    assertFacesOutward(geometry, `yard of ${site.look} ${site.seed}`);
+    const all = faces({ geometry, records });
+    seen.stalls += all.filter(({ finish }) => finish === FINISH.LOT).length;
+    seen.lawns += all.filter(({ finish, wall: [r, g, b] }) => finish === FINISH.PLAIN && g > r && r > b).length;
+    for (const { corners } of all.filter(({ finish }) => finish === FINISH.CAR)) {
+      seen.cars++;
+      for (const [x, , z] of corners) {
+        const at = track.project(x, z);
+        assert.ok(!plan.isBuilt(x, z) && !contains(site.ring, x, z), `a car stands in a wall at ${Math.round(at.s)} m`);
+        assert.ok(at.distance > kerbAt(at.s, Math.sign(at.lateral)), `a car stands on the street at ${Math.round(at.s)} m`);
+      }
+    }
+  }
+  assert.ok(seen.stalls > yards.length * 0.2 && seen.lawns > yards.length * 0.5 && seen.cars > 500, JSON.stringify(seen));
 });
 
 test('signs use everyday words only', () => {
