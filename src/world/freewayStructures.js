@@ -1,14 +1,11 @@
 import * as THREE from 'three';
+import { STREET_LAMPS } from '../render/nightLights.js';
 import { exitWidthAt } from './houstonExits.js';
 import { WALL_HEIGHT } from './freewayGround.js';
 import { tunnelNear } from './freewayTunnels.js';
 import { BARRIER_LENGTH, LAMP_REACH } from './roadsideParts.js';
 import { ONCOMING, frontageAt } from './sideRoads.js';
 
-/** The road shader draws its pools of light for lamps at this spacing and lateral distance. */
-const LAMP_SPACING = 56;
-const LAMP_LATERAL = 8.26;
-const LAMP_HEIGHT = 11.75;
 /** Centre of the barriers, whose foot then meets the edge of the road. */
 const BARRIER = 10.9;
 
@@ -65,32 +62,32 @@ export function buildFreewaySides(track, kit, crossings) {
       const pose = stretchBetween(edge(0), s, step);
       const steel = side > 0 && guardrailAt(track, crossings, s);
       // Turned so that the traffic is on the part's -x side.
-      const options = { station: s, yaw: side > 0 ? Math.PI : 0, pitch: side > 0 ? -pose.pitch : pose.pitch, scale: [1, 1, pose.length / BARRIER_LENGTH] };
+      const options = { station: s, lateral: side * BARRIER, yaw: side > 0 ? Math.PI : 0, pitch: side > 0 ? -pose.pitch : pose.pitch, scale: [1, 1, pose.length / BARRIER_LENGTH] };
       kit.place(side < 0 ? 'medianBarrier' : steel ? 'guardrail' : 'barrier', pose, { ...options, color: steel ? STEEL : CONCRETE });
       if (i % 3 === 0) {
         const face = edge(steel ? 0.08 : 0.15)(s);
-        kit.place('reflector', { ...face, y: face.y + (steel ? 0.62 : 0.72) }, { station: s, color: side < 0 ? 0xffa22d : 0xf4f1e4 });
+        kit.place('reflector', { ...face, y: face.y + (steel ? 0.62 : 0.72) }, { station: s, lateral: side * BARRIER, color: side < 0 ? 0xffa22d : 0xf4f1e4 });
       }
       if (pose.y > WALL_HEIGHT) {
         const wall = stretchBetween(edge(-0.44), s, step);
-        kit.place('panelWall', { ...wall, y: -0.3 }, { station: s, scale: [1, wall.y + 0.2, wall.length + 0.03], color: 0xa8a090 });
+        kit.place('panelWall', { ...wall, y: -0.3 }, { station: s, lateral: side * 11.34, scale: [1, wall.y + 0.2, wall.length + 0.03], color: 0xa8a090 });
       }
     }
     const outer = stretchBetween((station) => track.lanePose(station, ONCOMING[0] - 0.35), s, step);
     const y = Math.max(0.05, track.roadHeightAt(s) * 0.15);
-    kit.place('barrier', { ...outer, y }, { station: s, scale: [1, 1, outer.length / BARRIER_LENGTH], color: CONCRETE });
+    kit.place('barrier', { ...outer, y }, { station: s, lateral: ONCOMING[0], scale: [1, 1, outer.length / BARRIER_LENGTH], color: CONCRETE });
   }
 
-  for (let s = 0; s < track.length - LAMP_SPACING / 2; s += LAMP_SPACING) {
+  for (let s = 0; s < track.length - STREET_LAMPS.spacing / 2; s += STREET_LAMPS.spacing) {
     if (tunnelNear(s, 4)) continue;
     for (const side of [-1, 1]) {
       const shoulder = side > 0 ? exitWidthAt(s) : 0;
-      const lamp = track.lanePose(s, side * LAMP_LATERAL + shoulder);
+      const lamp = track.lanePose(s, side * STREET_LAMPS.lateral + shoulder);
       // A pole here would pass through the bridge; its own lamps light the road.
       if (near(crossings, s, 10)) continue;
-      lamps.push(lamp.x, lamp.y + LAMP_HEIGHT, lamp.z);
-      const foot = track.lanePose(s, side * (LAMP_LATERAL + LAMP_REACH) + shoulder);
-      kit.place('lampPost', foot, { station: s, yaw: side > 0 ? Math.PI : 0, color: POST });
+      lamps.push(lamp.x, lamp.y + STREET_LAMPS.height, lamp.z);
+      const foot = track.lanePose(s, side * (STREET_LAMPS.lateral + LAMP_REACH) + shoulder);
+      kit.place('lampPost', foot, { station: s, lateral: side * (STREET_LAMPS.lateral + LAMP_REACH), yaw: side > 0 ? Math.PI : 0, color: POST });
     }
   }
 
@@ -98,8 +95,9 @@ export function buildFreewaySides(track, kit, crossings) {
     for (let s = from; s < to; s += 10) {
       if (near(crossings, s, 26)) continue;
       const pose = stretchBetween((station) => track.lanePose(station, side < 0 ? -36 : frontageAt(station)[1] + 4.5), s, 10);
-      kit.place('soundWall', { ...pose, y: -0.3 }, { station: s, scale: [1.2, 4.9, pose.length], color: 0xa3937b });
-      kit.place('soundWall', { ...pose, y: 4.6 }, { station: s, scale: [2, 0.2, pose.length], color: 0xb3a68f });
+      const lateral = side * 36;
+      kit.place('soundWall', { ...pose, y: -0.3 }, { station: s, lateral, scale: [1.2, 4.9, pose.length], color: 0xa3937b });
+      kit.place('soundWall', { ...pose, y: 4.6 }, { station: s, lateral, scale: [2, 0.2, pose.length], color: 0xb3a68f });
     }
   }
   return lamps;

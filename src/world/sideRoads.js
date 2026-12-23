@@ -3,6 +3,7 @@ import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 import { EXIT_LENGTH, HOUSTON_EXITS, exitWidthAt } from './houstonExits.js';
 import { PAVEMENT_GLSL, isConcreteAt, pavementUniforms } from './pavement.js';
+import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
 
 /** Lateral edges (metres from the centre line) of the oncoming carriageway. */
 export const ONCOMING = Object.freeze([-30, -16]);
@@ -20,6 +21,9 @@ const vertexShader = /* glsl */ `
 attribute vec2 travel;
 // Width of the strip here, its KIND, and 1 where it is concrete.
 attribute vec3 build;
+// Metres from the freeway's centre line, and the width of its ramp at this station.
+attribute vec2 beside;
+varying vec2 vBeside;
 varying vec3 vWorldPos;
 varying vec2 vRoad;
 varying vec2 vTravel;
@@ -29,6 +33,7 @@ void main() {
   vRoad = uv;
   vTravel = travel;
   vBuild = build;
+  vBeside = beside;
   gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
 }`;
 
@@ -36,7 +41,9 @@ const fragmentShader = /* glsl */ `
 ${LIGHTING_GLSL}
 ${GROUND_NOISE_GLSL}
 ${PAVEMENT_GLSL}
+${STREET_LIGHT_GLSL}
 uniform float uWetness;
+varying vec2 vBeside;
 varying vec3 vWorldPos;
 varying vec2 vRoad;
 varying vec2 vTravel;
@@ -85,7 +92,7 @@ void main() {
   float grazing = pow(1.0 - max(view.y, 0.0), 5.0);
   vec3 sky = hazeColor(reflect(-view, vec3(0.0, 1.0, 0.0)));
   color = mix(color, sky, grazing * mix(0.06, 0.5, uWetness));
-  color += albedo * vec3(0.42, 0.24, 0.1) * uNight * (1.0 - smoothstep(5.0, 23.0, abs(mod(along + 28.0, 56.0) - 28.0)));
+  color += albedo * streetLight(vec3(vBeside.x, 0.0, along), vec3(0.0, 1.0, 0.0), vBeside.y);
   gl_FragColor = finalColor(applyFog(color, vWorldPos), TAG_WORLD);
 }`;
 
@@ -102,6 +109,7 @@ export function createSideRoads(track) {
     const uvs = [];
     const travel = [];
     const build = [];
+    const beside = [];
     const indices = [];
     const rings = Math.ceil((end - start) / 4);
     for (let i = 0; i <= rings; i++) {
@@ -115,6 +123,7 @@ export function createSideRoads(track) {
         uvs.push(across, s);
         travel.push(Math.sin(p.heading), Math.cos(p.heading));
         build.push(width, kind, Number(isConcreteAt(s)));
+        beside.push(edge, exitWidthAt(s));
       }
       if (i) {
         const k = i * 2;
@@ -126,6 +135,7 @@ export function createSideRoads(track) {
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setAttribute('travel', new THREE.Float32BufferAttribute(travel, 2));
     geometry.setAttribute('build', new THREE.Float32BufferAttribute(build, 3));
+    geometry.setAttribute('beside', new THREE.Float32BufferAttribute(beside, 2));
     geometry.setIndex(indices);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.layers.enable(LAYER.MIRROR);

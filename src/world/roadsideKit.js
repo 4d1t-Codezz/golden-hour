@@ -3,6 +3,7 @@ import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 import { pavementUniforms } from './pavement.js';
 import { FINISH, PARTS } from './roadsideParts.js';
+import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
 
 /** Side of the square cells that instances are gathered in, small enough to cull and fade well. */
 const CELL = 310;
@@ -13,13 +14,16 @@ attribute float finish;
 uniform int uPass;
 // Close enough to every window and render scale for judging what is thinner than a pixel.
 const float SCREEN_HEIGHT = 1100.0;
-// Metres along the freeway, which places the pools of light under the street lamps (negative for
-// parts that cross it), and which way the part points along it: 1, -1, or 0 if across.
-attribute vec2 station;
+// Where the part stands among the street lamps: metres along the freeway (negative for the bridges
+// that cross it), which way it points along it (1, -1, or 0 if across), and metres right of the
+// centre line, counted as if no ramp pushed the lamps outward.
+attribute vec3 station;
 varying vec3 vWorld, vNormal, vTint;
 // The part's own frame, unturned: metres across it, above its foot and along it.
 varying vec3 vLocal, vLocalNormal;
-varying float vFinish, vStation, vAlong;
+varying float vFinish, vStation;
+// Position and normal in the road's frame; see streetLightGlsl.js.
+varying vec3 vRoad, vRoadNormal;
 // How much of its drawn width a thin pipe really fills.
 varying float vCover;
 void main() {
@@ -46,16 +50,20 @@ void main() {
   vLocalNormal = normal / scale;
   vFinish = finish;
   vStation = station.x;
-  vAlong = station.x + vLocal.z * abs(station.y);
+  // A part's own x axis points left.
+  vRoad = vec3(station.z - position.x * scale.x * station.y, vLocal.y, station.x + vLocal.z * abs(station.y));
+  vRoadNormal = station.y == 0.0 ? vec3(0.0, 0.5 + 0.5 * vNormal.y, 0.0) : vec3(-normal.x * station.y, normal.y, normal.z * station.y);
   gl_Position = projectionMatrix * viewMatrix * world;
 }`;
 
 const fragmentShader = /* glsl */ `
 ${LIGHTING_GLSL}
 ${GROUND_NOISE_GLSL}
+${STREET_LIGHT_GLSL}
 uniform sampler2D uConcreteDetail, uRoadWear;
 varying vec3 vWorld, vNormal, vTint, vLocal, vLocalNormal;
-varying float vFinish, vStation, vAlong, vCover;
+varying vec3 vRoad, vRoadNormal;
+varying float vFinish, vStation, vCover;
 
 // Share of a pixel covered by a dark joint repeating every period metres.
 float seams(float x, float period, float halfWidth, float pixel) {
@@ -124,11 +132,9 @@ void main() {
   }
 
   vec3 lit = shadeDiffuse(color, n, vWorld, occlusion) + extra;
-  if (uNight > 0.0 && finish != ${FINISH.LENS}) {
-    // Street lamps stand every 56 m, 12 m up; see road.js for the matching pools on the road.
-    float gap = (mod(vAlong + 28.0, 56.0) - 28.0) / 13.0;
-    float pool = vStation < 0.0 ? 0.2 : 0.1 + 1.15 * exp(-gap * gap);
-    lit += color * vec3(1.0, 0.74, 0.44) * uNight * pool * (0.4 + 0.6 * max(n.y, 0.0)) * (1.0 - smoothstep(6.0, 13.0, vWorld.y));
+  if (finish != ${FINISH.LENS}) {
+    // Bridges hang above the lamps' beams; what reaches them comes off the road and their own lights.
+    lit += color * (vStation < 0.0 ? STREET_LAMP_COLOR * 0.16 * uNight : streetLight(vRoad, normalize(vRoadNormal), 0.0));
   }
   gl_FragColor = finalColor(mix(hazeColor(-view), applyFog(lit, vWorld), max(vCover, 0.3)), TAG_WORLD);
 }`;
@@ -145,18 +151,18 @@ export function createRoadsideKit() {
   const position = new THREE.Vector3();
   const size = new THREE.Vector3();
 
-  function push(part, station, direction, color) {
+  function push(part, station, color) {
     const key = [part, Math.floor(position.x / CELL), Math.floor(position.z / CELL)].join('/');
     if (!cells.has(key)) cells.set(key, { part, items: [] });
-    cells.get(key).items.push({ matrix: matrix.compose(position, quaternion, size).clone(), station: [station, direction], color: new THREE.Color(color) });
+    cells.get(key).items.push({ matrix: matrix.compose(position, quaternion, size).clone(), station, color: new THREE.Color(color) });
   }
 
   /** Stands `part` at a pose from the track, turned by `yaw` and stretched by `scale`. */
-  function place(part, { x, y, z, heading }, { station = -1, yaw = 0, pitch = 0, scale = [1, 1, 1], color = 0x8f8b82 } = {}) {
+  function place(part, { x, y, z, heading }, { station = -1, lateral = 0, yaw = 0, pitch = 0, scale = [1, 1, 1], color = 0x8f8b82 } = {}) {
     position.set(x, y, z);
     quaternion.setFromEuler(euler.set(pitch, heading + yaw, 0, 'YXZ'));
     size.set(...scale);
-    push(part, station, Math.round(Math.cos(yaw)), color);
+    push(part, [station, station < 0 ? 0 : Math.round(Math.cos(yaw)), lateral], color);
   }
 
   /** A round bar from one point to another. */
@@ -167,7 +173,7 @@ export function createRoadsideKit() {
     matrix.lookAt(direction, new THREE.Vector3(), Math.abs(direction.y) > length * 0.99 ? new THREE.Vector3(1, 0, 0) : UP);
     quaternion.setFromRotationMatrix(matrix);
     size.set(radius, radius, length);
-    push('tube', station, 0, color);
+    push('tube', [station, 0, 0], color);
   }
 
   function finish() {
@@ -186,7 +192,7 @@ export function createRoadsideKit() {
       const geometry = new THREE.BufferGeometry();
       const source = geometries.get(part);
       for (const [name, attribute] of Object.entries(source.attributes)) geometry.setAttribute(name, attribute);
-      geometry.setAttribute('station', new THREE.InstancedBufferAttribute(new Float32Array(items.flatMap((item) => item.station)), 2));
+      geometry.setAttribute('station', new THREE.InstancedBufferAttribute(new Float32Array(items.flatMap((item) => item.station)), 3));
       const mesh = new THREE.InstancedMesh(geometry, material, items.length);
       mesh.name = part;
       items.forEach((item, i) => {
