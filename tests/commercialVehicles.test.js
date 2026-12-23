@@ -45,6 +45,19 @@ for (const [name, create] of [['van', createVanGeometry], ['truck', createTruckG
     assert.ok(tyres > 0);
   });
 
+  test(`the ${name} has a door mirror on each side with its glass facing back`, () => {
+    const seen = { left: 0, right: 0 };
+    const [a, b, c] = Array.from({ length: 3 }, () => new THREE.Vector3());
+    for (let i = 0; i < position.count; i += 3) {
+      if (role.getX(i) !== ROLE.MIRROR || normal.getZ(i) > -0.95) continue;
+      a.fromBufferAttribute(position, i);
+      b.fromBufferAttribute(position, i + 1).sub(a);
+      c.fromBufferAttribute(position, i + 2).sub(a);
+      seen[a.x < 0 ? 'left' : 'right'] += b.cross(c).length() / 2;
+    }
+    for (const area of Object.values(seen)) assert.ok(area > 0.04 && area < 0.12, `${area} m² of glass`);
+  });
+
   test(`the ${name} has red lamps at the back and white lamps at the front`, () => {
     for (let i = 0; i < position.count; i++) {
       if (role.getX(i) === ROLE.WHITE) assert.ok(position.getZ(i) > 0);
