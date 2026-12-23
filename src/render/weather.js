@@ -49,7 +49,7 @@ export const DUSK_PHOTO = Object.freeze({
 // low sun turns gold and then red by itself.
 const SUN_ABOVE_AIR = [3.3, 3.15, 2.95];
 const AIR_EXTINCTION = [0.1, 0.17, 0.29];
-const MOON = [0.02, 0.026, 0.046];
+const MOON = [0.01, 0.013, 0.023];
 // Mean radiance of the clear daytime sky as sky.js draws it, broken cloud included.
 const DAY_SKY = [0.23, 0.29, 0.43];
 // Light spilled into the night air by the city: cool from above, and warm from below, where it
@@ -64,8 +64,11 @@ const NIGHT_HAZE = [0.009, 0.011, 0.018];
 // The noon sun stands this far off the vertical (x, z), about 55 degrees up: diagonal to most of
 // the loop, so cars and buildings show a lit side and a shaded side instead of a bright top only.
 const NOON_LEAN = { x: 0.35, up: 0.82, z: -0.45 };
-// The moon stays above the horizon so the shadow atlas has a valid projection at night as well.
+// The sun stays above the horizon so the shadow atlas always has a valid projection.
 const LOWEST_LIGHT = 0.055;
+// Once the sun is gone the light climbs to where the moon stands. Left on the horizon it would shine
+// along the road and flash off every wall and truck side seen edge-on.
+const MOON_HEIGHT = 0.45;
 
 const clamp01 = (value) => Math.min(1, Math.max(0, value));
 const smoothstep = (from, to, value) => {
@@ -95,12 +98,15 @@ export function houstonLight({ hour, sky }) {
   const sun = light.uSunDir.value;
   sun.set(NOON_LEAN.x * lean - 0.18 * Math.cos(phase), NOON_LEAN.up * lean, NOON_LEAN.z * lean - Math.cos(phase)).normalize();
   if (sun.y < LOWEST_LIGHT) sun.setY(LOWEST_LIGHT).normalize();
+  const sunHeight = sun.y;
 
   const sunUp = smoothstep(-0.06, 0.05, altitude) * (rain ? 0.1 : mist ? 0.16 : haze ? 0.81 : 1);
-  const air = airMass(sun.y);
+  const air = airMass(sunHeight);
   light.uSunColor.value.setRGB(
     ...rgb((c) => SUN_ABOVE_AIR[c] * Math.exp(-AIR_EXTINCTION[c] * air) * sunUp + MOON[c] * (1 - day)),
   );
+
+  sun.setY(Math.max(sunHeight, MOON_HEIGHT * smoothstep(0.06, 0.45, -altitude))).normalize();
 
   const twilight = 1 - Math.min(1, Math.abs(altitude) * 4);
   const night = 1 - day * (1 - 0.37 * twilight);
@@ -111,7 +117,7 @@ export function houstonLight({ hour, sky }) {
   // by equal ratios to its night level, as the real sky does.
   const afterglow = 1 - smoothstep(0, 0.45, -altitude);
   const duskTint = rgb((c) => DUSK_PHOTO.duskTint[c] ** afterglow * DUSK_PHOTO.nightTint[c] ** (1 - afterglow));
-  const duskPhoto = DUSK_PHOTO.share * (1 - smoothstep(0.09, 0.5, sun.y)) * (1 - smoothstep(0.45, 0.85, light.uCloudCoverage.value));
+  const duskPhoto = DUSK_PHOTO.share * (1 - smoothstep(0.09, 0.5, sunHeight)) * (1 - smoothstep(0.45, 0.85, light.uCloudCoverage.value));
   light.uDuskPhoto.value = duskPhoto;
   light.uDuskTint.value.setRGB(...duskTint);
 

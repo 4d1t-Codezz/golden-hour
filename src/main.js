@@ -16,12 +16,12 @@ import { createChaseCamera } from './game/chaseCamera.js';
 import { createCollision } from './game/collision.js';
 import { createDamage } from './game/damage.js';
 import {createTraffic} from './game/traffic.js';
-import {createFleet} from './world/fleet.js';
+import {createFleet, TRAFFIC_RANGE} from './world/fleet.js';
 import {createHouston} from './world/houston.js';
 import { BODY_PIVOT_HEIGHT, TRACK_HALF, WHEELBASE_HALF, createCar } from './world/car.js';
 import { createShadowAtlas } from './render/shadows.js';
 import { PROBE_FACES_PER_FRAME_BY_TIER, PROBE_SIZE_BY_TIER, createReflectionProbe } from './render/probe.js';
-import { nearestLamps } from './render/nightLights.js';
+import { nearestLamps, rateLamps } from './render/nightLights.js';
 import { createRun, loadRuns, rankRuns, saveRuns } from './game/run.js';
 import { MIRROR_SCALE_BY_TIER, createPlanarMirror } from './render/mirror.js';
 import { createFullscreen } from './render/fullscreen.js';
@@ -206,6 +206,8 @@ async function main() {
   const world = await createHouston(renderer);
   worldBuilt = true;
   const { track, road, terrain, tunnel, vegetation, forest } = world;
+  const lamps = rateLamps(world.lamps, terrain.heightAt);
+  const bridgeLamps = lamps.filter(({ underBridge }) => underBridge);
   // Eye adaptation multiplies the base exposure while the camera is inside a tunnel.
   const baseExposure = sharedUniforms.uExposure.value;
   // Each stretch of the lap is metered on its own: shaded forest opens up, the open bridge closes down.
@@ -374,7 +376,8 @@ async function main() {
     carModel.setWheels(car.steerAngle, rollDistance);
     group.updateMatrixWorld(true);
     // Shaders use the chassis for the car's contact shadow on the road.
-    nearestLamps(world.lamps, car.x, car.z, sharedUniforms.uStreetLamps.value);
+    nearestLamps(lamps, car, sharedUniforms.uStreetLamps.value);
+    nearestLamps(bridgeLamps, car, sharedUniforms.uBridgeLamps.value, TRAFFIC_RANGE);
     sharedUniforms.uCarMatrixInv.value.copy(group.matrixWorld).invert();
     bodyFrame.multiplyMatrices(bodyPivot.matrixWorld, unpivot);
     bodyFrameInverse.copy(bodyFrame).invert();
