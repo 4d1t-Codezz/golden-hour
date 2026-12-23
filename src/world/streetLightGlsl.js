@@ -22,9 +22,10 @@ const float POOL_STRENGTH = ${POOL_STRENGTH.toFixed(1)};
 vec3 streetLight(vec3 at, vec3 n, float exitWidth) {
   if (uNight <= 0.0) return vec3(0.0);
   float past = mod(at.z, LAMP_SPACING);
-  float sum = 0.0;
+  vec3 light = vec3(0.0);
   // The lamps just behind and just ahead; the next ones are beyond the reach of their beams.
   for (float ahead = 0.0; ahead < 1.5; ahead++) {
+    float pair = 0.0;
     for (float side = -1.0; side < 1.5; side += 2.0) {
       vec3 toLamp = vec3(side * LAMP_LATERAL + max(side, 0.0) * exitWidth - at.x, LAMP_HEIGHT - at.y, ahead * LAMP_SPACING - past);
       float distanceSquared = dot(toLamp, toLamp);
@@ -33,9 +34,10 @@ vec3 streetLight(vec3 at, vec3 n, float exitWidth) {
       // the horizon.
       float outward = 1.0 - l.y;
       float beam = (1.0 + 2.4 * outward * outward) * smoothstep(0.1, 0.36, l.y);
-      sum += POOL_STRENGTH / (distanceSquared + 30.0) * beam * max(dot(n, l), 0.0);
+      pair += POOL_STRENGTH / (distanceSquared + 30.0) * beam * max(dot(n, l), 0.0);
     }
+    light += streetLampColor(at.z - past + ahead * LAMP_SPACING) * pair;
   }
-  return STREET_LAMP_COLOR * sum * uNight;
+  return light * uNight;
 }
 `;

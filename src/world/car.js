@@ -471,7 +471,7 @@ vec3 shadeVehicle(VehicleSurface s, vec3 n, vec3 v, float occlusion, float shado
   if (uNight <= 0.0) return color;
   float weight = uNight * lampAccess * tunnelSkyVisibility(vWorldPos);
   for (int i = 0; i < uStreetLamps.length(); i++) {
-    color += lampLight(s, n, v, uStreetLamps[i].xyz - vWorldPos, uStreetLamps[i].w * weight);
+    color += lampLight(s, n, v, uStreetLamps[i].at.xyz - vWorldPos, uStreetLamps[i].color, uStreetLamps[i].at.w * weight);
   }
   return color;
 }

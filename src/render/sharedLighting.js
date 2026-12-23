@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BRIDGE_LAMP_COUNT, LAMP_COUNT, STREET_LAMPS } from './nightLights.js';
+import { BRIDGE_LAMP_COUNT, LAMP_COLORS, LAMP_COLOR_GLSL, LAMP_COUNT, STREET_LAMPS } from './nightLights.js';
 import { TUNNEL_GLSL, tunnelUniforms } from './tunnelGlsl.js';
 
 /** Which pass is drawing. Materials branch on uPass, e.g. to skip shading in the shadow pass. */
@@ -25,6 +25,8 @@ const SUN_AZIMUTH_DEG = -78; // atan2(x, z) of the horizontal sun direction
 const sunElevation = (SUN_ELEVATION_DEG * Math.PI) / 180;
 const sunAzimuth = (SUN_AZIMUTH_DEG * Math.PI) / 180;
 
+const lampSlot = () => ({ at: new THREE.Vector4(), color: new THREE.Vector3() });
+
 /**
  * Uniforms shared by every material. Materials spread these into their own uniforms object, so the
  * uniform objects are shared by reference and one assignment updates every material at once.
@@ -41,8 +43,8 @@ export const sharedUniforms = {
   uRain:{value:0},
   // Lamps nearest the car, and those under the bridge nearest to it: world position and strength,
   // which fades as lamps swap.
-  uStreetLamps: { value: Array.from({ length: LAMP_COUNT }, () => new THREE.Vector4()) },
-  uBridgeLamps: { value: Array.from({ length: BRIDGE_LAMP_COUNT }, () => new THREE.Vector4()) },
+  uStreetLamps: { value: Array.from({ length: LAMP_COUNT }, lampSlot) },
+  uBridgeLamps: { value: Array.from({ length: BRIDGE_LAMP_COUNT }, lampSlot) },
   uTime: { value: 0 },
   uSunDir: {
     value: new THREE.Vector3(
@@ -213,8 +215,10 @@ export const LIGHTING_GLSL = /* glsl */ `
 uniform int uPass;
 uniform float uTime;
 uniform float uNight;
-uniform vec4 uStreetLamps[${LAMP_COUNT}];
-uniform vec4 uBridgeLamps[${BRIDGE_LAMP_COUNT}];
+// World position and strength of a lamp, and its colour.
+struct StreetLamp { vec4 at; vec3 color; };
+uniform StreetLamp uStreetLamps[${LAMP_COUNT}];
+uniform StreetLamp uBridgeLamps[${BRIDGE_LAMP_COUNT}];
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uSkyAmbient;
@@ -409,7 +413,9 @@ float headlightBeam(vec3 local) {
   return exp(-spread * spread) * reach / (1.0 + 0.0011 * local.z * local.z);
 }
 
-const vec3 STREET_LAMP_COLOR = vec3(${STREET_LAMPS.color.map((v) => v.toFixed(3)).join(', ')});
+${LAMP_COLOR_GLSL}
+// The lamps of the town beside the freeway.
+const vec3 STREET_LAMP_COLOR = vec3(${LAMP_COLORS.town.map((v) => v.toFixed(3)).join(', ')});
 
 // Light of one street lamp, as irradiance over pi on a surface facing it; l is the direction to it.
 // Road lanterns fade out between 60 and 85 degrees from straight down. The far throw is what

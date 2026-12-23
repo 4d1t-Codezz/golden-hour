@@ -17,15 +17,17 @@ import { createSky } from './sky.js';
 import { createHoustonTrack } from './houstonTrack.js';
 import { scenery } from './roadside.js';
 import { createSideRoads } from './sideRoads.js';
+import { lampColors } from '../render/nightLights.js';
 import { LAYER, withShared } from '../render/sharedLighting.js';
 
 // Billboard halos share a single draw call. Depth testing hides lamps behind bridges.
-function lampHalos(positions) {
+function lampHalos({ positions, colors }) {
   const geometry = new T.InstancedBufferGeometry();
   const quad = new T.PlaneGeometry(1, 1);
   geometry.setIndex(quad.index);
   geometry.setAttribute('position', quad.attributes.position);
   geometry.setAttribute('lamp', new T.InstancedBufferAttribute(new Float32Array(positions), 3));
+  geometry.setAttribute('tint', new T.InstancedBufferAttribute(new Float32Array(colors), 3));
   geometry.instanceCount = positions.length / 3;
   const material = new T.ShaderMaterial({
     uniforms: withShared(),
@@ -37,13 +39,13 @@ function lampHalos(positions) {
     blendSrcAlpha: T.ZeroFactor,
     blendDstAlpha: T.OneFactor,
     vertexShader: `
-      attribute vec3 lamp;
+      attribute vec3 lamp, tint;
       varying vec2 uvLamp;
-      varying float fade;
+      varying vec3 color;
       void main() {
         vec4 centre = viewMatrix * vec4(lamp, 1.);
         // Lamps keep a minimum size on screen, so the rows run on to the horizon.
-        fade = 1. - smoothstep(500., 1100., -centre.z);
+        color = tint * (1. - smoothstep(500., 1100., -centre.z));
         uvLamp = position.xy * 2.;
         centre.xy += position.xy * vec2(11., 7.5) * max(1., -centre.z / 260.);
         gl_Position = projectionMatrix * centre;
@@ -51,11 +53,11 @@ function lampHalos(positions) {
     fragmentShader: `
       uniform float uNight;
       varying vec2 uvLamp;
-      varying float fade;
+      varying vec3 color;
       void main() {
         float r = length(uvLamp);
         float glow = max(0., .34 * exp(-r*4.6) - .0035) + 1.5 * exp(-r*r*130.);
-        gl_FragColor = vec4(vec3(1.,.67,.33)*glow*fade*uNight,0.);
+        gl_FragColor = vec4(color*glow*uNight,0.);
       }`,
   });
   const halos = new T.Mesh(geometry, material);
@@ -74,7 +76,8 @@ export async function createHouston(renderer) {
   for (let s = 440; s < track.length; s += 730) {
     if (Math.abs(s - 13200) > 360 && !tunnelNear(s, 90)) crossings.push(s);
   }
-  const kit = createRoadsideKit();
+  const stationAt = (x, z) => track.project(x, z).s;
+  const kit = createRoadsideKit(stationAt);
   const lamps = buildFreewaySides(track, kit, crossings);
   const bridges = crossings.map((station) => buildOverpass(track, kit, station));
   for (const { lights } of bridges) lamps.push(...lights);
@@ -99,6 +102,7 @@ export async function createHouston(renderer) {
     forceUpdate() {},
     instanceCounts: () => ({ trunks: 0, cards: 0, plants: 0, visible: 0, scattered: 0 }),
   };
+  const withColors = (positions) => ({ positions, colors: lampColors(positions, stationAt) });
   const terrain = { extent: 8200, heightAt: (x, z) => track.project(x, z).height, surfaceGripAt: () => 1 };
   const roadside = kit.finish();
   return {
@@ -110,11 +114,11 @@ export async function createHouston(renderer) {
     vegetation: empty,
     tunnel,
     objects: [
-      sky.mesh, road.mesh, createSideRoads(track), createFreewayGround(track), roadside, signs, finish(), lampHalos([...lamps, ...mastLights]),
+      sky.mesh, road.mesh, createSideRoads(track), createFreewayGround(track), roadside, signs, finish(), lampHalos(withColors([...lamps, ...mastLights])),
       ...(treePictures ? [createRoadsideTrees(track, crossings, treePictures, (x, z) => city.isBuilt(x, z) || underWires(x, z))] : []), buildings,
     ],
     colliders: [],
-    lamps,
+    lamps: withColors(lamps),
     /** Call once per frame, before drawing, with the camera's position. */
     prepareView(eye) {
       showNearCells(roadside, eye);
