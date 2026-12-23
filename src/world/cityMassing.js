@@ -5,7 +5,7 @@ import { blockWalls } from './cityBlocks.js';
 import { loadingDocks, shopFronts } from './cityStores.js';
 import { boundingRectangle, centroid, contains, cutCorners, encloses, rectangle, scaled, widened } from './planShapes.js';
 import { sceneryRandom } from './random.js';
-import { GROUND, box, edges, lengthOf, lift, lit, outward, plainShell, shell, slab } from './wallParts.js';
+import { GROUND, alongEdge, box, directionOf, edges, lengthOf, lift, lit, longestFront, outward, plainShell, shell, slab } from './wallParts.js';
 
 const PARAPETS = [0.5, 0.95, 1.3];
 const CROWN_LIGHTS = [[0.85, 0.93, 1], [1, 0.78, 0.5], [0.35, 0.55, 1], [1, 1, 1], [0.7, 0.4, 1]];
@@ -57,25 +57,37 @@ function flatTop(build, ring, y, height) {
   return y + height;
 }
 
-/** Stair heads, lift rooms and cooling plant, set back from the edge but tall enough to show. */
+/** Cooling units stand in a row behind the parapet toward the freeway, where they show. */
+const COOLING_UNIT = { spacing: 11, most: 5 };
+/** Machine rooms are no longer than this, however large the roof. */
+const PLANT_ROOM = [12, 9];
+
+/** Stair heads and plant rooms, set back from the edge but tall enough to show, and cooling units. */
 function rooftopPlant(build, ring, y) {
-  const { site, random, add } = build;
+  const { site, look, random, add } = build;
   const bounds = boundingRectangle(ring);
   if (!bounds || Math.min(bounds.width, bounds.depth) < 11) return y;
   const wall = add({ ...LOUVRE_WALL, seed: site.seed % 997, wall: random.chance(0.5) ? build.record.wall : [0.3, 0.31, 0.31] });
-  const count = site.near ? 1 + Math.floor(random.next() * 3) : 1;
   let top = y;
-  for (let i = 0; i < count; i++) {
-    const width = bounds.width * random.between(0.14, 0.34);
-    const depth = bounds.depth * random.between(0.2, 0.42);
-    const u = random.between(-0.26, 0.26) * bounds.width;
-    const v = random.between(-0.2, 0.2) * bounds.depth;
-    const centre = [bounds.centre[0] + bounds.along[0] * u - bounds.along[1] * v, bounds.centre[1] + bounds.along[1] * u + bounds.along[0] * v];
-    const rise = random.between(2.2, 4.4);
-    if (!encloses(ring, rectangle(centre, bounds.along, width, depth))) continue;
-    box(build, centre, bounds.along, width, depth, y - 0.5, y + rise, wall, build.roof);
+  const stand = (centre, along, width, depth, rise) => {
+    if (!encloses(ring, rectangle(centre, along, width, depth))) return;
+    box(build, centre, along, width, depth, y - 0.5, y + rise, wall, build.roof);
     top = Math.max(top, y + rise);
+  };
+  const edge = site.near && longestFront(build);
+  if (edge) {
+    const units = Math.min(COOLING_UNIT.most, Math.max(2, Math.round(lengthOf(edge) / COOLING_UNIT.spacing)));
+    for (let unit = 0; unit < units; unit++) {
+      const at = ((unit + random.between(0.25, 0.75)) * lengthOf(edge)) / units;
+      stand(alongEdge(edge, at, -random.between(5.5, 8)), directionOf(edge), random.between(2.2, 4), random.between(1.8, 2.4), random.between(1.2, 1.9));
+    }
   }
+  if (site.near && (look.shops || look.docks)) return top;
+  const [width, depth] = [bounds.width, bounds.depth].map((size, i) => Math.min(PLANT_ROOM[i], size * random.between(0.2, 0.42)));
+  const u = random.between(-0.26, 0.26) * bounds.width;
+  const v = random.between(-0.2, 0.2) * bounds.depth;
+  const centre = [bounds.centre[0] + bounds.along[0] * u - bounds.along[1] * v, bounds.centre[1] + bounds.along[1] * u + bounds.along[0] * v];
+  stand(centre, bounds.along, width, depth, random.between(2.2, 4.4));
   return top;
 }
 
@@ -118,8 +130,8 @@ function raiseBlock(build) {
   const { ring } = site;
   const top = site.height;
   const parapet = random.pick(PARAPETS);
-  if (look.shops) shopFronts(build, top);
-  else if (look.docks) loadingDocks(build, top);
+  if (look.shops) shopFronts(build, top, parapet);
+  else if (look.docks) loadingDocks(build, top, parapet);
   else blockWalls(build, top, parapet);
   const roof = flatTop(build, ring, top, parapet);
   return Math.max(roof, top > 6.5 ? rooftopPlant(build.small, ring, roof) : roof);

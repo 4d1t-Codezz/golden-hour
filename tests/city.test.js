@@ -52,6 +52,7 @@ function faces({ geometry: { quads, arrays }, records: { values } }) {
       normal: [...arrays.facing.slice(quad * 16, quad * 16 + 3)].map((share) => share / 127),
       wall: values.slice(at, at + 3),
       finish: values[at + 31],
+      joints: values[at + 32],
       hasWindows: values[at + 31] === FINISH.FACADE && values[at + 25] > 0 && right > left && head > sill,
     };
   });
@@ -348,6 +349,45 @@ test('no wall toward the freeway runs on for more than about 40 m without a chan
       }
       assert.ok(Math.max(...runs.map(({ to }) => to)) - Math.min(...runs.map(({ from }) => from)) > width - 0.1, 'the wall has no hole');
     }
+  }
+});
+
+const STORE_LOOKS = ['retail', 'warehouse'];
+const width = ({ corners: [a, b] }) => Math.hypot(b[0] - a[0], b[2] - a[2]);
+const rise = ({ corners: [a, , c] }) => c[1] - a[1];
+
+test('the front of a store or warehouse changes in plane or tone at least every 40 m or so', () => {
+  for (const length of [30, 58, 90, 140]) for (const height of [6, 9]) {
+    for (const site of blocks({ looks: STORE_LOOKS, width: length, height, seeds: 12 })) {
+      // What stands in front at each metre, just under the roof.
+      const front = faces(raised(site)).filter((face) => face.normal[2] > 0.9 && face.corners[0][1] < height - 1 && face.corners[2][1] > height - 0.2 && face.finish !== FINISH.SIGN && width(face) > 0.5);
+      const shown = Array.from({ length }, (_, metre) => front.filter(({ corners }) => corners[0][0] <= metre + 0.47 && corners[1][0] > metre + 0.47).sort((a, b) => b.corners[0][2] - a.corners[0][2])[0]);
+      assert.ok(shown.every(Boolean), `${site.look} ${site.seed}, ${length} m by ${height}: a hole in the wall at ${shown.findIndex((face) => !face)} m`);
+      let run = 0;
+      for (const [i, { corners, wall }] of shown.entries()) {
+        const before = shown[i - 1];
+        run = before && Math.abs(before.corners[0][2] - corners[0][2]) < 0.1 && before.wall.join() === wall.join() ? run + 1 : 1;
+        assert.ok(run <= 42, `${site.look} ${site.seed}: ${run} m of ${length} in one piece`);
+      }
+    }
+  }
+});
+
+test('stores and warehouses have panel joints, downpipes, a glazed way in, doors to load by and cooling units on the roof', () => {
+  for (const site of blocks({ looks: STORE_LOOKS, width: 58, height: 9, seeds: 20 })) {
+    const name = `${site.look} ${site.seed}`;
+    const all = faces(raised(site));
+    const seen = all.filter(({ normal }) => normal[2] > 0.9);
+    const blank = seen.filter((face) => face.finish === FINISH.FACADE && !face.hasWindows && width(face) > 6 && rise(face) > 2);
+    assert.ok(blank.length > 0 && blank.every(({ joints }) => joints > 0), `${name} has plain walls`);
+    for (const face of blank) assert.ok(width(face) / (face.uv[1][0] - face.uv[0][0]) < 9.5, `${name} has a panel ${width(face)} m wide`);
+    assert.ok(!seen.some((face) => face.finish === FINISH.PLAIN && width(face) > 20 && rise(face) > 2), `${name} has a wall without joints`);
+    assert.ok(seen.filter((face) => width(face) < 0.3 && rise(face) > 5).length >= 2, `${name} has no downpipes`);
+    assert.ok(seen.some((face) => face.hasWindows && face.corners[0][1] < 0.5 && face.corners[0][2] > 24), `${name} has no glazed way in`);
+    if (site.look === 'warehouse') assert.ok(seen.some((face) => face.hasWindows && face.wall && width(face) > 8), `${name} has no loading doors`);
+    const units = all.filter((face) => face.finish === FINISH.LOUVRE && face.normal[2] > 0.9 && face.corners[2][1] > site.height + 1);
+    assert.ok(units.length >= 2, `${name} has ${units.length} units on its roof`);
+    for (const unit of units) assert.ok(width(unit) < 12.5, `${name} has a screen ${width(unit).toFixed(0)} m long`);
   }
 });
 

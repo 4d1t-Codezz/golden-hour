@@ -45,6 +45,15 @@ function masonry(random) {
   ]);
 }
 
+/** How plainly the panels of a wall without windows show: bricks are laid, sheet metal is lapped, the rest is cast and stood up. */
+const panelJoints = (surface) => ({ [SURFACE.BRICK]: 0.4, [SURFACE.RED_BRICK]: 0.4, [SURFACE.METAL]: 0.6 })[surface] ?? 2;
+
+/** A wall like that of `record` without windows, in the cladding given if any. */
+export function blankRecord(record, cladding = {}) {
+  const walls = { ...record, ...cladding };
+  return { ...walls, presence: 0, joints: panelJoints(walls.surface) };
+}
+
 /** Another cladding for the parts of a building that stand forward, near enough in tone to belong to it. */
 export function secondCladding(random, { wall }) {
   const claddings = [
@@ -244,12 +253,13 @@ export const LOOKS = {
         ...CLEAR,
         ...(metal
           ? { wall: random.pick(PANELS), surface: SURFACE.METAL, gloss: 0.25 }
-          : { wall: random.pick([...PRECAST, ...RENDER]), surface: SURFACE.FORMED, joints: 1 }),
+          : { wall: random.pick([...PRECAST, ...RENDER]), surface: SURFACE.FORMED }),
+        joints: metal ? 0.6 : 2,
         frame: DARK_METAL,
         opening: [0.3, 0.7, 0.72, 0.84],
         recess: 0.1,
         panes: 3,
-        presence: random.pick([0, 0, 0.5]),
+        presence: random.pick([0, 0, 1]),
         roomBays: 3,
         roomDepth: 14,
         lit: 0.5,
@@ -265,7 +275,7 @@ export const LOOKS = {
       storey: 40,
       base: 0,
       shops: true,
-      record: { ...CLEAR, ...walls, joints: 0.6, frame: DARK_METAL, presence: 0, soil: 0.5 },
+      record: blankRecord({ ...CLEAR, ...walls, frame: DARK_METAL, soil: 0.5 }),
     };
   },
   lowOffice(random) {
