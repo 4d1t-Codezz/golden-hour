@@ -248,7 +248,8 @@ const skyFragmentShader = /* glsl */ `
 ${LIGHTING_GLSL}
 varying vec3 vDirection;
 uniform sampler2D uSunset;
-uniform float uPhotoReady, uCloudCoverage;
+uniform float uPhotoReady, uDuskPhoto;
+uniform vec3 uDuskTint;
 uniform sampler2D uCloudMap;
 uniform float uCloudRange;
 uniform float uCloudDriftPeriod;
@@ -309,18 +310,16 @@ void main() {
   vec3 color = (sky + glow * (1.0 - GLOW_IN_FRONT) + disk) * (1.0 - clouds.a) + clouds.rgb;
   color += glow * GLOW_IN_FRONT;
 
-  // Use the photographed cloud layers around twilight and retain the analytic
-  // atmosphere at noon, in mist and below the horizon.
-  float twilight = 1.-smoothstep(.09,.5,uSunDir.y);
-  float clearWeather = 1.-smoothstep(.45,.85,uCloudCoverage);
-  float dusk = twilight * clearWeather * uPhotoReady;
-  vec2 photoUV = vec2(.63-atan(dir.x,dir.z)/(2.*PI), .5+asin(elevation)/PI);
-  vec3 photo = textureLod(uSunset,photoUV,0.).rgb;
+  // The photographed cloud layers stand in around twilight and, very dim, at night; the analytic
+  // atmosphere stays at noon, in mist and below the horizon. weather.js sets their share and tint,
+  // and derives the world's skylight from the same numbers.
+  float dusk = uDuskPhoto * uPhotoReady;
   float night = smoothstep(.8,1.,uNight);
-  vec3 sunset = photo * mix(vec3(1.21,.93,.79),vec3(.006,.0065,.008),night);
+  vec2 photoUV = vec2(.63-atan(dir.x,dir.z)/(2.*PI), .5+asin(elevation)/PI);
+  vec3 sunset = textureLod(uSunset,photoUV,0.).rgb * uDuskTint;
   sunset += uSunColor * pow(towardSun, 64.) * .29 * (1.-night);
   sunset += disk * .54 * (1.-night);
-  color = mix(color,sunset,dusk*.91*smoothstep(-.05,.09,dir.y));
+  color = mix(color,sunset,dusk*smoothstep(-.05,.09,dir.y));
 
   // City glow: sodium light low on the horizon, violet where it thins out into the clouds.
   float towardCity = .45+.55*max(0.,dot(dir.xz,vec2(.63,.78)));

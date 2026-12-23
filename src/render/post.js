@@ -147,9 +147,9 @@ const float SHARPEN_AMOUNT = 0.3;
 const float DAY_BLOOM = 0.25;
 const float NIGHT_BLOOM = 0.55;
 const float VIBRANCE = 0.04;
-// Display-space S-curve strength: midtone punch on top of the tone curve's own toe.
-const float DAY_CONTRAST = 0.2;
-const float NIGHT_CONTRAST = 0.42;
+// Display-space S-curve strength: midtone punch on top of the tone curve's own toe. The same day and
+// night: a night frame is dark already, and a stronger curve there only buried cars and asphalt.
+const float CONTRAST = 0.15;
 const float VIGNETTE = 0.3;
 // Warm, slightly desaturated sunlight colour of the shafts (display-referred).
 const vec3 SHAFT_COLOR = vec3(1.0, 0.86, 0.66);
@@ -282,11 +282,12 @@ vec3 grade(vec3 col) {
   float leaves = smoothstep(0.0, 0.18, col.g - max(col.r * 0.79, col.b));
   col = mix(col, vec3(l) * vec3(0.91, 1.01, 0.95), leaves * 0.23);
 
-  // Split toning: cool shadows (sky-lit), warm highlights (sun-lit), as in golden-hour film.
+  // Split toning: cool shadows, warm highlights. Slight, because the sun and the sky already differ
+  // in colour: more than this tinted black trim and asphalt teal.
   float shadowAmount = 1.0 - smoothstep(0.0, 0.3, l);
   float highlightAmount = smoothstep(0.25, 0.9, l);
-  col *= mix(vec3(1.0), vec3(0.91, 1.02, 1.05), shadowAmount * 0.6);
-  col *= mix(vec3(1.0), vec3(1.06, 1.0, 0.93), highlightAmount * 0.35);
+  col *= mix(vec3(1.0), vec3(0.97, 1.0, 1.03), shadowAmount * 0.6);
+  col *= mix(vec3(1.0), vec3(1.04, 1.0, 0.96), highlightAmount * 0.35);
 
   return max(col, vec3(0.0));
 }
@@ -404,7 +405,7 @@ void main() {
   vec3 display = pow(graded, vec3(1.0 / 2.2));
   // S-curve in display space for punch in the mid-tones.
   display = clamp(display, 0.0, 1.0);
-  display = mix(display, display * display * (3.0 - 2.0 * display), mix(DAY_CONTRAST, NIGHT_CONTRAST, uNight));
+  display = mix(display, display * display * (3.0 - 2.0 * display), CONTRAST);
 
   // Luminance-shaped grain, strongest in the mid-tones like real film; plus a 1/255 dither that
   // hides 8-bit banding in the sky gradient and bloom.
