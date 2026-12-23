@@ -241,9 +241,8 @@ void main() {
   float reflectWeight = envBRDF(f0, roughness, NdotV) * mix(0.62, 0.85, puddle);
 
   vec3 reflected = reflect(-viewDir, n);
-  vec3 reflection = analyticSkyReflection(reflected);
-  // Dry pavement reflects so little that the plain sky will do.
-  if (uMirrorEnabled > 0.5 && uWetness > 0.0 && uPass == PASS_MAIN) {
+  vec3 reflection = analyticSkyReflection(reflected) * openSky;
+  if (uMirrorEnabled > 0.5 && uPass == PASS_MAIN) {
     bool valid;
     vec3 mirrored = sampleMirror(n, roughness, valid);
     if (valid) reflection = mirrored;
