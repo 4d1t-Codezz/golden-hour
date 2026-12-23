@@ -80,7 +80,9 @@ const messageBoard = (lines) => ({
     g.fillStyle = '#050505';
     g.fillRect(0, 0, 8.6, 2.35);
     g.fillStyle = '#ffae1a';
-    lines.forEach((line, i) => text(g, line, 4.3, 0.72 + i * 0.68, 0.6, { align: 'center', max: 8, weight: 700 }));
+    // Lamp matrices make wide letters.
+    g.scale(1.45, 1);
+    lines.forEach((line, i) => text(g, line, 4.3 / 1.45, 0.72 + i * 0.7, 0.62, { align: 'center', max: 8.1 / 1.45, weight: 600 }));
   },
 });
 

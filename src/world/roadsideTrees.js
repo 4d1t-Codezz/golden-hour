@@ -19,7 +19,8 @@ const SPECIES = Object.freeze({
   oak: { first: 0, views: 6, frame: 27.3, width: 1, sizes: [0.42, 0.62] },
   smallOak: { first: 6, views: 6, frame: 5.4, width: 1, sizes: [1.3, 2.1] },
   myrtle: { first: 12, views: 4, frame: 5.3, width: 1, sizes: [0.85, 1.3] },
-  shrub: { first: 16, views: 6, frame: 2.5, width: 1, sizes: [0.7, 1.2] },
+  // Two more pictures follow, of a bush so brown that it reads as dead.
+  shrub: { first: 16, views: 4, frame: 2.5, width: 1, sizes: [0.7, 1.2] },
   pine: { first: 22, views: 5, frame: 21.5, width: 0.52, sizes: [0.62, 1.05] },
   palm: { first: 27, views: 3, frame: 11.5, width: 0.5, sizes: [0.75, 1.15] },
 });

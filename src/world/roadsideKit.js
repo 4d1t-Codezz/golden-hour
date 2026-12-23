@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 import { pavementUniforms } from './pavement.js';
-import { FINISH, PARTS } from './roadsideParts.js';
+import { BARRIER_LENGTH, FINISH, PARTS } from './roadsideParts.js';
 import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
 
 /** Side of the square cells that instances are gathered in, small enough to cull and fade well. */
@@ -38,8 +38,8 @@ void main() {
   vNormal = normalize(mat3(placed) * (normal / (scale * scale)));
   vCover = 1.0;
   if (finish == ${FINISH.PIPE.toFixed(1)} && uPass != 2) {
-    // A pipe thinner than a pixel breaks into flickering dashes. It is drawn one pixel wide instead,
-    // and the fragment shader leaves out as much of it as it was widened.
+    // A pipe thinner than a pixel breaks into flickering dashes. It is drawn one pixel wide instead
+    // and blended with what may lie behind it by as much as it was widened.
     float radius = thickness * scale.x;
     float pixel = 2.0 * distance(world.xyz, cameraPosition) / (projectionMatrix[1][1] * SCREEN_HEIGHT);
     float widened = max(radius, 0.6 * pixel);
@@ -77,8 +77,6 @@ float seams(float x, float period, float halfWidth, float pixel) {
 
 void main() {
   if (uPass == PASS_SHADOW) { gl_FragColor = vec4(1.0); return; }
-  // What lies behind a widened pipe shows through; TAA averages the pattern out.
-  if (vCover < interleavedGradientNoise(gl_FragCoord.xy + uTime * 61.0)) discard;
   int finish = int(vFinish + 0.5);
   vec3 n = normalize(vNormal);
   vec3 view = normalize(cameraPosition - vWorld);
@@ -118,7 +116,15 @@ void main() {
       float scuff = texture2D(uRoadWear, vec2(height / 1.9 + 0.13, at.z / 71.0)).g - 0.5;
       float scuffed = smoothstep(-0.05, 0.4, scuff + 0.6 * cloud) * smoothstep(0.1, 0.35, height) * (1.0 - smoothstep(0.45, 0.8, height));
       color *= 1.0 - 0.42 * scuffed;
-      color *= mix(0.78, 1.0, smoothstep(-0.05, 0.3 + 0.2 * runoff, height));
+      // Black lines where a tyre rode along the wall.
+      float rub = texture2D(uRoadWear, vec2(height / 0.67 + 0.4, at.z / 29.0)).g - 0.5;
+      color *= 1.0 - 0.6 * smoothstep(0.13, 0.27, rub + 0.25 * cloud) * smoothstep(0.12, 0.3, height) * (1.0 - smoothstep(0.5, 0.75, height)) * upright;
+      color *= mix(0.72, 1.0, smoothstep(-0.05, 0.3 + 0.2 * runoff, height));
+      // Water seeps from the open joints and stands on top, where mildew turns the concrete black.
+      float toJoint = ${(BARRIER_LENGTH / 2).toFixed(1)} - abs(vLocal.z);
+      color *= 1.0 - (0.34 + 0.8 * runoff) * exp(-toJoint * toJoint / 0.02);
+      float mildew = smoothstep(-0.25, 0.35, cloud + 0.8 * runoff);
+      color *= 1.0 - mix(0.4 * mildew * smoothstep(0.5, 1.0, height), 0.25 + 0.4 * mildew, 1.0 - upright);
     } else if (finish == ${FINISH.PANELS}) {
       // Retaining wall: cross-shaped precast panels with open joints and a rough cast face.
       float row = floor(face.y / 1.5);
@@ -141,7 +147,9 @@ void main() {
     // Bridges hang above the lamps' beams; what reaches them comes off the road and their own lights.
     lit += color * (vStation < 0.0 ? STREET_LAMP_COLOR * 0.16 * uNight : streetLight(vRoad, normalize(vRoadNormal), 0.0));
   }
-  gl_FragColor = finalColor(applyFog(lit, vWorld), TAG_WORLD);
+  // Behind a pipe is either the sky or something darker; far away it must be lost against the sky.
+  vec3 behind = hazeColor(-view) * mix(1.0, 0.65, smoothstep(0.08, 0.4, vCover));
+  gl_FragColor = finalColor(mix(behind, applyFog(lit, vWorld), max(vCover, 0.25)), TAG_WORLD);
 }`;
 
 /**
