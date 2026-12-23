@@ -23,7 +23,7 @@ export function blockWalls(build, top, parapet) {
   const front = longestFront(build);
   const walls = edges(site.ring).map((edge) => {
     const isFront = front !== undefined && edge.every((corner, i) => corner === front[i]);
-    return { edge, isFront, stretches: divide(build, edge, isFront) };
+    return { edge, stretches: divide(build, edge, isFront) };
   });
   const flush = claddingRecords(build, base, { ...record, ...look.foot }, record);
   const isStepped = walls.some(({ stretches }) => stretches.some(({ kind }) => kind === 'forward' || kind === 'middle'));
@@ -37,7 +37,7 @@ export function blockWalls(build, top, parapet) {
   };
   let way = front;
   const beds = [];
-  for (const { edge, isFront, stretches } of walls) {
+  for (const { edge, stretches } of walls) {
     for (const stretch of stretches) {
       if (stretch.kind === 'core') {
         raiseCore(build, edge, stretch, top + parapet + random.between(1.3, 2.2));
@@ -46,7 +46,8 @@ export function blockWalls(build, top, parapet) {
       } else if (stretch.kind === 'flush') {
         const face = [alongEdge(edge, stretch.from), alongEdge(edge, stretch.to)];
         storeys(face, flush);
-        if (isFront && isStepped) beds.push(face);
+        // Only where the way in is another section, so that nothing grows across it.
+        if (stretches.some(({ kind }) => kind === 'middle')) beds.push(face);
       } else {
         const isMiddle = stretch.kind === 'middle';
         const head = top + rise + (isMiddle ? 0.8 : 0);

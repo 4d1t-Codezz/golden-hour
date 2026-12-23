@@ -416,6 +416,18 @@ test('a long block has a way in, under a canopy', () => {
   }
 });
 
+test('no hedge grows across the way in', () => {
+  // The second outline is short toward the freeway and long at the side.
+  for (const [across, deep] of [[66, 24], [30, 70]]) for (const look of ['punched', 'lowOffice', 'apartments']) for (let seed = 1; seed <= 12; seed++) {
+    const all = faces(raised({ look, seed, ring: [[0, 0], [0, deep], [across, deep], [across, 0]], height: 14, near: true, front: [0, 1] }));
+    const canopy = all.find(({ normal, corners }) => normal[1] < -0.9 && corners.every(([, y]) => y > 3 && y < 3.2) && Math.max(...corners.map(([, , z]) => z)) > deep + 1.5);
+    const hedges = all.filter(({ normal, wall: [r, g, b], corners }) => normal[1] > 0.9 && g > r && r > b && corners[0][1] < 1.2);
+    assert.ok(canopy, `${look} ${seed} has no canopy`);
+    if (across > 40) assert.ok(hedges.length > 0, `${look} ${seed} has no hedge`);
+    for (const hedge of hedges) assert.ok(![0, 2].every((axis) => overlaps(span(hedge.corners.map((c) => c[axis])), span(canopy.corners.map((c) => c[axis])))), `${look} ${seed}: a hedge under the canopy`);
+  }
+});
+
 test('nothing that stands off a wall by the freeway reaches over the street', () => {
   let looked = 0;
   for (const site of plan.sites) {
