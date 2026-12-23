@@ -82,7 +82,8 @@ export const SYMBOLS_GLSL = /* glsl */ `
 uniform sampler2D uSymbols;
 
 // Returns how much of the pixel is painted.
-float paintSymbol(inout Pavement p, vec2 symbol, float across, float fromLane) {
+float paintSymbol(inout Pavement p, vec2 symbol, vec2 road, float fromLane, vec2 pixel) {
+  float across = road.x;
   const vec2 SIZE = vec2(${WIDTH.toFixed(1)}, ${LENGTH.toFixed(1)});
   const float PICTURES = ${PICTURES.length.toFixed(1)};
   // Taken before any branch, and from values that run on from lane to lane.
@@ -93,7 +94,7 @@ float paintSymbol(inout Pavement p, vec2 symbol, float across, float fromLane) {
   if (!here || symbol.y < 0.0 || min(at.x, at.y) < 0.01 || max(at.x, at.y) > 0.99) return 0.0;
   vec4 texel = textureGrad(uSymbols, vec2((floor(symbol.y + 0.5) + at.x) / PICTURES, at.y), dx, dy);
   if (texel.a < 0.02) return 0.0;
-  paintMarking(p, srgbToLinear(texel.rgb / texel.a) * 0.72, texel.a);
-  return texel.a;
+  // The edge is somewhere in the picture; well inside is close enough.
+  return paintMarking(p, srgbToLinear(texel.rgb / texel.a) * 0.82, vec2(texel.a, 1.0), road, pixel);
 }
 `;
