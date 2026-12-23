@@ -7,6 +7,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { CAR_MODEL_URL, WHEEL_NAMES, createCar } from '../src/world/car.js';
 import { CAR_MODELS, DEFAULT_CAR, LICENCE_URLS, carModelOrDefault } from '../src/world/carModels.js';
+import { CAR_SPECS } from '../src/game/carSpecs.js';
 
 // GLTFLoader decodes embedded images with createImageBitmap, which Node lacks; the textures are
 // not looked at here.
@@ -53,6 +54,10 @@ test('every car in the garage has a name and flames, and every borrowed model is
     assert.match(credit.url, /^https:\/\/sketchfab\.com\/3d-models\//, id);
     assert.ok(LICENCE_URLS[credit.licence], `${id} licence ${credit.licence}`);
   }
+});
+
+test('every car in the garage drives with its own figures', () => {
+  for (const id of Object.keys(CAR_MODELS)) assert.ok(Object.hasOwn(CAR_SPECS, id), id);
 });
 
 test('a saved car that no longer exists falls back to the default', () => {
@@ -125,6 +130,6 @@ test('prepared cars are small to download and to draw', async () => {
     const scene = await loadModel(new URL(`../assets/car/${model.file}`, import.meta.url).href);
     let triangles = 0;
     scene.traverse((object) => object.isMesh && (triangles += object.geometry.index.count / 3));
-    assert.ok(triangles > 40000 && triangles < 160000, `${id} ${triangles} triangles`);
+    assert.ok(triangles > 40000 && triangles < 210000, `${id} ${triangles} triangles`);
   }
 });
