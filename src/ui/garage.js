@@ -1,6 +1,7 @@
 // Livery editor panel. Every edit is applied live through onChange (the car repaints at once);
 // Save persists to localStorage, Revert returns to the last saved livery.
 import { FINISHES, LIVERY_PRESETS, MAX_NUMBER_LENGTH, STRIPE_STYLES, sanitizeLivery, sanitizeNumber } from '../game/livery.js';
+import { CAR_MODELS, DEFAULT_CAR, carModelOrDefault } from '../world/carModels.js';
 import { loadLivery, randomLivery, saveLivery } from './liveryStore.js';
 import { button, colorField, el, row, segmented, slider } from './widgets.js';
 
@@ -41,16 +42,12 @@ function presetCard(preset, onPick) {
 }
 
 export function createGaragePanel({ storage, onChange, onModel, onToast }) {
-  let model = 'gt3';
+  let model = DEFAULT_CAR;
   try {
-    const value = storage?.getItem('drive.model');
-    if (['sera', 'corsa', 'gt3', 'm4', 'svj', '720s'].includes(value)) model = value;
+    model = carModelOrDefault(storage?.getItem('drive.model'));
   } catch {}
   const selector = el('select', {class:'ui-select ui-model-select', 'aria-label':'Car'});
-  for (const [value,label] of [['gt3','911 GT3 RS'], ['m4','M4 Competition'],
-    ['svj','Aventador SVJ'], ['720s','720S'], ['sera','Vela GT'], ['corsa','Vela Corsa']]) {
-    selector.append(el('option',{value,text:label}));
-  }
+  for (const [value, { label }] of Object.entries(CAR_MODELS)) selector.append(el('option', { value, text: label }));
   selector.value = model;
   selector.addEventListener('change', () => {
     model = selector.value;

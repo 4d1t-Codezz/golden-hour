@@ -1,0 +1,117 @@
+// The garage's cars, in the order it lists them. Everything that differs from car to car is here,
+// so adding one means adding its GLB to assets/car and an entry below:
+//   label    name in the garage and the credits
+//   file     GLB in assets/car, loaded when the car is first picked (the 911 is always loaded, and
+//            the Velas are built in code)
+//   exhaust  boost flame position in car space, metres: the tips sit at -x and +x
+//   credit   the model's source, shown in the credits
+// car.js draws each mesh by its role: 'paint', 'accent', 'glass', 'lens' or a PART name. GLBs from
+// scripts/prepare-car.py are already in car space and name every material after its role. The
+// others say how to get there: roles(material, node) reads the role from the model's own
+// lower-case material name and node name (null leaves the mesh out), scale and shift place it.
+
+const CC_BY = 'CC BY 4.0';
+const CC_BY_NC = 'CC BY-NC 4.0';
+
+/** Where each licence a car model may have is explained. */
+export const LICENCE_URLS = Object.freeze({
+  [CC_BY]: 'https://creativecommons.org/licenses/by/4.0/',
+  [CC_BY_NC]: 'https://creativecommons.org/licenses/by-nc/4.0/',
+});
+
+function m4Role(material) {
+  if (material.includes('caliper')) return 'CALIPER';
+  if (material.includes('rim')) return material.includes('rim001') ? 'TYRE' : 'RIM';
+  if (/body15|zx1|livery/.test(material)) return 'paint';
+  if (material.includes('windows')) return 'glass';
+  if (material.includes('redlight')) return 'TAIL_LIGHT';
+  if (material.includes('led')) return 'DRL';
+  if (material.includes('headlight')) return 'lens';
+  if (material.includes('logo')) return 'BADGE';
+  return material.includes('chrome') ? 'DARK_CHROME' : 'SATIN_BLACK';
+}
+
+function svjRole(material, node) {
+  if (/^(mirror|undercarriage)$/.test(material)) return null;
+  if (/tires|hubcap|wheel_screw|brake_/.test(material) || /Wheels_|Brake_|Tires_/.test(node)) {
+    if (/caliper|brake_2|brake_wire/.test(material)) return 'CALIPER';
+    if (material.includes('tires')) return 'TYRE';
+    return material.includes('disk') ? 'DISC' : 'RIM';
+  }
+  const exact = {
+    body: 'paint',
+    window_glass: 'glass',
+    red_lights: 'TAIL_LIGHT',
+    front_light: 'DRL',
+    gold: 'DARK_CHROME',
+    aluminum: 'DARK_CHROME',
+    emblem: 'BADGE',
+    exhaust: 'EXHAUST',
+  };
+  if (exact[material]) return exact[material];
+  if (/glass|lens/.test(material)) return 'lens';
+  return material.includes('carbon') ? 'GLOSS_BLACK' : 'SATIN_BLACK';
+}
+
+export const CAR_MODELS = Object.freeze({
+  gt3: {
+    label: '911 GT3 RS',
+    exhaust: [0.125, 0.25, -2.26],
+    credit: {
+      title: 'Porsche 911 GT3 RS',
+      author: 'musiss',
+      url: 'https://sketchfab.com/3d-models/porsche-911-gt3-rs-73a595bff7d5498fa1891c4a78787d26',
+      licence: CC_BY,
+      changes: 'New materials, a lower wing and a registration plate. Both Vela variants use its wheels.',
+    },
+  },
+  m4: {
+    label: 'M4 Competition',
+    file: 'bmw_m4.glb',
+    scale: [0.228, 0.238, 0.231],
+    shift: [0.673, 0, -0.08],
+    roles: m4Role,
+    exhaust: [0.53, 0.25, -2.2],
+    credit: {
+      title: 'BMW M4 Competition M Package',
+      author: 'SRT Performance',
+      url: 'https://sketchfab.com/3d-models/bmw-m4-competition-m-package-5c0a2dafb1ad408d9fc9eeef9aee531b',
+      licence: CC_BY,
+      changes: 'New materials and wheel rig.',
+    },
+  },
+  svj: {
+    label: 'Aventador SVJ',
+    file: 'aventador-svj.glb',
+    scale: [1, 1, 0.934],
+    shift: [0, -0.006, 0.1215],
+    roles: svjRole,
+    exhaust: [0.21, 0.49, -2.26],
+    credit: {
+      title: 'Aventador SVJ Black-Ghost',
+      author: 'SDC Performance, cleaned up by BlackCube',
+      url: 'https://sketchfab.com/3d-models/aventador-svj-black-ghosttm-412e5ba4c1264a4fab97660ebc0695a4',
+      licence: CC_BY_NC,
+      changes: 'New materials and wheel rig.',
+    },
+  },
+  '720s': {
+    label: '720S',
+    file: 'mclaren-720s.glb',
+    exhaust: [0.29, 0.75, -2.06],
+    credit: {
+      title: 'McLaren 720S',
+      author: 'def_someone',
+      url: 'https://sketchfab.com/3d-models/mclaren-720s-c22330a0fe1b415d878a3b55f64d41c1',
+      licence: CC_BY_NC,
+      changes: 'New materials, wheel rig and cabin, simplified.',
+    },
+  },
+  sera: { label: 'Vela GT', exhaust: [0.34, 0.25, -2.26] },
+  corsa: { label: 'Vela Corsa', exhaust: [0.34, 0.25, -2.26] },
+});
+
+export const DEFAULT_CAR = 'gt3';
+
+/** The named car if the garage has it, else the default: saved names can outlive their car. */
+export const carModelOrDefault = (name) => (Object.hasOwn(CAR_MODELS, name ?? '') ? name : DEFAULT_CAR);
