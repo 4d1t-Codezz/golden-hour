@@ -190,6 +190,7 @@ export const PARTS = Object.freeze({
   highMast: { create: highMast, reach: 2600 },
   cellTower: { create: cellTower, reach: 2600 },
   plate: { create: () => box([1, 1, 1], [0, 0, 0], FINISH.STEEL), reach: 1600 },
+  rib: { create: () => box([1, 1, 1], [0, 0, 0], FINISH.STEEL) },
   column: { create: () => finished(new THREE.CylinderGeometry(0.5, 0.5, 1, 18, 1, true).translate(0, 0.5, 0), FINISH.CONCRETE, true), reach: 3000 },
   girder: { create: girder, reach: 3000 },
   deck: { create: deck },

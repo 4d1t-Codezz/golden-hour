@@ -8,7 +8,7 @@ import { planSigns } from '../src/world/highwaySigns.js';
 import { planMasts } from '../src/world/masts.js';
 import { exitWidthAt } from '../src/world/houstonExits.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
-import { buildFlyovers, buildOverpass } from '../src/world/overpasses.js';
+import { ARCH_STREETS, buildFlyovers, buildOverpass } from '../src/world/overpasses.js';
 import { createRoadsideKit } from '../src/world/roadsideKit.js';
 import { FINISH, PARTS } from '../src/world/roadsideParts.js';
 import { ONCOMING, frontageAt } from '../src/world/sideRoads.js';
@@ -78,6 +78,19 @@ test('bridges span the road and its ramps with room for trucks', () => {
     assert.equal(lights.length % 3, 0);
   }
   buildFlyovers(track, kit, track.sections[1].start - 760);
+  assertRoadClear(kit);
+});
+
+test('arch bridges hang over the whole freeway without a column between its two ends', () => {
+  const kit = createRoadsideKit();
+  for (const [station, street] of ARCH_STREETS) assert.equal(buildOverpass(track, kit, station).nameSign.street, street);
+  let top = 0;
+  for (const { name, point } of vertices(kit)) {
+    const { lateral, height } = track.project(point.x, point.z);
+    top = Math.max(top, point.y - height);
+    if (name === 'column') assert.ok(lateral < -28 || lateral > 36, `a column ${lateral.toFixed(1)} m from the middle`);
+  }
+  assert.ok(top > 15);
   assertRoadClear(kit);
 });
 

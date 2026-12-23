@@ -9,16 +9,25 @@ const DECK_TOP = SLAB + 0.24;
 const LEFT_END = 33;
 const RIGHT_END = 42;
 const APPROACH = 75;
+/** Arch bridges: distance of the ties from the middle of the street, and depth of the beams between them. */
+const TIE = 7.3;
+const BEAM_DEPTH = 0.55;
 const CONCRETE = 0x99948a;
 const GIRDER = 0x8c8880;
 const WALL = 0xa29b8c;
 const STEEL = 0x7b8084;
 const LAMP = 0xffce98;
+const ARCH = 0xb9c0c4;
+
+/** The steel arch bridges of the Montrose district, by station, with the streets they carry. */
+export const ARCH_STREETS = new Map([[18690, 'Montrose Blvd'], [19420, 'Mandell St'], [20150, 'Dunlavy St'], [20880, 'Hazard St']]);
+const ARCH_RISE = 12.5;
+const ARCH_SEGMENTS = 22;
 
 /**
  * City streets crossing over the freeway: prestressed girders on round-column bents that keep clear
- * of every lane and ramp, with walled approaches at both ends. Returns where its street name hangs
- * and the positions of the lamps under it, flattened.
+ * of every lane and ramp, or steel arches that need no bents at all, with walled approaches at both
+ * ends. Returns where its street name hangs and the positions of the lamps under it, flattened.
  */
 export function buildOverpass(track, kit, station) {
   const road = track.lanePose(station, 0);
@@ -33,17 +42,20 @@ export function buildOverpass(track, kit, station) {
   };
   const ground = -road.y - 0.3;
 
+  const arched = ARCH_STREETS.has(station);
   const ramp = Math.max(...[-12, 0, 12].map((d) => exitWidthAt(station + d)));
-  const bents = [LEFT_END, 13.4, -(12.7 + ramp), -RIGHT_END];
+  const bents = arched ? [LEFT_END, -RIGHT_END] : [LEFT_END, 13.4, -(12.7 + ramp), -RIGHT_END];
   for (const [i, z] of bents.entries()) {
     kit.place('cap', at(0, CLEARANCE - 1.15, z), { scale: [13.4, 1.15, 1.3], color: CONCRETE });
     for (const x of [-4.7, 0, 4.7]) kit.place('column', at(x, ground, z), { scale: [1, CLEARANCE - 1.1 - ground, 1], color: CONCRETE });
     kit.bar(point(5.4, ground, z), point(5.4, CLEARANCE - 0.9, z), 0.055, { color: STEEL });
-    if (!i) continue;
+    if (!i || arched) continue;
     const span = bents[i - 1] - z;
     for (let k = 0; k < 6; k++) kit.place('girder', at(-6 + 2.4 * k, CLEARANCE, z + span / 2), { scale: [1, 1, span - 0.06], color: GIRDER });
   }
   kit.place('deck', at(0, SLAB, (LEFT_END - RIGHT_END) / 2), { scale: [1, 1, LEFT_END + RIGHT_END + 1.4], color: CONCRETE });
+
+  if (arched) buildArches(kit, at, point);
 
   // Approaches: the fill, its slab, and the wall facing the freeway behind the last bent.
   const fall = Math.atan((DECK_TOP - ground) / APPROACH);
@@ -60,15 +72,34 @@ export function buildOverpass(track, kit, station) {
     for (const y of [0.42, 1.12]) kit.bar(point(x, SLAB + 1.06 + y, LEFT_END), point(x, SLAB + 1.06 + y, -RIGHT_END), 0.032, { color: STEEL });
     for (let z = LEFT_END; z >= -RIGHT_END; z -= 3) kit.bar(point(x, SLAB + 1, z), point(x, SLAB + 2.2, z), 0.03, { color: STEEL });
   }
-  // Lights under the girders, for the road in the bridge's shadow.
+  // Lights under the girders or beams, for the road in the bridge's shadow.
   const lights = [];
+  const soffit = arched ? SLAB - BEAM_DEPTH : CLEARANCE;
   for (const z of [-7.4, 0, 7.4]) {
-    const fitting = at(0, CLEARANCE - 0.12, z);
+    const fitting = at(0, soffit - 0.12, z);
     kit.place('plate', fitting, { scale: [0.5, 0.16, 0.95], color: STEEL });
     kit.place('lens', { ...fitting, y: fitting.y - 0.09 }, { scale: [0.36, 0.05, 0.8], color: LAMP });
     lights.push(fitting.x, fitting.y - 0.12, fitting.z);
   }
-  return { nameSign: at(7.08, SLAB + 0.5, -3.7), lights };
+  return { nameSign: { ...at(arched ? TIE + 0.3 : 7.08, SLAB + 0.5, -3.7), street: ARCH_STREETS.get(station) }, lights };
+}
+
+/** Two arches that lean toward each other and carry the deck between them on hangers. */
+function buildArches(kit, at, point) {
+  const middle = (LEFT_END - RIGHT_END) / 2;
+  const half = (LEFT_END + RIGHT_END) / 2;
+  // Beams across the freeway's axis hold the slab up; the ties along its edges take the arches' thrust.
+  for (let z = middle - half + 2.5; z < middle + half; z += 5) kit.place('plate', at(0, SLAB - BEAM_DEPTH / 2, z), { scale: [2 * TIE, BEAM_DEPTH, 0.4], color: ARCH });
+  for (const side of [-1, 1]) {
+    kit.place('rib', at(side * TIE, SLAB + 0.1, middle), { scale: [0.5, 1.1, 2 * half], color: ARCH });
+    const arch = (u) => point(side * (TIE - 1.3 * (1 - u * u)), SLAB + ARCH_RISE * (1 - u * u), middle + u * half);
+    for (let k = 0; k < ARCH_SEGMENTS; k++) {
+      const u = (k / ARCH_SEGMENTS) * 2 - 1;
+      // A little longer than the gap, to close the joints on the outside of the bend.
+      kit.bar(arch(u), arch(u + 2.06 / ARCH_SEGMENTS), 0.85, { part: 'rib', color: ARCH });
+      if (k) kit.bar(point(side * TIE, SLAB + 0.6, middle + u * half), arch(u), 0.045, { color: STEEL });
+    }
+  }
 }
 
 /** Curved ramps of the interchanges, two levels sweeping over the freeway on single piers. Returns points [x, z] along the decks. */

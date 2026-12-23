@@ -16,7 +16,7 @@ const EXIT_NUMBERS = {
 /** Streets whose bridges cross the freeway, in turn. */
 const STREETS = [
   'Memorial Dr', 'Woodway Dr', 'Post Oak Blvd', 'Westheimer Rd', 'Richmond Ave', 'Durham Dr', 'Shepherd Dr', 'Heights Blvd',
-  'Yale St', 'Studemont St', 'Houston Ave', 'Montrose Blvd', 'Kirby Dr', 'Buffalo Speedway', 'Weslayan St', 'Chimney Rock Rd', 'Hillcroft Ave',
+  'Yale St', 'Studemont St', 'Houston Ave', 'Kirby Dr', 'Buffalo Speedway', 'Weslayan St', 'Chimney Rock Rd', 'Hillcroft Ave',
 ];
 const MESSAGES = [
   ['TRAVEL TIME TO', 'DOWNTOWN  9 MIN', 'AIRPORT  24 MIN'],
@@ -270,7 +270,7 @@ export function buildSigns(track, kit, crossings, bridgeSigns) {
     return { key, sign, pose: middle };
   });
   bridgeSigns.forEach((pose, i) => {
-    const name = STREETS[i % STREETS.length];
+    const name = pose.street ?? STREETS[i % STREETS.length];
     // A bridge's own frame has x facing the traffic.
     placed.push({ key: name, sign: streetName(name), pose: { ...pose, heading: pose.heading - Math.PI / 2 } });
   });
