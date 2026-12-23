@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 import { pavementUniforms } from './pavement.js';
-import { FINISH, PARTS } from './roadsideParts.js';
+import { BARRIER_LENGTH, FINISH, PARTS } from './roadsideParts.js';
 import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
 
 /** Side of the square cells that instances are gathered in, small enough to cull and fade well. */
 const CELL = 310;
+/** Parts drawn at any distance are few and simple: larger cells save draw calls. */
+const WIDE_CELL = 4 * CELL;
 const UP = new THREE.Vector3(0, 1, 0);
 
 const vertexShader = /* glsl */ `
@@ -18,6 +20,8 @@ const float SCREEN_HEIGHT = 1100.0;
 // that cross it), which way it points along it (1, -1, or 0 if across), and metres right of the
 // centre line, counted as if no ramp pushed the lamps outward.
 attribute vec3 station;
+// Radius of a pipe in the part's own units.
+attribute float thickness;
 varying vec3 vWorld, vNormal, vTint;
 // The part's own frame, unturned: metres across it, above its foot and along it.
 varying vec3 vLocal, vLocalNormal;
@@ -35,9 +39,8 @@ void main() {
   vCover = 1.0;
   if (finish == ${FINISH.PIPE.toFixed(1)} && uPass != 2) {
     // A pipe thinner than a pixel breaks into flickering dashes. It is drawn one pixel wide instead
-    // and blended with the sky by as much as it was widened. Pipes scaled to size say how thick
-    // they are; lamp posts are built to scale.
-    float radius = scale.x < 0.9 ? scale.x : 0.06;
+    // and blended with what may lie behind it by as much as it was widened.
+    float radius = thickness * scale.x;
     float pixel = 2.0 * distance(world.xyz, cameraPosition) / (projectionMatrix[1][1] * SCREEN_HEIGHT);
     float widened = max(radius, 0.6 * pixel);
     world.xyz += vNormal * (widened - radius);
@@ -113,7 +116,15 @@ void main() {
       float scuff = texture2D(uRoadWear, vec2(height / 1.9 + 0.13, at.z / 71.0)).g - 0.5;
       float scuffed = smoothstep(-0.05, 0.4, scuff + 0.6 * cloud) * smoothstep(0.1, 0.35, height) * (1.0 - smoothstep(0.45, 0.8, height));
       color *= 1.0 - 0.42 * scuffed;
-      color *= mix(0.78, 1.0, smoothstep(-0.05, 0.3 + 0.2 * runoff, height));
+      // Black lines where a tyre rode along the wall.
+      float rub = texture2D(uRoadWear, vec2(height / 0.67 + 0.4, at.z / 29.0)).g - 0.5;
+      color *= 1.0 - 0.6 * smoothstep(0.13, 0.27, rub + 0.25 * cloud) * smoothstep(0.12, 0.3, height) * (1.0 - smoothstep(0.5, 0.75, height)) * upright;
+      color *= mix(0.72, 1.0, smoothstep(-0.05, 0.3 + 0.2 * runoff, height));
+      // Water seeps from the open joints and stands on top, where mildew turns the concrete black.
+      float toJoint = ${(BARRIER_LENGTH / 2).toFixed(1)} - abs(vLocal.z);
+      color *= 1.0 - (0.34 + 0.8 * runoff) * exp(-toJoint * toJoint / 0.02);
+      float mildew = smoothstep(-0.25, 0.35, cloud + 0.8 * runoff);
+      color *= 1.0 - mix(0.4 * mildew * smoothstep(0.5, 1.0, height), 0.25 + 0.4 * mildew, 1.0 - upright);
     } else if (finish == ${FINISH.PANELS}) {
       // Retaining wall: cross-shaped precast panels with open joints and a rough cast face.
       float row = floor(face.y / 1.5);
@@ -136,7 +147,9 @@ void main() {
     // Bridges hang above the lamps' beams; what reaches them comes off the road and their own lights.
     lit += color * (vStation < 0.0 ? STREET_LAMP_COLOR * 0.16 * uNight : streetLight(vRoad, normalize(vRoadNormal), 0.0));
   }
-  gl_FragColor = finalColor(mix(hazeColor(-view), applyFog(lit, vWorld), max(vCover, 0.3)), TAG_WORLD);
+  // Behind a pipe is either the sky or something darker; far away it must be lost against the sky.
+  vec3 behind = hazeColor(-view) * mix(1.0, 0.5, smoothstep(0.08, 0.4, vCover));
+  gl_FragColor = finalColor(mix(behind, applyFog(lit, vWorld), max(vCover, 0.25)), TAG_WORLD);
 }`;
 
 /**
@@ -152,7 +165,8 @@ export function createRoadsideKit() {
   const size = new THREE.Vector3();
 
   function push(part, station, color) {
-    const key = [part, Math.floor(position.x / CELL), Math.floor(position.z / CELL)].join('/');
+    const cell = PARTS[part].reach ? CELL : WIDE_CELL;
+    const key = [part, Math.floor(position.x / cell), Math.floor(position.z / cell)].join('/');
     if (!cells.has(key)) cells.set(key, { part, items: [] });
     cells.get(key).items.push({ matrix: matrix.compose(position, quaternion, size).clone(), station, color: new THREE.Color(color) });
   }
@@ -166,14 +180,14 @@ export function createRoadsideKit() {
   }
 
   /** A round bar from one point to another. */
-  function bar(from, to, radius, { station = -1, color = 0x8d9194 } = {}) {
+  function bar(from, to, radius, { part = 'tube', station = -1, color = 0x8d9194 } = {}) {
     const direction = new THREE.Vector3().subVectors(to, from);
     const length = direction.length();
     position.addVectors(from, to).multiplyScalar(0.5);
     matrix.lookAt(direction, new THREE.Vector3(), Math.abs(direction.y) > length * 0.99 ? new THREE.Vector3(1, 0, 0) : UP);
     quaternion.setFromRotationMatrix(matrix);
     size.set(radius, radius, length);
-    push('tube', [station, 0, 0], color);
+    push(part, [station, 0, 0], color);
   }
 
   function finish() {

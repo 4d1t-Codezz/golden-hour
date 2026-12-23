@@ -19,32 +19,32 @@ const SPECIES = Object.freeze({
   oak: { first: 0, views: 6, frame: 27.3, width: 1, sizes: [0.42, 0.62] },
   smallOak: { first: 6, views: 6, frame: 5.4, width: 1, sizes: [1.3, 2.1] },
   myrtle: { first: 12, views: 4, frame: 5.3, width: 1, sizes: [0.85, 1.3] },
-  shrub: { first: 16, views: 6, frame: 2.5, width: 1, sizes: [0.7, 1.2] },
+  // Two more pictures follow, of a bush so brown that it reads as dead.
+  shrub: { first: 16, views: 4, frame: 2.5, width: 1, sizes: [0.7, 1.2] },
   pine: { first: 22, views: 5, frame: 21.5, width: 0.52, sizes: [0.62, 1.05] },
   palm: { first: 27, views: 3, frame: 11.5, width: 0.5, sizes: [0.75, 1.15] },
 });
 const LAYERS = 30;
 const TILE = 512;
 const COLUMNS = 6;
-const CHUNK_LENGTH = 240;
+const CHUNK_LENGTH = 480;
 
 const vertexShader = /* glsl */ `
+${LIGHTING_GLSL}
 // Foot of the tree and the side of its picture in metres.
 attribute vec4 place;
 // Picture, share of its width to show (negative to mirror it), and two random numbers for its colour.
 attribute vec4 look;
 // Metres right of the centre line and along the loop.
 attribute vec2 road;
-uniform int uPass;
-uniform vec3 uSunDir;
 varying vec3 vWorld, vRight, vUp, vFacing;
 varying vec3 vPicture;
 varying vec4 vLook;
 varying float vSize;
 varying vec2 vRoad;
-varying vec3 vCrown;
+varying float vSun;
 void main() {
-  bool shadow = uPass == 2;
+  bool shadow = uPass == PASS_SHADOW;
   vec2 toViewer = shadow ? uSunDir.xz : cameraPosition.xz - place.xz;
   vFacing = normalize(vec3(toViewer.x, 0.0, toViewer.y) + vec3(1e-5, 0.0, 0.0));
   vRight = vec3(vFacing.z, 0.0, -vFacing.x);
@@ -62,7 +62,10 @@ void main() {
   vLook = look;
   vSize = place.w;
   vRoad = road;
-  vCrown = place.xyz + vec3(0.0, 0.6 * place.w, 0.0);
+  // The card stands in for a whole crown, so its shadow is looked up on the crown's sunny side.
+  // Light seeps through a crown, which blurs any shadow that falls on it: the corners are enough.
+  vec3 crown = place.xyz + vec3(0.0, 0.6 * place.w, 0.0);
+  vSun = shadow ? 1.0 : 0.12 + 0.88 * sunShadow(mix(crown, vWorld, 0.35) + uSunDir * place.w * 0.4);
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
 
@@ -78,7 +81,7 @@ varying vec3 vPicture;
 varying vec4 vLook;
 varying float vSize;
 varying vec2 vRoad;
-varying vec3 vCrown;
+varying float vSun;
 void main() {
   vec4 texel = texture(uTreeColor, vPicture);
   // Single leaves are finer than the picture. A photo of grass stands in for them: it frays the
@@ -92,24 +95,22 @@ void main() {
   if (uPass == PASS_SHADOW) { gl_FragColor = vec4(1.0); return; }
 
   vec3 albedo = srgbToLinear(texel.rgb);
-  float leaf = smoothstep(-0.004, 0.012, albedo.g - albedo.r);
+  float leaf = smoothstep(0.76, 0.92, albedo.g / max(albedo.r, 1e-3));
   // No two trees are quite the same green.
   albedo *= (0.42 + 0.26 * vLook.z) * (1.0 + 1.6 * leaves);
   albedo.r *= 1.0 - leaf * (0.3 - 0.26 * vLook.w);
+  // Bark and dead fronds weather to grey.
+  albedo = mix(albedo, vec3(1.0, 0.93, 0.84) * dot(albedo, vec3(0.3, 0.5, 0.2)), 0.6 * (1.0 - leaf));
 
   vec2 lean = texture(uTreeShape, vPicture).xy * 2.0 - 1.0;
   lean.x *= sign(vLook.y);
   vec3 n = normalize(vRight * lean.x + vUp * lean.y + vFacing * sqrt(max(0.05, 1.0 - dot(lean, lean))));
 
-  // The card stands in for a whole crown, so its shadow is looked up on the crown's sunny side.
-  // Light seeps through a crown, which blurs any shadow that falls on it.
-  vec3 crownEdge = mix(vCrown, vWorld, 0.35) + uSunDir * vSize * 0.4;
-  float sun = 0.12 + 0.88 * sunShadow(crownEdge);
   vec3 ray = normalize(vWorld - cameraPosition);
   float front = max(dot(n, uSunDir) * 0.85 + 0.15, 0.0);
   float through = leaf * (0.25 * max(-dot(n, uSunDir), 0.0) + 0.5 * pow(max(dot(ray, uSunDir), 0.0), 5.0));
-  vec3 color = albedo * (ambientLightAt(n, vWorld) + uSunColor * front * sun);
-  color += albedo * vec3(1.05, 1.5, 0.4) * uSunColor * through * sun;
+  vec3 color = albedo * (ambientLightAt(n, vWorld) + uSunColor * front * vSun);
+  color += albedo * vec3(1.05, 1.5, 0.4) * uSunColor * through * vSun;
   color += albedo * headlightDiffuse(n, vWorld);
   // Lamps light the side of the crown that faces the road, and some of it from inside.
   vec3 toRoad = vec3(-sign(vRoad.x) * 0.6, 0.5 + 0.5 * lean.y, 0.3);

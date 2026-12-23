@@ -3,8 +3,8 @@ import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 import { exitWidthAt } from './houstonExits.js';
 import { PAVEMENT_GLSL, isConcreteAt, pavementUniforms } from './pavement.js';
+import { SYMBOLS_GLSL, nearestSymbol, symbolTexture } from './pavementSymbols.js';
 import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
-
 import { createTrack } from './track.js';
 
 const CROSS_SEGMENTS = 1;
@@ -16,8 +16,11 @@ const DECK_HEIGHT = 3.4;
 
 const roadVertexShader = /* glsl */ `
 attribute vec2 travel;
-// 1 where the road is concrete, and 1 where it is a bridge deck.
+// 1 where the road is concrete, 1 where it is a bridge deck, and the width of a ramp beside it.
 attribute vec3 build;
+// See nearestSymbol().
+attribute vec2 symbol;
+varying vec2 vSymbol;
 varying vec3 vWorldPos;
 varying vec2 vUv;
 varying vec2 vTravel;
@@ -26,6 +29,7 @@ varying vec3 vBuild;
 void main() {
   vTravel = travel;
   vBuild = build;
+  vSymbol = symbol;
   vec4 worldPos = modelMatrix * vec4(position, 1.0);
   vWorldPos = worldPos.xyz;
   vUv = uv;
@@ -37,9 +41,11 @@ const roadFragmentShader = /* glsl */ `
 ${LIGHTING_GLSL}
 ${GROUND_NOISE_GLSL}
 ${PAVEMENT_GLSL}
+${SYMBOLS_GLSL}
 ${STREET_LIGHT_GLSL}
 
 varying vec2 vTravel;
+varying vec2 vSymbol;
 varying vec3 vBuild;
 uniform sampler2D uMirrorMap;
 uniform mat4 uMirrorMatrix;
@@ -106,7 +112,7 @@ vec3 lampStreaks(vec3 row, vec3 lampColor, vec3 n, vec3 viewDir, float along, fl
   vec2 right = vec2(-vTravel.y, vTravel.x);
   float heading = dot(viewDir.xz, vTravel) > 0.0 ? -1.0 : 1.0;
   float toNext = row.x - mod(along * heading, row.x);
-  float a2 = pow(roughness, 4.0);
+  float a2 = roughness * roughness * roughness * roughness;
   float ndv = max(dot(n, viewDir), 0.02);
   float sum = 0.0;
   for (int k = 0; k < LAMPS_AHEAD; k++) {
@@ -119,7 +125,8 @@ vec3 lampStreaks(vec3 row, vec3 lampColor, vec3 n, vec3 viewDir, float along, fl
       float ndh = max(dot(n, h), 0.0);
       float d = ndh * ndh * (a2 - 1.0) + 1.0;
       float ndl = max(dot(n, l), 0.0);
-      float fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, viewDir), 0.0), 5.0);
+      float grazing = 1.0 - max(dot(h, viewDir), 0.0);
+      float fresnel = f0 + (1.0 - f0) * grazing * grazing * grazing * grazing * grazing;
       sum += a2 / (PI * d * d) * fresnel * ndl / (4.0 * max(ndl, ndv) * ndv + 0.02) * 46.0 / (distanceSquared + 300.0);
     }
   }
@@ -179,6 +186,7 @@ void main() {
   float edgeLine = stripe(absAcross, EDGE_LINE, 0.08, pixel.x);
   paintMarking(p, across < 0.0 ? YELLOW_PAINT : WHITE_PAINT, edgeLine);
   paintMarking(p, WHITE_PAINT, paint);
+  float symbol = paintSymbol(p, vSymbol, across, laneOffset);
   // Raised reflective markers on their dark adhesive pads, halfway along each gap.
   float markerAlong = dashPhase - 0.5 * (3.06 + uDashPeriod);
   float studs = stripe(line, 0.0, 0.055, pixel.x) * stripe(markerAlong, 0.0, 0.055, pixel.y) * insideLanes;
@@ -186,7 +194,7 @@ void main() {
   p.albedo = mix(p.albedo, vec3(0.03), 0.8 * pad);
   p.albedo = mix(p.albedo, vec3(0.62, 0.62, 0.58), studs);
   vec3 albedo = p.albedo;
-  paint = max(paint, edgeLine);
+  paint = max(max(paint, edgeLine), symbol);
 
   // --- Water ------------------------------------------------------------------------------------
   // Zero under a tunnel's roof, where neither rain nor the light of the street lamps falls.
@@ -265,11 +273,14 @@ void main() {
   vec3 glint = uSunColor * (distribution * visibility * sunFresnel * NdotL * shadow);
   glint = compressHighlights(glint, 0.055, 0.24) * (1.0 - 0.83 * uNight);
 
-  vec3 diffuse = shadeDiffuse(albedo, n, vWorldPos, 1.0 - 0.3 * p.joints);
+  // shadeDiffuse(), except that the shadow, whose filter costs more than all the rest, is looked up once.
+  vec3 diffuse = albedo * (ambientLightAt(n, vWorldPos) * (1.0 - 0.3 * p.joints) * mix(1.0, contact, 0.7)
+    + uSunColor * NdotL * shadow + headlightDiffuse(n, vWorldPos));
   vec3 color = diffuse * (1.0 - reflectWeight) + reflection * reflectWeight + glint;
 
-  // Rain lays an unbroken film, which draws the lamps out into long, sharp streaks.
-  float streakRoughness = mix(.42, .26, max(damp, puddle)) - .08 * uRain;
+  // Tyres polish their tracks, so lamps shine brighter there; rain lays an unbroken film, which draws
+  // them out into long, sharp streaks.
+  float streakRoughness = mix(.46 - .1 * p.tracks - .12 * p.stone, .26, max(damp, puddle)) - .08 * uRain;
   float insideTunnel = uPass == PASS_MAIN ? 1.0 - openSky : 0.0;
   if (insideTunnel > 0.0) {
     vec3 strips = vec3(STRIP_SPACING, uTunnelLampLateral, 6.0);
@@ -297,7 +308,7 @@ void main() {
  * edge) to +1 (right edge); uv.y is metres along the road. The seam ring is duplicated so uv.y
  * reaches `length` without wrapping back to 0.
  */
-function buildRibbonGeometry(track, start, stop) {
+function buildRibbonGeometry(track, symbols, start, stop) {
   const { count, samplesXZ, tangentsXZ, heights, banking, spacing, length } = track;
   const rings = stop - start + 1;
   const columns = CROSS_SEGMENTS + 1;
@@ -306,6 +317,7 @@ function buildRibbonGeometry(track, start, stop) {
   const normals = new Float32Array(rings * columns * 3);
   const travel = new Float32Array(rings * columns * 2);
   const build = new Float32Array(rings * columns * 3);
+  const symbol = new Float32Array(rings * columns * 2);
   const step = length / count;
 
   for (let r = 0; r < rings; r++) {
@@ -324,6 +336,8 @@ function buildRibbonGeometry(track, start, stop) {
     nx *= inv;
     ny *= inv;
     nz *= inv;
+    const station = i * step;
+    const nearest = nearestSymbol(symbols, station, length);
     for (let c = 0; c < columns; c++) {
       const u = (c / CROSS_SEGMENTS) * 2 - 1;
       // + to the right of travel, which is (-tz, tx); banking lowers the right side.
@@ -337,9 +351,10 @@ function buildRibbonGeometry(track, start, stop) {
       normals[k * 3 + 2] = nz;
       travel[k * 2] = tx;
       travel[k * 2 + 1] = tz;
-      build[k * 3] = Number(isConcreteAt(((start + r) % count) * step));
+      build[k * 3] = Number(isConcreteAt(station));
       build[k * 3 + 1] = Number(heights[i] > DECK_HEIGHT);
-      build[k * 3 + 2] = exitWidthAt(((start + r) % count) * step);
+      build[k * 3 + 2] = exitWidthAt(station);
+      symbol.set(nearest, k * 2);
       uvs[k * 2] = u;
       uvs[k * 2 + 1] = (start + r) * step;
     }
@@ -368,6 +383,7 @@ function buildRibbonGeometry(track, start, stop) {
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geometry.setAttribute('travel', new THREE.BufferAttribute(travel, 2));
   geometry.setAttribute('build', new THREE.BufferAttribute(build, 3));
+  geometry.setAttribute('symbol', new THREE.BufferAttribute(symbol, 2));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeBoundingSphere();
@@ -377,14 +393,16 @@ function buildRibbonGeometry(track, start, stop) {
 
 /**
  * The drivable road of `track` (see track.js; built here when not given). Besides the mesh it
- * passes the track's centre-line data through, so older consumers keep working unchanged.
+ * passes the track's centre-line data through, so older consumers keep working unchanged. `symbols`
+ * are painted on its lanes; see pavementSymbols.js.
  */
-export function createRoad({ track = createTrack() } = {}) {
+export function createRoad({ track = createTrack(), symbols = [] } = {}) {
   const { length } = track;
 
   const material = new THREE.ShaderMaterial({
     uniforms: withShared({
       ...pavementUniforms(),
+      uSymbols: { value: symbolTexture() },
       uMirrorMap: { value: null },
       uMirrorMatrix: { value: new THREE.Matrix4() },
       uMirrorEnabled: { value: 0 },
@@ -404,7 +422,7 @@ export function createRoad({ track = createTrack() } = {}) {
   const mesh = new THREE.Group();
   mesh.name = 'road';
   for (let start = 0; start < track.count; start += RINGS_PER_CHUNK) {
-    const portion = new THREE.Mesh(buildRibbonGeometry(track, start, Math.min(track.count, start + RINGS_PER_CHUNK)), material);
+    const portion = new THREE.Mesh(buildRibbonGeometry(track, symbols, start, Math.min(track.count, start + RINGS_PER_CHUNK)), material);
     portion.layers.enable(LAYER.PROBE);
     mesh.add(portion);
   }
