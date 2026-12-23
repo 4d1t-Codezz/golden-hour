@@ -163,6 +163,21 @@ test('every car wears one rear number plate, readable from behind and in front o
   }
 });
 
+test('the gaps between panels show a dark shade of the paint', async () => {
+  const { car } = await loadGarage();
+  for (const id of ['m4', 'amgone']) {
+    await car.setModel(id);
+    const colorOf = (name) => shown(car.group).find((mesh) => mesh.material.name === name)?.material.uniforms.uPaintColor.value;
+    for (const paint of ['#f4f4f0', '#0a3d1c', '#050506']) {
+      car.setLivery({ paint });
+      const { r, g, b } = colorOf('carPaint');
+      const gap = colorOf('carGap');
+      assert.ok(gap, `${id} has gaps`);
+      for (const [dark, light] of [[gap.r, r], [gap.g, g], [gap.b, b]]) assert.ok(dark > light * 0.2 && dark < light * 0.45, `${id} ${paint}: ${dark} of ${light}`);
+    }
+  }
+});
+
 test('a wheel rolls once per its own circumference and the front pair steers', async () => {
   const { car } = await loadGarage();
   await car.setModel('svj');
