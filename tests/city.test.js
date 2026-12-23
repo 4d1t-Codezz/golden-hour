@@ -11,6 +11,7 @@ import { footprints } from '../src/world/houstonFootprints.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
 import { contains, overlap, rectangle } from '../src/world/planShapes.js';
 import { sceneryRandom } from '../src/world/random.js';
+import { ONCOMING, frontageAt } from '../src/world/sideRoads.js';
 
 const track = createHoustonTrack();
 const crossings = [13200, 440, 1170, 1900];
@@ -42,6 +43,20 @@ test('every building stands clear of the freeway and the streets beside it', () 
     for (const [x, z] of ring) {
       const at = track.project(x, z);
       assert.ok(at.distance > kerbAt(at.s, Math.sign(at.lateral)), `${look} at ${Math.round(at.s)} m, ${at.lateral.toFixed(1)} m out`);
+    }
+  }
+});
+
+test('no wall reaches over a carriageway, also between the corners of a long building on a bend', () => {
+  for (const { ring, look } of plan.sites) {
+    if (track.project(...ring[0]).distance > 200) continue;
+    for (const [i, [ax, az]] of ring.entries()) {
+      const [bx, bz] = ring[(i + 1) % ring.length];
+      const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / 6);
+      for (let step = 0; step < steps; step++) {
+        const at = track.project(ax + ((bx - ax) * step) / steps, az + ((bz - az) * step) / steps);
+        assert.ok(at.lateral < ONCOMING[0] || at.lateral > frontageAt(at.s)[1], `${look} stands on the road at ${Math.round(at.s)} m, ${at.lateral.toFixed(1)} m out`);
+      }
     }
   }
 });
