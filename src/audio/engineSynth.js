@@ -503,8 +503,9 @@ export class EngineSynth {
     const tickLevel = 1.1 * seating;
     this.targetGain = outputGain(rpmFrac, params.load, layout);
     const gainStep = (this.targetGain - this.gain) * (1 - Math.exp((-exhaustOut.length * dt) / GAIN_SECONDS)) / exhaustOut.length;
-    turboWhistle(params.spool, params.load, layout, this.whistle);
-    const motor = motorWhine(params.speed, params.load, layout, this.motor);
+    // Only cars with turbochargers or motors need to say how fast those turn.
+    turboWhistle(params.spool ?? 0, params.load, layout, this.whistle);
+    const motor = motorWhine(params.speed ?? 0, params.load, layout, this.motor);
     const [clatterA, clatterB, clatterC] = this.clatterModes;
 
     const [left, right] = this.headers;
