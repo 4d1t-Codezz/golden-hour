@@ -102,7 +102,6 @@ const FACTORY_LIVERIES = Object.freeze({
   488: paintJob('#b80f0a', { finish: 'gloss', flake: 0, caliperColor: '#e8b100', wheelColor: '#3a3b3f' }),
   c8: paintJob('#e8b400', { flake: 0.3, caliperColor: '#b3141c' }),
   one1: paintJob('#d8dadb', { finish: 'gloss', flake: 0, caliperColor: '#e0600c' }),
-  corsa: paintJob('#6b1a2c', { flake: 0.7, wheelColor: '#a3823f' }),
 });
 
 /** The paint a car has before anyone changes it. */
