@@ -387,7 +387,7 @@ void main() {
         vec3 cloth = mix(vec3(0.5, 0.47, 0.41), vec3(0.6, 0.6, 0.58), hash21(vec2(rRoom.x, 71.0)));
         float own = hash21(pane + rRoom.x + 210.0);
         cloth = mix(cloth * (0.72 + 0.4 * own), vec3(0.3, 0.2, 0.15), 0.8 * step(0.9, own) * (1.0 - paneFade));
-        vec3 clothLight = cloth * (ambient * 0.72 + sun * sunIn * 0.6) + lamp * power * 0.34;
+        vec3 clothLight = cloth * (ambient * 0.62 + sun * sunIn * 0.42) + lamp * power * 0.34;
         behindGlass = mix(behindGlass, clothLight, cover);
       }
     }
@@ -412,7 +412,7 @@ void main() {
       float glint = pow(max(dot(bounced, uSunDir), 0.0), spread) * spread * 0.016;
       reflection += uSunColor * min(glint, 14.0) * mix(sunIn, 1.0, 0.3) * shadow;
       reflection *= mix(rGlass.rgb, vec3(1.0), pow(1.0 - facing, 5.0));
-      float through = mix(0.86, 0.34, clamp(rGlass.a * 2.6, 0.0, 1.0));
+      float through = mix(0.86, 0.24, clamp(rGlass.a * 3.6, 0.0, 1.0));
       behindGlass = behindGlass * through * (1.0 - mirrorShare) * mix(vec3(1.0), rGlass.rgb, 0.45) + reflection * mirrorShare;
       panelColor = panelColor * (1.0 - mirrorShare) + reflection * mirrorShare * 0.8;
     }
