@@ -8,7 +8,8 @@
 //              timing and ignition differ per cylinder, which is part of what makes an engine
 //              sound uneven rather than like a pulse generator
 //   balance    per-cylinder charge (relative), strongest at idle
-//   bankLevel  how loud each bank is where the listener stands
+//   bankLevel  how loud each bank is where the listener stands: the difference is what lets the
+//              slower note of a single bank be heard under the firing order
 //   primaries  extra header length per firing (m): unequal pipes arrive out of step
 //   pipes      header, collector and intake runner lengths (m)
 //   muffler    low-pass corner (Hz) closed, and how much it opens with revs and load
@@ -24,7 +25,10 @@
 //   turbo      whistle (Hz, slow to fast), its loudness and that of the blow-off; null without
 //   motors     electric motor whine: Hz per m/s of road speed, and loudness; null without
 //   frontEngine  whether it sits ahead of the driver, for the onboard cameras
-//   trim       output level, so that every engine is about as loud flat out
+//   levels     output gains (dB) over load and revs that make every engine as loud as the others
+//              in the same driving, measured by scripts/levelEngines.mjs
+
+import { ENGINE_LEVELS } from './engineLevels.js';
 
 const FLAT_SIX = {
   // Firing order 1-6-2-4-3-5 alternates the banks, so each header carries a pulse every 240
@@ -53,7 +57,7 @@ const FLAT_SIX = {
   turbo: null,
   motors: null,
   frontEngine: false,
-  trim: 1,
+  levels: ENGINE_LEVELS.flatSix,
 };
 
 export const ENGINE_LAYOUTS = Object.freeze({
@@ -79,7 +83,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     gearWhine: { order: 23, level: 0.3 },
     turbo: { whistle: [2600, 7200], level: 0.014, blowOff: 0.45 },
     frontEngine: true,
-    trim: 1.1,
+    levels: ENGINE_LEVELS.inlineSixTurbo,
   },
 
   // Lamborghini L539: 1-12-4-9-2-11-6-7-3-10-5-8, a pulse every 60 degrees and each bank an
@@ -91,7 +95,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     intervals: [60],
     offsets: [0, 1.5, -1, 1, 0.5, -1.5, 1, -0.5, 1.5, 0, -1, 0.5],
     balance: [1, 0.96, 1.04, 0.98, 1.03, 0.95, 1.02, 1.05, 0.97, 1, 1.04, 0.96],
-    bankLevel: [1, 0.86],
+    bankLevel: [1, 0.68],
     pipes: { leftHeader: 0.42, rightHeader: 0.46, collector: 0.9, intakeRunner: 0.3 },
     muffler: { closed: 1700, opening: 6200, body: 120 },
     turbulence: 0.35,
@@ -102,7 +106,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     overrun: 1.3,
     crack: { from: 5000, full: 8500 },
     gearWhine: { order: 24, level: 1.2 },
-    trim: 1.35,
+    levels: ENGINE_LEVELS.v12,
   },
 
   // Ferrari F154 and McLaren M840T: a flat crank fires left, right, left, right every 90 degrees,
@@ -114,7 +118,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     intervals: [90],
     offsets: [0, 1.5, -1, 2, 0.5, -1.5, 1, -0.5],
     balance: [1, 0.95, 1.04, 0.97, 1.05, 0.96, 1.02, 0.99],
-    bankLevel: [1, 0.82],
+    bankLevel: [1, 0.62],
     pipes: { leftHeader: 0.5, rightHeader: 0.56, collector: 1.6, intakeRunner: 0.28 },
     muffler: { closed: 1300, opening: 4300, body: 110 },
     softness: 1.3,
@@ -127,7 +131,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     crack: { from: 4800, full: 8000 },
     gearWhine: { order: 25, level: 0.7 },
     turbo: { whistle: [3000, 8600], level: 0.016, blowOff: 0.6 },
-    trim: 1.12,
+    levels: ENGINE_LEVELS.flatPlaneV8Turbo,
   },
 
   // Chevrolet LT2: 1-8-7-2-6-5-4-3 on a cross-plane crank. The sum is even, but each bank fires
@@ -152,7 +156,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     overrun: 0.9,
     crack: { from: 4200, full: 6500 },
     gearWhine: { order: 23, level: 0.5 },
-    trim: 1.1,
+    levels: ENGINE_LEVELS.crossPlaneV8,
   },
 
   // Koenigsegg's 5.0 l V8: the same uneven banks, two big turbochargers and hardly a muffler.
@@ -177,7 +181,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     crack: { from: 4500, full: 8000 },
     gearWhine: { order: 25, level: 0.9 },
     turbo: { whistle: [2400, 8200], level: 0.024, blowOff: 0.8 },
-    trim: 1.1,
+    levels: ENGINE_LEVELS.crossPlaneV8Turbo,
   },
 
   // Mercedes-AMG's Formula 1 derived 1.6 l V6: 90 degrees between the banks but three crank throws, so
@@ -202,7 +206,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     gearWhine: { order: 21, level: 2 },
     turbo: { whistle: [4000, 9500], level: 0.012, blowOff: 0.2 },
     motors: { hzPerSpeed: 42, level: 0.02 },
-    trim: 1.15,
+    levels: ENGINE_LEVELS.v6Hybrid,
   },
 });
 

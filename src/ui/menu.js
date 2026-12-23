@@ -3,15 +3,16 @@ import { release } from './release.js';
 // Game UI shell: loading screen, title and pause menus, settings, controls, credits, garage,
 // damage report, toasts and the driving HUD. main.js owns the game; this module only reports
 // what the player asked for through callbacks and shows what main.js pushes in.
-import {freewayPanel} from './freewayPanel.js';
+import { freewayPanel, freewaySummary } from './freewayPanel.js';
 import { createHud } from './hud.js';
 import { createMusicCard } from './musicCard.js';
 import { createSettingsPanel } from './settings.js';
 import { createGaragePanel } from './garage.js';
-import { createDamageReport } from './damagePanel.js';
+import { createDamageReport, damageSummary } from './damagePanel.js';
 import { damageToastText, severityTone } from './format.js';
 import { DEFAULT_SETTINGS, loadSettings, sanitizeSettings, saveSettings } from './settingsStore.js';
-import { button, el } from './widgets.js';
+import { button, el, group } from './widgets.js';
+import { createScreenStack, menuHints, nextFocus, tabFocus } from './menuNavigation.js';
 import { CAR_MODELS, LICENCE_URLS } from '../world/carModels.js';
 
 export const GAME_TITLE = 'Golden Hour';
@@ -22,14 +23,22 @@ const MAX_TOASTS = 3;
 const PAD_REPEAT_DELAY = 380;
 const PAD_REPEAT_INTERVAL = 130;
 const PAD_STICK_THRESHOLD = 0.55;
-// Pixels: centres closer than this along the cross axis count as one row of controls.
-const ROW_TOLERANCE = 14;
-// Screens that leave the top right corner free for the music card.
+// The right stick turns the garage car by this many radians a second when pushed all the way.
+const PAD_TURN_SPEED = 2.2;
+const PAD_TURN_DEADZONE = 0.15;
+// Pixels an arrow key moves a text that has no control to go to.
+const SCROLL_STEP = 90;
+const PANEL_CORNER = 26;
+// On a narrow page the panels lie where the music card is, except on these screens.
 const MUSIC_SCREENS = new Set(['title', 'pause']);
+const WIDE_PAGE = '(min-width: 861px)';
 const MUSIC_KEYS = { KeyM: 'toggle', KeyN: 'next', KeyB: 'previous' };
 const PAD = { a: 0, b: 1, select: 8, start: 9, up: 12, down: 13, left: 14, right: 15 };
+const PAD_TURN_AXIS = 2;
 
-const FOCUSABLE = 'button:not([disabled]), input:not([type="color"]):not([disabled]), select, [tabindex="0"]';
+const FOCUSABLE = 'button:enabled, input:enabled:not([type="color"], [type="file"]), a[href], [tabindex="0"]';
+/** Controls of which one is chosen; entering them lands on that one. */
+const CHOICES = '.ui-segmented, .ui-swatches, .ui-cards';
 
 const DRIVING_KEYS = [
   ['Throttle', 'W', '↑'],
@@ -45,7 +54,8 @@ const DRIVING_KEYS = [
   ['Music: play / pause', 'M'],
   ['Music: next / previous song', 'N', 'B'],
   ['Performance stats', 'F3'],
-  ['Quality tier', '1 – 4'],
+  ['Menus: move / select / back', '↑ ↓ ← →', 'Enter', 'Esc'],
+  ['Graphics quality', '1 – 4'],
 ];
 // Driving rows mirror src/game/input.js; menu rows mirror PAD below.
 const PAD_KEYS = [
@@ -61,6 +71,7 @@ const PAD_KEYS = [
   ['Music: play / pause', 'D-pad ↑'],
   ['Music: next / previous song', 'D-pad →', '←'],
   ['Menus: move / select / back', 'D-pad', 'A', 'B'],
+  ['Garage: turn the car', 'Right stick'],
 ];
 
 const keyCaps = (keys) => keys.map((key) => el('kbd', { text: key }));
@@ -81,18 +92,12 @@ function showModelCredit(model) {
   document.querySelector('.credit')?.replaceChildren(...line);
 }
 
-function keyTable(title, rows) {
-  return el(
+const keyTable = (device, title, rows) =>
+  el(
     'div',
-    { class: 'ui-group' },
-    el('h3', { class: 'ui-group-title', text: title }),
-    el(
-      'dl',
-      { class: 'ui-keys' },
-      rows.flatMap(([action, ...keys]) => [el('dt', { text: action }), el('dd', {}, keyCaps(keys))]),
-    ),
+    { 'data-keys-of': device },
+    group(title, el('dl', { class: 'ui-keys' }, rows.flatMap(([action, ...keys]) => [el('dt', { text: action }), el('dd', {}, keyCaps(keys))]))),
   );
-}
 
 /**
  * @param {object} options
@@ -107,9 +112,8 @@ function keyTable(title, rows) {
  * @param {(settings: object, key: string) => void} [options.onSettingsChange]
  * @param {(livery: object) => void} [options.onLiveryChange]
  * @param {object} options.music the music player (music/musicPlayer.js)
- * @param {() => void} [options.onEnterGarage]
- * @param {() => void} [options.onExitGarage]
  * @param {(mode: string, screen: string|null) => void} [options.onModeChange]
+ * @param {(name: string) => void} [options.onSound] plays a menu sound (audio/menuSounds.js)
  */
 export function createUI(options = {}) {
   const {
@@ -122,10 +126,9 @@ export function createUI(options = {}) {
 
   let settings = loadSettings(storage);
   let mode = 'loading';
-  const stack = [];
-  const lastFocus = new Map();
+  const stack = createScreenStack();
 
-  const root = el('div', { class: 'ui', 'data-mode': 'loading' });
+  const root = el('div', { class: 'ui', 'data-mode': 'loading', 'data-device': 'keys' });
 
   root.append(el('div',{class:'ui-boost-lines','aria-hidden':'true'}));
 
@@ -158,7 +161,7 @@ export function createUI(options = {}) {
   root.append(toasts);
   const toolbar = el('div', {class: 'ui-drive-tools'},
     button('Camera', event => { event.currentTarget.blur(); call('onCamera'); }, {hint: 'C'}),
-    button('Pause', () => open('pause'), {hint: 'Esc'}));
+    button('Pause', () => leaveRoadFor('pause'), {hint: 'Esc'}));
   function pedal(label, code) {
     const control = el('button', {type:'button', text:label, 'data-code':code});
     control.addEventListener('pointerdown', event => {
@@ -177,7 +180,8 @@ export function createUI(options = {}) {
     onSource: (source) => setSetting('music', source),
     onToast: (message) => toast(message),
   });
-  root.append(el('div', { class: 'ui-corner' }, musicCard.element, toolbar), pedals);
+  const hints = el('div', { class: 'ui-hints', 'aria-hidden': 'true' });
+  root.append(el('div', { class: 'ui-corner' }, musicCard.element, toolbar), pedals, hints);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && mode === 'driving') open('pause');
   });
@@ -204,47 +208,67 @@ export function createUI(options = {}) {
     return node;
   }
 
-  const header = (title, subtitle) =>
-    el(
-      'header',
-      { class: 'ui-head' },
+  /** A panel with Back and its title on top; what lies in `body` scrolls, `footer` stays in view. */
+  function panelScreen(name, title, body, footer) {
+    const backButton = el('button', { type: 'button', class: 'ui-back', 'aria-label': 'Back', 'data-sound': 'back', onclick: () => back() }, el('span', { 'aria-hidden': 'true', text: '‹' }));
+    screen(
+      name,
+      'is-panel',
       el(
-        'button',
-        { type: 'button', class: 'ui-back', 'aria-label': 'Back', onclick: () => back() },
-        el('span', { 'aria-hidden': 'true', text: '‹' }),
+        'div',
+        { class: 'ui-panel' },
+        el('header', { class: 'ui-head' }, backButton, el('h2', { text: title })),
+        el('div', { class: 'ui-scroll' }, body),
+        footer ? el('footer', { class: 'ui-foot' }, footer) : null,
       ),
-      el('div', {}, el('h2', { text: title }), subtitle ? el('p', { text: subtitle }) : null),
-      el('span', { class: 'ui-head-hint' }, el('kbd', { text: 'Esc' }), ' Back'),
     );
-
-  let freewayRuns;
-  let bestRuns = [];
-  {
-    const panel=freewayPanel(options.session,next=>{
-      call('onFreeway',next);
-      back();
-    });
-    screen('freeway','is-center',el('div',{class:'ui-panel'},header('Houston freeway','West Loop · I-10 · I-69'),el('div',{class:'ui-scroll'},panel.element)));
-    screens.freeway.resetPanel=panel.reset;
-    freewayRuns=panel.setRuns;
   }
+
+  /** Values shown in the menus, brought up to date whenever a screen opens. */
+  const live = [];
+  function liveText(className, read) {
+    const node = el('span', { class: className });
+    live.push(() => (node.textContent = read()));
+    return node;
+  }
+
+  /** A menu entry that opens a screen and tells what is chosen there. */
+  function destination(label, name, value) {
+    const entry = button(label, () => open(name));
+    if (value) entry.append(liveText('ui-button-hint', value));
+    return entry;
+  }
+
+  let room = null;
+  let damageReport = [];
+  const destinations = () => [
+    destination('Garage', 'garage', () => CAR_MODELS[garagePanel.model].label),
+    destination('Time, weather, traffic', 'freeway', () => freewaySummary(options.session)),
+    destination('Multiplayer', 'room', () => (room?.active ? `Room ${room.code}` : '')),
+    destination('Settings', 'settings'),
+    destination('Help', 'help'),
+  ];
+
+  /** The way back to the road from inside a screen. */
+  function driveButton() {
+    const control = button('', () => (mode === 'title' ? drive() : resume()), { variant: 'is-primary', sound: 'drive' });
+    control.querySelector('.ui-button-label').replaceWith(liveText('ui-button-label', () => (mode === 'title' ? 'Drive' : 'Resume')));
+    return control;
+  }
+
   let visited;
   try { visited = storage?.getItem('drive.release'); } catch {}
-  const releaseButton = () => button('What’s new', () => open('release'), { hint: release.version });
-  screen('release', 'is-center', el('div',{class:'ui-panel ui-release'},
-    header(release.title, 'Update ' + release.version),
-    el('ul', {}, release.notes.map(text => el('li', {text}))),
-    button('Continue', back, {variant:'is-primary'})));
+  function rememberRelease() {
+    try { storage?.setItem('drive.release', release.version); } catch {}
+  }
+
   const roomPanel = createRoomPanel({
     create: () => call('onRoomConnect', ''),
     join: code => call('onRoomConnect', code),
     leave: () => call('onRoomLeave'),
   });
-  if (roomPanel) screen('room', 'is-center', el('div',{class:'ui-panel ui-room'},
-    header('Multiplayer', 'Houston freeway · up to 6 drivers'), roomPanel.element));
-  const roomButton = () => button('Multiplayer', () => open('room'), {hint:'Private rooms'});
-  const setupButton=()=>button('Freeway setup',()=>{screens.freeway.resetPanel();open('freeway')},{hint:'Time & traffic'});
-  // Title
+
+  // Title and pause: the same list in the same place.
   screen(
     'title',
     'is-title',
@@ -255,139 +279,100 @@ export function createUI(options = {}) {
       el('p', { class: 'ui-tagline', text: 'Houston   /   I-10 • I-610 • I-69' }),
       el(
         'nav',
-        { class: 'ui-menu', 'aria-label': 'Main menu' },
-        button('Drive', () => drive(), { variant: 'is-primary', hint: 'Enter' }),
-        button('Rolling start', () => drive(true)),
-        setupButton(),
-        roomPanel ? roomButton() : null,
-        button('Garage', () => open('garage')),
-        button('Settings', () => open('settings')),
-        button('Help & updates', () => open('help'), {hint:'Controls and credits'}),
+        { class: 'ui-panel ui-menu', 'aria-label': 'Main menu' },
+        el('div', { class: 'ui-start' }, button('Drive', () => drive(), { variant: 'is-primary', sound: 'drive' }), button('Rolling start', () => drive(true), { sound: 'drive' })),
+        destinations(),
       ),
     ),
   );
 
-  screen('help', 'is-center', el('div',{class:'ui-panel'},header('Help & updates'),
-    el('nav',{class:'ui-menu'},button('Controls',()=>open('controls')),releaseButton(),button('Credits',()=>open('credits')))));
-
-  // Pause: menu on the left, the live damage report on the right.
-  const pauseReport = createDamageReport({ onRepair: () => repair() });
   screen(
     'pause',
-    'is-pause',
+    'is-panel',
     el(
-      'div',
-      { class: 'ui-panel ui-pause-menu' },
+      'nav',
+      { class: 'ui-panel ui-menu', 'aria-label': 'Pause menu' },
       el('h2', { class: 'ui-pause-title', text: 'Paused' }),
-      el(
-        'nav',
-        { class: 'ui-menu', 'aria-label': 'Pause menu' },
-        button('Resume', () => resume(), { variant: 'is-primary', hint: 'Esc' }),
-        setupButton(),
-        button('Rejoin and repair', () => {
-          call('onResetCar');
-          resume();
-        }, { hint: 'R' }),
-        roomPanel ? roomButton() : null,
-        button('Garage', () => open('garage')),
-        button('Settings', () => open('settings')),
-        button('Controls', () => open('controls')),
-        button('Quit to menu', () => quitToMenu()),
-      ),
+      el('div', { class: 'ui-start' }, button('Resume', () => resume(), { variant: 'is-primary', sound: 'drive' }), button('Rejoin and repair', () => rejoin(), { hint: 'R', sound: 'drive' })),
+      destination('Damage', 'damage', () => damageSummary(damageReport)),
+      destinations(),
+      destination('Quit to title', 'quit'),
     ),
-    el('div', { class: 'ui-panel ui-pause-report' }, pauseReport.element),
   );
 
-  // Damage report on its own (Tab while driving).
-  const soloReport = createDamageReport({ onRepair: () => repair() });
-  screen('damage', 'is-center', el('div', { class: 'ui-panel ui-panel-wide' }, header('Damage', 'Where the car is hurt and how to fix it'), el('div', { class: 'ui-scroll' }, soloReport.element)));
+  panelScreen('quit', 'Quit to title?', el('p', { class: 'ui-note', text: 'Your score is kept. The car goes back to the start, and the lap times are cleared.' }), [
+    button('Stay', () => back(), { variant: 'is-primary', sound: 'back' }),
+    button('Quit', () => quitToMenu()),
+  ]);
 
-  // Settings
+  const damagePanel = createDamageReport({ onRepair: () => repair() });
+  panelScreen('damage', 'Damage', damagePanel.element);
+
+  const freeway = freewayPanel(options.session, (next) => call('onFreeway', next));
+  panelScreen('freeway', 'Time, weather, traffic', freeway.element, driveButton());
+  let bestRuns = [];
+
+  panelScreen('room', 'Multiplayer', [el('p', { class: 'ui-note', text: 'Up to 6 drivers on the same freeway.' }), roomPanel.element]);
+
   const settingsPanel = createSettingsPanel({ settings, musicSources: music.available, onChange: (key, value) => setSetting(key, value) });
-  screen(
-    'settings',
-    'is-center',
-    el(
-      'div',
-      { class: 'ui-panel' },
-      header('Settings'),
-      el('div', { class: 'ui-scroll' }, settingsPanel.element),
-      el(
-        'footer',
-        { class: 'ui-foot' },
-        button('Restore defaults', () => {
-          for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) setSetting(key, value);
-          toast('Settings restored to defaults');
-        }),
-      ),
-    ),
-  );
+  panelScreen('settings', 'Settings', settingsPanel.element, button('Restore defaults', () => {
+    for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) setSetting(key, value);
+    toast('Settings restored to defaults');
+  }));
 
-  screen(
-    'controls',
-    'is-center',
-    el('div', { class: 'ui-panel' }, header('Controls'), el('div', { class: 'ui-scroll ui-controls' }, keyTable('Keyboard', DRIVING_KEYS), keyTable('Gamepad', PAD_KEYS))),
-  );
+  panelScreen('help', 'Help', el('div', { class: 'ui-controls' }, keyTable('keys', 'Keyboard', DRIVING_KEYS), keyTable('pad', 'Controller', PAD_KEYS)), [
+    destination('What’s new', 'release', () => release.version),
+    destination('Credits', 'credits'),
+  ]);
 
-  screen(
+  panelScreen('release', `What’s new in ${release.version}`, el('div', { class: 'ui-release' }, el('h3', { text: release.title }), el('ul', {}, release.notes.map((text) => el('li', { text })))), button('Continue', () => back(), { variant: 'is-primary' }));
+
+  panelScreen(
     'credits',
-    'is-center',
+    'Credits',
     el(
       'div',
-      { class: 'ui-panel' },
-      header('Credits'),
+      { class: 'ui-credits' },
+      el('p', { class: 'ui-note', text: 'Golden Hour combines generated scenery with mapped Houston buildings and licensed 3D cars.' }),
       el(
-        'div',
-        { class: 'ui-scroll ui-credits' },
-        el('p', { class: 'ui-credits-lead', text: 'Golden Hour combines generated scenery with mapped Houston buildings and licensed 3D cars.' }),
-        el(
-          'dl',
-          {},
-          carCredits(),
-          el('dt', { text: 'Traffic' }),
-          el('dd', {},
-            el('a', { href: 'https://sketchfab.com/3d-models/2025-honda-cr-v-15-vtec-turbo-cvt-91c6673859444597bf006a0ef8570005', target: '_blank', rel: 'noopener', text: 'Honda CR-V' }), ' by Palma123 JAAT, ',
-            el('a', { href: 'https://sketchfab.com/3d-models/tesla-m3-model-3a602469d7874d1397efa67182198705', target: '_blank', rel: 'noopener', text: 'Tesla Model 3' }), ' by wintrez, ',
-            el('a', { href: 'https://sketchfab.com/3d-models/bmw-m4-competition-m-package-5c0a2dafb1ad408d9fc9eeef9aee531b', target: '_blank', rel: 'noopener', text: 'BMW M4' }), ' by SRT Performance. Adapted for the game, CC BY 4.0.',
-          ),
-          el('dt', { text: 'Houston roads' }),
-          el('dd', {}, el('a', { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener', text: '© OpenStreetMap contributors' }), ' under ODbL.'),
-          el('dt', { text: 'Houston buildings' }),
-          el('dd', { text: 'City of Houston, Houston-Galveston Area Council and Harris County GIS.' }),
-          el('dt', { text: 'Surfaces, sky and trees' }),
-          el('dd', {}, 'Photos and tree models from ', el('a', { href: 'https://polyhaven.com', target: '_blank', rel: 'noopener', text: 'Poly Haven' }), ' (CC0).'),
-          el('dt', { text: 'Rendering' }),
-          el('dd', {}, el('a', { href: 'https://threejs.org', target: '_blank', rel: 'noopener', text: 'three.js' }), ' (MIT licence)'),
-          el('dt', { text: 'Typeface' }),
-          el('dd', { text: 'Your system’s interface font' }),
+        'dl',
+        {},
+        carCredits(),
+        el('dt', { text: 'Traffic' }),
+        el('dd', {},
+          externalLink('https://sketchfab.com/3d-models/2025-honda-cr-v-15-vtec-turbo-cvt-91c6673859444597bf006a0ef8570005', 'Honda CR-V'), ' by Palma123 JAAT, ',
+          externalLink('https://sketchfab.com/3d-models/tesla-m3-model-3a602469d7874d1397efa67182198705', 'Tesla Model 3'), ' by wintrez, ',
+          externalLink('https://sketchfab.com/3d-models/bmw-m4-competition-m-package-5c0a2dafb1ad408d9fc9eeef9aee531b', 'BMW M4'), ' by SRT Performance. Adapted for the game, CC BY 4.0.',
         ),
+        el('dt', { text: 'Houston roads' }),
+        el('dd', {}, externalLink('https://www.openstreetmap.org/copyright', '© OpenStreetMap contributors'), ' under ODbL.'),
+        el('dt', { text: 'Houston buildings' }),
+        el('dd', { text: 'City of Houston, Houston-Galveston Area Council and Harris County GIS.' }),
+        el('dt', { text: 'Surfaces, sky and trees' }),
+        el('dd', {}, 'Photos and tree models from ', externalLink('https://polyhaven.com', 'Poly Haven'), ' (CC0).'),
+        el('dt', { text: 'Rendering' }),
+        el('dd', {}, externalLink('https://threejs.org', 'three.js'), ' (MIT licence)'),
+        el('dt', { text: 'Typeface' }),
+        el('dd', { text: 'Your system’s interface font' }),
       ),
     ),
   );
 
-  // Garage: the editor panel docks right so the car stays visible; drag the rest to orbit.
+  // Garage: drag the free part of the screen to turn the car.
   const garageView = { yaw: 0, pitch: 0, zoom: 1 };
   const garagePanel = createGaragePanel({
     storage,
     onModel: (model) => {
       showModelCredit(model);
-      call('onModel', model);
+      return call('onModel', model);
     },
     onChange: (livery) => call('onLiveryChange', livery),
     onToast: (message) => toast(message),
   });
   showModelCredit(garagePanel.model);
-  const garageStage = el(
-    'div',
-    { class: 'ui-garage-stage', 'aria-hidden': 'true' },
-    el('span', { class: 'ui-garage-hint', text: 'Drag to turn the car · Scroll to zoom' }),
-  );
-  screen(
-    'garage',
-    'is-garage',
-    garageStage,
-    el('div', { class: 'ui-panel ui-garage-panel' }, header('Garage', 'Car & livery'), garagePanel.element),
-  );
+  panelScreen('garage', 'Garage', garagePanel.element, driveButton());
+  const garageStage = el('div', { class: 'ui-garage-stage', 'aria-hidden': 'true' });
+  screens.garage.prepend(garageStage);
   attachOrbit(garageStage, garageView);
 
   host.append(root);
@@ -395,8 +380,6 @@ export function createUI(options = {}) {
   music.select(settings.music);
 
   // ---- Navigation --------------------------------------------------------------------------
-  const topScreen = () => stack[stack.length - 1] ?? null;
-
   function setMode(next) {
     mode = next;
     root.dataset.mode = next;
@@ -404,14 +387,14 @@ export function createUI(options = {}) {
 
   /** Everything that lies over the picture while driving, and that H hides. */
   function showOverlay() {
-    const active = topScreen();
+    const active = stack.top;
     toolbar.hidden = mode !== 'driving' || !hudWanted;
     hud.setVisible(mode === 'driving' && hudWanted);
-    musicCard.element.hidden = mode === 'loading' || !hudWanted || (active !== null && !MUSIC_SCREENS.has(active));
+    musicCard.element.hidden = mode === 'loading' || !hudWanted || (active !== null && !MUSIC_SCREENS.has(active) && !matchMedia(WIDE_PAGE).matches);
   }
 
-  function render(focus = true) {
-    const active = topScreen();
+  function render() {
+    const active = stack.top;
     for (const [name, node] of Object.entries(screens)) {
       const on = name === active;
       node.classList.toggle('is-active', on);
@@ -421,69 +404,77 @@ export function createUI(options = {}) {
     root.dataset.screen = active ?? '';
     pedals.hidden = mode !== 'driving';
     showOverlay();
-    // The full report repeats what the crash toasts said, and the toasts sit on top of its header.
+    // The full report repeats what the crash toasts said.
     if (active === 'pause' || active === 'damage') toasts.replaceChildren();
-    if (active === 'pause') pauseReport.render(getDamageReport());
-    if (active === 'damage') soloReport.render(getDamageReport());
-    if (active && focus) focusScreen(active);
-    if (!active && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    showDamageReport(getDamageReport());
+    if (active === 'freeway') freeway.refresh();
+    if (active) focusScreen();
+    else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    showHints();
+    placeGlass();
     call('onModeChange', mode, active);
   }
 
-  function focusScreen(name) {
-    // The title advertises "Enter" on Drive, so it always starts there; returning to it with
-    // focus left on Garage made Enter reopen the garage instead of driving.
-    const remembered = name === 'title' ? null : lastFocus.get(name);
-    // Start on the first real control rather than the header's back button (Esc already goes back).
-    const first = [...screens[name].querySelectorAll(FOCUSABLE)].find((node) => !node.classList.contains('ui-back'));
-    const target = remembered?.isConnected && !remembered.disabled ? remembered : first && preferSelected(first);
-    target?.focus({ preventScroll: true });
+  function refreshValues() {
+    for (const refresh of live) refresh();
   }
 
-  function rememberFocus() {
-    const name = topScreen();
-    if (name && screens[name].contains(document.activeElement)) lastFocus.set(name, document.activeElement);
+  function showDamageReport(report) {
+    damageReport = report;
+    damagePanel.render(report);
+    hud.setDamage(report);
+    refreshValues();
+  }
+
+  function focusScreen() {
+    const items = focusables().filter((node) => !musicCard.element.contains(node));
+    const remembered = items.includes(stack.focus) ? stack.focus : null;
+    // Start on the first real control rather than on Back, which has a key of its own.
+    const first = items.find((node) => !node.classList.contains('ui-back')) ?? items[0];
+    (remembered ?? (first && chosenIn(first, items)))?.focus({ preventScroll: !remembered });
+  }
+
+  /** The control with the focus may have gone with the change it made: the room opened, the car is repaired. */
+  function keepFocus() {
+    const items = focusables();
+    if (!items.includes(document.activeElement) && items.some((node) => screens[stack.top].contains(node) && !node.classList.contains('ui-back'))) focusScreen();
   }
 
   function transition(change) {
-    const before = topScreen();
+    const before = stack.top;
     musicCard.close();
-    rememberFocus();
+    if (before && screens[before].contains(document.activeElement)) stack.remember(document.activeElement);
     change();
-    const after = topScreen();
-    if (before === 'garage' && after !== 'garage') call('onExitGarage');
-    if (after === 'garage' && before !== 'garage') call('onEnterGarage');
+    if (stack.top === 'garage' && before !== 'garage') garagePanel.enter();
     render();
   }
 
   function open(name) {
     transition(() => {
       if (mode === 'driving') setMode('paused');
-      stack.push(name);
+      stack.open(name);
     });
   }
 
+  /** One level up; from the first screen of a pause that is the road. */
   function back() {
-    if (mode === 'loading') return;
-    const name = topScreen();
-    if (!name || name === 'title') return;
-    if (name === 'release') { try { storage?.setItem('drive.release', release.version); } catch {} }
-    if (stack.length === 1 && mode === 'paused') return resume();
-    transition(() => stack.pop());
+    if (mode === 'loading' || stack.top === 'title') return;
+    if (stack.top === 'release') rememberRelease();
+    if (stack.isRoot) return resume();
+    transition(() => stack.back());
   }
 
   function showMenu(name) {
     transition(() => {
-      stack.length = 0;
       if (name === 'title') setMode('title');
       else if (mode === 'driving' || mode === 'loading') setMode('paused');
-      stack.push(name);
+      stack.reset(name);
     });
   }
 
   function hideMenus() {
     transition(() => {
-      stack.length = 0;
+      stack.reset(null);
       setMode('driving');
     });
   }
@@ -498,17 +489,72 @@ export function createUI(options = {}) {
     call('onResume');
   }
 
+  function rejoin() {
+    call('onResetCar');
+    resume();
+  }
+
   function repair() {
     call('onRepairCar');
-    const report = getDamageReport();
-    pauseReport.render(report);
-    soloReport.render(report);
-    hud.setDamage(report);
+    showDamageReport(getDamageReport());
+    keepFocus();
   }
 
   function quitToMenu() {
     showMenu('title');
     call('onQuitToMenu');
+  }
+
+  // ---- Glass -----------------------------------------------------------------------------------
+  let glass = null;
+  const activePanel = () => (stack.top ? screens[stack.top].querySelector('.ui-panel') : null);
+  function placeGlass() {
+    const rect = activePanel()?.getBoundingClientRect();
+    if (!rect?.width) glass = null;
+    else if (!glass || ['x', 'y', 'width', 'height'].some((side) => glass[side] !== rect[side])) {
+      const { x, y, width, height } = rect;
+      glass = { x, y, width, height, radius: PANEL_CORNER };
+    }
+  }
+  const panelResize = new ResizeObserver(placeGlass);
+  for (const node of Object.values(screens)) panelResize.observe(node.querySelector('.ui-panel'));
+  window.addEventListener('resize', () => {
+    showOverlay();
+    placeGlass();
+  });
+
+  // ---- Sounds and hints ------------------------------------------------------------------------
+  const sound = (name) => call('onSound', name);
+
+  // Before the click does its work: the button may be gone afterwards.
+  root.addEventListener('click', (event) => {
+    const control = event.target.closest('button, a');
+    if (!control || mode === 'driving') return;
+    sound(control.getAttribute('aria-disabled') === 'true' ? 'blocked' : (control.dataset.sound ?? 'confirm'));
+  }, true);
+  root.addEventListener('input', (event) => {
+    if (mode !== 'driving' && /^(range|checkbox|color)$/.test(event.target.type)) sound('detent');
+    refreshValues();
+  });
+
+  function setDevice(device) {
+    if (root.dataset.device === device) return;
+    root.dataset.device = device;
+    showHints();
+  }
+  document.addEventListener('pointerdown', (event) => setDevice(event.pointerType === 'mouse' ? 'mouse' : 'touch'), true);
+  document.addEventListener('focusin', () => showHints());
+
+  function showHints() {
+    const focused = document.activeElement;
+    const screenHints = {
+      back: stack.top === 'title' ? null : stack.isRoot ? 'Resume' : 'Back',
+      start: mode === 'title' ? 'Drive' : 'Resume',
+      adjusts: focused?.type === 'range' || Boolean(focused?.closest('.ui-segmented')),
+      turnsCar: stack.top === 'garage',
+    };
+    const list = stack.top ? menuHints(root.dataset.device, screenHints) : [];
+    hints.replaceChildren(...list.map(({ keys, text }) => el('span', {}, keyCaps(keys), text)));
   }
 
   // ---- Settings ------------------------------------------------------------------------------
@@ -520,7 +566,7 @@ export function createUI(options = {}) {
     if (key === 'music') music.select(settings.music);
     settingsPanel.refresh(settings);
     hud.setUnits(settings.units);
-    freewayRuns(bestRuns, settings.units);
+    freeway.setRuns(bestRuns, settings.units);
     hud.setTier(settings.quality);
     hud.setStatsVisible(settings.showStats);
     call('onSettingsChange', settings, key);
@@ -537,98 +583,121 @@ export function createUI(options = {}) {
   // listener, which would otherwise steer or reset the car while a menu is open.
   document.addEventListener('keydown', (event) => {
     if (mode === 'loading') return;
+    // A controller's Left and Right arrive here as keys too, see padHorizontal.
+    if (event.isTrusted) setDevice('keys');
+    const plain = !event.repeat && !event.metaKey && !event.ctrlKey;
+    const songKey = plain && MUSIC_KEYS[event.code];
     if (mode === 'driving') {
-      if (event.code === 'Escape') open('pause');
-      else if (event.code === 'Tab') open('damage');
+      if (event.code === 'Escape') leaveRoadFor('pause');
+      else if (event.code === 'Tab') leaveRoadFor('damage');
       else if (event.code === 'F3') setSetting('showStats', !settings.showStats);
-      else if (MUSIC_KEYS[event.code] && !event.repeat && !event.metaKey && !event.ctrlKey) controlMusic(MUSIC_KEYS[event.code]);
+      else if (songKey) controlMusic(songKey);
       else return;
       event.preventDefault();
       event.stopPropagation();
       return;
     }
     event.stopPropagation();
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || (event.target instanceof HTMLSelectElement && event.key.startsWith('Arrow'))) return;
     const typing = event.target instanceof HTMLInputElement && event.target.type === 'text';
-    if (event.code === 'KeyR' && topScreen() === 'pause') {
-      call('onResetCar');
-      resume();
-      event.preventDefault();
-    } else if (event.code === 'Escape' || (event.code === 'Backspace' && !typing)) {
-      back();
-      event.preventDefault();
-    } else if (event.code === 'Tab' && topScreen() === 'damage') {
-      back();
-      event.preventDefault();
-    } else if (event.code === 'F3') {
-      setSetting('showStats', !settings.showStats);
-      event.preventDefault();
-    } else if (event.target instanceof HTMLSelectElement && event.key.startsWith('Arrow')) {
-      return;
-    } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-      move(event.key === 'ArrowUp' ? 'up' : 'down');
-      event.preventDefault();
-    } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !claimsHorizontalKeys(event.target)) {
-      move(event.key === 'ArrowLeft' ? 'left' : 'right');
-      event.preventDefault();
-    }
+    if (event.code === 'Escape' || (event.code === 'Backspace' && !typing)) goBack(event.repeat);
+    else if (event.code === 'F3') setSetting('showStats', !settings.showStats);
+    // Tab opened the damage report from the road, and Tab closes it again.
+    else if (event.code === 'Tab' && stack.top === 'damage' && stack.isRoot) goBack();
+    else if (event.code === 'Tab') moveByTab(event.shiftKey ? -1 : 1);
+    else if (event.code === 'KeyR' && plain && stack.top === 'pause') {
+      sound('drive');
+      rejoin();
+    } else if (event.key === 'Enter' && document.activeElement === document.body) focusScreen();
+    else if (songKey && !typing) controlMusic(songKey);
+    else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') move(event.key === 'ArrowUp' ? 'up' : 'down');
+    else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !typing) move(event.key === 'ArrowLeft' ? 'left' : 'right');
+    // Held down, Enter would go on pressing whatever comes up next.
+    else if (event.key !== 'Enter' || !event.repeat) return;
+    event.preventDefault();
   });
 
-  function claimsHorizontalKeys(target) {
-    return target instanceof HTMLInputElement && (target.type === 'range' || target.type === 'text');
+  /** From the road into a menu, with the sound of it. */
+  function leaveRoadFor(name) {
+    sound('confirm');
+    open(name);
+  }
+
+  /** Esc and B. */
+  function goBack(isRepeat = false) {
+    // A key held a moment too long must not run through all the screens.
+    if (isRepeat) return;
+    // The open music card is one level of its own.
+    if (musicCard.element.classList.contains('is-open')) {
+      sound('back');
+      // Back to the button that opened it, unless the focus is in the menu.
+      if (musicCard.element.contains(document.activeElement)) musicCard.element.querySelector('[aria-expanded]').focus();
+      musicCard.close();
+      return;
+    }
+    if (stack.top === 'title') sound('blocked');
+    else sound(stack.isRoot ? 'drive' : 'back');
+    back();
   }
 
   function focusables() {
-    const name = topScreen();
-    if (!name) return [];
-    return [...screens[name].querySelectorAll(FOCUSABLE)].filter((node) => node.getClientRects().length > 0);
+    if (!stack.top) return [];
+    return [...screens[stack.top].querySelectorAll(FOCUSABLE), ...musicCard.element.querySelectorAll(FOCUSABLE)].filter(
+      // A controller cannot work the system's colour picker.
+      (node) => node.getClientRects().length > 0 && !node.closest('[inert]') && !(root.dataset.device === 'pad' && node.matches('.ui-swatch-custom')),
+    );
   }
 
-  /**
-   * Row-based spatial focus. Up/Down go to the nearest row in that direction (then the item in
-   * it closest horizontally), so a control on the far right of a settings row is never skipped
-   * for a nearer-looking one further down. Left/Right stay within the current row.
-   */
+  function focusOn(node) {
+    node.focus();
+    sound('move');
+  }
+
   function move(direction) {
     const items = focusables();
-    if (!items.length) return;
-    const current = document.activeElement;
-    if (!items.includes(current)) {
-      preferSelected(items[0]).focus();
-      return;
-    }
-    const centre = (node) => {
-      const rect = node.getBoundingClientRect();
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    };
-    const from = centre(current);
-    const vertical = direction === 'up' || direction === 'down';
-    const sign = direction === 'up' || direction === 'left' ? -1 : 1;
-    const candidates = [];
-    for (const item of items) {
-      if (item === current) continue;
-      const to = centre(item);
-      const along = sign * (vertical ? to.y - from.y : to.x - from.x);
-      const across = Math.abs(vertical ? to.x - from.x : to.y - from.y);
-      if (along > ROW_TOLERANCE && (vertical || across < ROW_TOLERANCE)) candidates.push({ item, along, across });
-    }
-    if (!candidates.length) return;
-    const nearestRow = Math.min(...candidates.map((c) => c.along));
-    const inRow = vertical ? candidates.filter((c) => c.along <= nearestRow + ROW_TOLERANCE) : candidates;
-    const best = inRow.reduce((a, b) => (vertical ? (b.across < a.across ? b : a) : b.along < a.along ? b : a));
-    const sameGroup = best.item.parentElement === current.parentElement;
-    (sameGroup ? best.item : preferSelected(best.item)).focus();
+    const current = items.indexOf(document.activeElement);
+    if (current < 0) return focusScreen();
+    const boxes = items.map((node) => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return { x, y, width, height, region: musicCard.element.contains(node) ? 'music' : 'menu' };
+    });
+    const target = items[nextFocus(boxes, current, direction)];
+    const inMenu = boxes[current].region === 'menu';
+    if (inMenu && (direction === 'up' || direction === 'down') && scrollInstead(target, direction)) return;
+    if (!target) return;
+    // Back from the music card to where the menu was left.
+    if (!inMenu && !musicCard.element.contains(target)) return focusOn(items.includes(menuFocus) ? menuFocus : target);
+    if (inMenu) menuFocus = items[current];
+    focusOn(target.parentElement === items[current].parentElement ? target : chosenIn(target, items));
+  }
+  let menuFocus = null;
+
+  /** Text without controls is read by scrolling: true while there is more of it before `target`. */
+  function scrollInstead(target, direction) {
+    const text = screens[stack.top].querySelector('.ui-scroll');
+    if (!text || text.contains(target)) return false;
+    const left = direction === 'up' ? text.scrollTop : text.scrollHeight - text.clientHeight - text.scrollTop;
+    if (left < 2) return false;
+    text.scrollBy({ top: direction === 'up' ? -SCROLL_STEP : SCROLL_STEP });
+    return true;
   }
 
-  /** Entering a segmented control or swatch row lands on its current choice. */
-  function preferSelected(item) {
-    const group = item.closest('.ui-segmented, .ui-swatches');
-    return group?.querySelector('.is-on') ?? item;
+  function moveByTab(step) {
+    const items = focusables();
+    const stops = items.map((node) => ({ group: node.closest(CHOICES), chosen: node.matches('.is-on') }));
+    const target = items[tabFocus(stops, items.indexOf(document.activeElement), step)];
+    if (target) focusOn(target);
+  }
+
+  function chosenIn(item, items) {
+    const chosen = item.closest(CHOICES)?.querySelector('.is-on');
+    return items.includes(chosen) ? chosen : item;
   }
 
   // ---- Gamepad -------------------------------------------------------------------------------
   const padHeld = new Map();
   let padLoop = 0;
+  let lastPoll = 0;
 
   function padPressed(name, isDown, now) {
     if (!isDown) {
@@ -649,24 +718,8 @@ export function createUI(options = {}) {
   }
 
   function padHorizontal(direction) {
-    const target = document.activeElement;
-    if (target instanceof HTMLSelectElement) {
-      const next = (target.selectedIndex + (direction === 'left' ? -1 : 1) + target.length) % target.length;
-      target.selectedIndex = next;
-      target.dispatchEvent(new Event('change', {bubbles:true}));
-      return;
-    }
-    if (target instanceof HTMLInputElement && target.type === 'range') {
-      if (direction === 'left') target.stepDown();
-      else target.stepUp();
-      target.dispatchEvent(new Event('input', { bubbles: true }));
-      return;
-    }
-    if (target?.closest?.('.ui-segmented')) {
-      target.dispatchEvent(new KeyboardEvent('keydown', { key: direction === 'left' ? 'ArrowLeft' : 'ArrowRight', bubbles: true }));
-      return;
-    }
-    move(direction);
+    const key = direction === 'left' ? 'ArrowLeft' : 'ArrowRight';
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
   }
 
   function pollPads(now) {
@@ -690,26 +743,32 @@ export function createUI(options = {}) {
         select: down(PAD.select),
       };
       const pressed = Object.fromEntries(Object.entries(state).map(([name, isDown]) => [name, padPressed(name, isDown, now)]));
+      if (Object.values(pressed).includes(true)) setDevice('pad');
       if (mode === 'driving') {
-        if (pressed.start) open('pause');
-        else if (pressed.select) open('damage');
+        if (pressed.start) leaveRoadFor('pause');
+        else if (pressed.select) leaveRoadFor('damage');
         // The D-pad alone: the stick steers the car.
         if (padPressed('song', down(PAD.up), now)) controlMusic('toggle');
         else if (padPressed('nextSong', down(PAD.right), now)) controlMusic('next');
         else if (padPressed('previousSong', down(PAD.left), now)) controlMusic('previous');
       } else if (mode !== 'loading') {
-        if (pressed.start && mode === 'paused') resume();
-        else if (pressed.start && topScreen() === 'title') drive();
-        else if (pressed.b) back();
-        else if (pressed.select && topScreen() === 'damage') back();
+        const turn = pad.axes[PAD_TURN_AXIS] ?? 0;
+        if (stack.top === 'garage' && Math.abs(turn) > PAD_TURN_DEADZONE) garageView.yaw -= turn * PAD_TURN_SPEED * Math.min(0.1, (now - lastPoll) / 1000);
+        if (pressed.start) {
+          sound('drive');
+          if (mode === 'title') drive();
+          else resume();
+        } else if (pressed.b) goBack();
+        else if (pressed.select && stack.top === 'damage') goBack();
         else if (pressed.a) {
-          if (!focusables().includes(document.activeElement)) move('down');
-          else document.activeElement.click();
+          if (focusables().includes(document.activeElement)) document.activeElement.click();
+          else focusScreen();
         } else if (pressed.up) move('up');
         else if (pressed.down) move('down');
         else if (pressed.left) padHorizontal('left');
         else if (pressed.right) padHorizontal('right');
       }
+      lastPoll = now;
       // One pad drives the menus; a second would fight it.
       break;
     }
@@ -742,8 +801,10 @@ export function createUI(options = {}) {
       setTimeout(() => loading.remove(), 600);
       if (next) {
         showMenu(next);
-        if (roomPanel && new URLSearchParams(location.search).has('room')) open('room');
-        if (visited !== release.version) open('release');
+        if (new URLSearchParams(location.search).has('room')) open('room');
+        // News is for those who knew the game before.
+        if (visited && visited !== release.version) open('release');
+        else rememberRelease();
       } else hideMenus();
     },
     showError(message) {
@@ -751,7 +812,14 @@ export function createUI(options = {}) {
       if (progressLabel) progressLabel.textContent = message;
     },
     showMenu,
-    updateRoom: state => roomPanel && roomPanel.render(state),
+    updateRoom(state) {
+      room = state;
+      roomPanel.render(state);
+      freeway.setGuest(state.active && !state.hosting);
+      freeway.refresh();
+      refreshValues();
+      if (stack.top === 'room') keepFocus();
+    },
     hideMenus,
     setBoost(active) { root.classList.toggle('is-boosting', active); },
     back,
@@ -759,7 +827,7 @@ export function createUI(options = {}) {
     setBestRuns(runs) {
       bestRuns = runs;
       hud.setBest(runs[0]?.points);
-      freewayRuns(runs, settings.units);
+      freeway.setRuns(runs, settings.units);
     },
     showRun: (run, isBest) => hud.showRun(run, isBest),
     /** Per-frame driving state; see hud.js updateDriving. Ignored while a menu is open. */
@@ -770,9 +838,7 @@ export function createUI(options = {}) {
     updateStats: (now, info) => hud.update(now, info),
     /** New damage: refreshes the silhouette and open reports, and toasts each damage event. */
     showDamage(report, events = []) {
-      hud.setDamage(report);
-      if (topScreen() === 'pause') pauseReport.render(report);
-      if (topScreen() === 'damage') soloReport.render(report);
+      showDamageReport(report);
       // One crash damages several zones at once: a single toast names the worst and counts the rest.
       const damaged = events.filter((event) => event.type === 'damage');
       if (damaged.length) {
@@ -793,13 +859,17 @@ export function createUI(options = {}) {
     get musicGlass() {
       return musicCard.glass;
     },
+    /** The same for the panel of the open menu. */
+    get menuGlass() {
+      return glass;
+    },
     /** True whenever the simulation should be frozen (loading, title, pause and its sub-screens). */
     isPaused: () => mode !== 'driving',
     get mode() {
       return mode;
     },
     get screen() {
-      return topScreen();
+      return stack.top;
     },
     get settings() {
       return settings;

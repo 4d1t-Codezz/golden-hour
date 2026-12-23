@@ -1,11 +1,12 @@
 // Procedural car audio: a physically modelled engine in an AudioWorklet (engineWorklet.js ->
 // engineSynth.js: combustion pulses through exhaust and intake waveguides, voiced for small
 // speakers and the camera's perspective by engineVoicing.js) plus tyre, road, wind, scrape and
-// impact layers, a generated tunnel reverb and a master compressor, limiter and soft clipper.
+// impact layers, the reflections of whatever encloses the car (surroundings.js) and a limiter.
 // No audio files. Every continuous parameter is ramped with setTargetAtTime so per-frame
 // updates never click.
 
 import { createEngineControl } from './engineControl.js';
+import { createMenuSoundPlayer } from './menuSounds.js';
 import {
   rollingNoise,
   windNoise,
@@ -14,12 +15,11 @@ import {
   jointHits,
   jointThump,
   generateJointSound,
-  tunnelMix,
-  generateImpulseResponse,
   perspectiveMix,
   scrapeNoise,
   softClipCurve,
 } from './mixModel.js';
+import { createSurroundings, generateEarlyReflections, generateTunnelTail, reflectionMix } from './surroundings.js';
 
 // Time constants (seconds) for parameter smoothing.
 // rpm follows the simulation's tachometer as closely as a 60 Hz update allows.
@@ -27,20 +27,44 @@ const RPM_TAU = 0.012;
 const FAST = 0.02;
 const MEDIUM = 0.06;
 const SLOW = 0.25;
+// Stopping the sound in the middle of a wave clicks, so it fades for this long first.
+const FADE_OUT_TAU = 0.012;
+const FADE_OUT_SECONDS = 0.08;
 const IMPACT_COOLDOWN = 0.15;
 // Contact with a barrier comes and goes frame to frame while the body grinds along it; the
 // scrape holds this long after the last contact so it reads as one continuous grind.
 const SCRAPE_HOLD = 0.12;
+// The mix has no compressor: engineModel.outputGain() already keeps the engine's levels in order,
+// and one would take back the difference a tunnel makes. Instead the open road leaves the
+// loudspeakers about 8 dB of headroom for the tunnel to use, and the limiter only meets its peaks.
+const MIX_LEVEL = 10 ** (-3.5 / 20);
+const LIMITER_THRESHOLD_DB = -3;
+const LIMITER_RATIO = 20;
+// DynamicsCompressorNode turns everything up by 60 % of what it would take off a full-scale peak.
+const LIMITER_MAKEUP = 10 ** ((-LIMITER_THRESHOLD_DB * (1 - 1 / LIMITER_RATIO) * 0.6) / 20);
 // The soft clipper's curve spans +-2 at its input (see mixModel.softClipCurve).
 const CLIP_INPUT_RANGE = 2;
-// The convolver is detached after the car has been out of a tunnel this long, so its FFT work
-// only runs where it can be heard.
-const REVERB_IDLE_SECONDS = 3;
+// Tyres, wind and passing cars are spread along the road, so less of them comes back than of the
+// engine, which has the walls right beside it.
+const EFFECTS_REFLECTED = 0.7;
+// A car never keeps its distance to the walls to the centimetre, so what they send back arrives a
+// few milliseconds sooner or later all the time. Without this drift a held note would meet its own
+// echo at one fixed phase, and be 4 dB louder in a tunnel at some revs and 10 dB at others.
+const WALL_DRIFT_SECONDS = 0.003;
+const WALL_DRIFT_HZ = 0.45;
+// The tunnel's long echo is detached after nothing has been sent into it for this long, so its FFT
+// work only runs where it can be heard.
+const ECHO_IDLE_SECONDS = 3;
 // While music plays the game steps back by 4 dB: enough for the music to lead, not enough to lose
 // the engine. It glides, so starting a song never sounds like a cut.
 const MUSIC_DUCK_GAIN = 10 ** (-4 / 20);
 const MUSIC_DUCK_TAU = 0.35;
+// menuSounds.js keeps its sounds far below full scale; this sets them against the mix.
+const MENU_LEVEL = 10 ** (16.5 / 20);
 const NOISE_SECONDS = 3;
+// With the game paused only the menus sound. After this long without one the audio stops
+// altogether: a running context costs power and keeps the computer from sleeping.
+const MENU_IDLE_MS = 10000;
 
 function createNoiseBuffer(context, seconds, seed) {
   const length = Math.floor(context.sampleRate * seconds);
@@ -77,12 +101,16 @@ function createJointBuffer(context) {
   return buffer;
 }
 
-function createImpulseBuffer(context) {
-  const [left, right] = generateImpulseResponse({ sampleRate: context.sampleRate, seconds: 2.6, rt60: 2.2 });
+/** A convolver that plays its input through a stereo impulse response of unit energy. */
+function createReflector(context, [left, right]) {
   const buffer = context.createBuffer(2, left.length, context.sampleRate);
   buffer.copyToChannel(left, 0);
   buffer.copyToChannel(right, 1);
-  return buffer;
+  const node = context.createConvolver();
+  // The response already has the energy it should; the node's own scaling depends on its length.
+  node.normalize = false;
+  node.buffer = buffer;
+  return node;
 }
 
 function buildGraph(context, engineNode) {
@@ -107,61 +135,72 @@ function buildGraph(context, engineNode) {
     return node;
   };
 
-  // ---- Master: buses -> glue compressor -> limiter -> soft clipper ----
-  // The compressors keep the level consistent from idle to the limiter; DynamicsCompressorNode
-  // adds its own make-up gain and reacts in about a millisecond, so the soft clipper after it
-  // catches what gets through and the output can never clip.
+  // ---- Master: everything -> limiter -> soft clipper. The limiter lets short peaks through while
+  // it reacts, so the clipper after it makes sure that the output can never clip. ----
   const master = g(0);
-  const glue = context.createDynamicsCompressor();
-  glue.threshold.value = -20;
-  glue.knee.value = 8;
-  glue.ratio.value = 3;
-  glue.attack.value = 0.006;
-  glue.release.value = 0.18;
   const limiter = context.createDynamicsCompressor();
-  // DynamicsCompressorNode adds make-up gain of 60 % of its full-scale reduction, so a -10 dB
-  // threshold settles limited peaks near -4 dBFS, just under the soft clipper's knee.
-  limiter.threshold.value = -10;
+  limiter.threshold.value = LIMITER_THRESHOLD_DB;
   limiter.knee.value = 0;
-  limiter.ratio.value = 20;
+  limiter.ratio.value = LIMITER_RATIO;
   limiter.attack.value = 0.001;
-  limiter.release.value = 0.08;
+  limiter.release.value = 0.12;
   const clipDrive = g(1 / CLIP_INPUT_RANGE);
   const clipper = context.createWaveShaper();
-  clipper.curve = softClipCurve(2049, { inputRange: CLIP_INPUT_RANGE });
+  clipper.curve = softClipCurve(2049, { knee: 0.85, inputRange: CLIP_INPUT_RANGE });
   clipper.oversample = '4x';
-  // After the compressors, so that ducking for music really is the few dB it asks for.
+  // After the limiter, so that ducking for music really is the few dB it asks for.
   const musicDuck = g(1);
-  master.connect(glue).connect(limiter).connect(clipDrive).connect(clipper).connect(musicDuck).connect(context.destination);
+  master.connect(limiter).connect(clipDrive).connect(clipper).connect(musicDuck).connect(context.destination);
   // Output meter for the debug hook, so the mix can be checked without listening.
   const meter = context.createAnalyser();
   meter.fftSize = 2048;
   musicDuck.connect(meter);
 
+  // Everything but the menus: silent until driving starts, and again while the game is paused.
+  const world = g(0);
+  world.connect(master);
+  const menuBus = g(MENU_LEVEL);
+  menuBus.connect(master);
+
   const engineBus = g(1);
   const effectsBus = g(1);
   const engineVolume = g(1);
   const effectsVolume = g(1);
-  engineBus.connect(engineVolume).connect(master);
-  effectsBus.connect(effectsVolume).connect(master);
+  // The direct sound of the engine, which a roof overhead reinforces.
+  const engineDirect = g(1);
+  engineBus.connect(engineVolume).connect(engineDirect).connect(world);
+  effectsBus.connect(effectsVolume).connect(world);
 
-  // ---- Tunnel reverb send ----
-  const reverbSend = g(0);
-  const convolver = context.createConvolver();
-  convolver.buffer = createImpulseBuffer(context);
-  const reverbReturn = filter('highpass', 120);
-  engineVolume.connect(reverbSend);
-  effectsVolume.connect(reverbSend);
-  convolver.connect(reverbReturn).connect(master);
+  // ---- What comes back off the walls: the first reflections and, in a tunnel, the long echo. The
+  // walls hear one source, wherever it is panned, and answer from both sides. ----
+  const reflected = g(1);
+  reflected.channelCount = 1;
+  reflected.channelCountMode = 'explicit';
+  engineVolume.connect(reflected);
+  effectsVolume.connect(g(EFFECTS_REFLECTED)).connect(reflected);
+  const wallDistance = context.createDelay(4 * WALL_DRIFT_SECONDS);
+  wallDistance.delayTime.value = WALL_DRIFT_SECONDS;
+  const drift = context.createOscillator();
+  drift.frequency.value = WALL_DRIFT_HZ;
+  drift.connect(g(WALL_DRIFT_SECONDS)).connect(wallDistance.delayTime);
+  drift.start();
+  reflected.connect(wallDistance);
+  const earlySend = g(0);
+  wallDistance.connect(earlySend).connect(createReflector(context, generateEarlyReflections(context))).connect(world);
+  const tailSend = g(0);
+  wallDistance.connect(tailSend);
+  const tunnelTail = createReflector(context, generateTunnelTail(context));
+  // Concrete swallows the lowest notes; without this the echo would turn to mud.
+  tunnelTail.connect(filter('highpass', 90)).connect(world);
 
   // ---- Engine: the worklet models the pipes and balances exhaust and bay for the camera; here
   // the two are only summed ----
   const splitter = context.createChannelSplitter(2);
   engineNode.connect(splitter);
-  const engineDry = g(1);
-  splitter.connect(engineDry, 0);
-  splitter.connect(engineDry, 1);
-  engineDry.connect(engineBus);
+  const engineSum = g(1);
+  splitter.connect(engineSum, 0);
+  splitter.connect(engineSum, 1);
+  engineSum.connect(engineBus);
 
   // ---- Noise-based layers, each from its own offset into one buffer so they decorrelate ----
   const noise = createNoiseBuffer(context, NOISE_SECONDS, 12345);
@@ -213,13 +252,16 @@ function buildGraph(context, engineNode) {
 
   return {
     master,
+    world,
+    menuBus,
     musicDuck,
     meter,
     engineVolume,
     effectsVolume,
-    reverbSend,
-    convolver,
-    engineDry,
+    engineDirect,
+    earlySend,
+    tailSend,
+    tunnelTail,
     squealGain,
     squealA,
     squealB,
@@ -254,13 +296,19 @@ function measureOutput(meter) {
   return { rmsDb: db(Math.sqrt(sum / samples.length)), peakDb: db(peak) };
 }
 
-export function createCarAudio() {
+/**
+ * road: what the car can drive through and under, for the echo: { tunnels, overpasses, lapLength }
+ * as createSurroundings() takes them. Without it everything sounds like the open road.
+ */
+export function createCarAudio(road) {
   let context = null;
   let engineNode = null;
   let nodes = null;
   let starting = null;
   let userSuspended = false;
-  const volume = { master: 0.8, engine: 1, effects: 0.85 };
+  const volume = { master: 0.8, engine: 1, effects: 0.85, menu: 0.7 };
+  let menuSounds = null;
+  let stopTimer = 0;
   let musicPlaying = false;
 
   const engineControl = createEngineControl();
@@ -270,8 +318,9 @@ export function createCarAudio() {
   let view = 'chase';
   // The worklet starts out as the flat-six.
   let engineName = 'flatSix';
-  let reverbIdle = 0;
-  let reverbConnected = false;
+  const surroundings = createSurroundings(road);
+  let echoIdle = 0;
+  let echoConnected = false;
   let clock = 0;
   let along = NaN;
 
@@ -279,7 +328,8 @@ export function createCarAudio() {
 
   function applyVolume() {
     if (!nodes) return;
-    set(nodes.master.gain, volume.master, 0.15);
+    set(nodes.master.gain, (volume.master * MIX_LEVEL) / LIMITER_MAKEUP, 0.15);
+    set(nodes.world.gain, isSilenced() ? 0 : 1, FADE_OUT_TAU);
     set(nodes.engineVolume.gain, volume.engine, 0.05);
     set(nodes.effectsVolume.gain, volume.effects, 0.05);
   }
@@ -288,11 +338,17 @@ export function createCarAudio() {
     if (nodes) set(nodes.musicDuck.gain, musicPlaying ? MUSIC_DUCK_GAIN : 1, MUSIC_DUCK_TAU);
   }
 
-  function onVisibility() {
-    if (!context || userSuspended) return;
-    // The render loop stops in background tabs, so a held engine note would drone on forever.
-    if (document.hidden) context.suspend();
-    else context.resume();
+  /** In a background tab the render loop stops, and a held engine note would drone on forever. */
+  const isHidden = () => typeof document !== 'undefined' && document.hidden;
+  const isSilenced = () => userSuspended || isHidden();
+
+  /** Starts or stops the sound to match; what has been built so far keeps its state either way. */
+  async function applySilence() {
+    clearTimeout(stopTimer);
+    if (!context) return;
+    applyVolume();
+    if (isSilenced()) stopTimer = setTimeout(() => context.suspend(), isHidden() ? FADE_OUT_SECONDS * 1000 : MENU_IDLE_MS);
+    if (!isHidden()) await context.resume();
   }
 
   async function start() {
@@ -310,9 +366,10 @@ export function createCarAudio() {
         outputChannelCount: [2],
       });
       nodes = buildGraph(context, engineNode);
-      applyVolume();
+      menuSounds = createMenuSoundPlayer(context, nodes.menuBus);
+      applySilence().catch(() => {}); // Before the first click a browser may refuse to start.
       applyMusicDuck();
-      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', applySilence);
       return true;
     })().catch((error) => {
       console.warn('Car audio unavailable:', error);
@@ -501,8 +558,22 @@ export function createCarAudio() {
     set(params.get('spool'), state.spool ?? 0, FAST);
     set(params.get('speed'), Math.abs(state.speed ?? 0), FAST);
 
-    const tunnel = tunnelMix(state.tunnel ?? 0);
-    set(nodes.engineDry.gain, tunnel.dry, SLOW);
+    // ---- The walls around the car. They are as near as the car is fast, so nothing here is slower
+    // than the drive past them ----
+    const reflections = reflectionMix(surroundings.at(state.along));
+    set(nodes.engineDirect.gain, reflections.direct, FAST);
+    set(nodes.earlySend.gain, reflections.early, FAST);
+    set(nodes.tailSend.gain, reflections.tail, MEDIUM);
+    if (reflections.tail > 0) {
+      echoIdle = 0;
+      if (!echoConnected) {
+        nodes.tailSend.connect(nodes.tunnelTail);
+        echoConnected = true;
+      }
+    } else if (echoConnected && (echoIdle += dt) > ECHO_IDLE_SECONDS) {
+      nodes.tailSend.disconnect(nodes.tunnelTail);
+      echoConnected = false;
+    }
 
     // ---- Listening perspective of the current camera ----
     if (state.view && state.view !== view) {
@@ -538,7 +609,8 @@ export function createCarAudio() {
     const wind = windNoise(speed);
     // Slow gusts so a steady cruise does not sound like a fan.
     const gust = 1 + 0.22 * Math.sin(clock * 0.71) * Math.sin(clock * 0.23 + 1);
-    set(nodes.windGain.gain, wind.gain * 0.5 * gust * tunnel.wind * perspective.wind, SLOW);
+    // Quiet enough at 200 km/h to leave the overrun of a lifted throttle audible through it.
+    set(nodes.windGain.gain, wind.gain * 0.35 * gust * reflections.wind * perspective.wind, MEDIUM);
     set(nodes.rainGain.gain, rainNoise(state.rain ?? 0, state.tunnel ?? 0) * 0.1, SLOW);
 
     // ---- Scraping along a barrier ----
@@ -552,20 +624,7 @@ export function createCarAudio() {
     set(nodes.scrapeGain.gain, scrape.gain * 0.6 * judder, scrapeSpeed > 0 ? 0.012 : MEDIUM);
     set(nodes.scrapeLow.frequency, scrape.frequency, FAST);
     set(nodes.scrapeHigh.frequency, scrape.frequency * 2.6, FAST);
-    set(nodes.windBand.frequency, wind.frequency, SLOW);
-
-    // ---- Tunnel reverb, attached only while it can be heard ----
-    if (tunnel.wet > 0.001) {
-      reverbIdle = 0;
-      if (!reverbConnected) {
-        nodes.reverbSend.connect(nodes.convolver);
-        reverbConnected = true;
-      }
-    } else if (reverbConnected && (reverbIdle += dt) > REVERB_IDLE_SECONDS) {
-      nodes.reverbSend.disconnect(nodes.convolver);
-      reverbConnected = false;
-    }
-    set(nodes.reverbSend.gain, tunnel.wet, SLOW);
+    set(nodes.windBand.frequency, wind.frequency * reflections.windPitch, MEDIUM);
 
     // ---- Impacts ----
     impactCooldown = Math.max(0, impactCooldown - dt);
@@ -581,11 +640,12 @@ export function createCarAudio() {
     start,
     update,
     passBy,
-    setVolume({ master, engine, effects } = {}) {
+    setVolume({ master, engine, effects, menu } = {}) {
       const clamp = (x, fallback) => (typeof x === 'number' && Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : fallback);
       volume.master = clamp(master, volume.master);
       volume.engine = clamp(engine, volume.engine);
       volume.effects = clamp(effects, volume.effects);
+      volume.menu = clamp(menu, volume.menu);
       applyVolume();
     },
     /** Call when a music player starts or stops: the game's own sound steps back a little for it. */
@@ -593,13 +653,19 @@ export function createCarAudio() {
       musicPlaying = Boolean(playing);
       applyMusicDuck();
     },
+    /** The game is paused: it falls silent, and only the menus can still be heard. */
     suspend() {
       userSuspended = true;
-      return context?.suspend();
+      return applySilence();
     },
     resume() {
       userSuspended = false;
-      return context?.resume();
+      return applySilence();
+    },
+    /** One of MENU_SOUNDS. */
+    menuSound(name) {
+      applySilence().catch(() => {});
+      menuSounds?.play(name, volume.menu);
     },
     get isRunning() {
       return context?.state === 'running' && nodes !== null;
@@ -614,7 +680,7 @@ export function createCarAudio() {
         baseLatency: context.baseLatency,
         graphBuilt: nodes !== null,
         output: nodes && measureOutput(nodes.meter),
-        reverbConnected,
+        echoConnected,
         volume: { ...volume },
         engine: params,
         view,
@@ -626,7 +692,8 @@ export function createCarAudio() {
           gravel: nodes.gravelGain.gain.value,
           grass: nodes.grassGain.gain.value,
           wind: nodes.windGain.gain.value,
-          reverb: nodes.reverbSend.gain.value,
+          early: nodes.earlySend.gain.value,
+          tail: nodes.tailSend.gain.value,
         },
       };
     },

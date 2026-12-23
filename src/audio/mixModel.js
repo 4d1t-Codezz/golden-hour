@@ -1,4 +1,4 @@
-// Pure gain and pitch curves for the non-engine layers, plus the tunnel impulse response.
+// Pure gain and pitch curves for the non-engine layers and for what each camera hears.
 
 import { createRandom } from './engineModel.js';
 
@@ -106,44 +106,6 @@ export function generateJointSound(sampleRate) {
     peak = Math.max(peak, Math.abs(data[i]));
   }
   return data.map((x) => x / peak);
-}
-
-/** Tunnel walls: a reverberant send, and a dry lift because the reflections reinforce it. */
-export function tunnelMix(tunnel) {
-  const t = clamp01(tunnel);
-  return { wet: 0.6 * t, dry: 1 + 0.35 * t, wind: 1 - 0.5 * t };
-}
-
-/**
- * Stereo impulse response of a long concrete tube: a flutter of early wall reflections over a
- * dense noise tail whose high frequencies die faster than its lows.
- */
-export function generateImpulseResponse({ sampleRate, seconds = 2.4, rt60 = 2, seed = 11 }) {
-  const length = Math.max(1, Math.floor(sampleRate * seconds));
-  const random = createRandom(seed);
-  const channels = [new Float32Array(length), new Float32Array(length)];
-  // Amplitude falls by 60 dB (a factor of 1000) after rt60 seconds.
-  const decayPerSecond = Math.log(1000) / rt60;
-  // A carriageway-wide tube: side walls about 10 m apart, so reflections every ~29 ms.
-  const flutterSamples = Math.round(sampleRate * 0.029);
-
-  channels.forEach((data, channel) => {
-    let low = 0;
-    // Each ear hears the opposite wall slightly later.
-    const offset = channel === 0 ? 0 : Math.round(sampleRate * 0.0047);
-    for (let i = 0; i < length; i++) {
-      const t = i / sampleRate;
-      const envelope = Math.exp(-decayPerSecond * t);
-      // One-pole low-pass that closes over time: the concrete eats the highs first.
-      const brightness = 0.08 + 0.82 * Math.exp(-t / 0.7);
-      low += brightness * ((random() * 2 - 1) - low);
-      data[i] = low * envelope * 0.6;
-    }
-    for (let n = 1, at = offset + flutterSamples; at < length; n++, at += flutterSamples) {
-      data[at] += (channel === 0 ? 1 : -1) ** n * 0.8 * Math.exp(-decayPerSecond * 1.6 * (at / sampleRate));
-    }
-  });
-  return channels;
 }
 
 /**

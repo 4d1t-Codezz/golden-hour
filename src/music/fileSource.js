@@ -92,6 +92,7 @@ export function createFileSource({ library, audio = new Audio(), changed, random
     if (!songs.length) return;
     if (action === 'toggle') audio.paused ? play() : audio.pause();
     else if (action === 'next') show(index + 1, true);
+    else if (action === 'seek') audio.currentTime = value;
     else if (action === 'previous') {
       if (audio.currentTime > RESTART_AFTER) audio.currentTime = 0;
       else show(index - 1, true);

@@ -26,6 +26,7 @@ test('malformed values fall back field by field', () => {
     masterVolume: -2,
     engineVolume: '0.3',
     effectsVolume: NaN,
+    menuVolume: 7,
     showStats: true,
     extra: 1,
   });
@@ -36,12 +37,18 @@ test('malformed values fall back field by field', () => {
   assert.equal(settings.masterVolume, 0);
   assert.equal(settings.engineVolume, 0.3);
   assert.equal(settings.effectsVolume, DEFAULT_SETTINGS.effectsVolume);
+  assert.equal(settings.menuVolume, 1);
   assert.equal(settings.showStats, true);
   assert.equal('extra' in settings, false);
 });
 
 test('garbage input gives the defaults', () => {
   for (const junk of [null, undefined, 3, 'x', []]) assert.deepEqual(sanitizeSettings(junk), { ...DEFAULT_SETTINGS });
+});
+
+test('menu sounds can be switched off, and settings saved before they existed get them', () => {
+  assert.equal(sanitizeSettings({ menuVolume: 0 }).menuVolume, 0);
+  assert.equal(sanitizeSettings({ masterVolume: 0.5 }).menuVolume, DEFAULT_SETTINGS.menuVolume);
 });
 
 test('settings round-trip through storage', () => {

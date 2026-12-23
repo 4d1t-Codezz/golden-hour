@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { contrast } from './contrast.js';
+import { cellOf, paintedTexture, texturePatch } from './signAtlas.js';
 
 /**
  * Every sign in the city, painted into one small atlas. The trades and places are generic words on
  * purpose: no sign may carry the name or mark of a real company.
  */
-const WIDTH = 1024;
-const HEIGHT = 512;
+const SIZE = [1024, 512];
 
 /**
  * Letters fixed straight on the shop front: the wall shows between them. Half are pale, for dark
@@ -43,22 +43,6 @@ const FASCIA = { width: 256, height: 48, columns: 4, top: 0 };
 const PYLON = { width: 128, height: 128, columns: 8, top: 288 };
 const BILLBOARD = { width: 256, height: 80, columns: 4, top: 420 };
 
-function cell({ width, height, columns, top }, index) {
-  return { x: (index % columns) * width, y: top + Math.floor(index / columns) * height, width, height };
-}
-
-/** Where a sign sits in the texture. Inset by a texel so neighbours never bleed in. */
-function texturePatch(layout, index) {
-  const { x, y, width, height } = cell(layout, index);
-  return {
-    aspect: width / height,
-    left: (x + 1) / WIDTH,
-    right: (x + width - 1) / WIDTH,
-    bottom: 1 - (y + height - 1) / HEIGHT,
-    top: 1 - (y + 1) / HEIGHT,
-  };
-}
-
 /** Share of the light that a painted sign gives back by day, next to the colour in the atlas. */
 export const SIGN_ALBEDO = 0.62;
 /** Letters can be read from the road when they stand this far apart from what is behind them. */
@@ -68,7 +52,7 @@ const daylight = (colour) => new THREE.Color(colour).multiplyScalar(SIGN_ALBEDO)
 /** Signs with the colours they show by day: `ink` of the letters, `ground` of the board they bring along, if any. */
 const patches = (layout, list, coloursOf) => Object.freeze(list.map((entry, index) => {
   const { ink, ground } = coloursOf(entry);
-  return Object.freeze({ ...texturePatch(layout, index), ink: daylight(ink), ground: ground && daylight(ground) });
+  return Object.freeze({ ...texturePatch(SIZE, layout, index), ink: daylight(ink), ground: ground && daylight(ground) });
 }));
 export const FASCIA_SIGNS = patches(FASCIA, FASCIAS, ([, ink]) => ({ ink }));
 export const PYLON_SIGNS = patches(PYLON, PYLONS, ([, ground, ink]) => ({ ground, ink }));
@@ -92,44 +76,31 @@ export const SHOP_SIGNS = Object.freeze(FASCIA_SIGNS.filter((sign) => !HOTEL_SIG
 export const SIGN_WORDS = Object.freeze([...FASCIAS.map(([text]) => text), ...PYLONS.flatMap(([lines]) => lines), ...BILLBOARDS.flatMap(([a, b]) => [a, b])]);
 
 export function createSignTexture() {
-  if (typeof document === 'undefined') {
-    const blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
-    blank.needsUpdate = true;
-    return blank;
-  }
-  const canvas = document.createElement('canvas');
-  canvas.width = WIDTH;
-  canvas.height = HEIGHT;
-  const g = canvas.getContext('2d');
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  const write = (text, x, y, width, size, colour, style) => {
-    g.font = `${style} ${size}px "Helvetica Neue", Arial, sans-serif`;
-    g.fillStyle = colour;
-    g.fillText(text, x, y, width);
-  };
-  for (const [index, [text, colour, style]] of FASCIAS.entries()) {
-    const { x, y, width, height } = cell(FASCIA, index);
-    write(text, x + width / 2, y + height / 2 + 1, width - 12, 38, colour, style);
-  }
-  for (const [index, [[name, detail], background, colour]] of PYLONS.entries()) {
-    const { x, y, width, height } = cell(PYLON, index);
-    g.fillStyle = background;
-    g.fillRect(x, y, width, height);
-    g.fillStyle = '#16181a';
-    g.fillRect(x, y + 84, width, 44);
-    write(name, x + width / 2, y + 44, width - 14, 46, colour, '900');
-    write(detail, x + width / 2, y + 107, width - 14, 24, '#ffb03a', '700');
-  }
-  for (const [index, [headline, detail, background, colour]] of BILLBOARDS.entries()) {
-    const { x, y, width, height } = cell(BILLBOARD, index);
-    g.fillStyle = background;
-    g.fillRect(x, y, width, height);
-    write(headline, x + width / 2, y + 32, width - 16, 34, colour, '900');
-    write(detail, x + width / 2, y + 62, width - 24, 15, colour, '600');
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return texture;
+  return paintedTexture(SIZE, (g) => {
+    const write = (text, x, y, width, size, colour, style) => {
+      g.font = `${style} ${size}px "Helvetica Neue", Arial, sans-serif`;
+      g.fillStyle = colour;
+      g.fillText(text, x, y, width);
+    };
+    for (const [index, [text, colour, style]] of FASCIAS.entries()) {
+      const { x, y, width, height } = cellOf(FASCIA, index);
+      write(text, x + width / 2, y + height / 2 + 1, width - 12, 38, colour, style);
+    }
+    for (const [index, [[name, detail], background, colour]] of PYLONS.entries()) {
+      const { x, y, width, height } = cellOf(PYLON, index);
+      g.fillStyle = background;
+      g.fillRect(x, y, width, height);
+      g.fillStyle = '#16181a';
+      g.fillRect(x, y + 84, width, 44);
+      write(name, x + width / 2, y + 44, width - 14, 46, colour, '900');
+      write(detail, x + width / 2, y + 107, width - 14, 24, '#ffb03a', '700');
+    }
+    for (const [index, [headline, detail, background, colour]] of BILLBOARDS.entries()) {
+      const { x, y, width, height } = cellOf(BILLBOARD, index);
+      g.fillStyle = background;
+      g.fillRect(x, y, width, height);
+      write(headline, x + width / 2, y + 32, width - 16, 34, colour, '900');
+      write(detail, x + width / 2, y + 62, width - 24, 15, colour, '600');
+    }
+  });
 }

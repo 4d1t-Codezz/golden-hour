@@ -73,6 +73,13 @@ export function createMusicPlayer({
     toggle: () => selected && source(selected).send('toggle'),
     next: () => selected && source(selected).send('next'),
     previous: () => selected && source(selected).send('previous'),
+    /** Moves to a place in the song, in seconds. */
+    seek(seconds) {
+      if (state.status !== 'ready') return;
+      const position = Math.min(state.duration, Math.max(0, seconds));
+      publish({ ...state, position, at: now() }); // The app's own answer takes a moment.
+      source(selected).send('seek', position);
+    },
     setVolume: (volume) => selected && source(selected).send('volume', Math.min(1, Math.max(0, volume))),
   };
 }

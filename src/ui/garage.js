@@ -1,11 +1,11 @@
-// Livery editor panel. Every edit is applied live through onChange (the car repaints at once);
-// Save persists to localStorage, Revert returns to the last saved livery.
+// Car and livery editor panel. Every edit is applied through onChange (the car repaints at once) and
+// saved; Undo returns to the livery the car had when the garage was opened.
 import { FINISHES, LIVERY_PRESETS, MAX_NUMBER_LENGTH, STRIPE_STYLES, factoryLivery, sanitizeLivery, sanitizeNumber } from '../game/livery.js';
 import { CAR_SPECS } from '../game/carSpecs.js';
 import { carFigures } from './format.js';
 import { CAR_MODELS, DEFAULT_CAR, carModelOrDefault } from '../world/carModels.js';
 import { loadLivery, randomLivery, saveLivery } from './liveryStore.js';
-import { button, colorField, el, row, segmented, slider } from './widgets.js';
+import { button, cards, colorField, el, group, row, segmented, slider, stackedRow } from './widgets.js';
 
 const PAINT_SWATCHES = [
   '#f1f0ea',
@@ -26,21 +26,9 @@ const DETAIL_SWATCHES = ['#111214', '#65666a', '#c9cacc', '#f1f0ea', '#a3823f', 
 const capitalise = (word) => word[0].toUpperCase() + word.slice(1);
 const percent = (value) => `${Math.round(value * 100)}%`;
 
-function presetCard(preset, onPick) {
-  const { paint, accent, stripes, stripeColor } = preset.livery;
-  return el(
-    'button',
-    { type: 'button', class: 'ui-preset', 'data-preset': preset.id, onclick: () => onPick(preset) },
-    el(
-      'span',
-      {
-        class: 'ui-preset-chip',
-        style: `--paint:${paint};--accent:${accent};--stripe:${stripes === 'none' ? 'transparent' : stripeColor}`,
-      },
-      el('i'),
-    ),
-    el('span', { class: 'ui-preset-name', text: preset.name }),
-  );
+function presetCard({ id, name, livery: { paint, accent, stripes, stripeColor } }) {
+  const chip = `--paint:${paint};--accent:${accent};--stripe:${stripes === 'none' ? 'transparent' : stripeColor}`;
+  return { value: id, content: [el('span', { class: 'ui-preset-chip', style: chip }, el('i')), el('span', { text: name })] };
 }
 
 export function createGaragePanel({ storage, onChange, onModel, onToast }) {
@@ -48,35 +36,40 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
   try {
     model = carModelOrDefault(storage?.getItem('drive.model'));
   } catch {}
-  const selector = el('select', {class:'ui-select ui-model-select', 'aria-label':'Car'});
-  for (const [value, { label }] of Object.entries(CAR_MODELS)) selector.append(el('option', { value, text: label }));
-  selector.value = model;
-  const figures = el('p', { class: 'ui-car-figures', text: carFigures(CAR_SPECS[model]) });
-  // Paint not saved yet, so that looking at another car does not wash it off.
-  const unsaved = {};
-  selector.addEventListener('change', () => {
-    unsaved[model] = livery;
-    model = selector.value;
-    figures.textContent = carFigures(CAR_SPECS[model]);
-    onModel(model);
-    saved = loadLivery(storage, model);
-    replace(unsaved[model] ?? saved);
-    try { storage?.setItem('drive.model',model); }
-    catch { onToast?.('Car selected for this session'); }
-  });
-  let saved = loadLivery(storage, model);
-  let livery = { ...saved };
+  let livery = loadLivery(storage, model);
+  /** By car, the livery it had when the garage was opened. */
+  let before = { [model]: livery };
+  /** By car, what was changed since the game started: it lasts even where nothing can be saved. */
+  const edited = {};
+  let storageFailed = false;
 
-  const status = el('span', { class: 'ui-garage-status' });
-  const presets = el(
-    'div',
-    { class: 'ui-presets' },
-    LIVERY_PRESETS.map((preset) => presetCard(preset, (picked) => replace(picked.livery))),
-  );
+  const figures = el('p', { class: 'ui-car-figures', role: 'status' });
+  const cars = cards(Object.entries(CAR_MODELS).map(([value, { label }]) => ({ value, content: label })), chooseCar, 'Car');
+  const presets = cards(LIVERY_PRESETS.map(presetCard), (id) => replace(LIVERY_PRESETS.find((preset) => preset.id === id).livery), 'Ready-made liveries');
+
+  async function chooseCar(next) {
+    if (next === model) return;
+    model = next;
+    cars.set(model);
+    figures.textContent = 'Loading…';
+    const shown = onModel(model);
+    livery = edited[model] ?? loadLivery(storage, model);
+    before[model] ??= livery;
+    show(livery);
+    try {
+      storage?.setItem('drive.model', model);
+    } catch {
+      warnNotSaved();
+    }
+    await shown;
+    if (model === next) figures.textContent = carFigures(CAR_SPECS[model]);
+  }
 
   const edit = (key) => (value) => {
     livery = sanitizeLivery({ ...livery, [key]: value });
-    changed();
+    showState();
+    onChange(livery);
+    save();
   };
 
   const number = el('input', {
@@ -102,7 +95,7 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
       edit('finish'),
       'Finish',
     ),
-    flake: slider({ min: 0, max: 1, step: 0.01, value: livery.flake, format: percent, onInput: edit('flake'), label: 'Metallic flake' }),
+    flake: slider({ min: 0, max: 1, step: 0.01, stride: 0.05, value: livery.flake, format: percent, onInput: edit('flake'), label: 'Metallic flake' }),
     accent: colorField(PAINT_SWATCHES, livery.accent, edit('accent'), 'Accent'),
     stripes: segmented(
       STRIPE_STYLES.map((value) => ({ value, label: capitalise(value) })),
@@ -119,6 +112,7 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
       min: 0,
       max: 1,
       step: 0.01,
+      stride: 0.05,
       value: livery.windowTint,
       format: percent,
       onInput: edit('windowTint'),
@@ -126,87 +120,74 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
     }),
   };
 
-  const group = (title, ...rows) => el('div', { class: 'ui-group' }, el('h3', { class: 'ui-group-title', text: title }), ...rows);
-  const stacked = (label, control) =>
-    el('div', { class: 'ui-row is-stacked' }, el('div', { class: 'ui-row-label' }, el('span', { text: label })), control);
-
-  const body = el(
+  const undoButton = button('Undo', () => {
+    if (isChanged()) replace(before[model]);
+  });
+  const element = el(
     'div',
-    { class: 'ui-garage-body' },
-    group('Car', selector, figures),
-    group('Presets', presets),
+    { class: 'ui-garage' },
+    group('Car', cars.element, figures),
     group(
-      'Paint',
-      stacked('Body colour', controls.paint.element),
-      stacked('Finish', controls.finish.element),
-      row('Metallic flake', controls.flake.element),
-      stacked('Accent', controls.accent.element),
+      'Livery',
+      presets.element,
+      el('div', { class: 'ui-actions' }, button('Surprise me', () => replace(randomLivery())), button('Factory', () => replace(factoryLivery(model))), undoButton),
     ),
     group(
-      'Graphics',
-      stacked('Stripes', controls.stripes.element),
-      stacked('Stripe colour', controls.stripeColor.element),
+      'Paint',
+      stackedRow('Body', controls.paint.element),
+      stackedRow('Finish', controls.finish.element),
+      row('Metallic flake', controls.flake.element),
+      stackedRow('Accent', controls.accent.element),
+    ),
+    group(
+      'Stripes and number',
+      stackedRow('Stripes', controls.stripes.element),
+      stackedRow('Stripe colour', controls.stripeColor.element),
       row('Race number', number, 'Up to 3 letters or digits'),
-      stacked('Number colour', controls.numberColor.element),
+      stackedRow('Number colour', controls.numberColor.element),
     ),
     group(
       'Details',
-      stacked('Wheels', controls.wheelColor.element),
-      stacked('Brake calipers', controls.caliperColor.element),
+      stackedRow('Wheels', controls.wheelColor.element),
+      stackedRow('Brake calipers', controls.caliperColor.element),
       row('Window tint', controls.windowTint.element),
     ),
   );
 
-  const actions = el(
-    'div',
-    { class: 'ui-garage-actions' },
-    button('Randomize', () => replace(randomLivery())),
-    button('Factory', () => replace(factoryLivery(model))),
-    button('Revert', () => {
-      replace(saved);
-      onToast?.('Livery reverted');
-    }),
-    button('Save', save, { variant: 'is-primary' }),
-  );
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const isChanged = () => !same(livery, before[model]);
 
-  const element = el('div', { class: 'ui-garage' }, body, el('div', { class: 'ui-garage-foot' }, status, actions));
-
-  function isDirty() {
-    return JSON.stringify(livery) !== JSON.stringify(saved);
+  function warnNotSaved() {
+    if (!storageFailed) onToast?.('Your browser does not let the game save. Changes last until you close it.');
+    storageFailed = true;
   }
 
-  function paintStatus() {
-    const dirty = isDirty();
-    status.textContent = dirty ? 'Unsaved changes' : 'Saved';
-    status.classList.toggle('is-dirty', dirty);
-    for (const card of presets.children) {
-      const preset = LIVERY_PRESETS.find((candidate) => candidate.id === card.dataset.preset);
-      card.classList.toggle('is-on', JSON.stringify(sanitizeLivery(preset.livery)) === JSON.stringify(livery));
-    }
+  function showState() {
+    // Not disabled: the control with the focus must not vanish from under it.
+    undoButton.setAttribute('aria-disabled', String(!isChanged()));
+    presets.set(LIVERY_PRESETS.find((preset) => same(sanitizeLivery(preset.livery), livery))?.id);
   }
 
-  function changed() {
-    paintStatus();
+  function save() {
+    edited[model] = livery;
+    if (!saveLivery(storage, livery, model)) warnNotSaved();
+  }
+
+  function show(next) {
+    livery = next;
+    for (const [key, control] of Object.entries(controls)) control.set(livery[key]);
+    showState();
     onChange(livery);
   }
 
   function replace(next) {
-    livery = sanitizeLivery(next);
-    for (const [key, control] of Object.entries(controls)) control.set(livery[key]);
-    changed();
+    show(sanitizeLivery(next));
+    save();
   }
 
-  function save() {
-    if (saveLivery(storage, livery, model)) {
-      saved = { ...livery };
-      onToast?.('Livery saved');
-    } else {
-      onToast?.('Could not save: browser storage is unavailable');
-    }
-    paintStatus();
-  }
-
-  paintStatus();
+  cars.set(model);
+  figures.textContent = carFigures(CAR_SPECS[model]);
+  showState();
   return {
     element,
     get model() {
@@ -215,10 +196,10 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
     get livery() {
       return livery;
     },
-    /** The livery to apply at start-up (the saved one). */
-    get saved() {
-      return saved;
+    /** The garage opens: from here on Undo leads back to how the cars look now. */
+    enter() {
+      before = { [model]: livery };
+      showState();
     },
-    isDirty,
   };
 }
