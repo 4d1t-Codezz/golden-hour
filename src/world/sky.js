@@ -171,7 +171,9 @@ float cumulusDensity(vec3 p, float footprint, bool withDetail) {
   float surface = top - h + 0.4 * heads * min(top * 1.5, 1.0);
   // The base is level but not a ceiling: it sags under the heads, and lifts and frays between them.
   float base = 0.05 - 0.09 * heads;
-  return smoothstep(0.0, 0.09, surface) * smoothstep(base, base + 0.06, h);
+  // Small clouds and rims are thin mist, not crumbs of solid white.
+  float thickness = mix(0.12, 1.0, smoothstep(0.0, 0.14, footprint));
+  return thickness * smoothstep(0.0, 0.09, surface) * smoothstep(base, base + 0.06, h);
 }
 
 // Henyey-Greenstein scaled so an isotropic medium gives 1.
