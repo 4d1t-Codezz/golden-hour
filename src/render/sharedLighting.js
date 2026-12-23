@@ -421,7 +421,10 @@ vec3 applyFog(vec3 color, vec3 worldPos) {
   return mix(color, air, fogAmount(cameraPosition, worldPos));
 }
 
-// The player's dipped beams, 0..1, at a point in the car's own frame. The near field stays dim so
+// What a pair of dipped beams throws on the road at their brightest, as irradiance over pi.
+const vec3 DIPPED_BEAM = vec3(1.6, 1.72, 1.86);
+
+// A car's dipped beams, 0..1, at a point in the car's own frame. The near field stays dim so
 // the pavement in front of the bumper does not wash out.
 float headlightBeam(vec3 local) {
   if (local.z < 1.0 || local.z > 110.0) return 0.0;
