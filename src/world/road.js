@@ -190,8 +190,8 @@ void main() {
   float dash = stripe(dashPhase, 1.53, 1.53, pixel.y);
   if (concrete) {
     // White on pale concrete is hard to see, so its stripes stand on a black band.
-    float backing = stripe(line, 0.0, 0.125, pixel.x) * stripe(dashPhase, 1.9, 1.95, pixel.y) * insideLanes;
-    p.albedo = mix(p.albedo, vec3(0.038), 0.72 * backing * (0.8 + 0.8 * p.cloud));
+    float backing = stripe(line, 0.0, 0.14, pixel.x) * stripe(dashPhase, 1.9, 1.95, pixel.y) * insideLanes;
+    p.albedo = mix(p.albedo, vec3(0.038), backing * (0.85 + 0.3 * p.cloud));
   }
   float paint = stripe(line, 0.0, 0.078, pixel.x) * dash * insideLanes;
   float edgeLine = stripe(absAcross, EDGE_LINE, 0.08, pixel.x);

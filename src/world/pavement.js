@@ -128,7 +128,9 @@ Pavement layPavement(vec2 world, vec2 road, vec2 pixel, bool concrete, float tra
     float cut = max(stripe(toSlabJoint, 0.0, 0.011, pixel.y), stripe(boundary, 0.0, 0.013, pixel.x));
     float grime = max(gaussian(toSlabJoint / 0.16) * slabFade, gaussian(boundary / 0.09) * (1.0 - smoothstep(0.06, 0.3, pixel.x)));
     p.joints = min(1.0, max(max(cut + 0.3 * grime, 0.8 * tar), sealed));
-    p.albedo = vec3(0.164, 0.163, 0.158) * tone * (1.0 + 0.95 * p.stone) * (1.0 - 0.15 * p.tracks - 0.5 * oil);
+    // Rubber and oil take the brightness of bare concrete wherever wheels and engines pass.
+    vec3 bare = mix(vec3(0.216, 0.209, 0.196), vec3(0.164, 0.163, 0.158), min(p.tracks + oil, 1.0));
+    p.albedo = bare * tone * (1.0 + 0.95 * p.stone) * (1.0 - 0.15 * p.tracks - 0.5 * oil);
     p.albedo = mix(p.albedo, vec3(0.07, 0.07, 0.071) * (1.0 + 1.1 * p.stone), repaired * 0.85) * (1.0 - 0.78 * p.joints);
     p.roughness = 0.88 - 0.1 * p.tracks;
     // Grooves cut along the lanes to drain them. The pattern leaves before it could shimmer.
