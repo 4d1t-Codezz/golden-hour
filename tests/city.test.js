@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { layLot, lotRecords } from '../src/world/cityLots.js';
-import { raiseBuilding } from '../src/world/cityMassing.js';
+import { buildingRecords, raiseBuilding } from '../src/world/cityMassing.js';
 import { kerbAt, planCity } from '../src/world/cityPlan.js';
 import { SIGN_WORDS } from '../src/world/citySigns.js';
 import { FacadeGeometry, signedArea } from '../src/world/facadeGeometry.js';
@@ -32,7 +32,8 @@ function assertFacesOutward(geometry, name) {
 function raised(site) {
   const geometry = new FacadeGeometry(64);
   const records = new FacadeRecords();
-  const top = raiseBuilding(site, { geometry, add: (options) => records.add(options) });
+  const add = (options) => records.add(options);
+  const top = raiseBuilding(site, { geometry, add, shared: buildingRecords(add) });
   return { geometry, records, top };
 }
 
@@ -45,18 +46,30 @@ test('every building stands clear of the freeway and the streets beside it', () 
   }
 });
 
-test('new plots fill gaps on both sides without touching a surveyed building, a bridge or a ramp', () => {
+test('new plots fill gaps on both sides without touching another building, a bridge or a ramp', () => {
   assert.ok(plan.lots.filter(({ side }) => side < 0).length > 150);
   assert.ok(plan.lots.filter(({ side }) => side > 0).length > 100);
-  const surveyed = plan.sites.slice(0, plan.sites.length - plan.lots.filter(({ depth }) => depth).length);
   for (const lot of plan.lots) {
     const at = track.lanePose(lot.station, lot.side * (lot.kerb + (lot.set + lot.depth) / 2));
     const plot = rectangle([at.x, at.z], lot.along, lot.width, lot.set + lot.depth);
     for (const crossing of crossings) assert.ok(Math.abs(crossing - lot.station) > lot.width / 2 + 15);
-    for (const { ring } of surveyed) {
-      if (Math.hypot(ring[0][0] - at.x, ring[0][1] - at.z) < 250) assert.ok(!overlap(plot, ring), `plot at ${lot.station}`);
+    for (const { ring, seed } of plan.sites) {
+      if (seed !== lot.seed && Math.hypot(ring[0][0] - at.x, ring[0][1] - at.z) < 250) assert.ok(!overlap(plot, ring), `plot at ${lot.station}`);
     }
     for (const [x, z] of ramps) assert.ok(Math.hypot(x - at.x, z - at.z) > 11);
+  }
+});
+
+test('high-rises line the freeway through downtown without touching each other or a street', () => {
+  const towers = plan.sites.filter(({ ring, height }) => {
+    const at = track.project(...ring[0]);
+    return height > 90 && at.distance < 450 && at.s > 12000 && at.s < 15400;
+  });
+  assert.ok(towers.length > 60, `${towers.length} towers`);
+  for (const [i, { ring }] of towers.entries()) for (const other of towers.slice(i + 1)) assert.ok(!overlap(ring, other.ring));
+  for (const { ring } of towers) for (const [x, z] of ring) {
+    const at = track.project(x, z);
+    if (at.distance < 125) assert.ok(crossings.every((station) => Math.abs(station - at.s) > 10), `tower in the street at ${at.s}`);
   }
 });
 
@@ -140,12 +153,23 @@ test('lots face up and records fit the vertex format', () => {
   const records = new FacadeRecords();
   const add = (options) => records.add(options);
   const shared = lotRecords(add);
-  for (const side of [-1, 1]) for (const lot of plan.lots.filter((lot) => lot.side === side).slice(0, 20)) layLot(lot, track, { geometry, add }, shared);
+  for (const side of [-1, 1]) for (const lot of plan.lots.filter((lot) => lot.side === side).slice(0, 20)) layLot(lot, track, { geometry, signs: geometry, add }, shared);
   assertFacesOutward(geometry, 'lot');
   assert.ok(geometry.quads > 200);
   assert.ok(records.values.every(Number.isFinite));
   assert.equal(records.values.length % (RECORD_TEXELS * 4), 0);
-  assert.ok(plan.sites.length * 9 < 65536, 'record numbers are 16 bit');
+});
+
+test('the whole city fits the record numbers and a modest triangle budget', () => {
+  const geometry = new FacadeGeometry(1 << 18);
+  const records = new FacadeRecords();
+  const add = (options) => records.add(options);
+  const shared = buildingRecords(add);
+  for (const site of plan.sites) raiseBuilding(site, { geometry, add, shared });
+  const lots = lotRecords(add);
+  for (const lot of plan.lots) layLot(lot, track, { geometry, signs: geometry, add }, lots);
+  assert.ok(records.count < 65536, `${records.count} records`);
+  assert.ok(geometry.quads < 450000, `${geometry.quads} quads`);
 });
 
 test('signs use everyday words only', () => {

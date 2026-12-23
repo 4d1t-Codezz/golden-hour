@@ -12,10 +12,13 @@ const PARKING_MODULE = 17.5;
 const LOT_Y = 0.08;
 const WALK_Y = 0.13;
 
+/** Paints as common as they are on the road: mostly white, silver, grey and black. */
 const CAR_PAINTS = [
-  [0.55, 0.55, 0.54], [0.5, 0.5, 0.5], [0.3, 0.31, 0.32], [0.16, 0.165, 0.17], [0.035, 0.036, 0.04],
-  [0.05, 0.05, 0.055], [0.13, 0.016, 0.015], [0.03, 0.055, 0.12], [0.22, 0.2, 0.165], [0.1, 0.105, 0.1],
+  [0.62, 0.62, 0.6], [0.6, 0.59, 0.55], [0.46, 0.47, 0.48], [0.4, 0.4, 0.4], [0.27, 0.28, 0.3], [0.14, 0.145, 0.155],
+  [0.03, 0.031, 0.035], [0.2, 0.025, 0.02], [0.03, 0.055, 0.12], [0.1, 0.13, 0.17], [0.3, 0.26, 0.19], [0.075, 0.09, 0.075],
 ];
+// Lamps on the lot light the cars from above; the city's own street glow is far weaker.
+const LOT_LIGHT = 0.42;
 
 /** Records every lot shares. */
 export function lotRecords(add) {
@@ -28,14 +31,17 @@ export function lotRecords(add) {
     lamp: add({ finish: FINISH.GLOW, wall: [1, 0.86, 0.66], scale: 5 }),
     pylon: add({ finish: FINISH.SIGN, wall: [0.3, 0.3, 0.3], scale: 1.6 }),
     billboard: add({ finish: FINISH.SIGN, wall: [0.3, 0.3, 0.3], scale: 0.85 }),
-    paints: CAR_PAINTS.map((wall) => add({ finish: FINISH.PLAIN, wall, surface: SURFACE.STUCCO, gloss: 0.8, soil: 0 })),
-    carGlass: add({ finish: FINISH.PLAIN, wall: [0.02, 0.022, 0.025], surface: SURFACE.STUCCO, gloss: 1, soil: 0 }),
+    paints: CAR_PAINTS.map((wall) => add({ finish: FINISH.PLAIN, wall, surface: SURFACE.STUCCO, gloss: 0.8, soil: 0, glow: LOT_LIGHT })),
+    carGlass: add({ finish: FINISH.PLAIN, wall: [0.02, 0.022, 0.025], surface: SURFACE.STUCCO, gloss: 1, soil: 0, glow: LOT_LIGHT }),
     tyres: add({ finish: FINISH.PLAIN, wall: [0.022, 0.022, 0.022], surface: SURFACE.STUCCO, soil: 0 }),
   };
 }
 
-/** Paves one plot and stands its cars and signs on it. */
-export function layLot(lot, track, { geometry, add }, shared) {
+/**
+ * Paves one plot and stands its cars on it, in `geometry`. Tall signs go into `signs`, since those
+ * show in the wet road as well.
+ */
+export function layLot(lot, track, { geometry, signs, add }, shared) {
   const random = sceneryRandom(lot.seed * 13 + 1);
   const { side, station, along, width, set, depth, kerb } = lot;
   // Local plan: u runs along the freeway, v away from it, both in metres from the kerb's middle.
@@ -72,15 +78,15 @@ export function layLot(lot, track, { geometry, add }, shared) {
     const v = 1.9 + Math.floor(row / 2) * module + (row % 2 ? module * 0.845 : module * 0.155);
     for (let stall = 0; stall < stalls; stall++) {
       // The rows behind the first two are hidden by them from the freeway.
-      if (!random.chance(row < 2 ? lot.cars : lot.cars * 0.3)) continue;
+      if (!random.chance(row < 2 ? lot.cars : lot.cars * 0.16)) continue;
       const u = -half + (stall + 0.5) * STALL_WIDTH + random.between(-0.12, 0.12);
       parkCar(geometry, at(u, v + random.between(-0.3, 0.3)), random.chance(0.5) ? away : away.map((c) => -c), random, shared);
     }
   }
   const lampRow = 1.9 + Math.floor(modules / 2) * module;
   for (let u = LOT_LAMP_SPACING / 2; u < width; u += LOT_LAMP_SPACING) raiseLotLamp(geometry, at(u - half, lampRow), along, shared);
-  if (lot.pylon) raisePylon(geometry, at((random.chance(0.5) ? -1 : 1) * (half - 5), 4), along, random, shared);
-  if (lot.billboard) raiseBillboard(geometry, at(random.between(-0.3, 0.3) * width, 6), along, side, random, shared);
+  if (lot.pylon) raisePylon(signs, at((random.chance(0.5) ? -1 : 1) * (half - 5), 4), along, random, shared);
+  if (lot.billboard) raiseBillboard(signs, at(random.between(-0.3, 0.3) * width, 6), along, side, random, shared);
 }
 
 /** Side views, metres: where the cabin starts and ends (share of the length, nose at .5) at its foot and its roof. */
