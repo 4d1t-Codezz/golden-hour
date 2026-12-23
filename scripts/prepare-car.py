@@ -111,7 +111,9 @@ def koenigsegg_brakes(p, low, high):
 #              the body comes down with their hubs
 #   turned     degrees the source's front wheels are steered to the car's right, to straighten them
 #   curved     the source is coarse: bend its edges into the curves its shading suggests
-#   seams      draw the joints between the panels as lines
+#   dark_glass drop what lies behind the windows: the game draws them opaque
+#   seams      close the joints between the panels with ribbons of this role: 'gap' draws them as lines,
+#              'paint' hides them
 #   seals      the windows are bare sheets of glass: lay a rubber seal over the gap around them
 #   lids       panel gaps to paint over because the chase camera sees them thinner than a pixel, which
 #              breaks them up into dashes: the (x, y) of both ends, mirrored to both sides
@@ -274,7 +276,7 @@ CARS = {
         'lathe': True,
         'turned': 20,
         'curved': True,
-        'seams': True,
+        'seams': 'gap',
         'roles': [
             (r'/object002_.*_692$', 'paint'),
             (r'/platebolts', None),
@@ -318,13 +320,30 @@ CARS = {
     },
 }
 # The M4 again, for traffic, where it is drawn many times over (src/world/fleet.js). Its windows are opaque.
+# The panels, the roof and the glass keep the source's own faces: simplified one by one, their shared
+# borders fray. Lines along the joints would break up into dashes, so these are filled with paint.
 CARS['bmw-m4-traffic'] = CARS['bmw-m4'] | {
     'without': {'INTERIOR', 'SEAT', 'lens', 'DISC'},
-    # The surrounds of the daytime lights shine too: the thin tubes alone do not show from a few metres.
-    'roles': [(r'^plate/', 'PLATE'), (r'/glsslight.*_717$', 'DRL'), *CARS['bmw-m4']['roles']],
-    'budget': {'paint': 9500, 'glass': 700, 'TYRE': 900, 'RIM': 1600, 'RIM_CENTRE': 100, 'CALIPER': 120,
-               'EXHAUST': 300, 'SATIN_BLACK': 900, 'GLOSS_BLACK': 1000, 'DARK_CHROME:strip': 100, 'BRAKE_LIGHT': 300,
-               'HEADLIGHT_HOUSING': 1200, 'BADGE': 200, 'PLATE': 120},
+    'dark_glass': True,
+    'curved': False,
+    'seams': 'paint',
+    'roles': [
+        (r'^plate/', 'PLATE'),
+        # Under the car, where no one looks.
+        (r'/(exhaust muffler|bottom)_', None),
+        # The inner wall of the pipes in black spares the soot (blacken_bores), which costs 2000 triangles.
+        (r'/exhausts_.*_717$', 'SATIN_BLACK:bore'),
+        (r'/exhausts_', 'DARK_CHROME:pipe'),
+        (r'/rooffin_|_door_.*_698$', 'GLOSS_BLACK:mirror'),
+        (r'/(grilles|fgrllpiece)', 'GLOSS_BLACK:grille'),
+        (r'/headlight_.*_70[78]$', 'GLOSS_BLACK:headlight'),
+        # The surrounds of the daytime lights shine too: the thin tubes alone do not show from a few metres.
+        (r'/glsslight.*_717$', 'DRL'),
+        *CARS['bmw-m4']['roles'],
+    ],
+    'budget': {'TYRE': 700, 'RIM': 1200, 'RIM_CENTRE': 60, 'CALIPER': 80, 'SATIN_BLACK:bore': 200, 'DARK_CHROME:pipe': 700,
+               'GLOSS_BLACK:mirror': 600, 'GLOSS_BLACK:grille': 1400, 'GLOSS_BLACK:headlight': 600,
+               'DARK_CHROME:strip': 100, 'BRAKE_LIGHT': 300, 'BADGE': 200, 'PLATE': 120},
 }
 
 
@@ -349,7 +368,7 @@ CARS['tesla-model-3-traffic'] = {
     'wheelbase': 2.93,
     'tyre': .334,
     'lathe': True,
-    'seams': True,
+    'seams': 'gap',
     'roles': [
         (r'/(licenseplate.*|white|wood|blacksuade|.*interior|interiorgray)$', None),
         (r'/carpaint$', model_3_body),
@@ -675,9 +694,9 @@ def seen_from_outside(polygons, tree, rays=64, spots=lambda polygon: [polygon.ce
     return seen
 
 
-def cull_hidden(parts):
+def cull_hidden(parts, see_through=SEE_THROUGH_ROLES):
     """Deletes faces nobody can see: engine internals, inner skins, duplicates."""
-    solid = [obj for role, obj in parts.items() if role not in WHEEL_ROLES | SEE_THROUGH_ROLES]
+    solid = [obj for role, obj in parts.items() if role not in WHEEL_ROLES | see_through]
     tree = surface_tree(solid)
     visible = [seen_from_outside(obj.data.polygons, tree) for obj in solid]
     for obj, seen in zip(solid, visible):
@@ -1079,7 +1098,7 @@ def main():
         fill_gaps(parts['gap'].data)
     if car.get('lathe'):
         lathe_tyres(parts['TYRE'])
-    cull_hidden(parts)
+    cull_hidden(parts, set() if car.get('dark_glass') else SEE_THROUGH_ROLES)
     if car.get('curved'):
         curve_edges([obj for role, obj in parts.items() if role not in {'TYRE', 'INTERIOR', 'SEAT', 'BADGE'}])
     for role, obj in parts.items():
@@ -1099,7 +1118,7 @@ def main():
         simplify(parts['INTERIOR'], car['budget'].get('INTERIOR'))
         trim_lining(parts)
     if car.get('seams'):
-        add_seams(parts, 'paint', 'gap')
+        add_seams(parts, 'paint', car['seams'])
         if 'accent' in parts:
             add_seams(parts, 'accent', 'accent_gap')
     if car.get('seals'):
