@@ -2,6 +2,9 @@
 //  - a harmonic bass exciter, so small laptop and phone speakers that cannot move air below
 //    ~200 Hz still convey the 25-150 Hz firing fundamentals through their harmonics (the ear
 //    restores a missing fundamental from its harmonic series);
+//  - dispersion: the chambers of a real silencer pass some frequencies on later than others, so an
+//    exhaust's harmonics do not all peak at once. The ear hears no difference in a steady note, but
+//    the peaks fall by 3 to 4 dB, and the mix can be that much louder before anything limits it;
 //  - the listening perspective of the current camera (mixModel.perspectiveMix): path gains,
 //    the body's low-pass on each path and the cabin boom.
 // Works in place on the exhaust and engine-bay blocks, so the worklet keeps its two outputs.
@@ -23,6 +26,9 @@ const FOLLOWER_SECONDS = 0.03;
 // Perspective changes glide over about this long, so a camera switch never clicks.
 const PERSPECTIVE_SECONDS = 0.08;
 const BOOM_HZ = 110;
+// Corners (Hz) of the all-pass stages that disperse the exhaust, across its strongest harmonics.
+const DISPERSION_HZ = [120, 300, 700, 1600];
+const DISPERSION_Q = 0.7;
 
 /** Rational tanh approximation, exact at 0 and within 2 % up to |x| = 3, clamped beyond. */
 function softSquare(x) {
@@ -43,6 +49,11 @@ export class EngineVoicing {
     this.harmonicsHigh.lowpass(HARMONICS_HIGH_HZ, 0.707, sampleRate);
     this.subTrim = new Biquad();
     this.subTrim.peaking(SUB_TRIM_HZ, 0.7, SUB_TRIM_DB, sampleRate);
+    this.dispersion = DISPERSION_HZ.map((frequency) => {
+      const stage = new Biquad();
+      stage.allpass(frequency, DISPERSION_Q, sampleRate);
+      return stage;
+    });
     this.follower = 0;
     this.followerCoefficient = 1 - Math.exp(-1 / (FOLLOWER_SECONDS * sampleRate));
 
@@ -98,6 +109,7 @@ export class EngineVoicing {
     this.glide(exhaust.length);
     const { exhaust: exhaustGain, bay: bayGain } = this.mix;
     const coefficient = this.followerCoefficient;
+    const [spreadA, spreadB, spreadC, spreadD] = this.dispersion;
     for (let i = 0; i < exhaust.length; i++) {
       let x = exhaust[i];
       // Bass exciter: square up the bass band at its own level (so the added harmonics scale
@@ -108,6 +120,7 @@ export class EngineVoicing {
       const level = this.follower + 1e-6;
       const harmonics = this.harmonicsHigh.process(this.harmonicsLow.process(softSquare((2.5 * low) / level) * level));
       x = this.subTrim.process(x + EXCITER_AMOUNT * harmonics);
+      x = spreadD.process(spreadC.process(spreadB.process(spreadA.process(x))));
       exhaust[i] = this.exhaustBody.process(this.exhaustBoom.process(x)) * exhaustGain;
     }
     if (!bay) return;

@@ -4,6 +4,9 @@
 // node. What differs from engine to engine is in engineLayouts.js; every function that depends
 // on it takes a layout and assumes the GT3 RS's flat-six without one.
 //
+// The functions that run inside the audio thread write their result into an object the caller keeps
+// (`out`), so that the synthesiser leaves no garbage to be collected in the middle of a block.
+//
 // The engines are four-strokes: one cycle is 720 degrees of crank rotation, so a cylinder fires
 // every other turn and N cylinders make a firing frequency of N / 2 times the crank's (order N / 2).
 
@@ -95,32 +98,30 @@ export function combustionLoad(rpm, load, layout) {
 
 // Blowdown cannot take longer than the cylinder needs to empty through a partly open valve,
 // however slowly the crank turns, so low-rpm pulses keep a sharp edge.
-const MAX_BLOWDOWN_ATTACK = 0.0011;
-const MAX_BLOWDOWN_DECAY = 0.0026;
+const MAX_BLOWDOWN_ATTACK = 0.00055;
+const MAX_BLOWDOWN_DECAY = 0.0011;
 
 /**
  * Blowdown pulse of one cylinder. The exhaust valve opens over a fixed crank angle, so the pulse
  * shortens as the revs rise; a fuller cylinder blows down harder and faster.
  */
-export function exhaustPulse(rpm, load, maxRpm, layout = DEFAULT_LAYOUT) {
+export function exhaustPulse(rpm, load, maxRpm, layout = DEFAULT_LAYOUT, out = {}) {
   const rpmFrac = rpmFraction(rpm, maxRpm, layout);
   const l = clamp01(load);
-  return {
-    attack: (0.00015 + Math.min(MAX_BLOWDOWN_ATTACK, crankSeconds(rpm, 16)) * (1.25 - 0.55 * l)) * layout.softness,
-    decay: 0.0004 + Math.min(MAX_BLOWDOWN_DECAY, crankSeconds(rpm, 34)) * (1.15 - 0.4 * l),
-    // A motored cylinder (no fuel) still pushes out compressed air, so the pulses never vanish.
-    amplitude: (0.12 + 0.88 * l ** 0.85) * (0.55 + 0.45 * rpmFrac),
-  };
+  out.attack = (0.00015 + Math.min(MAX_BLOWDOWN_ATTACK, crankSeconds(rpm, 16)) * (1.25 - 0.55 * l)) * layout.softness;
+  out.decay = 0.0004 + Math.min(MAX_BLOWDOWN_DECAY, crankSeconds(rpm, 34)) * (1.15 - 0.4 * l);
+  // A motored cylinder (no fuel) still pushes out compressed air, so the pulses never vanish.
+  out.amplitude = (0.12 + 0.88 * l ** 0.85) * (0.55 + 0.45 * rpmFrac);
+  return out;
 }
 
 /** Intake suction pulse: slower and softer than blowdown, and only as big as the throttle lets it be. */
-export function intakePulse(rpm, throttle, maxRpm, layout) {
+export function intakePulse(rpm, throttle, maxRpm, layout, out = {}) {
   const rpmFrac = rpmFraction(rpm, maxRpm, layout);
-  return {
-    attack: 0.0003 + crankSeconds(rpm, 30),
-    decay: 0.0006 + crankSeconds(rpm, 45),
-    amplitude: -(0.08 + 0.92 * clamp01(throttle) ** 1.3) * (0.35 + 0.65 * rpmFrac),
-  };
+  out.attack = 0.0003 + crankSeconds(rpm, 30);
+  out.decay = 0.0006 + crankSeconds(rpm, 45);
+  out.amplitude = -(0.08 + 0.92 * clamp01(throttle) ** 1.3) * (0.35 + 0.65 * rpmFrac);
+  return out;
 }
 
 /** Cycle-to-cycle combustion variation (relative standard deviation): the lumpy idle. */
@@ -128,9 +129,13 @@ export function combustionVariation(rpmFrac, load, { roughness } = DEFAULT_LAYOU
   return (0.03 + 0.28 * (1 - rpmFrac) ** 3 * (1 - 0.6 * clamp01(load))) * roughness;
 }
 
-/** Random delay spread (seconds) of each blowdown: timing scatter is largest at idle. */
-export function timingScatter(rpmFrac) {
-  return 0.00008 + 0.0004 * (1 - rpmFrac) ** 2;
+/**
+ * Random delay spread (seconds) of each blowdown. The camshaft opens the valve at a crank angle,
+ * so the spread is a fraction of a degree: any more and the upper harmonics drown in noise. Only
+ * the unsteady crank of an idle wanders further.
+ */
+export function timingScatter(rpm, rpmFrac) {
+  return crankSeconds(rpm, 0.1 + 1.1 * (1 - rpmFrac) ** 4);
 }
 
 /**
@@ -144,6 +149,27 @@ export function throttleReflection(throttle) {
 /** Low-pass corner of the muffler path in Hz: the sport exhaust's bypass flap opens with flow. */
 export function exhaustCutoff(rpmFrac, load, { muffler } = DEFAULT_LAYOUT) {
   return muffler.closed + muffler.opening * rpmFrac * (0.45 + 0.55 * clamp01(load));
+}
+
+// Where each of a layout's `levels` applies: up to the first revs (as a fraction from idle to the
+// redline) or load the lower one, from the second on the upper one.
+const COASTING_REVS = [0, 0.3];
+const PULLING_REVS = [0.55, 0.85];
+const CRUISING_LOAD = [0, 0.25];
+const PULLING_LOAD = [0.25, 0.8];
+const between = ([from, to], x) => clamp01((x - from) / (to - from));
+const mix = (a, b, t) => a + (b - a) * t;
+
+/**
+ * Output gain of an engine at these revs and load: evens out how loud the synthesis happens to come
+ * out, so that every car is as loud as the others in the same driving.
+ */
+export function outputGain(rpmFrac, load, { levels } = DEFAULT_LAYOUT) {
+  const revved = between(COASTING_REVS, rpmFrac);
+  const closed = mix(levels.idle, levels.coast, revved);
+  const cruising = mix(closed, levels.cruise, between(CRUISING_LOAD, load));
+  const open = mix(levels.pull, levels.redline, between(PULLING_REVS, rpmFrac));
+  return 10 ** (mix(cruising, open, between(PULLING_LOAD, load)) / 20);
 }
 
 // Share of the lift-off burst that lingers as a burble while the wheels spin the engine.
@@ -169,14 +195,18 @@ export function gearWhine(rpmFrac, load) {
 }
 
 /** Turbocharger whistle: pitch (Hz) and level, from how far the compressors have spun up (0..1). */
-export function turboWhistle(spool, load, { turbo } = DEFAULT_LAYOUT) {
+export function turboWhistle(spool, load, { turbo } = DEFAULT_LAYOUT, out = {}) {
   const [slow, fast] = turbo.whistle;
-  return { frequency: slow + (fast - slow) * spool, level: turbo.level * spool * spool * (0.35 + 0.65 * clamp01(load)) };
+  out.frequency = slow + (fast - slow) * spool;
+  out.level = turbo.level * spool * spool * (0.35 + 0.65 * clamp01(load));
+  return out;
 }
 
 /** Whine of the electric drive motors: geared to the wheels, so its pitch is the road speed. */
-export function motorWhine(speed, load, { motors } = DEFAULT_LAYOUT) {
-  return { frequency: motors.hzPerSpeed * speed, level: motors.level * smoothstep(1, 12, speed) * (0.3 + 0.7 * clamp01(load)) };
+export function motorWhine(speed, load, { motors } = DEFAULT_LAYOUT, out = {}) {
+  out.frequency = motors.hzPerSpeed * speed;
+  out.level = motors.level * smoothstep(1, 12, speed) * (0.3 + 0.7 * clamp01(load));
+  return out;
 }
 
 /** Small seeded PRNG (mulberry32), so the synthesis and impulse responses are repeatable. */

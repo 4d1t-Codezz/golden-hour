@@ -53,6 +53,23 @@ test('the exciter scales with its input, so quiet and loud engines are voiced al
   assert.ok(Math.abs(relative(at(0.02)) - relative(at(0.4))) < 1);
 });
 
+test('the exhaust is spread out in time, for headroom, without changing its spectrum', () => {
+  // The spike train of an engine whose harmonics all peak together, 100 Hz apart.
+  const spikes = (t) => {
+    let sum = 0;
+    for (let k = 3; k <= 30; k++) sum += 0.03 * Math.cos(2 * Math.PI * 100 * k * t);
+    return sum;
+  };
+  const { exhaust } = voice(new EngineVoicing(SAMPLE_RATE), 1, spikes);
+  const plain = exhaust.map((_, i) => spikes(i / SAMPLE_RATE));
+  const largest = exhaust.subarray(SAMPLE_RATE / 2).reduce((most, x) => Math.max(most, Math.abs(x)), 0);
+  assert.ok(largest < 0.7 * spikes(0), `peak ${largest.toFixed(2)} of ${spikes(0).toFixed(2)}`);
+  // Above the band the bass exciter adds to.
+  for (const frequency of [1500, 2000, 2500]) {
+    assert.ok(Math.abs(powerDb(exhaust, frequency) - powerDb(plain, frequency)) < 1, `${frequency} Hz`);
+  }
+});
+
 test('the onboard camera hears a darker, quieter exhaust and more of the engine bay', () => {
   const chase = perspectiveMix('chase');
   const hood = perspectiveMix('hood');

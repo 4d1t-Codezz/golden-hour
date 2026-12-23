@@ -9,6 +9,7 @@ import { createAudioStateTracker } from '../src/audio/audioState.js';
 import { ENGINE_LAYOUTS, engineLayout } from '../src/audio/engineLayouts.js';
 import { CAR_SPECS } from '../src/game/carSpecs.js';
 import { createVehicle, stepVehicle } from '../src/game/vehicle.js';
+import { loudness } from './loudness.js';
 
 const RATE = 48000;
 const BLOCK = 128;
@@ -87,6 +88,23 @@ test('the note of each engine is its firing order', () => {
   }
 });
 
+test('flat out, the engine is a stack of clear harmonics well up the scale, not a tone over hiss', () => {
+  for (const [id, spec] of Object.entries(CAR_SPECS)) {
+    const layout = engineLayout(spec.engine);
+    const rpm = spec.redline * 0.8;
+    const firing = (rpm / 120) * layout.banks.length;
+    const pull = render(layout, 1.4, { ...PULL, rpm, maxRpm: spec.maxRpm });
+    // Between two firing harmonics, a quarter of an order off every half order, there is only noise.
+    const quarterOrder = rpm / 240;
+    const clear = [];
+    for (let frequency = firing; frequency < 3000; frequency += firing) {
+      clear.push(levelAt(pull, frequency) - Math.max(levelAt(pull, frequency - quarterOrder), levelAt(pull, frequency + quarterOrder)));
+    }
+    const mean = clear.reduce((a, b) => a + b) / clear.length;
+    assert.ok(mean > 15, `${id}: harmonics ${mean.toFixed(0)} dB clear of the noise`);
+  }
+});
+
 test('a cross-plane V8 burbles where a flat-plane one blares', () => {
   const burble = (spec) => Math.max(orderLevel(spec, 1.5), orderLevel(spec, 2.5)) - orderLevel(spec, 4);
   assert.ok(burble(CAR_SPECS.c8) > burble(CAR_SPECS['720s']) + 8);
@@ -94,13 +112,27 @@ test('a cross-plane V8 burbles where a flat-plane one blares', () => {
   assert.ok(bankNote(CAR_SPECS['720s']) > bankNote(CAR_SPECS.c8) + 8);
 });
 
-test('every engine is about as loud flat out as the GT3 RS', () => {
-  const loudness = (spec) => rmsDb(render(engineLayout(spec.engine), 0.8, { ...PULL, rpm: spec.redline * 0.9, maxRpm: spec.maxRpm }));
-  const reference = loudness(CAR_SPECS.gt3);
+// How loud the engine plays into the mix (LUFS), whichever engine it is: a factor of about three
+// in perceived loudness from idling to flat out, so that driving harder is always heard.
+const DRIVING_STATES = {
+  idle: { lufs: -23.5, state: (spec) => ({ ...IDLE, rpm: spec.idleRpm }) },
+  coast: { lufs: -26, state: (spec) => ({ ...IDLE, rpm: spec.redline * 0.7, speed: 45 }) },
+  cruise: { lufs: -19, state: (spec) => ({ ...IDLE, rpm: spec.redline / 3, load: 0.25, throttle: 0.25, speed: 30, spool: 0.15 }) },
+  pull: { lufs: -14.5, state: (spec) => ({ ...PULL, rpm: spec.redline * 0.6, speed: 35, spool: 0.8 }) },
+  redline: { lufs: -13, state: (spec) => ({ ...PULL, rpm: spec.redline * 0.9, speed: 55, spool: 1 }) },
+};
+
+test('in the same driving, every engine is as loud as the others', () => {
+  const wrong = [];
   for (const [id, spec] of Object.entries(CAR_SPECS)) {
-    const difference = loudness(spec) - reference;
-    assert.ok(Math.abs(difference) < 3, `${id}: ${difference.toFixed(1)} dB`);
+    for (const [name, { lufs, state }] of Object.entries(DRIVING_STATES)) {
+      const signal = render(engineLayout(spec.engine), 1.6, { ...state(spec), maxRpm: spec.maxRpm });
+      const difference = loudness(signal, RATE * 0.6) - lufs;
+      if (Math.abs(difference) > 1) wrong.push(`${id} ${name} ${difference.toFixed(1)}`);
+    }
   }
+  // Within 1 LU of the target is within 2 LU of each other.
+  assert.deepEqual(wrong, []);
 });
 
 test('driven hard through the gears, no engine clips the mix, clicks or breaks', () => {
@@ -125,6 +157,43 @@ test('driven hard through the gears, no engine clips the mix, clicks or breaks',
     let jump = 0;
     for (let i = 1; i < out.length; i++) jump = Math.max(jump, Math.abs(out[i] - out[i - 1]));
     assert.ok(jump < 0.9, `${id}: largest sample step ${jump.toFixed(2)}`);
+  }
+});
+
+/** Share of the energy (dB) above a frequency, from the slope of the signal: 0 dB is white noise's. */
+const hissDb = (signal, from, to) => {
+  let slope = 0;
+  let level = 0;
+  for (let i = from + 1; i < to; i++) {
+    slope += (signal[i] - signal[i - 1]) ** 2;
+    level += signal[i] ** 2;
+  }
+  return 10 * Math.log10(slope / (2 * level));
+};
+
+test('afterfires are bangs from a pipe, not crackle from a loudspeaker', () => {
+  const layout = ENGINE_LAYOUTS.flatSix;
+  const coasting = { ...IDLE, rpm: 7000, maxRpm: 9500 };
+  const quiet = render(layout, 0.6, coasting);
+  const banged = render(layout, 0.6, coasting, (synth, t) => {
+    if (Math.abs(t - 0.4) < BLOCK / RATE / 2) synth.crack(1);
+  });
+  const [from, to] = [RATE * 0.4, RATE * 0.45];
+  assert.ok(peak(banged.subarray(from, to)) > 3 * peak(quiet.subarray(from, to)), 'it stands out');
+  assert.ok(hissDb(banged, from, to) < -14.5, `${hissDb(banged, from, to).toFixed(1)} dB of hiss`);
+});
+
+test('a cruising engine keeps its harmonics instead of humming one note', () => {
+  for (const [id, spec] of Object.entries(CAR_SPECS)) {
+    const layout = engineLayout(spec.engine);
+    const rpm = spec.redline / 3;
+    const cruise = render(layout, 1.2, { ...IDLE, rpm, maxRpm: spec.maxRpm, load: 0.25, throttle: 0.25 });
+    const order = rpm / 60;
+    const levels = [];
+    for (let k = 0.5; k * order < 1000; k += 0.5) levels.push(10 ** (levelAt(cruise, k * order) / 10));
+    const total = levels.reduce((a, b) => a + b);
+    const loudest = 10 * Math.log10(Math.max(...levels) / total);
+    assert.ok(loudest < -0.5, `${id}: one order holds all but ${loudest.toFixed(2)} dB`);
   }
 });
 

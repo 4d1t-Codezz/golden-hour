@@ -29,6 +29,7 @@ import {
   throttleReflection,
   exhaustCutoff,
   firingFrequency,
+  outputGain,
   gearWhine,
   turboWhistle,
   motorWhine,
@@ -53,21 +54,29 @@ const BURBLE_CHANCE = 0.3;
 const OVERRUN_POP_CHANCE = 0.05;
 const REFIRE_POP_CHANCE = 0.45;
 // Shock steepening: rasp drive per unit of flow (see the tailpipe stage in render()).
-const RASP_DRIVE = 60;
-const RASP_SATURATION = 0.4;
+const RASP_DRIVE = 90;
+const RASP_SATURATION = 0.7;
 // Afterfires are bangs: on the overrun they stand well above the quiet, motored engine.
-const POP_LEVEL = 2;
+const POP_LEVEL = 0.9;
 // Ignored pulse tails: below this envelope a pulse is retired.
 const ENVELOPE_FLOOR = 1e-3;
-// Output trims: set so a flat-out pull peaks near -6 dBFS before the master bus.
+// Balance of the exhaust and the intake; engineModel.outputGain() sets the level of the whole.
 const EXHAUST_TRIM = 0.42;
-const INTAKE_TRIM = 0.18;
+const INTAKE_TRIM = 0.25;
+// The level follows the pedal this quickly, too fast to hear and too slow to click.
+const GAIN_SECONDS = 0.03;
 // Blow-off: lifting off this far with the compressors spun up this much vents the boost.
 const BLOW_OFF_THROTTLE = 0.15;
 const BLOW_OFF_SPOOL = 0.35;
 const BLOW_OFF_SECONDS = 0.11;
 // The vented air chuffs back through the slowing compressor.
 const BLOW_OFF_FLUTTER_HZ = 27;
+
+// An engine without a turbocharger or motors has silent ones. Every layout then takes the same path
+// through render(): branches that only some engines reach made V8 discard its compiled code again
+// at every block, at five times the cost.
+const NO_TURBO = { whistle: [0, 0], level: 0, blowOff: 0 };
+const NO_MOTORS = { hzPerSpeed: 0, level: 0 };
 
 /** An oscillator phase that has advanced by less than one turn, back in 0..1. */
 const wrapPhase = (phase) => (phase >= 1 ? phase - 1 : phase);
@@ -122,6 +131,13 @@ export class Biquad {
     const alpha = Math.sin(w) / (2 * q);
     const c = Math.cos(w);
     this.set(alpha, 0, -alpha, 1 + alpha, -2 * c, 1 - alpha);
+  }
+
+  allpass(frequency, q, sampleRate) {
+    const w = (TAU * frequency) / sampleRate;
+    const alpha = Math.sin(w) / (2 * q);
+    const c = Math.cos(w);
+    this.set(1 - alpha, -2 * c, 1 + alpha, 1 + alpha, -2 * c, 1 - alpha);
   }
 
   process(x) {
@@ -201,7 +217,7 @@ class PulseBank {
 
 export class EngineSynth {
   constructor(sampleRate, layout = DEFAULT_LAYOUT, seed = 0x5eed) {
-    this.layout = layout;
+    this.layout = { ...layout, turbo: layout.turbo ?? NO_TURBO, motors: layout.motors ?? NO_MOTORS };
     this.slots = layout.banks.length;
     this.sampleRate = sampleRate;
     this.dt = 1 / sampleRate;
@@ -225,6 +241,8 @@ export class EngineSynth {
     this.limiterPeriod = 0;
     this.unburnt = 0;
     this.previousRadiated = 0;
+    this.gain = outputGain(0, 0, this.layout);
+    this.targetGain = this.gain;
 
     // Reflection losses: valves and walls absorb the highs of each round trip.
     this.portLoss = [0, 0];
@@ -236,6 +254,10 @@ export class EngineSynth {
     this.runnerPortLow = 0;
     this.turbulence = [0, 0];
     this.turbulenceCoefficient = onePole(3500, sampleRate);
+    // An afterfire's flame front roars rather than hisses: its noise is dull before the pipe...
+    this.popNoise = 0;
+    this.popNoiseCoefficient = onePole(2200, sampleRate);
+    // ...and what leaves straight from the tailpipe is duller still.
     this.popLow = 0;
     this.popCoefficient = onePole(3800, sampleRate);
 
@@ -258,9 +280,9 @@ export class EngineSynth {
     // The rasp band: a band-pass for the 1.5-4 kHz howl and a low-pass so its spiky source
     // cannot step the output from one sample to the next.
     this.raspBand = new Biquad();
-    this.raspBand.bandpass(layout.rasp.frequency, 1.2, sampleRate);
+    this.raspBand.bandpass(layout.rasp.frequency, 0.8, sampleRate);
     this.raspTop = new Biquad();
-    this.raspTop.lowpass(3500, 0.7, sampleRate);
+    this.raspTop.lowpass(6500, 0.7, sampleRate);
 
     // Valvetrain: two plate-like resonances rung by each valve seating.
     this.tickResonators = [
@@ -293,6 +315,10 @@ export class EngineSynth {
     this.blowOffBand = new Biquad();
     this.blowOffBand.bandpass(2300, 0.8, sampleRate);
 
+    // Results of engineModel.js's functions, reused so that rendering allocates nothing.
+    this.pulse = { attack: 0, decay: 0, amplitude: 0 };
+    this.whistle = { frequency: 0, level: 0 };
+    this.motor = { frequency: 0, level: 0 };
     this.state = { rpmFrac: 0, load: 0, throttle: 0, cut: 0, limiter: false, overrun: 0, maxRpm: 0 };
   }
 
@@ -306,7 +332,7 @@ export class EngineSynth {
     return (r() + r() + r() - 1.5) * 2;
   }
 
-  onExhaustEvent(event) {
+  onExhaustEvent(event, late) {
     const { rpmFrac, maxRpm, cut, limiter, overrun } = this.state;
     const { layout, rpm } = this;
     let ignition = 1 - cut;
@@ -327,11 +353,11 @@ export class EngineSynth {
     // their ports and fire weakly and irregularly.
     if (overrun > 0 && ignition > 0 && this.random() < overrun * BURBLE_CHANCE) load = Math.max(load, 0.1 + 0.3 * this.random());
     this.clatterImpulse(0.25 + 0.75 * load);
-    const pulse = exhaustPulse(rpm, load, maxRpm, layout);
+    const pulse = exhaustPulse(rpm, load, maxRpm, layout, this.pulse);
     const variation = 1 + this.gaussian() * combustionVariation(rpmFrac, load, layout);
     const amplitude = pulse.amplitude * cylinderBalance(event.slot, rpmFrac, layout) * Math.max(0.2, variation) * layout.bankLevel[event.bank];
     const travel = layout.primaries ? layout.primaries[event.slot] / EXHAUST_SOUND_SPEED : 0;
-    const delay = travel + Math.max(0, 0.0003 + this.gaussian() * timingScatter(rpmFrac));
+    const delay = travel + Math.max(0, 0.0003 + this.gaussian() * timingScatter(rpm, rpmFrac) - late);
     this.exhaustPulses.trigger(event.slot, amplitude, pulse.attack, pulse.decay, delay, this.sampleRate);
     this.exhaustBank[event.slot] = event.bank;
 
@@ -356,15 +382,20 @@ export class EngineSynth {
 
   triggerPop(amount) {
     const pop = this.popPulse;
-    if (pop.active[0] && pop.amplitude[0] > POP_LEVEL * amount * 1.4) return;
+    if (pop.active[0] && pop.amplitude[0] * this.targetGain > POP_LEVEL * amount * 1.4) return;
     // Short sharp cracks and longer bassy bangs.
-    const decay = 0.0006 + 0.0035 * this.random() ** 2;
-    pop.trigger(0, POP_LEVEL * amount * (0.7 + 0.5 * this.random()), 0.00012, decay, 0, this.sampleRate);
+    const decay = 0.0015 + 0.0065 * this.random() ** 2;
+    this.triggerAfterfire(amount * (0.7 + 0.5 * this.random()), 0.0004, decay);
   }
 
   /** The shift crack: always short and hard, so it reads as a crack rather than a bang. */
   triggerCrack(amount) {
-    this.popPulse.trigger(0, POP_LEVEL * Math.min(1.2, amount), 0.00008, 0.0011, 0, this.sampleRate);
+    this.triggerAfterfire(Math.min(1.2, amount), 0.00025, 0.0022);
+  }
+
+  /** A bang is as loud whether the engine around it is being turned up or down (outputGain). */
+  triggerAfterfire(amount, attack, decay) {
+    this.popPulse.trigger(0, (POP_LEVEL * amount) / this.targetGain, attack, decay, 0, this.sampleRate);
   }
 
   /** Queues a burst of block clatter. */
@@ -372,15 +403,16 @@ export class EngineSynth {
     this.clatterEnvelope += amount * (0.5 + 0.5 * this.random());
   }
 
-  onIntakeEvent(event) {
-    const pulse = intakePulse(this.rpm, this.state.throttle, this.state.maxRpm, this.layout);
-    this.intakePulses.trigger(event.slot, pulse.amplitude, pulse.attack, pulse.decay, 0, this.sampleRate);
+  onIntakeEvent(event, late) {
+    const pulse = intakePulse(this.rpm, this.state.throttle, this.state.maxRpm, this.layout, this.pulse);
+    this.intakePulses.trigger(event.slot, pulse.amplitude, pulse.attack, pulse.decay, -late, this.sampleRate);
   }
 
-  onEvent(event) {
-    if (event.type === EVENT_EXHAUST) this.onExhaustEvent(event);
+  /** `late`: seconds since the crank passed the event's exact angle, less than one sample. */
+  onEvent(event, late) {
+    if (event.type === EVENT_EXHAUST) this.onExhaustEvent(event, late);
     else if (event.type === EVENT_INTAKE) {
-      this.onIntakeEvent(event);
+      this.onIntakeEvent(event, late);
       // The injector clicks as it opens for the next charge; on the overrun the fuel is cut.
       if (combustionLoad(this.rpm, this.state.load, this.layout) > 0.02) this.clatterImpulse(0.35);
     } else {
@@ -389,27 +421,34 @@ export class EngineSynth {
     }
   }
 
-  /** Crank rotation by `degrees`, firing every event the crank passes. */
-  advanceCrank(degrees) {
+  /** Crank rotation over one sample, firing every event the crank passes. */
+  advanceCrank() {
     const events = this.events;
-    let theta = this.theta + degrees;
+    const degreesPerSecond = this.rpm * 6;
+    let theta = this.theta + degreesPerSecond * this.dt;
     if (theta >= 720) {
-      while (this.eventIndex < events.length) this.onEvent(events[this.eventIndex++]);
+      while (this.eventIndex < events.length) this.fire(theta, degreesPerSecond);
       theta -= 720;
       this.eventIndex = 0;
     }
-    while (this.eventIndex < events.length && events[this.eventIndex].angle <= theta) this.onEvent(events[this.eventIndex++]);
+    while (this.eventIndex < events.length && events[this.eventIndex].angle <= theta) this.fire(theta, degreesPerSecond);
     this.theta = theta;
   }
 
+  /** The next event, which the crank at `theta` has just passed. */
+  fire(theta, degreesPerSecond) {
+    const event = this.events[this.eventIndex++];
+    this.onEvent(event, (theta - event.angle) / degreesPerSecond);
+  }
+
   /** One sample of the turbochargers: the whistle, and the boost venting after a lift. */
-  turboSample({ frequency, level }, { blowOff }) {
-    this.whistlePhase = wrapPhase(this.whistlePhase + frequency * this.dt);
-    let sample = level * roughSine(this.whistlePhase);
+  turboSample() {
+    this.whistlePhase = wrapPhase(this.whistlePhase + this.whistle.frequency * this.dt);
+    let sample = this.whistle.level * roughSine(this.whistlePhase);
     if (this.blowOff > ENVELOPE_FLOOR) {
       this.blowOffPhase = wrapPhase(this.blowOffPhase + BLOW_OFF_FLUTTER_HZ * this.dt);
       const flutter = 1 - 1.4 * Math.abs(this.blowOffPhase - 0.5);
-      sample += this.blowOffBand.process((this.random() * 2 - 1) * this.blowOff * flutter) * blowOff;
+      sample += this.blowOffBand.process((this.random() * 2 - 1) * this.blowOff * flutter) * this.layout.turbo.blowOff;
       this.blowOff *= this.blowOffDecay;
     }
     return sample;
@@ -424,12 +463,11 @@ export class EngineSynth {
     const sr = this.sampleRate;
     const dt = this.dt;
     const { layout, slots } = this;
-    const { turbo, motors } = layout;
     const maxRpm = params.maxRpm;
     const targetRpm = Math.max(0, params.rpm);
     const state = this.state;
     state.maxRpm = maxRpm;
-    if (turbo && params.throttle < BLOW_OFF_THROTTLE && state.throttle >= BLOW_OFF_THROTTLE && params.spool > BLOW_OFF_SPOOL) {
+    if (params.throttle < BLOW_OFF_THROTTLE && state.throttle >= BLOW_OFF_THROTTLE && params.spool > BLOW_OFF_SPOOL) {
       this.blowOff = params.spool;
       this.blowOffPhase = 0;
     }
@@ -437,14 +475,15 @@ export class EngineSynth {
     state.throttle = params.throttle;
     state.cut = params.cut;
     state.limiter = params.limiter > 0.5;
-    state.overrun = Math.min(1, params.overrun * layout.overrun);
+    // Cylinders that burn their charge leave nothing to light in the pipes.
+    state.overrun = Math.min(1, params.overrun * layout.overrun) * (1 - params.load);
     state.rpmFrac = rpmFraction(targetRpm, maxRpm, layout);
     const rpmFrac = state.rpmFrac;
 
     const flowLoad = combustionLoad(targetRpm, params.load, layout) * (1 - params.cut);
     this.mufflerTone.lowpass(exhaustCutoff(rpmFrac, flowLoad, layout), 0.6, sr);
     const turbulenceDepth = (0.15 + 0.75 * flowLoad) * layout.turbulence;
-    const raspRoughness = 1.6 * layout.turbulence;
+    const raspRoughness = 0.35 * layout.turbulence;
     const throttleR = throttleReflection(params.throttle);
     const throttleTransmission = 1 - throttleR;
     const hissLevel = 0.012 * rpmFrac ** 1.5 * (0.3 + 0.7 * params.throttle);
@@ -459,10 +498,10 @@ export class EngineSynth {
     // speed, where the valve springs and oil film are working in their designed range.
     const clatterLevel = 0.36 * (1 - 0.65 * rpmFrac) * layout.mechanical;
     const tickLevel = 0.6 * layout.mechanical;
-    const exhaustTrim = EXHAUST_TRIM * layout.trim;
-    const intakeTrim = INTAKE_TRIM * layout.trim;
-    const whistle = turbo && turboWhistle(params.spool, params.load, layout);
-    const motor = motors && motorWhine(params.speed, params.load, layout);
+    this.targetGain = outputGain(rpmFrac, params.load, layout);
+    const gainStep = (this.targetGain - this.gain) * (1 - Math.exp((-exhaustOut.length * dt) / GAIN_SECONDS)) / exhaustOut.length;
+    turboWhistle(params.spool, params.load, layout, this.whistle);
+    const motor = motorWhine(params.speed, params.load, layout, this.motor);
     const [clatterA, clatterB, clatterC] = this.clatterModes;
 
     const [left, right] = this.headers;
@@ -476,7 +515,7 @@ export class EngineSynth {
 
     for (let i = 0; i < exhaustOut.length; i++) {
       this.rpm += (targetRpm - this.rpm) * rpmSmoothing;
-      this.advanceCrank(this.rpm * 6 * dt);
+      this.advanceCrank();
 
       // ---- Sources ----
       this.turbulence[0] += (random() * 2 - 1 - this.turbulence[0]) * this.turbulenceCoefficient;
@@ -487,14 +526,15 @@ export class EngineSynth {
       for (let s = 0; s < slots; s++) {
         if (pulses.active[s]) {
           const bank = this.exhaustBank[s];
-          const value = pulses.next(s, dt) * (1 + turbulenceDepth * 2.2 * this.turbulence[bank]);
+          const value = pulses.next(s, dt) * (1 + turbulenceDepth * 0.5 * this.turbulence[bank]);
           if (bank === 0) sourceLeft += value;
           else sourceRight += value;
         }
         if (intake.active[s]) suction += intake.next(s, dt);
       }
       let popValue = 0;
-      if (pop.active[0]) popValue = pop.next(0, dt) * (0.5 + 1.6 * (random() * 2 - 1));
+      this.popNoise += (random() * 2 - 1 - this.popNoise) * this.popNoiseCoefficient;
+      if (pop.active[0]) popValue = pop.next(0, dt) * (0.6 + 3 * this.popNoise);
 
       // ---- Exhaust waveguides ----
       const leftAtPort = left.backwardOut;
@@ -538,7 +578,8 @@ export class EngineSynth {
       this.popLow += (popValue - this.popLow) * this.popCoefficient;
       let exhaust = this.mufflerTone.process(this.mufflerBody.process(radiated));
       exhaust = this.tailRadiation.process(exhaust + rasp + 0.7 * this.popLow);
-      exhaustOut[i] = exhaust * exhaustTrim;
+      this.gain += gainStep;
+      exhaustOut[i] = exhaust * EXHAUST_TRIM * this.gain;
 
       if (!bayOut) continue;
 
@@ -550,7 +591,7 @@ export class EngineSynth {
       // Air volume velocity through the bore drives the airbox mouth.
       let induction = this.intakeTone.process(this.airboxBody.process(runnerAtThrottle * throttleTransmission));
       induction += this.hissBand.process((random() * 2 - 1) * hissLevel);
-      induction = this.intakeRadiation.process(induction) * intakeTrim;
+      induction = this.intakeRadiation.process(induction) * INTAKE_TRIM;
 
       // ---- Valvetrain and gearbox ----
       const impulse = this.tickImpulse;
@@ -572,12 +613,9 @@ export class EngineSynth {
         this.whinePhase = (this.whinePhase + whineIncrement) % 1;
         whine = whineLevel * (Math.sin(TAU * this.whinePhase) + whineHarmonic * Math.sin(2 * TAU * this.whinePhase));
       }
-      if (whistle) whine += this.turboSample(whistle, turbo);
-      if (motor) {
-        this.motorPhase = wrapPhase(this.motorPhase + motor.frequency * dt);
-        whine += motor.level * roughSine(this.motorPhase);
-      }
-      bayOut[i] = induction + ticks + clatter + whine;
+      this.motorPhase = wrapPhase(this.motorPhase + motor.frequency * dt);
+      whine += this.turboSample() + motor.level * roughSine(this.motorPhase);
+      bayOut[i] = (induction + ticks + clatter + whine) * this.gain;
     }
   }
 }
