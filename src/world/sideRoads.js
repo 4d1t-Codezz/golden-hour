@@ -84,14 +84,13 @@ void main() {
   addDebris(p, 1.0 - smoothstep(0.0, 1.1, edge));
   paintMarking(p, WHITE_PAINT, white);
   paintMarking(p, YELLOW_PAINT, yellow);
-  vec3 albedo = p.albedo * mix(1.0, 0.5, uWetness);
+  vec3 albedo = p.albedo * soakedTone(concrete, max(white, yellow), uWetness);
   vec3 n = normalize(vec3(-p.slope.x * 0.42, 1.0, -p.slope.y * 0.42));
   vec3 color = shadeDiffuse(albedo, n, vWorldPos, 0.93);
-  // A wet road mirrors the sky at grazing angles; there is no planar mirror out here.
+  // There is no planar mirror out here, so a wet road shows the plain sky.
   vec3 view = normalize(cameraPosition - vWorldPos);
-  float grazing = pow(1.0 - max(view.y, 0.0), 5.0);
-  vec3 sky = hazeColor(reflect(-view, vec3(0.0, 1.0, 0.0)));
-  color = mix(color, sky, grazing * mix(0.06, 0.5, uWetness));
+  float mirrored = 0.62 * envBRDF(mix(0.04, 0.02, uWetness), mix(p.roughness, 0.3, uWetness), max(view.y, 1e-3));
+  color = mix(color, analyticSkyReflection(reflect(-view, vec3(0.0, 1.0, 0.0))), mirrored);
   color += albedo * streetLight(vec3(vBeside.x, 0.0, along), vec3(0.0, 1.0, 0.0), vBeside.y);
   gl_FragColor = finalColor(applyFog(color, vWorldPos), TAG_WORLD);
 }`;
