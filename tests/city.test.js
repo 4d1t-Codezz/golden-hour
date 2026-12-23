@@ -309,6 +309,12 @@ test('letters stand out from whatever they are fixed to', () => {
   for (const { ink, ground } of [...PYLON_SIGNS, ...BILLBOARD_SIGNS]) assert.ok(contrast(ink, ground) >= 3, `${ink} on ${ground}`);
 });
 
+test('letters, cabinets and billboards keep to rows of their own in the atlas, by which the shader tells how each is lit', () => {
+  const rows = [FASCIA_SIGNS, PYLON_SIGNS, BILLBOARD_SIGNS].map((signs) => span(signs.flatMap(({ top, bottom }) => [1 - top, 1 - bottom])));
+  assert.ok(rows[0][1] <= rows[1][0], `${rows[0]} over ${rows[1]}`);
+  assert.ok(rows[1][1] <= rows[2][0], `${rows[1]} over ${rows[2]}`);
+});
+
 test('a wall of any colour can carry a sign, and pale and dark walls have a choice of them', () => {
   const random = sceneryRandom(4);
   for (let share = 0.03; share < 0.63; share += 0.02) {

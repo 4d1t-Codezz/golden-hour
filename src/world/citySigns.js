@@ -43,6 +43,37 @@ const FASCIA = { width: 256, height: 48, columns: 4, top: 0 };
 const PYLON = { width: 128, height: 128, columns: 8, top: 288 };
 const BILLBOARD = { width: 256, height: 80, columns: 4, top: 420 };
 
+const cellGlsl = ({ width, height, top }) => `fract((texel - vec2(0.0, ${top.toFixed(1)})) / vec2(${width.toFixed(1)}, ${height.toFixed(1)}))`;
+
+/**
+ * How signs are lit at night. Cabinets have their lamps inside: acrylic glows brightest in front of
+ * them, and where less light comes through, its colour is deeper. Billboards are lit from lamps
+ * along their foot. Loose letters are too thin to show any of this.
+ */
+export const SIGN_LIGHT_GLSL = /* glsl */ `
+// Light through acrylic of this colour; glow is one where the lamps behind it are at their mean.
+vec3 throughAcrylic(vec3 colour, float glow) {
+  return pow(colour, vec3(1.0 + 0.9 * max(1.0 - glow, 0.0))) * glow;
+}
+
+// uv: the place in the atlas; ink: what is painted there.
+vec3 signLight(vec2 uv, vec4 ink) {
+  vec2 texel = vec2(uv.x, 1.0 - uv.y) * vec2(${SIZE.map((side) => side.toFixed(1)).join(', ')});
+  if (texel.y < ${PYLON.top.toFixed(1)}) return ink.rgb * ink.a;
+  if (texel.y < ${BILLBOARD.top.toFixed(1)}) {
+    // Three upright tubes behind the face; none of them reaches quite into the edges.
+    vec2 at = ${cellGlsl(PYLON)};
+    float tube = (fract(at.x * 3.0) - 0.5) * 3.2;
+    vec2 edge = min(at, 1.0 - at);
+    float glow = (0.8 + 0.5 * exp(-tube * tube)) * (0.45 + 0.55 * smoothstep(0.0, 0.15, edge.x)) * (0.45 + 0.55 * smoothstep(0.0, 0.2, edge.y));
+    return throughAcrylic(ink.rgb, glow);
+  }
+  vec2 at = ${cellGlsl(BILLBOARD)};
+  vec2 fromLamp = vec2((fract(at.x * 3.0) - 0.5) * 1.07, 1.12 - at.y);
+  return ink.rgb * (0.4 + 1.5 * exp(-2.6 * dot(fromLamp, fromLamp)));
+}
+`;
+
 /** Share of the light that a painted sign gives back by day, next to the colour in the atlas. */
 export const SIGN_ALBEDO = 0.62;
 /** Letters can be read from the road when they stand this far apart from what is behind them. */
