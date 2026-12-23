@@ -94,8 +94,8 @@ const paintJob = (paint, overrides) => Object.freeze({ ...DEFAULT_LIVERY, paint,
 
 /** The colour each car is known for, in which it stands in the garage until it is repainted. */
 const FACTORY_LIVERIES = Object.freeze({
-  gt3: paintJob('#1e57c2', { finish: 'gloss', flake: 0.1, caliperColor: '#c9a227' }),
-  m4: paintJob('#0b5a45', { flake: 0.7, caliperColor: '#1e57c2' }),
+  gt3: paintJob('#17489b', { finish: 'gloss', flake: 0.1, caliperColor: '#c9a227' }),
+  m4: paintJob('#073f31', { flake: 0.5, caliperColor: '#1e57c2' }),
   svj: paintJob('#5fa51f', { finish: 'pearl', flake: 0.4, caliperColor: '#151515' }),
   '720s': paintJob('#e0600c', { flake: 0.6, caliperColor: '#151515' }),
   amgone: paintJob('#b4b9bd', { flake: 0.5, caliperColor: '#0f9e8e' }),
