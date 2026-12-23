@@ -4,7 +4,7 @@ import { createFreewayGround } from './freewayGround.js';
 import { buildFreewaySides } from './freewayStructures.js';
 import { buildSigns } from './highwaySigns.js';
 import { buildFlyovers, buildOverpass } from './overpasses.js';
-import { createRoadsideKit } from './roadsideKit.js';
+import { createRoadsideKit, showNearCells } from './roadsideKit.js';
 import { createRoadsideTrees, loadTreePictures } from './roadsideTrees.js';
 import { createHoustonBuildings } from './houstonBuildings.js';
 import { footprints } from './houstonFootprints.js';
@@ -94,6 +94,7 @@ export async function createHouston(renderer) {
     instanceCounts: () => ({ trunks: 0, cards: 0, plants: 0, visible: 0, scattered: 0 }),
   };
   const terrain = { extent: 8200, heightAt: (x, z) => track.project(x, z).height, surfaceGripAt: () => 1 };
+  const roadside = kit.finish();
   return {
     sky,
     track,
@@ -103,10 +104,12 @@ export async function createHouston(renderer) {
     vegetation: empty,
     tunnel,
     objects: [
-      sky.mesh, road.mesh, createSideRoads(track), createFreewayGround(track), kit.finish(), signs, finish(), lampHalos(lamps),
+      sky.mesh, road.mesh, createSideRoads(track), createFreewayGround(track), roadside, signs, finish(), lampHalos(lamps),
       ...(treePictures ? [createRoadsideTrees(track, crossings, treePictures, city.isBuilt)] : []), buildings,
     ],
     colliders: [],
     lamps,
+    /** Call once per frame, before drawing, with the camera's position. */
+    prepareView: (eye) => showNearCells(roadside, eye),
   };
 }

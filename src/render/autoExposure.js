@@ -2,7 +2,7 @@ import { inverseToneCurve } from './sharedLighting.js';
 
 /**
  * Metered eye adaptation on top of the hand-set exposure (base x section x tunnel). The post
- * chain renders a small luminance image of each frame; its readback is turned back into scene
+ * chain renders a small luminance image of each frame (exposureMeter.js), which is turned back into scene
  * luminance (undoing the tone curve and the exposure the frame was rendered with), so the meter
  * is open-loop: it measures the light in the scene, not its own previous correction, and cannot
  * oscillate. Compensation is deliberately partial: a forest under the canopy opens up enough to
@@ -10,7 +10,7 @@ import { inverseToneCurve } from './sharedLighting.js';
  * from washed-out cream without becoming as bright as daylight.
  */
 export const AUTO_EXPOSURE = Object.freeze({
-  // Size of the luminance image read back from the GPU.
+  // Size of the luminance image.
   meterWidth: 64,
   meterHeight: 36,
   // Display key (geometric mean scene luminance x hand-set exposure) the meter steers toward.
@@ -31,14 +31,16 @@ export const AUTO_EXPOSURE = Object.freeze({
   snapMetres: 40,
 });
 
-const LOG_EPSILON = 1e-5;
+export const LOG_EPSILON = 1e-5;
 
 // Centre-weighted metering, centred a little below the middle where the road and the car sit,
 // with a floor so the edges of the frame still count.
+export const METER_WEIGHT = Object.freeze({ center: [0.5, 0.42], spread: [0.32, 0.3], floor: 0.2 });
+
 function meterWeight(u, v) {
-  const du = (u - 0.5) / 0.32;
-  const dv = (v - 0.42) / 0.3;
-  return 0.2 + Math.exp(-(du * du + dv * dv));
+  const du = (u - METER_WEIGHT.center[0]) / METER_WEIGHT.spread[0];
+  const dv = (v - METER_WEIGHT.center[1]) / METER_WEIGHT.spread[1];
+  return METER_WEIGHT.floor + Math.exp(-(du * du + dv * dv));
 }
 
 /**
@@ -84,7 +86,7 @@ export function autoExposureMultiplier(sceneKey, biasExposure) {
 }
 
 /**
- * Smoothed adaptation state. measure() takes readbacks (tagged with the epoch current when they
+ * Smoothed adaptation state. measure() and measureKey() take readings (tagged with the epoch current when they
  * were requested); update() advances the eye once per frame and returns the multiplier.
  */
 export function createAutoExposure() {
@@ -98,8 +100,10 @@ export function createAutoExposure() {
       return sceneKey;
     },
     measure(pixels, width, height, exposureUsed, epoch) {
-      if (epoch !== state.epoch) return;
-      sceneKey = meterSceneKey(pixels, width, height, exposureUsed);
+      state.measureKey(meterSceneKey(pixels, width, height, exposureUsed), epoch);
+    },
+    measureKey(key, epoch) {
+      if (epoch === state.epoch) sceneKey = key;
     },
     update(dt, position, biasExposure) {
       if (lastPosition) {

@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { createFullscreenMaterial } from './fullscreen.js';
 import { sharedUniforms } from './sharedLighting.js';
 import { VOLUMETRIC, VOLUMETRIC_UPSAMPLE_GLSL, createVolumetricLight } from './volumetrics.js';
-import { AUTO_EXPOSURE, createAutoExposure } from './autoExposure.js';
+import { createAutoExposure } from './autoExposure.js';
+import { createExposureMeter } from './exposureMeter.js';
 
 /**
  * Post chain, four fullscreen passes plus a tiny exposure meter:
@@ -10,7 +11,7 @@ import { AUTO_EXPOSURE, createAutoExposure } from './autoExposure.js';
  *   2. gaussian blur, horizontal
  *   3. gaussian blur, vertical
  *   4. develop to the canvas: motion blur, bloom, sun shafts, sharpening, grade, vignette, grain
- *   +  meter: the frame's luminance at 64x36, read back for the eye adaptation (autoExposure.js)
+ *   +  meter: the frame's luminance at 64x36, for the eye adaptation (exposureMeter.js)
  *
  * Input colours are already filmic tone-mapped by finalColor() and gamma-encoded 8-bit (alpha =
  * material tag), so everything here works on display-referred values in [0, 1]. The bloom targets
@@ -67,26 +68,6 @@ void main() {
   vec3 c3 = brightTap(vUv + vec2(1.0, 1.0) * uSourceTexel, w3, s3);
   vec3 energy = (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3) / (w0 + w1 + w2 + w3);
   gl_FragColor = vec4(encodeBloom(energy), 0.25 * (s0 + s1 + s2 + s3));
-}
-`;
-
-// Average display luminance of each meter texel's block of the frame (4x4 bilinear taps, each
-// covering 2x2 pixels), stored gamma-encoded so the 8-bit readback keeps precision in the darks.
-const METER_GLSL = /* glsl */ `
-uniform sampler2D tColor;
-uniform vec2 uBlockUv;
-varying vec2 vUv;
-
-void main() {
-  float sum = 0.0;
-  for (int y = 0; y < 4; y++) {
-    for (int x = 0; x < 4; x++) {
-      vec2 offset = (vec2(float(x), float(y)) + 0.5) / 4.0 - 0.5;
-      vec3 linearColor = pow(texture(tColor, vUv + offset * uBlockUv).rgb, vec3(2.2));
-      sum += dot(linearColor, vec3(0.2126, 0.7152, 0.0722));
-    }
-  }
-  gl_FragColor = vec4(pow(sum / 16.0, 1.0 / 2.2), 0.0, 0.0, 1.0);
 }
 `;
 
@@ -481,42 +462,8 @@ export function createPost(renderer, fullscreen) {
   };
   const volumetrics = createVolumetricLight(renderer, fullscreen);
 
-  const { meterWidth, meterHeight } = AUTO_EXPOSURE;
-  const meterTarget = createQuarterTarget();
-  meterTarget.setSize(meterWidth, meterHeight);
-  const meterMaterial = createFullscreenMaterial({
-    fragmentShader: METER_GLSL,
-    uniforms: { tColor: { value: null }, uBlockUv: { value: new THREE.Vector2(1 / meterWidth, 1 / meterHeight) } },
-  });
   const autoExposure = createAutoExposure();
-  const syncPixels = new Uint8Array(meterWidth * meterHeight * 4);
-  const asyncPixels = new Uint8Array(meterWidth * meterHeight * 4);
-  let readbackPending = false;
-
-  // Async readbacks never stall the GPU; they land a frame or two later, tagged with the exposure
-  // the frame was rendered at. Scripted (?debug) stepping runs many frames without yielding, so
-  // it reads back synchronously instead, or the eye would never adapt during a scripted run.
-  function meter(colorTexture, sync) {
-    meterMaterial.uniforms.tColor.value = colorTexture;
-    fullscreen.render(renderer, meterMaterial, meterTarget);
-    const exposureUsed = sharedUniforms.uExposure.value;
-    const epoch = autoExposure.epoch;
-    if (sync) {
-      renderer.readRenderTargetPixels(meterTarget, 0, 0, meterWidth, meterHeight, syncPixels);
-      autoExposure.measure(syncPixels, meterWidth, meterHeight, exposureUsed, epoch);
-      return;
-    }
-    if (readbackPending) return;
-    readbackPending = true;
-    renderer
-      .readRenderTargetPixelsAsync(meterTarget, 0, 0, meterWidth, meterHeight, asyncPixels)
-      .then((pixels) => autoExposure.measure(pixels, meterWidth, meterHeight, exposureUsed, epoch))
-      // A failed readback (e.g. a lost context) only skips one meter reading.
-      .catch(() => {})
-      .finally(() => {
-        readbackPending = false;
-      });
-  }
+  const exposureMeter = createExposureMeter(renderer, fullscreen, autoExposure);
 
   const developMaterial = createFullscreenMaterial({ fragmentShader: DEVELOP_GLSL, uniforms: developUniforms });
 
@@ -545,7 +492,7 @@ export function createPost(renderer, fullscreen) {
     fullscreen.render(renderer, brightMaterial, bloomA);
     fullscreen.render(renderer, blurHorizontalMaterial, bloomB);
     fullscreen.render(renderer, blurVerticalMaterial, bloomA);
-    meter(params.colorTexture, params.meterSync);
+    exposureMeter.measure(params.colorTexture, params.meterSync);
 
     // Moonlight is too faint to draw visible beams, so night skips the march.
     const sunBeams = sharedUniforms.uNight.value < 0.99;
