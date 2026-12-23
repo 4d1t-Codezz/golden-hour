@@ -1,15 +1,24 @@
 /**
  * The freeway's street lamps: two rows, one lamp every `spacing` metres, `lateral` metres either
- * side of the centre line. A lamp gives intensity / (distance squared + softening) of irradiance over
+ * side of the centre line, on posts whose arms reach `arm` metres. A lamp gives intensity / (distance squared + softening) of irradiance over
  * pi; the softening stands for the size of the lantern.
  */
 export const STREET_LAMPS = Object.freeze({
   spacing: 56,
   lateral: 8.26,
+  arm: 3.04,
   height: 11.75,
   intensity: 90,
   softening: 30,
 });
+
+/**
+ * The posts of the left-hand row stand on the median and have a second arm for the oncoming lanes.
+ * Metres right of the centre line of those posts and of the lanterns on their second arms, which are
+ * shielded towards our lanes.
+ */
+export const MEDIAN_POSTS = -(STREET_LAMPS.lateral + STREET_LAMPS.arm);
+export const ONCOMING_LAMPS = MEDIAN_POSTS - STREET_LAMPS.arm;
 
 /**
  * Lamp colours, all equally bright, as a camera balanced for 4300 K records them: LED of 4000 K, and
@@ -104,16 +113,18 @@ export function nearestLamps(lamps, { x, z }, out, reach = LAMP_REACH) {
 }
 
 /**
- * Where the street lamps stand as seen from a vehicle at station `s`, `lateral` metres right of the
- * centre line and driving with (dir 1) or against (dir -1) the road: metres ahead to the next pair
- * of lamps, metres it is right of the centre line in its own direction of travel, and the stations of
- * that next pair and of the pair behind.
+ * Where the street lamps hang as seen from a vehicle at station `s`, `lateral` metres right of the
+ * centre line and driving with (dir 1) or against (dir -1) the road. They come in pairs: metres
+ * ahead to the next pair, metres to the right to its right-hand lantern and from there to the
+ * left-hand one, and the stations of that pair and of the one behind.
  */
 export function streetLampFrame({ s, lateral, dir }) {
-  const { spacing } = STREET_LAMPS;
+  const { spacing, lateral: row } = STREET_LAMPS;
   const past = ((s % spacing) + spacing) % spacing;
   const before = s - past;
+  const [left, right] = lateral < MEDIAN_POSTS ? [ONCOMING_LAMPS, -row] : [-row, row];
+  const lanterns = { right: dir < 0 ? lateral - left : right - lateral, gap: right - left };
   return dir < 0
-    ? { ahead: past, across: -lateral, next: before, behind: before + spacing }
-    : { ahead: spacing - past, across: lateral, next: before + spacing, behind: before };
+    ? { ahead: past, ...lanterns, next: before, behind: before + spacing }
+    : { ahead: spacing - past, ...lanterns, next: before + spacing, behind: before };
 }

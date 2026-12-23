@@ -78,7 +78,7 @@ export async function createHouston(renderer) {
   }
   const stationAt = (x, z) => track.project(x, z).s;
   const kit = createRoadsideKit(stationAt);
-  const lamps = buildFreewaySides(track, kit, crossings);
+  const { lamps, oncomingLamps } = buildFreewaySides(track, kit, crossings);
   const bridges = crossings.map((station) => buildOverpass(track, kit, station));
   for (const { lights } of bridges) lamps.push(...lights);
   const interchanges = [track.length - 920, ...track.sections.slice(1).map((section) => section.start - 760)];
@@ -89,7 +89,8 @@ export async function createHouston(renderer) {
   const surfaces = await loadFacadeSurfaces();
   const tunnel = createFreewayTunnels(track, surfaces);
   const city = planCity(track, { footprints, crossings, ramps });
-  // Too high up to light a car's paint, so they stay out of `lamps`.
+  // Too high up to light a car's paint, so they stay out of `lamps`, like those over the oncoming
+  // lanes, which are shielded from ours.
   const mastLights = buildMasts(track, kit, interchanges, ramps, city.isBuilt);
   const buildings = createHoustonBuildings(track, city, { surfaces, clouds: sky.cloudTexture });
   const empty = {
@@ -109,7 +110,7 @@ export async function createHouston(renderer) {
     vegetation: empty,
     tunnel,
     objects: [
-      sky.mesh, road.mesh, createSideRoads(track), createFreewayGround(track), roadside, signs, tunnel.group, lampHalos(withColors([...lamps, ...mastLights])),
+      sky.mesh, road.mesh, createSideRoads(track), createFreewayGround(track), roadside, signs, tunnel.group, lampHalos(withColors([...lamps, ...oncomingLamps, ...mastLights])),
       ...(treePictures ? [createRoadsideTrees(track, crossings, treePictures, (x, z) => city.isBuilt(x, z) || underWires(x, z))] : []), buildings,
     ],
     colliders: [],

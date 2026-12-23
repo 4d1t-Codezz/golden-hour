@@ -56,27 +56,6 @@ const FLAT_SIX = {
   trim: 1,
 };
 
-// The Velas' 5.2 l V10: a pulse every 72 degrees, each bank an even five (order 2.5). The
-// offbeat fifths between them give it a voice between a V8's bark and a V12's howl.
-const V10 = {
-  ...FLAT_SIX,
-  idleRpm: 900,
-  banks: 'LRLRLRLRLR',
-  intervals: [72],
-  offsets: [0, 1.5, -1, 1.5, 0.5, -1.5, 1, -0.5, 1, -1],
-  balance: [1, 0.95, 1.04, 0.97, 1.05, 0.96, 1.03, 0.98, 1.02, 0.96],
-  bankLevel: [1, 0.76],
-  pipes: { leftHeader: 0.62, rightHeader: 0.72, collector: 0.95, intakeRunner: 0.32 },
-  muffler: { closed: 1600, opening: 5000, body: 105 },
-  turbulence: 0.5,
-  rasp: { frequency: 2700, amount: 0.8 },
-  airbox: 560,
-  roughness: 0.9,
-  overrun: 1.2,
-  crack: { from: 5000, full: 8300 },
-  trim: 1.25,
-};
-
 export const ENGINE_LAYOUTS = Object.freeze({
   flatSix: FLAT_SIX,
 
@@ -224,22 +203,6 @@ export const ENGINE_LAYOUTS = Object.freeze({
     turbo: { whistle: [4000, 9500], level: 0.012, blowOff: 0.2 },
     motors: { hzPerSpeed: 42, level: 0.02 },
     trim: 1.15,
-  },
-
-  v10: V10,
-
-  // Its racing version: open pipes and straight-cut gears.
-  v10Race: {
-    ...V10,
-    idleRpm: 1100,
-    pipes: { leftHeader: 0.62, rightHeader: 0.72, collector: 0.6, intakeRunner: 0.26 },
-    muffler: { closed: 2400, opening: 6500, body: 125 },
-    rasp: { frequency: 3000, amount: 1 },
-    mechanical: 1.3,
-    overrun: 1.6,
-    crack: { from: 5000, full: 9000 },
-    gearWhine: { order: 19, level: 4 },
-    trim: 1.25,
   },
 });
 

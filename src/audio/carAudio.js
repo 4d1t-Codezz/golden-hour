@@ -36,6 +36,10 @@ const CLIP_INPUT_RANGE = 2;
 // The convolver is detached after the car has been out of a tunnel this long, so its FFT work
 // only runs where it can be heard.
 const REVERB_IDLE_SECONDS = 3;
+// While music plays the game steps back by 4 dB: enough for the music to lead, not enough to lose
+// the engine. It glides, so starting a song never sounds like a cut.
+const MUSIC_DUCK_GAIN = 10 ** (-4 / 20);
+const MUSIC_DUCK_TAU = 0.35;
 const NOISE_SECONDS = 3;
 
 function createNoiseBuffer(context, seconds, seed) {
@@ -126,11 +130,13 @@ function buildGraph(context, engineNode) {
   const clipper = context.createWaveShaper();
   clipper.curve = softClipCurve(2049, { inputRange: CLIP_INPUT_RANGE });
   clipper.oversample = '4x';
-  master.connect(glue).connect(limiter).connect(clipDrive).connect(clipper).connect(context.destination);
+  // After the compressors, so that ducking for music really is the few dB it asks for.
+  const musicDuck = g(1);
+  master.connect(glue).connect(limiter).connect(clipDrive).connect(clipper).connect(musicDuck).connect(context.destination);
   // Output meter for the debug hook, so the mix can be checked without listening.
   const meter = context.createAnalyser();
   meter.fftSize = 2048;
-  clipper.connect(meter);
+  musicDuck.connect(meter);
 
   const engineBus = g(1);
   const effectsBus = g(1);
@@ -207,6 +213,7 @@ function buildGraph(context, engineNode) {
 
   return {
     master,
+    musicDuck,
     meter,
     engineVolume,
     effectsVolume,
@@ -254,6 +261,7 @@ export function createCarAudio() {
   let starting = null;
   let userSuspended = false;
   const volume = { master: 0.8, engine: 1, effects: 0.85 };
+  let musicPlaying = false;
 
   const engineControl = createEngineControl();
   let impactCooldown = 0;
@@ -274,6 +282,10 @@ export function createCarAudio() {
     set(nodes.master.gain, volume.master, 0.15);
     set(nodes.engineVolume.gain, volume.engine, 0.05);
     set(nodes.effectsVolume.gain, volume.effects, 0.05);
+  }
+
+  function applyMusicDuck() {
+    if (nodes) set(nodes.musicDuck.gain, musicPlaying ? MUSIC_DUCK_GAIN : 1, MUSIC_DUCK_TAU);
   }
 
   function onVisibility() {
@@ -299,6 +311,7 @@ export function createCarAudio() {
       });
       nodes = buildGraph(context, engineNode);
       applyVolume();
+      applyMusicDuck();
       if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
       return true;
     })().catch((error) => {
@@ -574,6 +587,11 @@ export function createCarAudio() {
       volume.engine = clamp(engine, volume.engine);
       volume.effects = clamp(effects, volume.effects);
       applyVolume();
+    },
+    /** Call when a music player starts or stops: the game's own sound steps back a little for it. */
+    setMusicPlaying(playing) {
+      musicPlaying = Boolean(playing);
+      applyMusicDuck();
     },
     suspend() {
       userSuspended = true;

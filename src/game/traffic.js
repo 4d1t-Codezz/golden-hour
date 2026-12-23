@@ -1,5 +1,8 @@
 import { CAR_HALF_LENGTH, TRAFFIC_TYPES, trafficModel } from './trafficTypes.js';
 
+/** Height of the oncoming carriageway, which stays near the ground where ours is raised. */
+export const oncomingHeightAt = (track, s) => Math.max(0.05, track.roadHeightAt(s) * 0.15);
+
 // Distances along a closed carriageway. Negative direction is opposing traffic.
 export function createTraffic(track, start, freeway, { density = 55, pace = 100 } = {}) {
   const lanes = freeway ? [-7.4, -3.7, 0, 3.7, 7.4] : [2, -2];
@@ -68,7 +71,7 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
         visible.push({
           ...pose,
           heading: pose.heading + Math.PI,
-          y: Math.max(0.05, track.roadHeightAt(station) * 0.15),
+          y: oncomingHeightAt(track, station),
           s: station,
           id: 50000 + 2 * slot + lane,
           model: trafficModel(50000 + 2 * slot + lane, FIRST_SHARED_LANE),

@@ -20,8 +20,13 @@ COLUMNS = 6
 # Must match SPECIES in src/world/roadsideTrees.js.
 VIEWS = {
     'oak-a': 2, 'oak-b': 2, 'oak-c': 2, 'small-oak': 6, 'myrtle': 4, 'shrub-a': 2, 'shrub-b': 2,
-    'pine-a': 3, 'pine-b': 2, 'pine-c': 2, 'palm': 3,
+    'pine-a': 3, 'pine-b': 2, 'pine-c': 2, 'palm-a': 2, 'palm-b': 1,
 }
+
+# These scanned trees have yellower leaves than the live oaks they stand beside. This brings them to
+# the same green: factors for red and blue, in display space.
+YELLOW_LEAVES = ('small-oak', 'myrtle')
+LESS_YELLOW = np.array([0.965, 1, 1.21], np.float32)
 
 pictures = Path(sys.argv[1])
 target = Path(__file__).resolve().parent.parent / 'assets/environment'
@@ -53,6 +58,9 @@ for species, views in VIEWS.items():
         color = read(pictures / f'{species}-{view}-color.png')
         data = read(pictures / f'{species}-{view}-data.png')
         cover = color[..., 3:]
+        if species in YELLOW_LEAVES:
+            leaf = np.clip((color[..., 1:2] / np.maximum(color[..., :1], 1e-3) - 1) / 0.05, 0, 1)
+            color[..., :3] *= 1 + leaf * (LESS_YELLOW - 1)
         occlusion = np.clip(data[..., 2:3] / max(1e-6, np.percentile(data[..., 2][cover[..., 0] > 0.5], 90)), 0, 1)
         # Darkening in display space, which is what the picture is stored in.
         dark = (0.15 + 0.85 * occlusion) ** (1 / 2.2)

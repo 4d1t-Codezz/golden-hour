@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { CAR_HALF_LENGTH, TRAFFIC_TYPES, trafficSeed } from '../game/trafficTypes.js';
 import { COMMERCIAL_LAMPS, createTruckGeometry, createVanGeometry } from './commercialVehicles.js';
+import { createDippedBeams } from './dippedBeams.js';
 import { createTyre } from './tyre.js';
 import { detailLevels, levelAt } from './vehicleDetail.js';
 import { STREET_LAMPS, streetLampFrame } from '../render/nightLights.js';
@@ -163,13 +164,15 @@ attribute float role;
 attribute vec3 axle;
 // Of each vehicle: brake light (0 to 1), metres from the player, wheel angle, indicator (-1, 0, 1).
 attribute vec4 state;
-// The street lamps around it: metres to the next pair, metres it is off the middle of the road, and
-// the stations of the next pair and of the pair behind.
-attribute vec4 street;
+// The street lamps around it: metres ahead to the next pair, metres to the right to its right-hand
+// lantern and from there to the left-hand one; the stations of that pair and of the one behind.
+attribute vec3 street;
+attribute vec2 lampStations;
 varying float part, brake, distanceToDriver, signalSide;
 varying vec3 paint, world, normalWorld, local, nextLamp;
 varying vec2 travel;
-flat varying vec2 lampStations;
+// Stations of the two pairs of lamps, and metres between the lanterns of a pair.
+flat varying vec3 lampPairs;
 void main() {
   vec3 p=position, n=normal;
   if(axle.z>.5) {
@@ -182,12 +185,12 @@ void main() {
   normalWorld=mat3(instanceMatrix)*n;
   signalSide=state.w;
   paint=instanceColor;part=role;brake=state.x;distanceToDriver=state.y;
-  // The lamp ahead on the vehicle's right (its -x side); the other three follow from it.
+  // The lamp ahead on the vehicle's right; the other three follow from it.
   travel=normalize(instanceMatrix[2].xz);
   vec2 right=vec2(-travel.y,travel.x);
-  lampStations=street.zw;
+  lampPairs=vec3(lampStations,street.z);
   nextLamp=instanceMatrix[3].xyz+vec3(0.,LAMP_HEIGHT,0.);
-  nextLamp.xz+=travel*street.x+right*(LAMP_LATERAL-street.y);
+  nextLamp.xz+=travel*street.x+right*street.y;
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
 }`;
 
@@ -197,7 +200,7 @@ ${VEHICLE_GLSL}
 varying float part, brake, distanceToDriver, signalSide;
 varying vec3 paint, world, normalWorld, local, nextLamp;
 varying vec2 travel;
-flat varying vec2 lampStations;
+flat varying vec3 lampPairs;
 
 // The two pairs of street lamps the vehicle is between. A pair fades out before the vehicle has
 // passed the next one, so none ever switches on or off. Under a bridge its own lamps take over: the
@@ -215,13 +218,13 @@ vec3 streetLamps(VehicleSurface s, vec3 N, vec3 V) {
     open=min(open,smoothstep(6.,14.,away));
   }
   if(open<=0.) return sum;
-  vec2 left=vec2(travel.y,-travel.x)*2.*LAMP_LATERAL;
+  vec2 left=vec2(travel.y,-travel.x)*lampPairs.z;
   float ahead=dot(nextLamp.xz-(world.xz-travel*local.z),travel);
   for(int pair=0;pair<2;pair++) {
     float back=float(pair)*LAMP_SPACING;
     float weight=open*(1.-smoothstep(.6*LAMP_SPACING,LAMP_SPACING,abs(ahead-back)));
     if(weight<=0.) continue;
-    vec3 lampColor=streetLampColor(lampStations[pair]);
+    vec3 lampColor=streetLampColor(lampPairs[pair]);
     vec3 toLamp=nextLamp-world;
     toLamp.xz-=travel*back;
     sum+=lampLight(s,N,V,toLamp,lampColor,weight);
@@ -367,7 +370,6 @@ export async function createFleet(probe, track) {
   setEnvironment(environment, probe.texture, probe);
   const lampDefines = {
     LAMP_SPACING: STREET_LAMPS.spacing.toFixed(2),
-    LAMP_LATERAL: STREET_LAMPS.lateral.toFixed(2),
     LAMP_HEIGHT: STREET_LAMPS.height.toFixed(2),
   };
   const material = new T.ShaderMaterial({
@@ -380,7 +382,7 @@ export async function createFleet(probe, track) {
   function vehicleMesh(shape, name) {
     const geometry = new T.BufferGeometry().setIndex(shape.index);
     for (const [attribute, vertices] of Object.entries(shape.attributes)) geometry.setAttribute(attribute, vertices);
-    for (const [attribute, size] of [['state', 4], ['street', 4]]) {
+    for (const [attribute, size] of [['state', 4], ['street', 3], ['lampStations', 2]]) {
       geometry.setAttribute(
         attribute,
         new T.InstancedBufferAttribute(new Float32Array(CAPACITY * size), size).setUsage(T.DynamicDrawUsage),
@@ -511,10 +513,8 @@ export async function createFleet(probe, track) {
         float shadow = .58*body + .22*contact;
         vec2 tail = vec2((abs(point.x)-.68)/.46, (point.y+2.65)/(1.1+uWetness));
         float red = exp(-dot(tail,tail))*(.26*uNight+.3*brakeLevel);
-        vec2 beam = vec2(point.x/1.55, (point.y-4.6)/2.35);
-        float head = exp(-dot(beam,beam))*.13*uNight;
-        float alpha = shadow + red + head;
-        vec3 color = vec3(.005,.006,.009)*shadow + vec3(.84,.014,.006)*red + vec3(.57,.67,.82)*head;
+        float alpha = shadow + red;
+        vec3 color = vec3(.005,.006,.009)*shadow + vec3(.84,.014,.006)*red;
         gl_FragColor = vec4(color / max(.001, alpha), alpha);
       }`,
   });
@@ -549,6 +549,9 @@ export async function createFleet(probe, track) {
   // Under the contact shadows, lamps and glows.
   sunShadows.renderOrder = -1;
   group.add(sunShadows);
+
+  const dippedBeams = createDippedBeams(track);
+  group.add(dippedBeams.mesh);
   const marker = document.createElement('canvas');
   marker.width = 192;
   marker.height = 36;
@@ -582,20 +585,26 @@ export async function createFleet(probe, track) {
     contacts.count = 0;
     sunShadows.count = 0;
     glows.count = 0;
+    dippedBeams.begin();
     const sunny = sharedUniforms.uNight.value < MOONLIT;
     let markerCount = 0;
     for (const sprite of markers) sprite.visible = false;
     for (const car of cars) {
-      if (Math.abs(car.distance) > TRAFFIC_RANGE || (camera && outOfView(car, camera))) continue;
+      if (Math.abs(car.distance) > TRAFFIC_RANGE) continue;
+      const seed = trafficSeed(car.id);
+      const name = car.friend ? 'm4-coupe' : car.model;
+      const index = MODEL_INDEX.get(name);
+      const { halfX, halfZ, wheelRadius } = TRAFFIC_TYPES[name];
+      const place = roadPosition(car, track);
+      const headlamp = seed % 2 ? 'led' : 'halogen';
+      // Even a car behind the camera lights road that is in view.
+      dippedBeams.add(car, place, halfZ - CAR_HALF_LENGTH, glowColors[headlamp]);
+      if (camera && outOfView(car, camera)) continue;
       if (car.friend && car.distance < 110 && markerCount < markers.length) {
         const sprite = markers[markerCount++];
         sprite.visible = true;
         sprite.position.set(car.x, car.y + 2.22, car.z);
       }
-      const seed = trafficSeed(car.id);
-      const name = car.friend ? 'm4-coupe' : car.model;
-      const index = MODEL_INDEX.get(name);
-      const { halfX, halfZ, wheelRadius } = TRAFFIC_TYPES[name];
       const { levels, reflections, height } = models[index];
       const key = car.friend ? 'friend ' + car.id : car.id;
       const level = Math.min(levelAt(car.distance, lastLevel.get(key)), levels.length - 1);
@@ -610,18 +619,19 @@ export async function createFleet(probe, track) {
       const wheelAngle = ((-(car.s || 0) * (car.dir || 1)) / wheelRadius) % (Math.PI * 2);
       const flash = car.merge && car.merge.time % 0.76 < 0.39;
       const indicator = flash ? Math.sign(car.lane - car.merge.lane) : 0;
-      const { ahead, across, next, behind } = streetLampFrame(roadPosition(car, track));
+      const { ahead, right, gap, next, behind } = streetLampFrame(place);
       for (const mesh of new Set([levels[level], reflections[level]])) {
         const i = mesh.count++;
         mesh.setMatrixAt(i, dummy.matrix);
         mesh.setColorAt(i, color);
         mesh.geometry.attributes.state.setXYZW(i, brakeLight, car.distance, wheelAngle, indicator);
-        mesh.geometry.attributes.street.setXYZW(i, ahead, across, next, behind);
+        mesh.geometry.attributes.street.setXYZ(i, ahead, right, gap);
+        mesh.geometry.attributes.lampStations.setXY(i, next, behind);
       }
       if (car.distance > 0 && car.distance < 315 && glows.count < CAPACITY * 2) {
         const front = car.dir < 0;
         const k = front ? 3 : 0;
-        const kind = front ? (seed % 2 ? 'led' : 'halogen') : car.braking ? 'stop' : 'tail';
+        const kind = front ? headlamp : car.braking ? 'stop' : 'tail';
         const offsets = MODELS[index].lamps;
         for (const side of [-1, 1]) {
           lampPosition.set(side * offsets[k], offsets[k + 1], offsets[k + 2]).applyMatrix4(dummy.matrix);
@@ -647,6 +657,7 @@ export async function createFleet(probe, track) {
         contacts.setMatrixAt(contacts.count++, dummy.matrix);
       }
     }
+    dippedBeams.finish();
     glows.instanceColor.needsUpdate = true;
     glows.instanceMatrix.needsUpdate = true;
     candela.needsUpdate = true;
@@ -659,8 +670,8 @@ export async function createFleet(probe, track) {
       // Empty meshes stay visible: a hidden one would only reach the graphics card, with a hitch, when
       // the first car needs it.
       if (mesh.count === 0) continue;
-      const { state, street } = mesh.geometry.attributes;
-      for (const attribute of [mesh.instanceMatrix, mesh.instanceColor, state, street]) attribute.needsUpdate = true;
+      const { state, street, lampStations } = mesh.geometry.attributes;
+      for (const attribute of [mesh.instanceMatrix, mesh.instanceColor, state, street, lampStations]) attribute.needsUpdate = true;
     }
   }
   return {
