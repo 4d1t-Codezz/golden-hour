@@ -9,7 +9,7 @@ import { FINISH, FacadeRecords, RECORD_TEXELS } from '../src/world/facadeRecords
 import { LOOKS } from '../src/world/facadeLooks.js';
 import { footprints } from '../src/world/houstonFootprints.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
-import { overlap, rectangle } from '../src/world/planShapes.js';
+import { contains, overlap, rectangle } from '../src/world/planShapes.js';
 import { sceneryRandom } from '../src/world/random.js';
 
 const track = createHoustonTrack();
@@ -101,6 +101,21 @@ test('walls face outward and reach the surveyed height', () => {
       const { geometry, top } = raised(site);
       assert.ok(top >= Math.min(height, 6), `${look} ${height} m reaches ${top}`);
       assertFacesOutward(geometry, `${look} ${height} m`);
+    }
+  }
+});
+
+test('rooftop plant and penthouses stay on the roof of an L-shaped building', () => {
+  const ring = [[0, 0], [0, 60], [22, 60], [22, 20], [70, 20], [70, 0]];
+  assert.ok(signedArea(ring) < 0);
+  for (const height of [30, 130]) {
+    for (let seed = 1; seed < 40; seed++) {
+      const { geometry } = raised({ ring, height, look: 'stripWindow', form: height > 48 ? 'slab' : undefined, seed, near: true, front: [0, 1] });
+      const { position } = geometry.arrays;
+      for (let vertex = 0; vertex < geometry.quads * 4; vertex++) {
+        const [x, y, z] = position.slice(vertex * 3, vertex * 3 + 3);
+        if (y > height + 1.5) assert.ok(contains(ring, x, z), `seed ${seed}: something hangs in the air at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+      }
     }
   }
 });
