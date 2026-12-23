@@ -42,7 +42,8 @@ export function createMusicCard({ player, onSource, onToast }) {
   const tint = el('img', { class: 'ui-music-tint', alt: '', 'aria-hidden': 'true' });
   const cover = el('img', { alt: '' });
   const coverButton = el('button', { type: 'button', class: 'ui-music-cover', 'aria-label': 'Music options', onclick: () => setOpen(!open) }, icon('note'), cover);
-  const title = el('div', { class: 'ui-music-title' });
+  const titleText = el('span');
+  const title = el('div', { class: 'ui-music-title' }, titleText);
   const subtitle = el('div', { class: 'ui-music-artist' });
   const progress = el('i');
   const song = el('div', { class: 'ui-music-song', onclick: () => setOpen(!open) }, title, subtitle, el('div', { class: 'ui-music-progress', 'aria-hidden': 'true' }, progress));
@@ -108,6 +109,21 @@ export function createMusicCard({ player, onSource, onToast }) {
     }
   }
 
+  /** A name that does not fit glides to its end and back. */
+  function showTitle(text) {
+    if (titleText.textContent === text) return;
+    titleText.textContent = title.title = text;
+    for (const animation of titleText.getAnimations()) animation.cancel();
+    const hiddenWidth = titleText.offsetWidth - title.clientWidth;
+    title.classList.toggle('is-long', hiddenWidth > 0);
+    if (hiddenWidth <= 0 || reducedMotion.matches) return;
+    const end = `translateX(${-hiddenWidth - 14}px)`;
+    titleText.animate(
+      [{ transform: 'none' }, { transform: 'none', offset: 0.25 }, { transform: end, offset: 0.8 }, { transform: end }],
+      { duration: 5000 + 45 * hiddenWidth, iterations: Infinity, direction: 'alternate' },
+    );
+  }
+
   /** The bar runs by itself to the end of the song: no work per frame. */
   function runProgress() {
     for (const animation of progress.getAnimations()) animation.cancel();
@@ -124,7 +140,7 @@ export function createMusicCard({ player, onSource, onToast }) {
     const message = ready ? { title: state.title, text: state.artist } : explain(state);
     element.dataset.status = state.status;
     element.classList.toggle('is-playing', Boolean(state.playing));
-    title.textContent = title.title = message.title;
+    showTitle(message.title);
     subtitle.textContent = subtitle.title = message.text ?? '';
     keys.hidden = !ready && state.status !== 'silent';
     actionButton.hidden = !message.action;
