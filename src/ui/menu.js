@@ -66,6 +66,13 @@ const carCredits = () =>
     el('dd', {}, externalLink(credit.url, credit.title), ` by ${credit.author}. ${credit.changes} `, externalLink(LICENCE_URLS[credit.licence], credit.licence)),
   ]);
 
+/** Names the source of the car on show, on the title screen and in the garage. */
+function showModelCredit(model) {
+  const { credit } = CAR_MODELS[model];
+  const line = credit ? ['Adapted from ', externalLink(credit.url, credit.title), ` by ${credit.author}, `, externalLink(LICENCE_URLS[credit.licence], credit.licence)] : [];
+  document.querySelector('.credit')?.replaceChildren(...line);
+}
+
 function keyTable(title, rows) {
   return el(
     'div',
@@ -346,10 +353,14 @@ export function createUI(options = {}) {
   const garageView = { yaw: 0, pitch: 0, zoom: 1 };
   const garagePanel = createGaragePanel({
     storage,
-    onModel: model => call('onModel', model),
+    onModel: (model) => {
+      showModelCredit(model);
+      call('onModel', model);
+    },
     onChange: (livery) => call('onLiveryChange', livery),
     onToast: (message) => toast(message),
   });
+  showModelCredit(garagePanel.model);
   const garageStage = el(
     'div',
     { class: 'ui-garage-stage', 'aria-hidden': 'true' },
