@@ -1,0 +1,130 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { CAR_MODEL_URL, WHEEL_NAMES, createCar } from '../src/world/car.js';
+import { CAR_MODELS, DEFAULT_CAR, LICENCE_URLS, carModelOrDefault } from '../src/world/carModels.js';
+
+// GLTFLoader decodes embedded images with createImageBitmap, which Node lacks; the textures are
+// not looked at here.
+globalThis.self ??= globalThis;
+globalThis.createImageBitmap ??= async () => ({ width: 1, height: 1, close() {} });
+
+const downloaded = Object.entries(CAR_MODELS).filter(([, model]) => model.file);
+const assetPath = (file) => fileURLToPath(new URL(`../assets/car/${file}`, import.meta.url));
+
+async function loadModel(url) {
+  const { buffer, byteOffset, byteLength } = readFileSync(fileURLToPath(url));
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  return (await loader.parseAsync(buffer.slice(byteOffset, byteOffset + byteLength), '')).scene;
+}
+
+async function loadGarage() {
+  const requested = [];
+  const car = createCar({
+    model: loadModel(CAR_MODEL_URL),
+    loadModel: (url) => {
+      requested.push(url);
+      return loadModel(url);
+    },
+  });
+  await car.ready;
+  return { car, requested };
+}
+
+const shown = (group) => {
+  const list = [];
+  group.traverseVisible((object) => object.isMesh && list.push(object));
+  return list;
+};
+
+test('every car in the garage has a name and flames, and every borrowed model is credited', () => {
+  for (const [id, model] of Object.entries(CAR_MODELS)) {
+    assert.ok(model.label, id);
+    const [x, y, z] = model.exhaust;
+    assert.ok(x >= 0 && x < 0.9 && y > 0.1 && y < 1 && z < -1.8 && z > -2.6, `${id} exhaust ${model.exhaust}`);
+  }
+  for (const [id, { file, credit }] of [['gt3', CAR_MODELS.gt3], ...downloaded]) {
+    if (file) assert.ok(existsSync(assetPath(file)), `${id} ${file}`);
+    assert.ok(credit.title && credit.author && credit.changes, id);
+    assert.match(credit.url, /^https:\/\/sketchfab\.com\/3d-models\//, id);
+    assert.ok(LICENCE_URLS[credit.licence], `${id} licence ${credit.licence}`);
+  }
+});
+
+test('a saved car that no longer exists falls back to the default', () => {
+  assert.equal(carModelOrDefault('m4'), 'm4');
+  for (const name of [null, undefined, '', 'toString', 'gone']) assert.equal(carModelOrDefault(name), DEFAULT_CAR);
+});
+
+test('a car is downloaded when it is picked, once', async () => {
+  const { car, requested } = await loadGarage();
+  assert.deepEqual(requested, []);
+  await car.setModel('m4');
+  await car.setModel('gt3');
+  await car.setModel('m4');
+  assert.equal(requested.length, 1);
+  assert.match(requested[0], /bmw_m4\.glb$/);
+});
+
+test('every downloaded car stands on its own four wheels, lit and glazed', async () => {
+  const { car } = await loadGarage();
+  const materialOf = (name) => shown(car.group).find((mesh) => mesh.material.name === name);
+  for (const [id, model] of downloaded) {
+    car.setWheels(0, 0);
+    await car.setModel(id);
+    car.group.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    for (const mesh of shown(car.group)) box.expandByObject(mesh);
+    const size = box.getSize(new THREE.Vector3());
+    assert.ok(size.z > 4.3 && size.z < 5.1, `${id} length ${size.z}`);
+    assert.ok(size.x > 1.8 && size.x < 2.3, `${id} width ${size.x}`);
+    assert.ok(size.y > 1.05 && size.y < 1.6, `${id} height ${size.y}`);
+    assert.ok(box.min.y > -0.02, `${id} reaches ${box.min.y} below the road`);
+
+    for (const name of WHEEL_NAMES) {
+      const pivot = car.group.getObjectByName(`${id}_${name}`);
+      const wheel = new THREE.Box3().setFromObject(pivot);
+      assert.ok(Math.abs(wheel.min.y) < 0.005, `${id} ${name} touches ${wheel.min.y}`);
+      assert.ok(pivot.position.y > 0.3 && pivot.position.y < 0.4, `${id} ${name} hub height ${pivot.position.y}`);
+      assert.equal(pivot.position.z > 0, name.includes('Front'));
+      assert.equal(pivot.position.x > 0, name.includes('Left'));
+      assert.ok(Math.abs(pivot.position.z) > 1.2 && Math.abs(pivot.position.z) < 1.45, `${id} ${name} axle ${pivot.position.z}`);
+    }
+    assert.ok(!car.group.getObjectByName('wheelFrontLeft').visible, `${id} hides the 911's wheels`);
+    assert.ok(materialOf('carPaint') && materialOf('carTrim') && materialOf('carGlass'), id);
+    const parts = new Set(materialOf('carTrim').geometry.attributes.aPart.array);
+    // PART.TAIL_LIGHT and PART.DRL; the M4 and the SVJ have no separate PART.BRAKE_LIGHT.
+    for (const lamp of model.roles ? [8, 10] : [8, 9, 10]) assert.ok(parts.has(lamp), `${id} lacks lamp ${lamp}`);
+  }
+});
+
+test('a wheel rolls once per its own circumference and the front pair steers', async () => {
+  const { car } = await loadGarage();
+  await car.setModel('svj');
+  const pivot = car.group.getObjectByName('svj_wheelFrontLeft');
+  const tyre = new THREE.Box3().setFromObject(pivot);
+  const radius = Math.max(...WHEEL_NAMES.map((name) => {
+    const box = new THREE.Box3().setFromObject(car.group.getObjectByName(`svj_${name}`));
+    return (box.max.y - box.min.y) / 2;
+  }));
+  assert.ok(tyre.max.y > 0.6);
+  car.setWheels(0.3, Math.PI * radius);
+  assert.ok(Math.abs(car.group.getObjectByName('svj_wheelFrontLeftSpin').rotation.x - Math.PI) < 0.05);
+  assert.equal(pivot.rotation.y, -0.3);
+  assert.equal(car.group.getObjectByName('svj_wheelRearLeft').rotation.y, 0);
+});
+
+// The Porsche, the M4 and the SVJ came as they are; scripts/prepare-car.py makes the others.
+test('prepared cars are small to download and to draw', async () => {
+  for (const [id, model] of downloaded.filter(([, entry]) => !entry.roles)) {
+    assert.ok(statSync(assetPath(model.file)).size < 7e6, `${id} file size`);
+    const scene = await loadModel(new URL(`../assets/car/${model.file}`, import.meta.url).href);
+    let triangles = 0;
+    scene.traverse((object) => object.isMesh && (triangles += object.geometry.index.count / 3));
+    assert.ok(triangles > 40000 && triangles < 160000, `${id} ${triangles} triangles`);
+  }
+});

@@ -11,6 +11,7 @@ import { createDamageReport } from './damagePanel.js';
 import { damageToastText, severityTone } from './format.js';
 import { DEFAULT_SETTINGS, loadSettings, sanitizeSettings, saveSettings } from './settingsStore.js';
 import { button, el } from './widgets.js';
+import { CAR_MODELS, LICENCE_URLS } from '../world/carModels.js';
 
 export const GAME_TITLE = 'Golden Hour';
 
@@ -55,6 +56,15 @@ const PAD_KEYS = [
 ];
 
 const keyCaps = (keys) => keys.map((key) => el('kbd', { text: key }));
+
+const externalLink = (href, text) => el('a', { href, target: '_blank', rel: 'noopener', text });
+
+/** The sources of the garage's borrowed car models, as entries for the credits list. */
+const carCredits = () =>
+  Object.values(CAR_MODELS).filter(({ credit }) => credit).flatMap(({ label, credit }) => [
+    el('dt', { text: label }),
+    el('dd', {}, externalLink(credit.url, credit.title), ` by ${credit.author}. ${credit.changes} `, externalLink(LICENCE_URLS[credit.licence], credit.licence)),
+  ]);
 
 function keyTable(title, rows) {
   return el(
@@ -311,18 +321,7 @@ export function createUI(options = {}) {
         el(
           'dl',
           {},
-          el('dt', { text: 'Adapted model' }),
-          el(
-            'dd',
-            {},
-            el('a', { href: 'https://sketchfab.com/3d-models/porsche-911-gt3-rs-73a595bff7d5498fa1891c4a78787d26', target: '_blank', rel: 'noopener', text: '“Porsche 911 GT3 RS”' }),
-            ' by musiss. Modified materials, wing and registration plate. Wheels also used on both Vela variants. Licensed ',
-            el('a', { href: 'https://creativecommons.org/licenses/by/4.0/', target: '_blank', rel: 'noopener', text: 'CC BY 4.0' }),
-          ),
-          el('dt', { text: 'M4 Competition' }),
-          el('dd', {}, el('a', { href: 'https://sketchfab.com/3d-models/bmw-m4-competition-m-package-5c0a2dafb1ad408d9fc9eeef9aee531b', target: '_blank', rel: 'noopener', text: 'BMW M4 Competition M Package' }), ' by SRT Performance, CC BY 4.0. Adapted materials and wheels.'),
-          el('dt', { text: 'Aventador SVJ' }),
-          el('dd', {}, el('a', {href:'https://sketchfab.com/3d-models/aventador-svj-black-ghosttm-412e5ba4c1264a4fab97660ebc0695a4',target:'_blank',rel:'noopener',text:'Aventador SVJ Black-Ghost'}), ' by SDC Performance, cleaned up by BlackCube. Adapted materials and wheels, CC BY-NC 4.0.'),
+          carCredits(),
           el('dt', { text: 'Traffic' }),
           el('dd', {},
             el('a', { href: 'https://sketchfab.com/3d-models/2025-honda-cr-v-15-vtec-turbo-cvt-91c6673859444597bf006a0ef8570005', target: '_blank', rel: 'noopener', text: 'Honda CR-V' }), ' by Palma123 JAAT, ',
