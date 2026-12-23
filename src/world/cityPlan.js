@@ -35,7 +35,7 @@ const DISTRICTS = [
   { from: 26800, name: 'suburb' },
   { from: 28000, name: 'uptown' },
 ];
-export const districtAt = (s) => DISTRICTS.findLast(({ from }) => s >= from).name;
+const districtAt = (s) => DISTRICTS.findLast(({ from }) => s >= from).name;
 
 /** What goes up on an empty plot beside the freeway. Ranges are metres; `set` is the depth of the lot in front. */
 const PLOTS = {
