@@ -491,7 +491,7 @@ void main() {
   } else if (finish == ${FINISH.GLOW}) {
     // By day the lamps are off, and what shows is their pale housing.
     float on = lampsOn();
-    color = shadeDiffuse(mix(vec3(0.5), rWall.rgb, 0.2), n, vWorld, 0.95) * (1.0 - on) + rWall.rgb * on * rWear.w;
+    color = shadeDiffuse(vec3(0.5), n, vWorld, 0.95) * (1.0 - on) + rWall.rgb * on * rWear.w;
   } else if (finish == ${FINISH.SIGN}) {
     // Lit from inside at night; the wall shows between loose letters. Cells are texture coordinates.
     vec4 ink = texture2D(uSigns, vCell);
