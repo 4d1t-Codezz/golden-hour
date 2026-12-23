@@ -389,8 +389,11 @@ float carSunShadow(vec3 worldPos) {
 // What the road mirrors of the lamps ahead is hidden where the car stands in the way.
 float reflectionPastCar(vec3 worldPos, vec3 reflected) {
   vec3 p = (uCarMatrixInv * vec4(worldPos, 1.0)).xyz;
-  if (dot(p.xz, p.xz) > 144.0) return 1.0;
-  return pastCar(p, mat3(uCarMatrixInv) * reflected, 0.1);
+  vec3 d = mat3(uCarMatrixInv) * reflected;
+  float away = dot(p.xz, p.xz);
+  // Too far off, or clear of the body and leading away from it: most of the road ahead.
+  if (away > 144.0 || (away > 9.0 && dot(p.xz, d.xz) > 0.0)) return 1.0;
+  return pastCar(p, d, 0.1);
 }
 
 // Colour of the haze seen along a view direction: the base fog colour plus forward scattering
