@@ -1,84 +1,99 @@
-import { el, slider, segmented, button, row } from './widgets.js';
+import { el, group, row, segmented, slider, stackedRow } from './widgets.js';
 import { runSummary } from './format.js';
 import { clockLabel } from '../game/session.js';
 
-export function freewayPanel(settings, apply) {
-  let next = { ...settings };
+const SKIES = [
+  { value: 'clear', label: 'Clear' },
+  { value: 'haze', label: 'Haze' },
+  { value: 'mist', label: 'After rain' },
+  { value: 'rain', label: 'Rain' },
+];
+
+/** "19:00 · Clear" */
+export function freewaySummary({ hour, sky }) {
+  return `${clockLabel(hour)} · ${SKIES.find(({ value }) => value === sky).label}`;
+}
+
+/** Time, weather and traffic. `onChange` gets the whole settings after each change, at once. */
+export function freewayPanel(settings, onChange) {
+  const change = (part) => onChange({ ...settings, ...part });
   const time = slider({
     min: 0,
     max: 23.5,
     step: 0.5,
-    value: next.hour,
+    value: settings.hour,
     label: 'Time of day',
     format: clockLabel,
-    onInput: (v) => {
-      next.hour = v;
-      presets.set(v);
+    onInput: (hour) => {
+      lighting.set(hour);
+      change({ hour });
     },
   });
-  const presets = segmented(
+  const lighting = segmented(
     [
+      { value: 13, label: 'Day' },
       { value: 18.5, label: 'Sunset' },
       { value: 19, label: 'Dusk' },
       { value: 22, label: 'Night' },
     ],
-    next.hour,
-    (v) => {
-      next.hour = v;
-      time.set(v);
+    settings.hour,
+    (hour) => {
+      time.set(hour);
+      change({ hour });
     },
-    'Lighting',
+    'Light',
   );
+  const sky = segmented(SKIES, settings.sky, (value) => change({ sky: value }), 'Weather');
   const density = slider({
     min: 0,
     max: 100,
     step: 5,
-    value: next.density,
-    label: 'Traffic density',
+    value: settings.density,
+    label: 'Amount of traffic',
     format: (v) => (v ? v + '%' : 'Off'),
-    onInput: (v) => (next.density = v),
+    onInput: (value) => change({ density: value }),
   });
   const pace = slider({
     min: 60,
     max: 140,
     step: 5,
-    value: next.pace,
-    label: 'Traffic speed',
+    value: settings.pace,
+    label: 'Speed of traffic',
     format: (v) => v + '%',
-    onInput: (v) => (next.pace = v),
+    onInput: (value) => change({ pace: value }),
   });
-  const sky = segmented(
-    [
-      { value: 'clear', label: 'Clear' },
-      { value: 'haze', label: 'Haze' },
-      { value: 'mist', label: 'After rain' },
-      { value: 'rain', label: 'Rain' },
-    ],
-    next.sky,
-    (v) => (next.sky = v),
-    'Weather',
+  const guestNote = el('p', { class: 'ui-note', text: 'The host of the room sets the time, weather and traffic.' });
+  const choices = el(
+    'fieldset',
+    { class: 'ui-fieldset' },
+    group('Time and weather', stackedRow('Light', lighting.element), row('Time', time.element), stackedRow('Weather', sky.element)),
+    group('Traffic', row('Amount', density.element), row('Speed', pace.element), el('p', { class: 'ui-note', text: 'Changing the traffic ends the current run.' })),
   );
   const runs = el('ol', { class: 'ui-runs' });
   const element = el(
     'div',
     { class: 'ui-settings ui-freeway' },
-    row('Lighting', presets.element),
-    row('Time of day', time.element),
-    row('Weather', sky.element),
-    row('Traffic density', density.element, '0% clears the freeway'),
-    row('Traffic speed', pace.element, 'Relative to normal lane speeds'),
-    el('p', { text: 'Pass within six seconds to build a streak. Switch sides within 2.5 seconds for a weave bonus. Any contact ends the run.' }),
-    button('Apply changes', () => apply({ ...next }), { variant: 'is-primary' }),
-    el('h3', { text: 'Best runs' }),
-    runs,
+    guestNote,
+    choices,
+    group(
+      'Best runs',
+      runs,
+      el('p', { class: 'ui-note', text: 'Pass within six seconds to build a streak. Switch sides within 2.5 seconds for a weave bonus. Any contact ends the run.' }),
+    ),
   );
-  function reset() {
-    next = { ...settings };
-    time.set(next.hour);
-    presets.set(next.hour);
-    density.set(next.density);
-    pace.set(next.pace);
-    sky.set(next.sky);
+  guestNote.hidden = true;
+
+  /** Shows what `settings` holds now: a room host may have changed it. */
+  function refresh() {
+    time.set(settings.hour);
+    lighting.set(settings.hour);
+    density.set(settings.density);
+    pace.set(settings.pace);
+    sky.set(settings.sky);
+  }
+  function setGuest(isGuest) {
+    choices.disabled = isGuest;
+    guestNote.hidden = !isGuest;
   }
   function setRuns(list, units) {
     runs.replaceChildren(
@@ -87,5 +102,5 @@ export function freewayPanel(settings, apply) {
         : [el('li', { class: 'is-empty', text: 'Pass a car to start your first run.' })]),
     );
   }
-  return { element, reset, setRuns };
+  return { element, refresh, setGuest, setRuns };
 }

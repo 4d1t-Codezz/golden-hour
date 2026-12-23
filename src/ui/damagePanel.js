@@ -72,6 +72,10 @@ export function createSilhouette(className = '') {
   return { element: root, set };
 }
 
+export function damageSummary(report) {
+  return report.length ? `${report.length} problem${report.length > 1 ? 's' : ''}` : 'No damage';
+}
+
 /** The detailed report: silhouette beside a list of items, plus a repair action. */
 export function createDamageReport({ onRepair }) {
   const silhouette = createSilhouette('is-large');
@@ -80,14 +84,14 @@ export function createDamageReport({ onRepair }) {
   // In the header so it stays in view however long the list gets.
   const repair = el(
     'button',
-    { type: 'button', class: 'ui-button is-primary ui-damage-repair', title: 'Full repair, small lap-time penalty', onclick: () => onRepair() },
-    el('span', { class: 'ui-button-label', text: 'Repair +5 s' }),
+    { type: 'button', class: 'ui-button is-primary ui-damage-repair', title: 'Adds five seconds to the lap time', onclick: () => onRepair() },
+    el('span', { class: 'ui-button-label', text: 'Repair everything · +5 s' }),
   );
 
   const element = el(
     'section',
     { class: 'ui-damage', 'aria-label': 'Damage report' },
-    el('div', { class: 'ui-damage-head' }, silhouette.element, el('div', { class: 'ui-damage-heading' }, el('h3', { text: 'Damage report' }), summary), repair),
+    el('div', { class: 'ui-damage-head' }, silhouette.element, summary, repair),
     list,
   );
 
@@ -114,9 +118,7 @@ export function createDamageReport({ onRepair }) {
         ),
       ),
     );
-    summary.textContent = report.length
-      ? `${report.length} issue${report.length > 1 ? 's' : ''} · worst: ${report[0].label.toLowerCase()}`
-      : 'No damage. The car is in perfect condition.';
+    summary.textContent = damageSummary(report);
     repair.disabled = report.length === 0;
     element.classList.toggle('is-clean', report.length === 0);
   }

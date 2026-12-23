@@ -74,7 +74,7 @@ export function createMusicCard({ player, onSource, onToast }) {
     control('previous', 'Previous song', () => player.previous()), playButton, control('next', 'Next song', () => player.next()));
   const actionButton = button('', act, { variant: 'ui-music-action' });
 
-  const volume = slider({ min: 0, max: 1, step: 0.01, value: 0.8, format: (value) => `${Math.round(value * 100)}%`, onInput: (value) => player.setVolume(value), label: 'Music volume' });
+  const volume = slider({ min: 0, max: 1, step: 0.01, stride: 0.05, value: 0.8, format: (value) => `${Math.round(value * 100)}%`, onInput: (value) => player.setVolume(value), label: 'Music volume' });
   const sourceChoice = segmented(
     [...player.available.map((key) => ({ value: key, label: MUSIC_SOURCES[key].label })), { value: 'off', label: 'Off' }],
     'off', (value) => onSource(value), 'Play music from');

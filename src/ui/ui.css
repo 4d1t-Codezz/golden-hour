@@ -8,7 +8,9 @@
   --ui-muted: rgba(248, 245, 233, 0.76);
   --ui-faint: rgba(248, 245, 233, 0.62);
   --ui-line: rgba(255, 255, 255, 0.09);
-  --ui-glass: rgba(18, 20, 18, 0.84);
+  /* Lies over the glass that render/glassPanel.js draws, for the sake of the text on it. */
+  --ui-glass: rgba(12, 14, 18, 0.46);
+  --ui-solid: rgba(18, 20, 26, 0.94);
   --ui-glass-strong: rgba(14, 16, 20, 0.78);
   --ui-hover: rgba(255, 255, 255, 0.07);
   --ui-accent: #ffba63;
@@ -17,7 +19,8 @@
   --ui-moderate: #ffad4d;
   --ui-severe: #ff6f45;
   --ui-critical: #ff3d5e;
-  --ui-radius: 10px;
+  --ui-radius: 26px;
+  --ui-edge: clamp(16px, 2.4vw, 40px);
   --ui-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ui-fast: 160ms;
   --ui-slow: 240ms;
@@ -82,17 +85,16 @@ body {
 }
 .ui[data-mode='title']::before {
   opacity: 1;
-  background:
-    linear-gradient(90deg, rgba(6, 7, 9, 0.78) 0%, rgba(6, 7, 9, 0.35) 38%, transparent 62%),
-    radial-gradient(120% 90% at 70% 40%, transparent 45%, rgba(5, 6, 8, 0.45) 100%);
+  background: linear-gradient(90deg, rgba(6, 7, 9, 0.62) 0%, rgba(6, 7, 9, 0.3) 34%, transparent 58%);
 }
+/* Only as dark as it takes to tell a paused game from a running one: the player looks at the car
+   and the weather while changing them. */
 .ui[data-mode='paused']::before {
   opacity: 1;
-  background: rgba(6, 7, 9, 0.45);
+  background: linear-gradient(90deg, rgba(6, 7, 9, 0.5) 0%, rgba(6, 7, 9, 0.16) 55%);
 }
-.ui[data-screen='garage']::before {
-  opacity: 1;
-  background: linear-gradient(270deg, rgba(6, 7, 9, 0.55) 0%, transparent 45%);
+.ui[data-mode='paused']:is([data-screen='garage'], [data-screen='freeway'])::before {
+  background: linear-gradient(90deg, rgba(6, 7, 9, 0.4) 0%, transparent 45%);
 }
 
 /* ---- Loading ---------------------------------------------------------------------------- */
@@ -153,115 +155,151 @@ body {
   color: var(--ui-text);
 }
 
-/* ---- Screens ---------------------------------------------------------------------------- */
+/* ---- Screens: every one is a panel in the same place on the left -------------------------- */
 .ui-screen {
   position: absolute;
   inset: 0;
   display: flex;
-  padding: clamp(20px, 4vw, 56px);
+  align-items: flex-start;
+  /* The bottom line of the page belongs to the credits and the key hints. */
+  padding: var(--ui-edge) var(--ui-edge) 44px;
   opacity: 0;
   visibility: hidden;
-  transform: translateY(6px);
-  transition:
-    opacity var(--ui-slow) var(--ui-ease),
-    transform var(--ui-slow) var(--ui-ease),
-    visibility 0s linear var(--ui-slow);
+  /* Leaves at once, like the glass behind it, and fades in. */
+  transition: none;
 }
 .ui-screen.is-active {
   opacity: 1;
   visibility: visible;
-  transform: none;
-  transition-delay: 0s;
+  transition: opacity var(--ui-fast) var(--ui-ease);
 }
 .ui-screen.is-active > * {
   pointer-events: auto;
 }
-.ui-screen.is-center {
-  align-items: center;
-  justify-content: center;
-}
 
 .ui-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
-  width: min(560px, 100%);
+  width: min(400px, 100%);
   max-height: 100%;
-  border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius);
   background: var(--ui-glass);
-  backdrop-filter: blur(22px) saturate(140%);
-  -webkit-backdrop-filter: blur(22px) saturate(140%);
-  box-shadow:
-    0 24px 70px rgba(0, 0, 0, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.28);
   overflow: hidden;
 }
-.ui-panel-wide {
-  width: min(720px, 100%);
+.lite .ui-panel {
+  background: var(--ui-solid);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .ui-panel {
+    background: var(--ui-solid);
+  }
 }
 
 .ui-head {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
+  display: flex;
   align-items: center;
   gap: 14px;
-  padding: 18px 22px 16px;
-  border-bottom: 1px solid var(--ui-line);
+  flex: none;
+  padding: 14px 18px;
 }
 .ui-head h2 {
   margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-.ui-head p {
-  margin: 2px 0 0;
-  font-size: 12.5px;
-  color: var(--ui-muted);
-}
-.ui-head-hint {
-  font-size: 12px;
-  color: var(--ui-faint);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 .ui-back {
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--ui-line);
+  width: 38px;
+  height: 38px;
+  border: 0;
   border-radius: 50%;
-  background: transparent;
+  background: rgba(255, 255, 255, 0.12);
   color: var(--ui-text);
-  font: 400 22px/1 var(--ui-font);
+  font: 400 26px/1 var(--ui-font);
   cursor: pointer;
-  padding: 0 0 3px;
-  transition:
-    background var(--ui-fast) var(--ui-ease),
-    border-color var(--ui-fast) var(--ui-ease);
+  padding: 0 2px 4px 0;
+  transition: background var(--ui-fast) var(--ui-ease);
 }
 .ui-back:hover {
-  background: var(--ui-hover);
+  background: rgba(255, 255, 255, 0.22);
 }
 
 .ui-scroll {
   overflow-y: auto;
-  padding: 6px 22px 22px;
+  padding: 2px 20px 20px;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.3) transparent;
+}
+/* A control scrolled into view brings its label and its neighbour with it. */
+.ui-scroll :is(button, input, a, label) {
+  scroll-margin: 56px;
 }
 .ui-foot {
   display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 14px 22px;
+  flex: none;
+  gap: 8px;
+  padding: 12px 14px 14px;
   border-top: 1px solid var(--ui-line);
 }
+.ui-foot .ui-button {
+  flex: 1;
+  height: 46px;
+  font-size: 15px;
+}
+.ui-foot .ui-button:not(:has(.ui-button-hint)) {
+  justify-content: center;
+}
+.ui-note {
+  margin: 8px 0;
+  font-size: 13px;
+  color: var(--ui-muted);
+}
+.ui-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ui-fieldset:disabled {
+  opacity: 0.45;
+}
 
-/* Focus is always visible for keyboard and gamepad; mouse clicks stay quiet. */
+/* The ring follows the keys and the controller; with a mouse the pointer says enough. */
 .ui :focus {
   outline: none;
 }
-.ui :focus-visible {
-  outline: 2px solid var(--ui-accent);
+.ui:not([data-device='mouse'], [data-device='touch'], .lite) :focus,
+.lite :focus-visible {
+  outline: 2.5px solid #fff;
   outline-offset: 2px;
+  box-shadow: 0 0 0 7px rgba(0, 0, 0, 0.4);
+}
+
+/* What the keys do here, in the words of the device used last. */
+.ui-hints {
+  position: absolute;
+  right: 2.4vw;
+  bottom: 30px;
+  display: flex;
+  gap: 16px;
+  padding: 7px 14px;
+  border-radius: 17px;
+  background: rgba(10, 12, 16, 0.62);
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.88);
+}
+.ui-hints:empty {
+  display: none;
+}
+.ui-hints span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ui-hints kbd:last-of-type {
+  margin-right: 3px;
 }
 
 /* ---- Buttons and menus ------------------------------------------------------------------ */
@@ -271,133 +309,112 @@ body {
   gap: 10px;
   height: 38px;
   padding: 0 16px;
-  border: 1px solid var(--ui-line);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
+  border: 0;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.12);
   color: var(--ui-text);
   font: 500 13.5px/1 var(--ui-font);
   cursor: pointer;
   transition:
     background var(--ui-fast) var(--ui-ease),
-    border-color var(--ui-fast) var(--ui-ease),
     transform var(--ui-fast) var(--ui-ease);
 }
 .ui-button:hover {
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.2);
 }
 .ui-button:active {
   transform: scale(0.98);
+  transition-duration: 60ms;
 }
-.ui-button:disabled {
+.ui-button:disabled,
+.ui-button[aria-disabled='true'] {
   opacity: 0.4;
   cursor: default;
 }
 .ui-button.is-primary {
   background: var(--ui-accent);
-  border-color: transparent;
   color: var(--ui-accent-ink);
-  font-weight: 600;
+  font-weight: 700;
 }
 .ui-button.is-primary:hover {
   background: #ffd299;
 }
 .ui-button-hint {
   margin-left: auto;
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 500;
-  opacity: 0.55;
+  color: var(--ui-muted);
+  white-space: nowrap;
 }
 
 .ui-menu {
-  display: grid;
   gap: 2px;
+  padding: 10px;
+  /* Room for the focus ring of the entries at the edge. */
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 .ui-menu .ui-button {
-  width: 100%;
+  flex: none;
   height: 46px;
-  padding: 0 16px;
-  border-color: transparent;
-  background: transparent;
   font-size: 15px;
-  justify-content: flex-start;
-  position: relative;
 }
-.ui-menu .ui-button::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 13px;
-  bottom: 13px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--ui-accent);
-  transform: scaleY(0);
-  transition: transform var(--ui-fast) var(--ui-ease);
+.ui-menu > .ui-button {
+  background: transparent;
 }
-.ui-menu .ui-button:hover,
-.ui-menu .ui-button:focus-visible {
-  background: var(--ui-hover);
-  outline: none;
+.ui-menu > .ui-button:hover,
+.ui:not([data-device='mouse'], [data-device='touch']) .ui-menu > .ui-button:focus {
+  background: rgba(255, 255, 255, 0.14);
 }
-.ui-menu .ui-button:focus-visible::before {
-  transform: scaleY(1);
+.ui-start {
+  display: grid;
+  flex: none;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  margin-bottom: 8px;
 }
-.ui-menu .ui-button.is-primary {
-  background: var(--ui-accent);
-  color: var(--ui-accent-ink);
+.ui-start .ui-button {
+  height: 52px;
 }
-.ui-menu .ui-button.is-primary:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.85);
-  outline-offset: 2px;
-}
-.ui-menu .ui-button.is-primary::before {
-  display: none;
+.ui-start .is-primary {
+  font-size: 18px;
 }
 
-/* ---- Title ------------------------------------------------------------------------------ */
+/* ---- Title and pause -------------------------------------------------------------------- */
 .ui-screen.is-title {
   align-items: flex-end;
+  overflow: auto;
 }
 .ui-title {
-  width: min(340px, 100%);
-  margin-bottom: clamp(10px, 6vh, 64px);
+  display: flex;
+  flex-direction: column;
+  width: min(400px, 100%);
+  max-height: 100%;
 }
 .ui-title .ui-brand {
-  font-size: clamp(30px, 3.6vw, 44px);
-  font-weight: 650;
-  letter-spacing: 0.16em;
-  line-height: 1.05;
+  flex: none;
+  font: italic 900 clamp(42px, 5.8vw, 84px)/.86 "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: -.065em;
+  max-width: 5em;
+  color: #fff6e4;
 }
 .ui-tagline {
-  margin: 12px 0 28px;
-  color: var(--ui-muted);
-  font-size: 14px;
-}
-
-/* ---- Pause ------------------------------------------------------------------------------ */
-.ui-screen.is-pause {
-  align-items: center;
-  justify-content: center;
-  gap: 18px;
-}
-.ui-pause-menu {
-  width: 300px;
-  padding: 22px 14px 14px;
   flex: none;
+  margin: 14px 0 20px;
+  font: 600 11px/1.4 var(--ui-mono);
+  letter-spacing: .13em;
+  text-transform: uppercase;
+  color: #ffce94;
+}
+@media (max-height: 640px) {
+  .ui-title .ui-brand { font-size: 44px; max-width: none; }
+  .ui-tagline { margin: 8px 0 12px; }
 }
 .ui-pause-title {
-  margin: 0 12px 14px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.3em;
-  text-transform: uppercase;
-  color: var(--ui-muted);
-}
-.ui-pause-report {
-  width: min(460px, 100%);
-  max-height: min(640px, 100%);
-  padding: 22px;
-  overflow-y: auto;
+  margin: 6px 12px 12px;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 /* ---- Settings rows and widgets ---------------------------------------------------------- */
@@ -405,7 +422,7 @@ body {
   padding-top: 16px;
 }
 .ui-group + .ui-group {
-  margin-top: 6px;
+  margin-top: 10px;
   border-top: 1px solid var(--ui-line);
 }
 .ui-group-title {
@@ -430,6 +447,9 @@ body {
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   align-items: start;
+}
+.ui-row.is-stacked .ui-row-control {
+  display: block;
 }
 .ui-row-label {
   display: grid;
@@ -625,6 +645,14 @@ body {
 }
 
 /* ---- Controls and credits --------------------------------------------------------------- */
+.ui-controls {
+  display: flex;
+  flex-direction: column;
+}
+/* The keys of the device in hand come first. */
+.ui[data-device='pad'] [data-keys-of='pad'] {
+  order: -1;
+}
 .ui-keys {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -644,13 +672,9 @@ body {
 .ui-keys dt {
   color: var(--ui-muted);
 }
-.ui-credits-lead {
-  margin: 16px 0 8px;
-  color: var(--ui-muted);
-}
 .ui-credits dl {
   display: grid;
-  grid-template-columns: 120px 1fr;
+  grid-template-columns: 104px 1fr;
   gap: 10px 16px;
   margin: 16px 0 0;
 }
@@ -670,10 +694,6 @@ body {
 }
 
 /* ---- Garage ----------------------------------------------------------------------------- */
-.ui-screen.is-garage {
-  padding: 18px;
-  justify-content: flex-end;
-}
 .ui-garage-stage {
   position: absolute;
   inset: 0;
@@ -683,84 +703,43 @@ body {
 .ui-garage-stage.is-dragging {
   cursor: grabbing;
 }
-.ui-garage-hint {
-  position: absolute;
-  left: 50%;
-  bottom: 28px;
-  transform: translateX(calc(-50% - 210px));
-  font-size: 12px;
-  color: var(--ui-muted);
-  padding: 6px 12px;
-  border-radius: 20px;
-  background: rgba(0, 0, 0, 0.3);
-}
-.ui-garage-panel {
-  position: relative;
-  width: 400px;
-  height: 100%;
-}
-.ui-garage {
+.ui-actions {
   display: flex;
-  flex-direction: column;
-  min-height: 0;
-  flex: 1;
-}
-.ui-garage-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 0 22px 18px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
-}
-.ui-garage-foot {
-  display: flex;
-  align-items: center;
   gap: 8px;
-  padding: 14px 18px 14px 22px;
-  border-top: 1px solid var(--ui-line);
+  margin: 10px 0 6px;
 }
-.ui-garage-status {
-  font-size: 12px;
-  color: var(--ui-faint);
+.ui-actions .ui-button {
+  flex: 1;
+  justify-content: center;
+  padding: 0 8px;
 }
-.ui-garage-status.is-dirty {
-  color: var(--ui-moderate);
-}
-.ui-garage-actions {
-  display: flex;
-  gap: 6px;
-  margin-left: auto;
-}
-.ui-garage-actions .ui-button {
-  padding: 0 12px;
-}
-.ui-presets {
+.ui-cards {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
-  padding-bottom: 8px;
 }
-.ui-preset {
+.ui-card {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px;
-  border: 1px solid var(--ui-line);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.03);
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.09);
   color: var(--ui-text);
-  font: 500 12.5px/1.2 var(--ui-font);
+  font: 500 13px/1.2 var(--ui-font);
   text-align: left;
   cursor: pointer;
-  transition:
-    background var(--ui-fast) var(--ui-ease),
-    border-color var(--ui-fast) var(--ui-ease);
+  transition: background var(--ui-fast) var(--ui-ease);
 }
-.ui-preset:hover {
-  background: var(--ui-hover);
+.ui-card:hover {
+  background: rgba(255, 255, 255, 0.17);
 }
-.ui-preset.is-on {
-  border-color: var(--ui-accent);
+.ui-card.is-on {
+  background: rgba(255, 255, 255, 0.92);
+  color: #0d0f12;
+  font-weight: 600;
 }
 .ui-preset-chip {
   position: relative;
@@ -797,15 +776,11 @@ body {
   gap: 18px;
   margin-bottom: 8px;
 }
-.ui-damage-head h3 {
+.ui-damage-summary {
+  flex: 1;
   margin: 0;
   font-size: 16px;
   font-weight: 600;
-}
-.ui-damage-summary {
-  margin: 2px 0 0;
-  font-size: 12.5px;
-  color: var(--ui-muted);
 }
 .ui-damage-list {
   display: grid;
@@ -880,9 +855,6 @@ body {
 }
 .ui-damage.is-clean .ui-damage-list {
   display: none;
-}
-.ui-damage-heading {
-  flex: 1;
 }
 .ui-damage-repair {
   flex: none;
@@ -1101,8 +1073,6 @@ body {
   border: 1px solid var(--ui-line);
   border-radius: 12px;
   background: var(--ui-glass-strong);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
   font-size: 13.5px;
   font-weight: 500;
@@ -1199,21 +1169,15 @@ body {
 
 /* ---- Small screens and reduced motion --------------------------------------------------- */
 @media (max-width: 860px) {
-  .ui-screen.is-pause {
-    flex-direction: column;
-    overflow-y: auto;
-    justify-content: flex-start;
-  }
-  .ui-pause-report {
-    max-height: none;
-  }
-  .ui-garage-panel {
+  .ui-panel,
+  .ui-title {
     width: 100%;
+  }
+  /* What these two change shows above them. */
+  [data-screen='garage'] .ui-panel,
+  [data-screen='freeway'] .ui-panel {
     height: 62%;
     align-self: flex-end;
-  }
-  .ui-garage-hint {
-    display: none;
   }
   .ui-hud {
     transform: scale(0.82);
@@ -1222,33 +1186,18 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ui-screen,
   .ui-toast {
     transform: none !important;
+  }
+  .ui-screen.is-active,
+  .ui-button {
+    transition: none;
   }
   .ui-hud[data-shift='3'] .ui-hud-gear {
     animation: none;
   }
 }
 
-.ui-title .ui-brand {
-  font: italic 900 clamp(42px, 5.8vw, 84px)/.86 "Helvetica Neue", Arial, sans-serif;
-  letter-spacing: -.065em;
-  max-width: 5em;
-  color: #fff6e4;
-}
-.ui-title .ui-tagline {
-  font: 600 11px/1.4 var(--ui-mono);
-  letter-spacing: .13em;
-  text-transform: uppercase;
-  color: #ffce94;
-}
-.ui-title .ui-button { border-radius: 4px; }
-.ui-title .ui-menu { max-width: 280px; }
-@media (max-height: 550px) {
-  .ui-title .ui-brand { font-size: 36px; max-width: none; }
-  .ui-title .ui-tagline { margin: 8px 0 12px; }
-}
 .ui-bend {
   position: absolute;
   right: 16px;
@@ -1313,9 +1262,6 @@ body:has(.ui[data-mode="driving"]) .credit { display: none; }
   .ui-silhouette.is-hud.is-damaged { right:0; top:100%; }
 }
 .ui-pedals { display:none; }
-.ui-title .ui-menu .is-primary { height:48px; font-weight:700; margin-bottom:6px; }
-.ui-title .ui-menu .is-primary:hover { background:#ffcf91; }
-.ui-head h2, .ui-pause-title { font-weight:750; letter-spacing:-.035em; }
 .ui-group-title { color:#ffcf92; }
 @media (pointer:coarse) {
   .ui-pedals {
@@ -1332,31 +1278,22 @@ body:has(.ui[data-mode="driving"]) .credit { display: none; }
   }
   .ui-pedals div:first-child button { font-size:26px; }
   .ui-pedals button:active { background:#ffba63; color:#241407; }
-  .ui-drive-tools .ui-button-hint, .ui-head-hint, .ui-menu .ui-button-hint { display:none; }
+  .ui-drive-tools .ui-button-hint { display:none; }
   .ui-corner { top:10px; right:12px; }
   .ui-drive-tools .ui-button { height:40px; }
   .ui-hud { top:12px; bottom:auto; left:12px; right:auto; transform:scale(.72); transform-origin:top left; }
   .ui-bend { bottom:auto; top:100%; left:0; right:auto; }
 }
 @media (max-width: 620px) {
-  .ui-screen.is-title { justify-content:center; }
-  .ui-title { margin-bottom:2vh; }
+  .ui-screen { padding:12px 12px 30px; }
   .ui-title .ui-brand { max-width:none; font-size:clamp(29px,9vw,45px); }
-  .ui-title .ui-menu { max-width:none; }
-  .ui-title .ui-tagline { margin:8px 0 16px; }
-  .ui-screen { padding:12px; }
-  .ui-screen.is-garage { padding-bottom:26px; }
-  .ui-head, .ui-garage-foot { padding:10px 12px; }
-  .ui-garage-body, .ui-scroll { padding-inline:12px; }
-  .ui-garage-actions .ui-button { padding:0 8px; }
+  .ui-scroll { padding-inline:14px; }
   .ui-row { flex-wrap:wrap; }
   .ui-segment { padding-inline:5px; }
-  .ui-title { padding:12px; background:linear-gradient(0deg,#101410a6,transparent); }
+  .ui-start { grid-template-columns:1fr; }
 }
 @media (max-height: 500px) {
-  .ui-title .ui-menu .ui-button { height:32px; }
-  .ui-title { margin-bottom:8px; }
-  .ui-screen { padding:12px 20px; }
+  .ui-menu .ui-button { height:36px; }
   .ui-hud-times { display:none; }
 }
 
@@ -1396,13 +1333,6 @@ body:has(.ui[data-mode="driving"]) .credit { display: none; }
 @keyframes dash {to{background-position:67px 0}}
 @keyframes approach {to{transform:scale(1.09)}}
 @media(prefers-reduced-motion:reduce){.ui-loading::before,.ui-loading .ui-progress-fill{animation:none}}
-.ui-screen.is-title {overflow:auto;}
-.ui-title {max-height:100%;margin-bottom:0;}
-.ui-title .ui-menu .ui-button {height:clamp(33px,5.9vh,49px);}
-@media(max-height:570px){.ui-title .ui-tagline{margin:6px 0 10px}.ui-title .ui-brand{font-size:34px;max-width:none}}
-.ui-freeway { padding: 8px 0 22px; }
-.ui-freeway p { color:var(--ui-muted); max-width:46ch; }
-.ui-freeway .ui-button { width:100%;justify-content:center; }
 .ui-freeway .ui-slider-value { min-width:5ch; }
 
 .map-credit { display:none; }
@@ -1415,9 +1345,12 @@ body:has(.ui[data-mode="driving"]) .credit { display: none; }
 .ui-room-controls { display:flex; flex-direction:column; gap:12px; }
 .ui-room-controls[hidden] { display:none; }
 .ui-room-controls .ui-text { width:100%; }
+.ui-room-controls .ui-button { height:46px; justify-content:center; }
+.ui-room-join { display:grid; grid-template-columns:1fr auto; gap:8px; }
+.ui-room-join .ui-text { height:46px; }
 .ui-room-controls p { margin:0; color:var(--ui-muted); }
 .ui-release ul { margin:0; padding-left:1.25rem; display:grid; gap:.7rem; }
-.ui-release .ui-button { margin-top:1rem; }
+.ui-release h3 { margin:4px 0 12px; font-size:16px; }
 .lite-release { color:var(--ui-muted); }
 .lite-release summary { cursor:pointer; color:var(--ui-fg); }
 .lite-release ul { padding-left:1.25rem; }
@@ -1432,12 +1365,7 @@ body:has(.ui[data-mode="driving"]) .credit { display: none; }
 @keyframes boost-sweep { from {transform:scale(.91) rotate(-1deg)} to {transform:scale(1.14) rotate(1deg)} }
 @media(prefers-reduced-motion:reduce) { .ui[data-mode=driving].is-boosting .ui-boost-lines { animation:none; opacity:.15; } }
 .ui-boost-bar { width:100%; height:4px; display:block; accent-color:#64b9f9; margin-bottom:6px; }
-.ui-title .ui-menu { max-width:none; grid-template-columns:1fr 1fr; }
-.ui-title .ui-menu .is-primary { grid-column:1/-1; }
-.ui-title .ui-menu .ui-button { white-space:normal; line-height:1.15; }
-.ui-title .ui-menu .ui-button-hint { display:none; }
-.ui-model-select { width:100%; min-height:40px; margin-block:4px 6px; }
-.ui-car-figures { margin:0 0 6px; font-size:12px; color:var(--ui-faint); }
+.ui-car-figures { min-height:1.5em; margin:8px 0 4px; font-size:12.5px; color:var(--ui-muted); }
 
 .ui-run {
   position:absolute; top:clamp(12px,2.6vh,28px); left:50%; transform:translateX(-50%);
@@ -1566,8 +1494,6 @@ body:has(.ui[data-mode="driving"]) .credit { display: none; }
 .ui-music-more .ui-button:hover { background: rgba(255, 255, 255, 0.28); }
 .ui-music-hint { margin: 0; font-size: 12px; color: rgba(255, 255, 255, 0.78); }
 .ui-music-hint:empty { display: none; }
-/* The pause menu and its damage report start below the card. */
-.ui-screen.is-pause { padding-top: 108px; }
 @media (max-width: 760px) {
   .ui-music { width: min(348px, calc(100vw - 24px)); }
 }

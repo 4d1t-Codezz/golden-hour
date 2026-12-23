@@ -179,6 +179,10 @@ async function main() {
       invalidated = true;
     },
     onModeChange: (mode) => uiModeChanged(mode),
+    onSound: (name) => {
+      startAudio();
+      audio.menuSound(name);
+    },
   });
   ui.setLoadingProgress(0.08, 'Building world');
   // Let the loading screen paint before the synchronous world generation blocks the thread.
@@ -237,6 +241,8 @@ async function main() {
   const taa = createTAA(renderer, fullscreen);
   const post = createPost(renderer, fullscreen);
   const glassPanel = createGlassPanel(renderer, fullscreen);
+  // One of its own, so that the small card does not go on copying a menu-sized piece of the picture.
+  const menuGlassPanel = createGlassPanel(renderer, fullscreen);
   const gpuTimer = createGpuTimer(renderer);
 
   const camera = new THREE.PerspectiveCamera(ui.settings.fov, 1, CAMERA_NEAR, CAMERA_FAR);
@@ -247,15 +253,16 @@ async function main() {
   const audio = createCarAudio();
   music.subscribe(({ playing }) => audio.setMusicPlaying(Boolean(playing)));
   const audioState = createAudioStateTracker();
-  // Menus start audio from the Drive button instead; a click on the title screen must not.
   const startAudio = () => {
-    if (ui.isPaused()) return;
+    // Too early, the browser would refuse and say so in the console; Esc, say, does not count.
+    if (ui.mode === 'loading' || navigator.userActivation?.hasBeenActive === false) return;
     audio.start();
-    window.removeEventListener('keydown', startAudio);
-    window.removeEventListener('pointerdown', startAudio);
+    window.removeEventListener('keydown', startAudio, true);
+    window.removeEventListener('pointerdown', startAudio, true);
   };
-  window.addEventListener('keydown', startAudio);
-  window.addEventListener('pointerdown', startAudio);
+  // In the capture phase, because the menus keep their keys to themselves.
+  window.addEventListener('keydown', startAudio, true);
+  window.addEventListener('pointerdown', startAudio, true);
 
   // Recreated (not resized) on every size change: resizing a target whose depth texture has
   // already been sampled leaves the old depth storage attached and the framebuffer incomplete.
@@ -472,7 +479,7 @@ async function main() {
 
   // Anything that invalidates the converged image restarts the parked accumulation.
   let invalidated = true;
-  let drawnGlass = null;
+  let drawnGlass = [null, null];
 
   function setTier(key) {
     if (!QUALITY_TIERS[key]) return;
@@ -544,7 +551,7 @@ async function main() {
     if (settings.quality !== tierKey) setTier(settings.quality);
     motionBlurAmount = settings.motionBlur ? 1 : 0;
     chase.setBaseFov(settings.fov);
-    audio.setVolume({ master: settings.masterVolume, engine: settings.engineVolume, effects: settings.effectsVolume });
+    audio.setVolume({ master: settings.masterVolume, engine: settings.engineVolume, effects: settings.effectsVolume, menu: settings.menuVolume });
     invalidated = true;
   }
 
@@ -588,7 +595,7 @@ async function main() {
   }
 
   function uiModeChanged(mode) {
-    // Silence the engine in menus; the render loop keeps running behind them.
+    // Silence the game in menus; the render loop keeps running behind them.
     if (mode === 'driving') {
       camera.clearViewOffset();
       input.reset();
@@ -790,8 +797,9 @@ async function main() {
     const daylight = 1 - tunnel.tunnelFactorAt(x, y, z);
     sharedUniforms.uExposure.value = handSetExposure * post.autoExposure.update(dt, camera.position, handSetExposure, daylight);
 
-    if (ui.musicGlass !== drawnGlass) {
-      drawnGlass = ui.musicGlass;
+    const glass = [ui.menuGlass, ui.musicGlass];
+    if (glass.some((panel, i) => panel !== drawnGlass[i])) {
+      drawnGlass = glass;
       invalidated = true;
     }
 
@@ -932,6 +940,7 @@ async function main() {
         meterSync: scriptedClock,
       }),
     );
+    menuGlassPanel.render(ui.menuGlass, size);
     glassPanel.render(ui.musicGlass, size);
     gpuTimer.end();
 
