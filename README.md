@@ -84,7 +84,7 @@ Rooms support six drivers including the host. The host chooses the weather and t
 
 ## Cars and handling
 
-The garage offers the GT3 RS, BMW M4 Competition, Aventador SVJ, 720S, AMG Project ONE, Corvette C8 and two Vela variants. They share one simulation of drivetrain, tyres and suspension. Each has its own weight, engine, gearing, tyres, aerodynamics and sound, set in `src/game/carSpecs.js` and `src/audio/engineLayouts.js`. `node scripts/roadTest.mjs` compares them with published figures. Each starts in its own factory paint, and the garage saves a livery per car. Choose a car from the garage list. Car selection saves automatically. Use **Save** for paint changes. The chase camera follows the car's heading with limited lateral movement. The 3D game includes synthesised engine audio and collision damage reports.
+The garage offers the GT3 RS, BMW M4 Competition, Aventador SVJ, 720S, AMG Project ONE, Corvette C8, Ferrari 488 GTB and two Vela variants. They share one simulation of drivetrain, tyres and suspension. Each has its own weight, engine, gearing, tyres, aerodynamics and sound, set in `src/game/carSpecs.js` and `src/audio/engineLayouts.js`. `node scripts/roadTest.mjs` compares them with published figures. Each starts in its own factory paint, and the garage saves a livery per car. Choose a car from the garage list. Car selection saves automatically. Use **Save** for paint changes. The chase camera follows the car's heading with limited lateral movement. The 3D game includes synthesised engine audio and collision damage reports.
 
 The first launch of each version opens **What’s new**. The same notes are available from the title menu. Update the version and notes in `src/ui/release.js` for each release.
 
@@ -145,6 +145,7 @@ The stone meshes and split wheel spokes are checked in. To regenerate them, run 
 - 720S adapted from [McLaren 720S](https://sketchfab.com/3d-models/mclaren-720s-c22330a0fe1b415d878a3b55f64d41c1) by def_someone, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), for noncommercial use. New materials, wheel rig and cabin, simplified.
 - AMG Project ONE adapted from [Mercedes AMG Project ONE](https://sketchfab.com/3d-models/mercedes-amg-project-one-287716b5aeb24b0b934452526827eb52) by hashikemu, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), for noncommercial use. New materials and wheel rig, hidden parts removed.
 - Corvette C8 adapted from [Chevrolet Corvette](https://sketchfab.com/3d-models/chevrolet-corvette-1069578531e441fd895f919487eaf4f3) by Waven, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). New materials, wheel rig and cabin, simplified.
+- Ferrari 488 GTB adapted from [Ferrari 488GTB 2015](https://sketchfab.com/3d-models/ferrari-488gtb-2015-f523b51c1c4a4a8d8b04773aa54efde9) by Jayakrishnan Marath, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). New materials, wheel rig and cabin, simplified.
 - [2025 Honda CR-V](https://sketchfab.com/3d-models/2025-honda-cr-v-15-vtec-turbo-cvt-91c6673859444597bf006a0ef8570005) by Palma123 JAAT and [Tesla Model 3](https://sketchfab.com/3d-models/tesla-m3-model-3a602469d7874d1397efa67182198705) by wintrez are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Geometry, scale or materials were adapted for the fleet.
 - [three.js](https://threejs.org/) (MIT).
 
