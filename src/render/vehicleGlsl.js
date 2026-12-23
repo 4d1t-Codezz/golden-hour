@@ -217,12 +217,14 @@ const float TRIM_ROUGHNESS = 0.5;
 const float TRIM_SHEEN = 0.45;
 
 // Car paint: pigment, partly covered by aluminium flakes tinted with its colour, under a clear
-// coat. The flakes reflect a little more than the pigment, so the colour flops from bright face-on
-// to deep at the edges, like real metallic paint.
+// coat. The flakes reflect more than the pigment, so the colour flops from bright face-on to deep at
+// the edges. In dark paints they do so the most: that is what tells navy from black under a lamp.
 VehicleSurface paintSurface(vec3 color, float flake, float coat, float coatRoughness, vec3 n) {
   const float FLAKE_ROUGHNESS = 0.38;
   float coatRough = max(coatRoughness, 0.03);
-  return VehicleSurface(color * (1.0 - 0.6 * flake), min(color * 1.3 + 0.02, vec3(1.0)), FLAKE_ROUGHNESS, flake,
+  float brightest = max(color.r, max(color.g, color.b));
+  vec3 flakeColor = min(color * clamp(0.14 / max(brightest, 1e-3), 1.35, 3.5), vec3(1.0));
+  return VehicleSurface(color * (1.0 - 0.6 * flake), flakeColor, FLAKE_ROUGHNESS, flake,
     coat, coatRough, specularAlpha(n, FLAKE_ROUGHNESS), specularAlpha(n, coatRough));
 }
 
