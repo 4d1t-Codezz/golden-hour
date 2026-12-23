@@ -168,9 +168,9 @@ void tile(inout Surface s, vec2 at, vec2 w) {
   // Patches where a lorry scraped the wall and newer tiles went in, never quite the old colour.
   float patched = step(0.955, hash21(floor(id / vec2(7.0, 5.0)) + seed + 3.0)) * (1.0 - foot);
   vec3 newer = mix(vec3(0.74, 0.74, 0.71), vec3(0.6, 0.55, 0.43), hash21(floor(id / vec2(7.0, 5.0)) + 9.0));
-  glaze = mix(glaze, newer, patched * (1.0 - marked) * 0.85);
+  glaze = mix(glaze, newer, patched * (1.0 - marked) * (1.0 - band) * 0.85);
   glaze *= mix(0.9 + 0.2 * draw, 1.0, fade);
-  float gone = step(0.9982, draw);
+  float gone = step(0.99965, draw);
   float cracked = step(0.982, hash21(id + seed + 21.0)) * (1.0 - fade);
   vec2 inTile = fract(t) - 0.5;
   float turn = hash21(id + 5.0) * 3.14;
@@ -178,7 +178,9 @@ void tile(inout Surface s, vec2 at, vec2 w) {
   float grout = max(seam(t.x, tw.x, TILE, 0.009), seam(t.y, tw.y, TILE, 0.009));
   float joint = seam(at.x / ${float(BAY / 2)}, w.x / ${float(BAY / 2)}, ${float(BAY / 2)}, 0.035);
   s.albedo = mix(glaze, vec3(0.2, 0.185, 0.16), grout * 0.8);
-  s.albedo = mix(s.albedo, vec3(0.05, 0.045, 0.04), max(joint * 0.9, max(crack * 0.7, gone)));
+  s.albedo = mix(s.albedo, vec3(0.05, 0.045, 0.04), max(joint * 0.9, crack * 0.7));
+  // Where a tile has come off, its bed of mortar shows.
+  s.albedo = mix(s.albedo, vec3(0.17, 0.155, 0.13), gone);
   s.gloss *= 1.0 - max(max(grout, joint), gone);
   // No two tiles are set in quite the same plane, which breaks the lamps' reflection into scales.
   vec2 tilt = (vec2(hash21(id + 31.0), hash21(id + 67.0)) - 0.5) * (1.0 - fade);
@@ -245,7 +247,7 @@ void portal(inout Surface s, vec2 at, vec2 w, vec3 n) {
   float runs = valueNoise(vec2(at.x * 2.3, at.y * 0.17)) * 0.65 + valueNoise(vec2(at.x * 7.1, at.y * 0.4)) * 0.35;
   float fromTop = max(10.4 - at.y, 0.0);
   float rain = smoothstep(0.34, 0.85, runs) * exp(-fromTop * 0.3) * (0.3 + 0.8 * valueNoise(vec2(at.x * 0.29, 8.0)));
-  s.albedo *= 1.0 - 0.5 * rain;
+  s.albedo *= 1.0 - 0.38 * rain;
   s.albedo *= mix(vec3(1.0), vec3(0.66, 0.6, 0.52), (1.0 - smoothstep(-0.8, 1.0, at.y)) * (0.5 + 0.5 * runs));
   s.albedo *= 1.0 - max(0.6 * joint, 0.75 * hole);
   // Exhaust rises out of the mouth.
