@@ -59,11 +59,6 @@ float interleavedGradientNoise(vec2 pixel) {
   return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
 }
 
-vec3 analyticSkyReflection(vec3 dir) {
-  float up = clamp(dir.y, 0.0, 1.0);
-  return mix(hazeColor(dir), uSkyAmbient * 1.35, smoothstep(0.0, 0.45, up));
-}
-
 // Squeezes radiance above knee toward ceiling by luminance, so the hue survives. The tone
 // curve desaturates whatever is left very bright, and the low sun mirrored in water would
 // otherwise burn into flat white blotches.
@@ -96,17 +91,6 @@ vec3 sampleMirror(vec3 n, float roughness, out bool valid) {
     sum += srgbToLinear(textureLod(uMirrorMap, tapUv, lod).rgb);
   }
   return compressHighlights(sum * 0.25, 1.5, 4.0);
-}
-
-// Karis' fit of the split-sum environment BRDF: the share of the environment a surface reflects
-// for its F0, roughness and view angle; rough surfaces lose the grazing boost.
-float envBRDF(float f0, float roughness, float ndv) {
-  const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
-  const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
-  vec4 r = roughness * c0 + c1;
-  float a004 = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;
-  vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
-  return f0 * ab.x + ab.y;
 }
 
 // Solid lines either side of the five lanes.
@@ -205,6 +189,8 @@ void main() {
   paint = max(paint, edgeLine);
 
   // --- Water ------------------------------------------------------------------------------------
+  // Zero under a tunnel's roof, where neither rain nor the light of the street lamps falls.
+  float openSky = tunnelSkyVisibility(vWorldPos);
   // After rain, low spots and the sunken tyre tracks hold the last standing water.
   float shoulder = smoothstep(uHalfWidth - 1.2, uHalfWidth, absAcross);
   float wide = texture2D(uRoadWear, world / 97.0).b - 0.5;
@@ -218,9 +204,8 @@ void main() {
   float soaked = smoothstep(0.12, 0.38, puddleField);
   float dryness = smoothstep(-0.25, 0.3, wide + 0.4 * p.cloud - 0.2 * p.tracks);
   // A freeway drains and dries evenly under traffic: only faint damp patches remain when dry.
-  float damp = clamp(0.03 + mix(0.12, 1.0, uWetness) * (0.26 * (1.0 - dryness) + 0.25 * soaked) + 0.38 * uWetness, 0.0, 1.0);
-  // Water darkens porous asphalt far more than it darkens paint.
-  albedo *= mix(1.0, mix(concrete ? 0.56 : 0.45, 0.85, paint), damp);
+  float damp = clamp(0.03 + mix(0.12, 1.0, uWetness) * (0.26 * (1.0 - dryness) + 0.25 * soaked) + 0.38 * uWetness + 0.5 * uRain * openSky, 0.0, 1.0);
+  albedo *= soakedTone(concrete, paint, damp);
   albedo *= mix(1.0, 0.7, puddle);
 
   // A water film fills the texture only partly (the aggregate still pokes through), so a damp road
@@ -235,7 +220,7 @@ void main() {
   // Rain: every drop rings the water film. Sub-pixel in the distance, where the rougher water
   // above stands in for it; none under a tunnel roof.
   if (uRain > 0.0) {
-    float rippleFade = (1.0 - smoothstep(0.02, 0.09, footprint)) * uRain * tunnelSkyVisibility(vWorldPos);
+    float rippleFade = (1.0 - smoothstep(0.02, 0.09, footprint)) * uRain * openSky;
     slope += rainRipples(world * 2.7, uTime) * (0.06 + 0.2 * puddle) * rippleFade;
   }
   vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
@@ -285,7 +270,7 @@ void main() {
 
   // Rain lays an unbroken film, which draws the lamps out into long, sharp streaks.
   float streakRoughness = mix(.42, .26, max(damp, puddle)) - .08 * uRain;
-  float insideTunnel = uPass == PASS_MAIN ? 1.0 - tunnelSkyVisibility(vWorldPos) : 0.0;
+  float insideTunnel = uPass == PASS_MAIN ? 1.0 - openSky : 0.0;
   if (insideTunnel > 0.0) {
     vec3 strips = vec3(STRIP_SPACING, uTunnelLampLateral, 6.0);
     color += lampStreaks(strips, uTunnelLampColor * .55, n, viewDir, along, across, streakRoughness, f0) * insideTunnel;
@@ -293,16 +278,14 @@ void main() {
   if (uNight > 0.0) {
     vec3 local = (uCarMatrixInv * vec4(vWorldPos,1.)).xyz;
     float beam = headlightBeam(local);
-    // Street lamps stop at a tunnel portal; the tunnel's own rows are in the diffuse light.
-    float street = tunnelSkyVisibility(vWorldPos);
     vec2 right = vec2(-vTravel.y, vTravel.x);
     vec3 roadNormal = vec3(dot(n.xz, right), n.y, dot(n.xz, vTravel));
     // A wet road throws the dipped beams forward, away from the driver, so their pool looks dimmer.
-    vec3 light = vec3(1.6,1.72,1.86)*beam*uNight*(1.-.35*uRain) + streetLight(vec3(across, 0.0, along), roadNormal, vBuild.z)*street;
+    vec3 light = vec3(1.6,1.72,1.86)*beam*uNight*(1.-.35*uRain) + streetLight(vec3(across, 0.0, along), roadNormal, vBuild.z)*openSky;
     // The markers throw the dipped beams straight back.
     color += vec3(.84,.89,.96)*studs*beam*2.2*uNight;
     color += albedo*light + light*.021*(.12 + .88*(1.-roughness))*(.25 + .75*puddle);
-    if (uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), STREET_LAMP_COLOR, n, viewDir, along, across, streakRoughness, f0) * uNight * street * (1. + 1.5 * uRain);
+    if (uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), STREET_LAMP_COLOR, n, viewDir, along, across, streakRoughness, f0) * uNight * openSky * (1. + 1.5 * uRain);
   }
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);
