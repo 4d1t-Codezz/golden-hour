@@ -81,3 +81,18 @@ test('cloud turns the sky light grey instead of leaving the clear-sky blue', () 
   const rain = at(13, 'rain').sky;
   assert.ok(rain.b / rain.r < clear.b / clear.r);
 });
+
+test('rain and mist hide the city in grey haze, a little darker than the cloud above', () => {
+  for (const sky of ['rain', 'mist']) {
+    const { sky: cloud } = at(13, sky);
+    const haze = light.uFogColor.value;
+    assert.ok(Math.max(haze.r, haze.g, haze.b) / Math.min(haze.r, haze.g, haze.b) < 1.2, `${sky} haze is grey`);
+    const share = luminance(haze) / luminance(cloud);
+    assert.ok(share > 0.6 && share < 0.95, `${sky} haze is ${share.toFixed(2)} of the cloud`);
+  }
+});
+
+test('at night low cloud throws the light of the city back down', () => {
+  const glow = luminance(at(22, 'rain').sky) / luminance(at(22).sky);
+  assert.ok(glow > 1.3 && glow < 2.5, `${glow.toFixed(2)} times the clear night`);
+});
