@@ -196,36 +196,41 @@ def shades(tint, count, amount):
 
 
 def live_oak(height, radius, lobes, lopsided):
-    """Southern live oak: a short trunk under a wide, dense dome built up of rounded lobes."""
+    """Southern live oak: a short trunk under a wide dome of leaf clusters with dark gaps between them."""
     wood, foliage = Mesh(), Mesh()
     bark = (0.088, 0.076, 0.064)
     fork = np.array([0.12, -0.08, 0.17 * height])
     wood.tube([fork * k for k in np.linspace(0, 1, 6)], [0.44, 0.37, 0.34, 0.33, 0.33, 0.36], bark, 12)
     middle = np.array([0, 0, 0.42 * height])
+    flat = np.array([1, 1, 0.74])
     for i in range(lobes):
-        # Lobes cover the dome evenly from its skirt to its top; every sixth one fills the inside.
+        # Boughs cover the dome evenly from its skirt to its top; every sixth one fills the inside.
         climb = -0.45 + 1.45 * (i + 0.5) / lobes
-        angle = i * 2.39996 + rng.normal(0, 0.25)
-        inside = 0.4 if i % 6 == 0 else 1
-        reach = math.sqrt(1 - climb * climb) * radius * rng.uniform(0.58, 0.88) * inside * (1 + lopsided * math.cos(angle))
-        centre = np.array([reach * math.cos(angle), reach * math.sin(angle), height * (0.5 + 0.35 * climb * rng.uniform(0.82, 1.1))])
-        size = radius * rng.uniform(0.17, 0.34)
-        if i % 5 == 1:
+        angle = i * 2.39996 + rng.normal(0, 0.3)
+        inside = 0.45 if i % 6 == 0 else 1
+        reach = math.sqrt(1 - climb * climb) * radius * rng.uniform(0.5, 1.0) * inside * (1 + lopsided * math.cos(angle))
+        centre = np.array([reach * math.cos(angle), reach * math.sin(angle), height * (0.5 + 0.36 * climb * rng.uniform(0.7, 1.16))])
+        size = radius * rng.uniform(0.1, 0.27)
+        if i % 8 == 1:
             # Limbs leave the fork nearly level and turn up toward the light.
             steps = np.linspace(0, 1, 7)[:, None]
             limb = fork + (centre - fork) * np.concatenate([steps, steps, steps ** 1.7], 1)
             wood.tube(limb, np.linspace(0.17, 0.035, 7), bark, 6)
-        twigs, each = int(210 * size * size), 11
-        way = unit(rng.normal(0, 1, (twigs, 3)))
-        flat = np.array([1, 1, 0.74])
-        tips = centre + way * flat * size * (1 - 0.5 * rng.random((twigs, 1)) ** 2)
-        green = shades(shades((0.062, 0.09, 0.034), 1, 0.05)[0], twigs, 0.1)
-        count = twigs * each
-        jitter = rng.normal(0, 0.1, (count, 3))
+        clusters, each = int(8 + 36 * size * size), 48
+        way = unit(rng.normal(0, 1, (clusters, 3)))
+        # Most clusters sit near the outside, some stand out from it on a twig, and the rest lie deep.
+        out_ = 1 - 0.6 * rng.random((clusters, 1)) ** 2 + rng.exponential(0.09, (clusters, 1))
+        hearts = centre + way * flat * size * out_
+        for heart, away, far in zip(hearts, way, out_[:, 0]):
+            if far > 1.12:
+                wood.tube([heart - away * flat * size * 0.5, heart, heart + away * 0.16], [0.014, 0.01, 0.005], bark, 3)
+        green = shades((0.122, 0.152, 0.05), clusters, 0.16) * np.clip(0.16 + 2.6 * (out_ - 0.66), 0.16, 1.1)
+        count = clusters * each
+        scatter = rng.normal(0, 1, (count, 3)) * rng.uniform(0.05, 0.15, (clusters, 1)).repeat(each, 0)
         foliage.leaves(
-            tips.repeat(each, 0) + jitter, way.repeat(each, 0) * 0.6 + rng.normal(0, 0.7, (count, 3)),
-            rng.uniform(0.08, 0.13, (count, 1)), 0.055, green.repeat(each, 0) * rng.uniform(0.88, 1.14, (count, 1)),
-            (way * 0.75 + unit(tips - middle) * 0.5).repeat(each, 0))
+            hearts.repeat(each, 0) + scatter, way.repeat(each, 0) * 0.5 + rng.normal(0, 0.7, (count, 3)),
+            rng.uniform(0.07, 0.12, (count, 1)), 0.05, green.repeat(each, 0) * rng.uniform(0.82, 1.2, (count, 1)),
+            (way * 0.4 + unit(hearts - middle) * 0.4).repeat(each, 0) + unit(scatter) * 0.6)
     wood.build('oak wood')
     foliage.build('oak leaves', 'bulge')
 
@@ -237,7 +242,7 @@ def pine(height, bare, radius, widest, lopsided):
     trunk = lambda t: np.array([lean[0] * t * t + 0.12 * math.sin(4 * t), lean[1] * t * t, height * t])
     steps = np.linspace(0, 0.98, 18)
     wood.tube([trunk(t) for t in steps], [0.26 * (1 - t) ** 0.7 + 0.03 for t in steps], (0.13, 0.108, 0.092), 12)
-    limbs = 74
+    limbs = 66
     for i in range(limbs):
         u = (i / (limbs - 1)) ** 0.9
         t = bare + (0.985 - bare) * u
@@ -249,20 +254,21 @@ def pine(height, bare, radius, widest, lopsided):
         rise = rng.uniform(0.05, 0.45) + 0.7 * max(0, u - 0.6)
         limb = np.array([start + out_ * spread * k + np.array([0, 0, spread * (rise * k * k - 0.12 * k)]) for k in np.linspace(0, 1, 6)])
         wood.tube(limb, np.linspace(0.055, 0.014, 6), (0.13, 0.105, 0.085), 5)
-        tufts, each = int(12 + spread * 13), 44
-        k = rng.uniform(0.25, 1, tufts) * 5
+        # Tufts sit toward the tips; those near the trunk are few and in the dark.
+        tufts, each = int(14 + spread * 17), 34
+        k = np.append(rng.uniform(0.22, 1, tufts - 2) ** 0.8, [1, 1]) * 5
         joint = np.minimum(4, k.astype(int))
         anchor = limb[joint] + (limb[joint + 1] - limb[joint]) * (k - joint)[:, None]
-        twig = unit(out_ * 0.5 + rng.normal(0, 0.6, (tufts, 3)) + [0, 0, 0.35]) * rng.uniform(0.2, 0.75, (tufts, 1)) * (0.55 + 0.12 * spread)
+        twig = unit(out_ * 0.5 + rng.normal(0, 0.6, (tufts, 3)) + [0, 0, 0.35]) * rng.uniform(0.15, 0.95, (tufts, 1)) * (0.5 + 0.1 * spread)
         tips = anchor + twig
-        green = shades((0.056, 0.084, 0.034), tufts, 0.11)
+        green = shades((0.142, 0.17, 0.054), tufts, 0.16) * np.clip(0.27 * k - 0.25, 0.16, 1.1)[:, None]
         count = tufts * each
         way = unit(unit(twig).repeat(each, 0) * 0.7 + rng.normal(0, 0.62, (count, 3)))
         axis = tips * [0, 0, 1] - [0, 0, 0.9]
         needles.leaves(
             tips.repeat(each, 0) - twig.repeat(each, 0) * rng.uniform(0, 0.5, (count, 1)), way,
-            rng.uniform(0.2, 0.36, (count, 1)), 0.026, green.repeat(each, 0) * rng.uniform(0.88, 1.14, (count, 1)),
-            unit(tips - axis).repeat(each, 0) * 0.75 + way * 0.35)
+            rng.uniform(0.15, 0.27, (count, 1)), 0.026, green.repeat(each, 0) * rng.uniform(0.82, 1.2, (count, 1)),
+            unit(tips - axis).repeat(each, 0) * 0.55 + way * 0.6)
     wood.build('pine wood')
     needles.build('pine needles', 'bulge')
 
@@ -299,9 +305,9 @@ def palm():
 
 # How to make each tree, and how many views of it to take. Must match VIEWS in scripts/pack-trees.py.
 SPECIES = {
-    'oak-a': (live_oak, (9.6, 6.3, 40, 0.0), 2),
-    'oak-b': (live_oak, (10.6, 5.4, 36, 0.12), 2),
-    'oak-c': (live_oak, (8.6, 6.8, 42, 0.2), 2),
+    'oak-a': (live_oak, (9.6, 5.9, 72, 0.0), 2),
+    'oak-b': (live_oak, (10.6, 5.2, 64, 0.12), 2),
+    'oak-c': (live_oak, (8.6, 6.0, 76, 0.18), 2),
     'small-oak': (load, ('island_tree_01', ''), 6),
     'myrtle': (load, ('island_tree_02', ''), 4),
     'shrub-a': (load, ('searsia_lucida', '_a_'), 2),
@@ -332,7 +338,7 @@ for m in bpy.data.materials:
     if m.node_tree and 'away' in m.node_tree.nodes:
         m.node_tree.nodes['away'].inputs[1].default_value = (centre.x, centre.y, low[2] + (high[2] - low[2]) * 0.55)
     if m.node_tree and 'occlusion' in m.node_tree.nodes:
-        m.node_tree.nodes['occlusion'].inputs['Distance'].default_value = frame * 0.16
+        m.node_tree.nodes['occlusion'].inputs['Distance'].default_value = frame * 0.12
 
 camera = bpy.data.objects.new('camera', bpy.data.cameras.new('camera'))
 camera.data.type = 'ORTHO'
