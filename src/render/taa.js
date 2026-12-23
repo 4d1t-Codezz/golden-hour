@@ -113,19 +113,18 @@ void main() {
   float currentTag = texelFetch(tCurrent, centerTexel, 0).a;
   vec3 current = texture(tCurrent, vUv).rgb;
 
-  // Reproject with the front-most depth of the 3x3 neighbourhood so silhouettes of moving
-  // objects (the car) carry their own motion onto the anti-aliased edge pixels.
+  // Reproject with the front-most depth of the centre and the four corners around it, so
+  // silhouettes of moving objects (the car) carry their own motion onto the anti-aliased edge
+  // pixels. The corners reach every edge the full 3x3 block would, for half the reads.
   ivec2 closestTexel = centerTexel;
-  float closestDepth = 1.0;
+  float closestDepth = texelFetch(tDepth, centerTexel, 0).r;
   ivec2 maxTexel = ivec2(uRenderSize) - 1;
-  for (int y = -1; y <= 1; y++) {
-    for (int x = -1; x <= 1; x++) {
-      ivec2 texel = clamp(centerTexel + ivec2(x, y), ivec2(0), maxTexel);
-      float d = texelFetch(tDepth, texel, 0).r;
-      if (d < closestDepth) {
-        closestDepth = d;
-        closestTexel = texel;
-      }
+  for (int i = 0; i < 4; i++) {
+    ivec2 texel = clamp(centerTexel + 2 * ivec2(i & 1, i >> 1) - 1, ivec2(0), maxTexel);
+    float d = texelFetch(tDepth, texel, 0).r;
+    if (d < closestDepth) {
+      closestDepth = d;
+      closestTexel = texel;
     }
   }
   float closestTag = texelFetch(tCurrent, closestTexel, 0).a;

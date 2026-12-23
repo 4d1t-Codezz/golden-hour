@@ -86,12 +86,22 @@ export function updateMirrorCamera(camera, virtualCamera, textureMatrix, clipBia
   return true;
 }
 
-/** Mirror resolution relative to the render resolution, per quality tier. */
+/** Mirror resolution relative to the render resolution on a wet road, per quality tier. */
 export const MIRROR_SCALE_BY_TIER = Object.freeze({ low: 0.35, auto: 0.5, high: 0.6, ultra: 0.7 });
+// Dry pavement returns under 2% of what it mirrors, so drawing the scene twice for it is wasted.
+const DRY_WETNESS = 0.05;
+// A merely damp road blurs its reflection over some thirty pixels, which half the size still holds.
+const SOAKED_WETNESS = 0.7;
+
+/** Mirror resolution relative to the render resolution; 0 when the road is too dry to need one. */
+export function mirrorScale(tier, wetness) {
+  if (wetness < DRY_WETNESS) return 0;
+  return MIRROR_SCALE_BY_TIER[tier] * (wetness < SOAKED_WETNESS ? 0.5 : 1);
+}
 
 /**
  * Planar reflection of the scene in the ground plane, for the wet road. Rendered at reduced
- * resolution (the integrator calls setSize, see MIRROR_SCALE_BY_TIER).
+ * resolution (the integrator calls setSize, see mirrorScale).
  *
  * Half float, so the low sun's glow and sunlit clouds keep their brightness in puddles instead of
  * clipping to a flat white; mipmapped, so the road can blur damp asphalt by reading coarser

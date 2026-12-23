@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { updateMirrorCamera } from '../src/render/mirror.js';
+import { updateMirrorCamera, mirrorScale } from '../src/render/mirror.js';
 
 function drivingCamera() {
   const camera = new THREE.PerspectiveCamera(55, 4 / 3, 0.25, 8000);
@@ -78,4 +78,12 @@ test('a raised mirror plane reflects about its own height, for roads on hills an
   const reflectedObject = roadPoint.clone().addScaledVector(bounced, 9);
   assert.ok(projectToUv(textureMatrix, roadPoint).distanceTo(projectToUv(textureMatrix, reflectedObject)) < 1e-6);
   assert.equal(updateMirrorCamera(camera, virtualCamera, textureMatrix, 0, 50), false, 'camera below a plane above it');
+});
+
+test('a dry road needs no mirror, and a damp one a smaller image than a wet one', () => {
+  for (const tier of ['low', 'auto', 'high', 'ultra']) {
+    assert.equal(mirrorScale(tier, 0), 0, tier);
+    assert.ok(mirrorScale(tier, 0.4) > 0, tier);
+    assert.ok(mirrorScale(tier, 0.4) < mirrorScale(tier, 1), tier);
+  }
 });

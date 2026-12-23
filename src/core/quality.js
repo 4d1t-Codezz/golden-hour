@@ -1,9 +1,13 @@
-/** Pixel budgets per tier. The renderer draws roughly this many pixels and TAA reconstructs to display resolution. */
+/**
+ * Pixel budgets per tier. The renderer draws roughly `pixels` of them and TAA reconstructs up to
+ * `displayPixels`. The screen passes run at that second size, so on a Retina display it costs as
+ * much as the scene itself; what is missing to the full screen, the browser stretches.
+ */
 export const QUALITY_TIERS = {
-  low: { label: 'Low', pixels: 0.9e6, dynamic: false },
-  auto: { label: 'Auto', pixels: 2.1e6, dynamic: true },
-  high: { label: 'High', pixels: 3.7e6, dynamic: false },
-  ultra: { label: 'Ultra', pixels: 6.7e6, dynamic: false },
+  low: { label: 'Low', pixels: 0.9e6, displayPixels: 2e6, dynamic: false },
+  auto: { label: 'Auto', pixels: 2.1e6, displayPixels: 3e6, dynamic: true },
+  high: { label: 'High', pixels: 3.7e6, displayPixels: 5e6, dynamic: false },
+  ultra: { label: 'Ultra', pixels: 6.7e6, displayPixels: Infinity, dynamic: false },
 };
 
 const MIN_SCALE = 0.5;
