@@ -743,6 +743,27 @@ body {
   color: #0d0f12;
   font-weight: 600;
 }
+/* Turns up only when loading takes long enough to be noticed. */
+.ui-card[aria-busy='true']::after {
+  content: '';
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-left: auto;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  opacity: 0;
+  animation:
+    ui-appear 120ms 200ms linear forwards,
+    ui-turn 800ms linear infinite;
+}
+@keyframes ui-appear {
+  to { opacity: 1; }
+}
+@keyframes ui-turn {
+  to { rotate: 1turn; }
+}
 .ui-preset-chip {
   position: relative;
   flex: none;
@@ -1188,6 +1209,9 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ui-card[aria-busy='true']::after {
+    animation: ui-appear 0s 200ms forwards;
+  }
   .ui-toast {
     transform: none !important;
   }

@@ -52,6 +52,7 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
     model = next;
     cars.set(model);
     figures.textContent = 'Loading…';
+    cars.setBusy(model);
     const shown = onModel(model);
     livery = edited[model] ?? loadLivery(storage, model);
     before[model] ??= livery;
@@ -62,7 +63,10 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
       warnNotSaved();
     }
     await shown;
-    if (model === next) figures.textContent = carFigures(CAR_SPECS[model]);
+    // Another car may have been picked while this one loaded.
+    if (model !== next) return;
+    cars.setBusy(null);
+    figures.textContent = carFigures(CAR_SPECS[model]);
   }
 
   const edit = (key) => (value) => {

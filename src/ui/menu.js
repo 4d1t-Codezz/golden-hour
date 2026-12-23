@@ -404,8 +404,6 @@ export function createUI(options = {}) {
     root.dataset.screen = active ?? '';
     pedals.hidden = mode !== 'driving';
     showOverlay();
-    // The full report repeats what the crash toasts said.
-    if (active === 'pause' || active === 'damage') toasts.replaceChildren();
     showDamageReport(getDamageReport());
     if (active === 'freeway') freeway.refresh();
     if (active) focusScreen();
@@ -443,6 +441,8 @@ export function createUI(options = {}) {
   function transition(change) {
     const before = stack.top;
     musicCard.close();
+    // What was said on the road stays there: the menus have the full damage report.
+    if (mode === 'driving') toasts.replaceChildren();
     if (before && screens[before].contains(document.activeElement)) stack.remember(document.activeElement);
     change();
     if (stack.top === 'garage' && before !== 'garage') garagePanel.enter();
