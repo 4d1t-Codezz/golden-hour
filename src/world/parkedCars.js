@@ -210,9 +210,13 @@ export function createParkedCars(cars, shapes, probe) {
 
   const frustum = new THREE.Frustum();
   const view = new THREE.Matrix4();
+  const lastView = new THREE.Matrix4();
   /** Picks the cars that `camera` sees. Once per frame, after it has moved. */
   function update(camera) {
-    frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    if (view.equals(lastView)) return; // Paused or parked: the same cars as before.
+    lastView.copy(view);
+    frustum.setFromProjectionMatrix(view);
     for (const mesh of [shade, ...meshes]) mesh.count = 0;
     for (const { levels, bounds, matrix, shadeMatrix, paint, lamp } of standing) {
       const away = bounds.center.distanceToSquared(camera.position);

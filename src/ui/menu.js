@@ -578,6 +578,8 @@ export function createUI(options = {}) {
   }
 
   // ---- Keyboard ------------------------------------------------------------------------------
+  const toggleStats = () => setSetting('showStats', !settings.showStats);
+  const ROAD_KEYS = { Escape: () => leaveRoadFor('pause'), Tab: () => leaveRoadFor('damage'), F3: toggleStats };
   // On document in the bubble phase: widgets inside the menus see keys first (and may claim
   // them with preventDefault), and stopping here keeps menu keys away from the game's window
   // listener, which would otherwise steer or reset the car while a menu is open.
@@ -588,10 +590,11 @@ export function createUI(options = {}) {
     const plain = !event.repeat && !event.metaKey && !event.ctrlKey;
     const songKey = plain && MUSIC_KEYS[event.code];
     if (mode === 'driving') {
-      if (event.code === 'Escape') leaveRoadFor('pause');
-      else if (event.code === 'Tab') leaveRoadFor('damage');
-      else if (event.code === 'F3') setSetting('showStats', !settings.showStats);
-      else if (songKey) controlMusic(songKey);
+      const isMenuKey = Object.hasOwn(ROAD_KEYS, event.code);
+      // Held a moment longer, the key that closed a menu must not open it again.
+      if (isMenuKey) {
+        if (!event.repeat) ROAD_KEYS[event.code]();
+      } else if (songKey) controlMusic(songKey);
       else return;
       event.preventDefault();
       event.stopPropagation();
@@ -601,9 +604,9 @@ export function createUI(options = {}) {
     if (event.defaultPrevented || (event.target instanceof HTMLSelectElement && event.key.startsWith('Arrow'))) return;
     const typing = event.target instanceof HTMLInputElement && event.target.type === 'text';
     if (event.code === 'Escape' || (event.code === 'Backspace' && !typing)) goBack(event.repeat);
-    else if (event.code === 'F3') setSetting('showStats', !settings.showStats);
+    else if (event.code === 'F3') event.repeat || toggleStats();
     // Tab opened the damage report from the road, and Tab closes it again.
-    else if (event.code === 'Tab' && stack.top === 'damage' && stack.isRoot) goBack();
+    else if (event.code === 'Tab' && stack.top === 'damage' && stack.isRoot) event.repeat || goBack();
     else if (event.code === 'Tab') moveByTab(event.shiftKey ? -1 : 1);
     else if (event.code === 'KeyR' && plain && stack.top === 'pause') {
       sound('drive');

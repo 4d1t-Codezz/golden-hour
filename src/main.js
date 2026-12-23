@@ -255,9 +255,12 @@ async function main() {
   const audio = createCarAudio({ tunnels: FREEWAY_TUNNELS, overpasses: world.crossings, lapLength: track.length });
   music.subscribe(({ playing }) => audio.setMusicPlaying(Boolean(playing)));
   const audioState = createAudioStateTracker();
+  // The desktop app may play at any time. A controller does not count as a click, so with one alone
+  // waiting for a click would leave the game silent there.
+  const needsGesture = !navigator.userAgent.includes('Electron');
   const startAudio = () => {
     // Too early, the browser would refuse and say so in the console; Esc, say, does not count.
-    if (ui.mode === 'loading' || navigator.userActivation?.hasBeenActive === false) return;
+    if (ui.mode === 'loading' || (needsGesture && navigator.userActivation?.hasBeenActive === false)) return;
     audio.start();
     window.removeEventListener('keydown', startAudio, true);
     window.removeEventListener('pointerdown', startAudio, true);

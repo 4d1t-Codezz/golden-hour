@@ -86,13 +86,15 @@ export function createFreewayTunnels(track, surfaces) {
       return mesh;
     };
     return {
-      bore, oncoming, rows,
+      uniforms: [bore, oncoming], bore, rows,
+      averageColour: averageOf(rows),
       inside: meshOf((geometry) => buildBore(geometry, end - start), [LAYER.MIRROR, LAYER.PROBE]),
       portals: meshOf((geometry) => buildPortals(geometry, end - start, index), [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER]),
     };
   });
 
   const adaptation = createTunnelAdaptation(tunnels.map(({ bore }) => bore));
+  const NO_TUNNEL = [];
   let seconds = 0;
   return {
     group,
@@ -108,10 +110,10 @@ export function createFreewayTunnels(track, surfaces) {
         if (tunnel.inside.visible) near = tunnel;
       }
       // They are kilometres apart, so the shaders never need more than this one's two bores.
-      setTunnelUniforms(near ? [near.bore, near.oncoming] : []);
+      setTunnelUniforms(near?.uniforms ?? NO_TUNNEL);
       if (near) {
         near.rows.forEach((colour, row) => sharedUniforms.uTunnelRowColor.value[row].setRGB(...colour));
-        sharedUniforms.uTunnelLampColor.value.setRGB(...averageOf(near.rows));
+        sharedUniforms.uTunnelLampColor.value.setRGB(...near.averageColour);
         sharedUniforms.uTunnelFlicker.value.set(FLICKERING_LAMP, flickerAt(seconds));
       }
       return adaptation.update(position, dt);
