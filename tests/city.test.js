@@ -8,7 +8,7 @@ import { SIGN_WORDS } from '../src/world/citySigns.js';
 import { FacadeGeometry, signedArea } from '../src/world/facadeGeometry.js';
 import { FINISH, FacadeRecords, RECORD_TEXELS } from '../src/world/facadeRecords.js';
 import { LOOKS } from '../src/world/facadeLooks.js';
-import { showNearTiles } from '../src/world/houstonBuildings.js';
+import { reachOf, showNearTiles } from '../src/world/houstonBuildings.js';
 import { footprints } from '../src/world/houstonFootprints.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
 import { contains, overlap, rectangle } from '../src/world/planShapes.js';
@@ -171,6 +171,14 @@ test('the parked cars and small parts of the city are only drawn near the camera
   assert.deepEqual(city.children.map(({ visible }) => visible), [true, false, true, true]);
   showNearTiles(city, new Vector3(5000, 2, 0));
   assert.deepEqual(city.children.map(({ visible }) => visible), [false, false, true, true]);
+});
+
+test('a tile of low houses is given up nearer than one with taller buildings, and towers never', () => {
+  assert.ok(reachOf('low', 8) < reachOf('low', 16));
+  assert.ok(reachOf('low', 8) > 1500);
+  // Nothing on it may be more than a few pixels tall by then, on a screen 900 pixels high.
+  for (const height of [6, 12, 20, 26]) assert.ok((height / reachOf('low', height)) * 780 < 5.1, `${height} m`);
+  assert.equal(reachOf('tall', 60), Infinity);
 });
 
 test('warehouses and shops open toward the freeway, not away from it', () => {

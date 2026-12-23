@@ -24,6 +24,14 @@ const TILES = {
   detail: { size: 600, capacity: 2048, reach: 2000, layers: [LAYER.MIRROR, LAYER.SHADOW_CASTER] },
   lots: { size: 600, capacity: 4096, reach: 900, layers: [] },
 };
+/** Low buildings are a few pixels tall this many times their own height away. */
+const FAR_IN_HEIGHTS = 200;
+/** How far off a tile is still drawn, given the highest point on it, in metres. */
+export function reachOf(kind, tallest) {
+  const { reach } = TILES[kind];
+  return kind === 'low' ? Math.min(reach, tallest * FAR_IN_HEIGHTS) : reach;
+}
+
 /** Red lights stand on everything taller than this. */
 const BEACON_HEIGHT = 62;
 const YARD_Y = -0.02;
@@ -73,7 +81,8 @@ export async function createHoustonBuildings(track, { sites, lots }, clouds) {
     if (!geometry.quads) continue;
     const mesh = new THREE.Mesh(geometry.build(), material);
     for (const layer of TILES[kind].layers) mesh.layers.enable(layer);
-    mesh.userData.reach = TILES[kind].reach;
+    mesh.geometry.computeBoundingBox();
+    mesh.userData.reach = reachOf(kind, mesh.geometry.boundingBox.max.y);
     group.add(mesh);
   }
   group.add(aviationLights(beacons));
