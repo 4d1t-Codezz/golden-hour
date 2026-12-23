@@ -3,24 +3,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
-import { exitWidthAt } from './houstonExits.js';
-import { largestParts, thinLeaves } from './treeLod.js';
 
 const CHUNK_LENGTH = 240;
-// Measured to a chunk's centre, so the closest simplified tree is about 130 m away.
-const FAR_TREE_DISTANCE = 250;
-const FAR_LEAF_STEP = 4;
-const FAR_BRANCHES = 12;
-// Parts smaller than this are pavement grates, invisible from a distance.
-const FAR_MIN_TRIANGLES = 60;
 
 const models = [
-  'concrete-overpass',
   'office-tower',
   'apartment-block',
   'mixed-tenant-block',
-  'plane-tree',
-  'ginkgo-tree',
   'helsinki',
 ];
 
@@ -38,7 +27,7 @@ const fragmentShader = `
 ${LIGHTING_GLSL}
 uniform sampler2D albedoMap, normalMap, emissionMap;
 uniform vec3 baseColor, emission;
-uniform float alphaCutoff, aerial, vegetation;
+uniform float alphaCutoff, aerial;
 varying vec3 world, worldNormal;
 varying vec2 assetUv;
 void main() {
@@ -59,12 +48,10 @@ void main() {
     normal = normalize(normal + .48 * (tangent * detail.x + bitangent * detail.y));
   #endif
   vec3 albedo = texel.rgb * baseColor;
-  float luminance = dot(albedo, vec3(.2126,.7152,.0722));
-  albedo = mix(albedo, vec3(luminance) * vec3(.84,.91,.69), vegetation * .43 * uNight);
   float pools = pow(.5 + .5 * sin(dot(world.xz,vec2(.075,.1))), 4.);
   vec3 local = vec3(.21,.13,.064) * (.31 + .69 * pools) * uNight;
   vec3 color = shadeDiffuse(albedo, normal, world, .91);
-  color += albedo * local * (1. - vegetation * .52) * (1. - smoothstep(15., 34., world.y));
+  color += albedo * local * (1. - smoothstep(15., 34., world.y));
   color = mix(color, albedo * mix(vec3(.87,.85,.81), vec3(.038,.048,.062), uNight), aerial*.94);
   vec3 lamps = emission;
   #ifdef EMISSION
@@ -92,7 +79,6 @@ function materialFor(source, name) {
       emission: { value: (source.emissive ?? new THREE.Color(0)).clone().multiplyScalar(source.emissiveIntensity ?? 1) },
       alphaCutoff: { value: source.alphaTest || 0.01 },
       aerial: { value: Number(name === 'helsinki') },
-      vegetation: { value: Number(name.endsWith('-tree')) },
     }),
   });
 }
@@ -118,7 +104,7 @@ export async function loadFreewayModels(renderer) {
   }
 }
 
-export function freewayModels(track, assets, crossings) {
+export function freewayModels(track, assets) {
   const group = new THREE.Group();
   const placements = new Map();
   const transform = new THREE.Object3D();
@@ -132,10 +118,6 @@ export function freewayModels(track, assets, crossings) {
     const key = name + '/' + Math.floor(station / CHUNK_LENGTH);
     if (!placements.has(key)) placements.set(key, { name, matrices: [] });
     placements.get(key).matrices.push(transform.matrix.clone());
-  }
-
-  for (const station of crossings) {
-    place('concrete-overpass', station, -13.4, track.roadHeightAt(station) + 0.62, 0.04 * Math.sin(station), 3.35, 1.07, 1.05);
   }
 
   // Existing textured buildings provide close detail. The distant city still
@@ -156,27 +138,6 @@ export function freewayModels(track, assets, crossings) {
   ])
     place(name, station, lateral, name === 'helsinki' ? -2.8 : -0.12, yaw, scale);
 
-  let seed = 1451;
-  function random() {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  }
-  for (let station = 0; station < track.length; station += 17 + 22 * random()) {
-    for (const side of [-1, 1]) {
-      if (random() < 0.19) continue;
-      const inside = side > 0 && exitWidthAt(station) < 0.1 && random() < 0.42;
-      const lateral = side * (inside ? 16.5 + 3 * random() : 40 + 12 * random());
-      const name = random() < 0.63 ? 'plane-tree' : 'ginkgo-tree';
-      for (let i = 0; i < 2; i++) {
-        const s = station + i * 8;
-        const p = track.lanePose(s, lateral);
-        if (track.project(p.x, p.z).distance < Math.abs(lateral) - 3) continue;
-        const scale = 0.33 + 0.38 * random();
-        place(name, s, lateral, -0.23, random() * 6.28, scale, scale * (0.8 + 0.38 * random()), scale);
-      }
-    }
-  }
-
   const prototypes = new Map();
   for (const [name, asset] of assets) {
     asset.updateMatrixWorld(true);
@@ -187,14 +148,7 @@ export function freewayModels(track, assets, crossings) {
     });
     prototypes.set(name, parts);
   }
-  const farTrees = new Map(
-    [...prototypes].filter(([name]) => name.endsWith('-tree')).map(([name, parts]) => [name, farTreeParts(parts)]),
-  );
   for (const { name, matrices } of placements.values()) {
-    if (farTrees.has(name)) {
-      group.add(treeChunk(name, prototypes.get(name), farTrees.get(name), matrices));
-      continue;
-    }
     for (const mesh of instancedParts(name, prototypes.get(name), matrices)) {
       mesh.layers.enable(LAYER.MIRROR);
       mesh.layers.enable(LAYER.PROBE);
@@ -213,44 +167,4 @@ function instancedParts(name, parts, matrices) {
     matrices.forEach((placement, index) => mesh.setMatrixAt(index, matrix.multiplyMatrices(placement, part.matrix)));
     return mesh;
   });
-}
-
-function farTreeParts(parts) {
-  return parts
-    .filter(({ geometry }) => geometry.index.count / 3 >= FAR_MIN_TRIANGLES)
-    .map((part) => {
-      // Only leaves are cut out of their texture; bark is solid.
-      const leaves = part.material.uniforms.alphaCutoff.value > 0.1;
-      const geometry = leaves ? thinLeaves(part.geometry, FAR_LEAF_STEP) : largestParts(part.geometry, FAR_BRANCHES);
-      return { ...part, geometry };
-    });
-}
-
-/** Trees along one stretch of road: detailed up close, simplified far away and in every reflection. */
-function treeChunk(name, nearParts, farParts, matrices) {
-  const centre = new THREE.Vector3();
-  const point = new THREE.Vector3();
-  for (const matrix of matrices) centre.add(point.setFromMatrixPosition(matrix));
-  centre.divideScalar(matrices.length);
-  const toChunk = new THREE.Matrix4().makeTranslation(-centre.x, -centre.y, -centre.z);
-  const local = matrices.map((matrix) => new THREE.Matrix4().multiplyMatrices(toChunk, matrix));
-
-  const near = new THREE.Group();
-  near.add(...instancedParts(name, nearParts, local));
-  for (const mesh of instancedParts(name, farParts, local)) {
-    mesh.layers.set(LAYER.MIRROR);
-    mesh.layers.enable(LAYER.PROBE);
-    near.add(mesh);
-  }
-  const far = new THREE.Group();
-  for (const mesh of instancedParts(name, farParts, local)) {
-    mesh.layers.enable(LAYER.MIRROR);
-    mesh.layers.enable(LAYER.PROBE);
-    far.add(mesh);
-  }
-  const chunk = new THREE.LOD();
-  chunk.position.copy(centre);
-  chunk.addLevel(near, 0);
-  chunk.addLevel(far, FAR_TREE_DISTANCE);
-  return chunk;
 }

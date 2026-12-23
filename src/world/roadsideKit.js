@@ -1,0 +1,206 @@
+import * as THREE from 'three';
+import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
+import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
+import { pavementUniforms } from './pavement.js';
+import { FINISH, PARTS } from './roadsideParts.js';
+
+/** Side of the square cells that instances are gathered in, small enough to cull and fade well. */
+const CELL = 310;
+const UP = new THREE.Vector3(0, 1, 0);
+
+const vertexShader = /* glsl */ `
+attribute float finish;
+uniform int uPass;
+// Close enough to every window and render scale for judging what is thinner than a pixel.
+const float SCREEN_HEIGHT = 1100.0;
+// Metres along the freeway, which places the pools of light under the street lamps (negative for
+// parts that cross it), and which way the part points along it: 1, -1, or 0 if across.
+attribute vec2 station;
+varying vec3 vWorld, vNormal, vTint;
+// The part's own frame, unturned: metres across it, above its foot and along it.
+varying vec3 vLocal, vLocalNormal;
+varying float vFinish, vStation, vAlong;
+// How much of its drawn width a thin pipe really fills.
+varying float vCover;
+void main() {
+  mat4 placed = modelMatrix * instanceMatrix;
+  vec3 scale = vec3(length(placed[0].xyz), length(placed[1].xyz), length(placed[2].xyz));
+  vec4 world = placed * vec4(position, 1.0);
+  vWorld = world.xyz;
+  vNormal = normalize(mat3(placed) * (normal / (scale * scale)));
+  vCover = 1.0;
+  if (finish == ${FINISH.PIPE.toFixed(1)} && uPass != 2) {
+    // A pipe thinner than a pixel breaks into flickering dashes. It is drawn one pixel wide instead
+    // and blended with the sky by as much as it was widened. Pipes scaled to size say how thick
+    // they are; lamp posts are built to scale.
+    float radius = scale.x < 0.9 ? scale.x : 0.06;
+    float pixel = 2.0 * distance(world.xyz, cameraPosition) / (projectionMatrix[1][1] * SCREEN_HEIGHT);
+    float widened = max(radius, 0.6 * pixel);
+    world.xyz += vNormal * (widened - radius);
+    vWorld = world.xyz;
+    vCover = radius / widened;
+  }
+  vTint = instanceColor;
+  vLocal = position * scale;
+  if (station.y < 0.0) vLocal.z = -vLocal.z;
+  vLocalNormal = normal / scale;
+  vFinish = finish;
+  vStation = station.x;
+  vAlong = station.x + vLocal.z * abs(station.y);
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`;
+
+const fragmentShader = /* glsl */ `
+${LIGHTING_GLSL}
+${GROUND_NOISE_GLSL}
+uniform sampler2D uConcreteDetail, uRoadWear;
+varying vec3 vWorld, vNormal, vTint, vLocal, vLocalNormal;
+varying float vFinish, vStation, vAlong, vCover;
+
+// Share of a pixel covered by a dark joint repeating every period metres.
+float seams(float x, float period, float halfWidth, float pixel) {
+  float d = abs(fract(x / period + 0.5) - 0.5) * period;
+  float p = max(pixel, 1e-4);
+  return (clamp(d + halfWidth, -0.5 * p, 0.5 * p) - clamp(d - halfWidth, -0.5 * p, 0.5 * p)) / p;
+}
+
+void main() {
+  if (uPass == PASS_SHADOW) { gl_FragColor = vec4(1.0); return; }
+  int finish = int(vFinish + 0.5);
+  vec3 n = normalize(vNormal);
+  vec3 view = normalize(cameraPosition - vWorld);
+  // Pictures lie flat on whichever side of the part this is, running on from one part to the next.
+  vec3 side = abs(vLocalNormal);
+  vec3 at = vec3(vLocal.xy, vLocal.z + max(vStation, 0.0));
+  bool level = side.y > max(side.x, side.z);
+  vec2 face = level ? at.xz : side.x > side.z ? at.zy : at.xy;
+  float upright = level ? 0.0 : 1.0;
+  float pixel = length(fwidth(vWorld));
+  vec3 color = vTint, extra = vec3(0.0);
+  float occlusion = 0.9;
+
+  if (finish == ${FINISH.REFLECTOR} || finish == ${FINISH.LENS}) {
+    vec3 local = (uCarMatrixInv * vec4(vWorld, 1.0)).xyz;
+    extra = finish == ${FINISH.LENS} ? vTint * (0.1 + 5.0 * uNight) : vTint * (0.1 + 3.4 * uNight * headlightBeam(local));
+    color *= 0.6;
+  } else if (finish == ${FINISH.STEEL} || finish == ${FINISH.PIPE}) {
+    float spangle = texture2D(uRoadWear, face / vec2(1.3, 1.9)).b - 0.5;
+    color *= 1.0 + 0.35 * spangle;
+    vec3 reflected = reflect(-view, n);
+    vec3 sky = mix(uGroundAmbient, mix(hazeColor(reflected), uSkyAmbient, smoothstep(0.0, 0.5, reflected.y)), smoothstep(-0.12, 0.12, reflected.y));
+    extra = sky * (0.16 + 0.5 * pow(1.0 - max(dot(n, view), 0.0), 5.0));
+    extra += uSunColor * 0.16 * pow(max(dot(reflected, uSunDir), 0.0), 24.0);
+  } else {
+    float detail = texture2D(uConcreteDetail, face * 0.47).r - 0.5;
+    // Rain draws dirt down upright faces; the same streaks lie flat on top surfaces.
+    float runoff = texture2D(uRoadWear, face / vec2(5.3, 23.0)).g - 0.5;
+    float cloud = texture2D(uRoadWear, face / vec2(13.0, 9.0)).b - 0.5;
+    color *= (1.0 + 0.55 * detail) * (1.0 + 0.55 * runoff * upright + 0.3 * cloud);
+    if (finish == ${FINISH.CONCRETE}) {
+      // Undersides stay dry and collect soot.
+      color *= mix(1.0, 0.72, smoothstep(0.3, 0.9, -n.y));
+    } else if (finish == ${FINISH.BARRIER}) {
+      // Rubber and scrapes at bumper height, and road splash along the foot.
+      float height = vLocal.y;
+      float scuff = texture2D(uRoadWear, vec2(height / 1.9 + 0.13, at.z / 71.0)).g - 0.5;
+      float scuffed = smoothstep(-0.05, 0.4, scuff + 0.6 * cloud) * smoothstep(0.1, 0.35, height) * (1.0 - smoothstep(0.45, 0.8, height));
+      color *= 1.0 - 0.42 * scuffed;
+      color *= mix(0.78, 1.0, smoothstep(-0.05, 0.3 + 0.2 * runoff, height));
+    } else if (finish == ${FINISH.PANELS}) {
+      // Retaining wall: cross-shaped precast panels with open joints and a rough cast face.
+      float row = floor(face.y / 1.5);
+      vec2 panel = vec2(face.x + 0.75 * mod(row, 2.0), face.y);
+      float joint = max(seams(panel.y, 1.5, 0.011, pixel), seams(panel.x, 1.5, 0.011, pixel));
+      float tone = hash21(vec2(floor(panel.x / 1.5 + 0.5), row)) - 0.5;
+      color *= (1.0 + 0.12 * tone + 0.5 * detail) * (1.0 - 0.7 * joint);
+    } else {
+      // Sound wall: split-face block between smooth pilasters.
+      float pilaster = 1.0 - smoothstep(0.19, 0.23, abs(fract(face.x / 5.0) - 0.5) * 5.0);
+      vec2 block = vec2(face.x + 0.4 * mod(floor(face.y / 0.4), 2.0), face.y);
+      float course = max(seams(block.y, 0.4, 0.009, pixel), seams(block.x, 0.8, 0.007, pixel));
+      float tone = (hash21(floor(block / vec2(0.8, 0.4))) - 0.5) * (1.0 - smoothstep(0.1, 0.35, pixel));
+      color *= mix((1.0 - 0.42 * course) * (1.0 + 0.16 * tone + 0.5 * detail), 1.12, pilaster);
+    }
+  }
+
+  vec3 lit = shadeDiffuse(color, n, vWorld, occlusion) + extra;
+  if (uNight > 0.0 && finish != ${FINISH.LENS}) {
+    // Street lamps stand every 56 m, 12 m up; see road.js for the matching pools on the road.
+    float gap = (mod(vAlong + 28.0, 56.0) - 28.0) / 13.0;
+    float pool = vStation < 0.0 ? 0.2 : 0.1 + 1.15 * exp(-gap * gap);
+    lit += color * vec3(1.0, 0.74, 0.44) * uNight * pool * (0.4 + 0.6 * max(n.y, 0.0)) * (1.0 - smoothstep(6.0, 13.0, vWorld.y));
+  }
+  gl_FragColor = finalColor(mix(hazeColor(-view), applyFog(lit, vWorld), max(vCover, 0.3)), TAG_WORLD);
+}`;
+
+/**
+ * Collects standard roadside parts (roadsideParts.js) and draws each kind with instancing, one draw
+ * call per part and neighbourhood.
+ */
+export function createRoadsideKit() {
+  const cells = new Map();
+  const matrix = new THREE.Matrix4();
+  const quaternion = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+  const position = new THREE.Vector3();
+  const size = new THREE.Vector3();
+
+  function push(part, station, direction, color) {
+    const key = [part, Math.floor(position.x / CELL), Math.floor(position.z / CELL)].join('/');
+    if (!cells.has(key)) cells.set(key, { part, items: [] });
+    cells.get(key).items.push({ matrix: matrix.compose(position, quaternion, size).clone(), station: [station, direction], color: new THREE.Color(color) });
+  }
+
+  /** Stands `part` at a pose from the track, turned by `yaw` and stretched by `scale`. */
+  function place(part, { x, y, z, heading }, { station = -1, yaw = 0, pitch = 0, scale = [1, 1, 1], color = 0x8f8b82 } = {}) {
+    position.set(x, y, z);
+    quaternion.setFromEuler(euler.set(pitch, heading + yaw, 0, 'YXZ'));
+    size.set(...scale);
+    push(part, station, Math.round(Math.cos(yaw)), color);
+  }
+
+  /** A round bar from one point to another. */
+  function bar(from, to, radius, { station = -1, color = 0x8d9194 } = {}) {
+    const direction = new THREE.Vector3().subVectors(to, from);
+    const length = direction.length();
+    position.addVectors(from, to).multiplyScalar(0.5);
+    matrix.lookAt(direction, new THREE.Vector3(), Math.abs(direction.y) > length * 0.99 ? new THREE.Vector3(1, 0, 0) : UP);
+    quaternion.setFromRotationMatrix(matrix);
+    size.set(radius, radius, length);
+    push('tube', station, 0, color);
+  }
+
+  function finish() {
+    const group = new THREE.Group();
+    group.name = 'roadside';
+    const material = new THREE.ShaderMaterial({ uniforms: withShared(pavementUniforms()), vertexShader, fragmentShader });
+    const geometries = new Map();
+    for (const { part, items } of cells.values()) {
+      const { create, reach, small } = PARTS[part];
+      if (!geometries.has(part)) geometries.set(part, create());
+      const centre = new THREE.Vector3();
+      for (const item of items) centre.add(position.setFromMatrixPosition(item.matrix));
+      centre.divideScalar(items.length);
+      const toCell = new THREE.Matrix4().makeTranslation(-centre.x, -centre.y, -centre.z);
+      // The station is per instance, so each cell needs its own set of attributes over shared ones.
+      const geometry = new THREE.BufferGeometry();
+      const source = geometries.get(part);
+      for (const [name, attribute] of Object.entries(source.attributes)) geometry.setAttribute(name, attribute);
+      geometry.setAttribute('station', new THREE.InstancedBufferAttribute(new Float32Array(items.flatMap((item) => item.station)), 2));
+      const mesh = new THREE.InstancedMesh(geometry, material, items.length);
+      mesh.name = part;
+      items.forEach((item, i) => {
+        mesh.setMatrixAt(i, matrix.multiplyMatrices(toCell, item.matrix));
+        mesh.setColorAt(i, item.color);
+      });
+      if (!small) for (const layer of [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER]) mesh.layers.enable(layer);
+      const cell = new THREE.LOD();
+      cell.position.copy(centre);
+      cell.addLevel(mesh, 0);
+      if (reach) cell.addLevel(new THREE.Object3D(), reach);
+      group.add(cell);
+    }
+    return group;
+  }
+  return { place, bar, finish };
+}
