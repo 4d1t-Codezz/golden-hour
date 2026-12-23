@@ -556,8 +556,7 @@ async function main() {
   }
 
   function startDriving(rolling) {
-    // Called from the Drive button's click: a user gesture, so the AudioContext may start.
-    audio.start();
+    startAudio();
     audio.resume();
     if (rolling) {
       const s = track.project(car.x, car.z).s;

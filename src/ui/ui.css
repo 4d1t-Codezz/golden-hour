@@ -476,7 +476,9 @@ body {
   display: flex;
 }
 .ui-row.is-stacked .ui-segment {
-  flex: 1;
+  flex: 1 1 auto;
+  padding: 0 8px;
+  white-space: nowrap;
 }
 .ui-segment {
   height: 30px;
