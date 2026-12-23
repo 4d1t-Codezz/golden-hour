@@ -73,11 +73,13 @@ const SKYLINES = [
 const SKYLINE_ROWS = [[118, 0.58], [196, 0.82], [282, 1], [378, 0.95]];
 const HIGH_RISES = { curtainWall: 5, piers: 2.2, stripWindow: 1.5, punched: 0.9 };
 
+/** The freeway with its verges and frontage, in pieces this long and wide, for the background to keep out of. */
+const CORRIDOR_STEP = 40;
+const CORRIDOR_WIDTH = 124;
 /**
  * What stands behind the frontage where the survey has nothing, so no open field shows between the
  * plots. Seen only over and between them, so it is kept plain. Ranges are metres.
  */
-const BACKGROUND_CLEARANCE = 60;
 const BACKGROUND_ROWS = [128, 172, 222, 278, 340, 410, 490];
 const BACKGROUND = {
   house: { width: [12, 19], depth: [9, 13], height: [4.6, 8.2], gap: [7, 16] },
@@ -305,6 +307,12 @@ export function planCity(track, { footprints, crossings, ramps }) {
     }
   }
 
+  // Thousands of plots are tried here, and looking up the corridor is far cheaper than projecting each on to the track.
+  const corridor = occupancy();
+  for (let s = 0; s < track.length; s += CORRIDOR_STEP) {
+    const { x, z, heading } = track.lanePose(s, 0);
+    corridor.add(rectangle([x, z], [Math.sin(heading), Math.cos(heading)], CORRIDOR_STEP * 1.2, CORRIDOR_WIDTH));
+  }
   for (const side of [-1, 1]) {
     const random = sceneryRandom(side < 0 ? 611 : 1733);
     for (const row of BACKGROUND_ROWS) {
@@ -318,11 +326,9 @@ export function planCity(track, { footprints, crossings, ramps }) {
         if (crossings.some((station) => Math.abs(station - middle) < width / 2 + streetClearance(lateral + depth))) continue;
         const pose = track.lanePose(middle, side * lateral);
         const turned = pose.heading + random.between(-0.12, 0.12);
-        // One look at the centre keeps it off every other part of the loop; the four corners would cost four times as much.
-        if (track.project(pose.x, pose.z).distance < Math.hypot(width, depth) / 2 + BACKGROUND_CLEARANCE) continue;
         const along = [Math.sin(turned), Math.cos(turned)];
         const ring = rectangle([pose.x, pose.z], along, width, depth);
-        if (!built.isFree(ring) || nearAny(ramps, ring, RAMP_CLEARANCE)) continue;
+        if (!corridor.isFree(ring) || !built.isFree(ring) || nearAny(ramps, ring, RAMP_CLEARANCE)) continue;
         built.add(ring);
         sites.push({ ring, height: random.between(...height), look, seed: Math.round(middle * 3 + row) + (side > 0 ? 1 : 0), near: false, front: [along[1] * side, -along[0] * side] });
       }
