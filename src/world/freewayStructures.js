@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { STREET_LAMPS } from '../render/nightLights.js';
+import { ONCOMING_LAMPS, STREET_LAMPS } from '../render/nightLights.js';
 import { exitWidthAt } from './houstonExits.js';
 import { WALL_HEIGHT } from './freewayGround.js';
 import { tunnelNear } from './freewayTunnels.js';
-import { BARRIER_LENGTH, LAMP_REACH } from './roadsideParts.js';
+import { BARRIER_LENGTH } from './roadsideParts.js';
 import { ONCOMING, frontageAt } from './sideRoads.js';
 
 /** Centre of the barriers, whose foot then meets the edge of the road. */
@@ -50,9 +50,13 @@ function stretchBetween(poseAt, s, span) {
   };
 }
 
-/** Barriers, walls and street lamps along the whole loop. Returns the lamps' positions, flattened. */
+/**
+ * Barriers, walls and street lamps along the whole loop. Returns the flattened positions of the lamps
+ * over our lanes and of those over the oncoming ones.
+ */
 export function buildFreewaySides(track, kit, crossings) {
   const lamps = [];
+  const oncomingLamps = [];
   const count = Math.round(track.length / BARRIER_LENGTH);
   const step = track.length / count;
   for (let i = 0; i < count; i++) {
@@ -82,12 +86,17 @@ export function buildFreewaySides(track, kit, crossings) {
     if (tunnelNear(s, 4)) continue;
     for (const side of [-1, 1]) {
       const shoulder = side > 0 ? exitWidthAt(s) : 0;
-      const lamp = track.lanePose(s, side * STREET_LAMPS.lateral + shoulder);
       // A pole here would pass through the bridge; its own lamps light the road.
       if (near(crossings, s, 10)) continue;
-      lamps.push(lamp.x, lamp.y + STREET_LAMPS.height, lamp.z);
-      const foot = track.lanePose(s, side * (STREET_LAMPS.lateral + LAMP_REACH) + shoulder);
-      kit.place('lampPost', foot, { station: s, lateral: side * (STREET_LAMPS.lateral + LAMP_REACH), yaw: side > 0 ? Math.PI : 0, color: POST });
+      const hang = (positions, lateral) => {
+        const { x, y, z } = track.lanePose(s, lateral);
+        positions.push(x, y + STREET_LAMPS.height, z);
+      };
+      hang(lamps, side * STREET_LAMPS.lateral + shoulder);
+      if (side < 0) hang(oncomingLamps, ONCOMING_LAMPS);
+      const lateral = side * (STREET_LAMPS.lateral + STREET_LAMPS.arm);
+      const foot = track.lanePose(s, lateral + shoulder);
+      kit.place(side < 0 ? 'medianLampPost' : 'lampPost', foot, { station: s, lateral, yaw: side > 0 ? Math.PI : 0, color: POST });
     }
   }
 
@@ -100,7 +109,7 @@ export function buildFreewaySides(track, kit, crossings) {
       kit.place('soundWall', { ...pose, y: 4.6 }, { station: s, lateral, scale: [2, 0.2, pose.length], color: 0xb3a68f });
     }
   }
-  return lamps;
+  return { lamps, oncomingLamps };
 }
 
 /** Overhead sign bridge: two posts and a braced box truss. Returns nothing; signs hang from it. */
