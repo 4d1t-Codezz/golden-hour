@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { LAYER, sharedUniforms } from '../render/sharedLighting.js';
-import { TUNNEL_LIGHTING, describeTunnel } from '../render/tunnelGlsl.js';
+import { describeTunnel } from '../render/tunnelGlsl.js';
 import { createTunnelAdaptation, setTunnelUniforms } from './tunnel.js';
 import { buildBore } from './tunnelBore.js';
 import { TunnelGeometry } from './tunnelGeometry.js';
