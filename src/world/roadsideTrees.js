@@ -114,7 +114,11 @@ void main() {
   color += albedo * headlightDiffuse(n, vWorld);
   // Lamps light the side of the crown that faces the road, and some of it from inside.
   vec3 toRoad = vec3(-sign(vRoad.x) * 0.6, 0.5 + 0.5 * lean.y, 0.3);
-  color += albedo * streetLight(vec3(vRoad.x, vWorld.y, vRoad.y), toRoad, 0.0);
+  // Leaves shade the ones below them.
+  color += albedo * streetLight(vec3(vRoad.x, vWorld.y, vRoad.y), toRoad, 0.0) * mix(0.3, 0.9, vPicture.y);
+  // Light off the pavement and the haze above it is all that reaches a crown higher than the lamps.
+  float fromRoad = vRoad.x / 24.0;
+  color += albedo * STREET_LAMP_COLOR * uNight * 0.3 * (1.0 - 0.5 * lean.y) / (1.0 + fromRoad * fromRoad);
   color *= mix(1.0, 0.75, uWetness);
   gl_FragColor = finalColor(applyFog(color, vWorld), TAG_WORLD);
 }`;
