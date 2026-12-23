@@ -425,7 +425,7 @@ export async function createFleet(probe, track) {
         float contact = 1.-smoothstep(.04,.24,length(wheel*vec2(1.1,1.8)));
         float shadow = .58*body + .22*contact;
         vec2 tail = vec2((abs(point.x)-.68)/.46, (point.y+2.65)/(1.1+uWetness));
-        float red = exp(-dot(tail,tail))*(.26*uNight+.3*brakeLevel)*(.62+uWetness);
+        float red = exp(-dot(tail,tail))*(.26*uNight+.3*brakeLevel);
         vec2 beam = vec2(point.x/1.55, (point.y-4.6)/2.35);
         float head = exp(-dot(beam,beam))*.13*uNight;
         float alpha = shadow + red + head;
