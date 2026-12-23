@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
+import { PATTERN_GLSL } from './patternGlsl.js';
 import { SIGN_ALBEDO } from './citySigns.js';
 import { DETAIL_RANGE, SURFACE_METRES } from './facadeSurfaces.js';
 import { CELL_RANGE } from './facadeGeometry.js';
@@ -16,9 +17,8 @@ export const LOT_LAMP_SPACING = 22;
  *
  * Anti-aliasing: a window is a pair of intervals, one across the bay and one up the storey. The
  * glass behind the reveal, the frames, the panel under it and the sun patch on it are intervals
- * too, only shifted. pulse() integrates an interval over the pixel exactly, so a facade fades to
- * its true average with distance and never shimmers, whatever its proportions. Only what is drawn
- * at random per window (lights, blinds) has to be faded to its mean by hand.
+ * too, only shifted. pulse() (patternGlsl.js) filters each exactly. Only what is drawn at random per
+ * window (lights, blinds) has to be faded to its mean by hand.
  */
 
 const vertexShader = /* glsl */ `
@@ -48,6 +48,7 @@ precision highp sampler2DArray;
 precision highp int;
 ${LIGHTING_GLSL}
 ${GROUND_NOISE_GLSL}
+${PATTERN_GLSL}
 
 uniform highp sampler2D uRecords;
 uniform sampler2DArray uSurfaces;
@@ -87,21 +88,6 @@ const float SURFACE_METRES[${SURFACE_METRES.length}] = float[](${SURFACE_METRES.
 const vec3 COOL = vec3(0.74, 0.88, 1.0);
 const vec3 NEUTRAL = vec3(1.0, 0.86, 0.66);
 const vec3 AMBER = vec3(1.0, 0.62, 0.3);
-
-// Share of a pixel w wide, centred on x, that lies inside [from, to] of the unit cells.
-float pulse(float x, float w, float from, float to) {
-  float inside = max(to - from, 0.0);
-  float first = floor(x - 0.5 * w);
-  vec2 ends = vec2(x - 0.5 * w, x + 0.5 * w) - first;
-  vec2 total = floor(ends) * inside + clamp(fract(ends) - from, 0.0, inside);
-  return (total.y - total.x) / w;
-}
-
-// A line of the given width (metres) round every whole number of a coordinate with unit metres.
-float seam(float x, float w, float metres, float width) {
-  float reach = 0.5 * width / metres;
-  return 1.0 - pulse(x, w, reach, 1.0 - reach);
-}
 
 vec3 lampColor(float warmth) {
   return warmth < 0.5 ? mix(COOL, NEUTRAL, warmth * 2.0) : mix(NEUTRAL, AMBER, warmth * 2.0 - 1.0);
@@ -182,11 +168,6 @@ vec3 mirrored(vec3 from, vec3 dir, float footprint) {
     light = mix(light, block, blocked);
   }
   return mix(street, light, smoothstep(-0.8, 0.8, reach));
-}
-
-// One where a coordinate lies in [from, to], with edges as soft as the pixel.
-float within(float x, float from, float to, float soft) {
-  return smoothstep(from - soft, from + soft, x) * (1.0 - smoothstep(to - soft, to + soft, x));
 }
 
 // Paints wheels, doors, lamps and windows on a parked car's face; returns how polished it is there.
