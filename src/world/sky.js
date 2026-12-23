@@ -296,6 +296,13 @@ vec4 sampleClouds(vec3 dir) {
   return vec4(pow(baked.rgb, vec3(2.2)) * uCloudRange, baked.a);
 }
 
+// Middle of downtown's towers on the map, and metres from it at which half of its glow is left.
+const vec2 DOWNTOWN = vec2(3390.0, -420.0);
+const float DOME_RANGE = 5000.0;
+// Radiance of the lit haze at the horizon, and of the thin haze higher up, which scatters more blue.
+const vec3 LOW_CITY_GLOW = vec3(0.06, 0.047, 0.039);
+const vec3 HIGH_CITY_GLOW = vec3(0.0075, 0.0072, 0.0085);
+
 void main() {
   vec3 dir = normalize(vDirection);
   float elevation = clamp(dir.y, 0.0, 1.0);
@@ -360,9 +367,13 @@ void main() {
   sunset += disk * .54 * (1.-night);
   color = mix(color,sunset,dusk*smoothstep(-.05,.09,dir.y));
 
-  // City glow: sodium light low on the horizon, violet where it thins out into the clouds.
-  float towardCity = .45+.55*max(0.,dot(dir.xz,vec2(.63,.78)));
-  color += (vec3(.052,.026,.013)*exp(-elevation*11.) + vec3(.006,.0045,.006)*exp(-elevation*3.2)) * night * towardCity;
+  // Light dome: haze lit by the city's lamps, brightest low over downtown and fading upwards and away
+  // from it. There is less of it the farther off downtown is, but some city lies in every direction.
+  vec2 toDowntown = DOWNTOWN - cameraPosition.xz;
+  float distanceSquared = dot(toDowntown, toDowntown);
+  float cityAhead = dot(dir.xz, toDowntown) * inversesqrt(max(dot(dir.xz, dir.xz) * distanceSquared, 1.0));
+  float dome = exp(3.0 * (cityAhead - 1.0)) / (1.0 + distanceSquared / (DOME_RANGE * DOME_RANGE));
+  color += (LOW_CITY_GLOW * exp(-elevation * 5.0) * (0.3 + dome) + HIGH_CITY_GLOW * exp(-elevation * 2.5) * (0.6 + dome)) * night;
   gl_FragColor = finalColor(color, TAG_WORLD);
   // Sub-LSB dither (varies per frame so TAA averages it away) prevents 8-bit gradient banding.
   float frame = floor(mod(uTime * 60.0, 64.0));
