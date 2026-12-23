@@ -1,11 +1,11 @@
-import { MEDIAN_POSTS, ONCOMING_LAMPS, STREET_LAMPS } from '../render/nightLights.js';
+import { LAMP_ROW, LANTERN_BEAM_GLSL, MEDIAN_POSTS, ONCOMING_LAMPS, STREET_LAMPS } from '../render/nightLights.js';
 
 /**
  * Brightness of the pools of light, as irradiance over pi times the square of the distance: about 1.3
  * on the road below a lamp and a third of that midway to the next. Kept apart from the lamps'
  * strength on car paint (STREET_LAMPS.intensity), so that tuning one leaves the other alone.
  */
-const POOL_STRENGTH = 162;
+export const POOL_STRENGTH = 162;
 
 /**
  * Light of the street lamps on anything beside or on the freeway. Needs LIGHTING_GLSL.
@@ -19,16 +19,12 @@ const float LAMP_HEIGHT = ${STREET_LAMPS.height.toFixed(2)};
 const float MEDIAN_POSTS = ${MEDIAN_POSTS.toFixed(2)};
 const float ONCOMING_LAMPS = ${ONCOMING_LAMPS.toFixed(2)};
 const float POOL_STRENGTH = ${POOL_STRENGTH.toFixed(1)};
-
+${LANTERN_BEAM_GLSL}
 // Light of one lantern on a surface.
 float lanternLight(vec3 toLamp, vec3 n) {
   float distanceSquared = dot(toLamp, toLamp);
   vec3 l = toLamp * inversesqrt(distanceSquared);
-  // Road lanterns throw more light outward than down, to even out the road, and cut off near
-  // the horizon.
-  float outward = 1.0 - l.y;
-  float beam = (1.0 + 2.4 * outward * outward) * smoothstep(0.1, 0.36, l.y);
-  return POOL_STRENGTH / (distanceSquared + 30.0) * beam * max(dot(n, l), 0.0);
+  return POOL_STRENGTH / (distanceSquared + 30.0) * lanternBeam(l.y) * max(dot(n, l), 0.0);
 }
 
 // The right-hand row moves out by exitWidth where a ramp runs beside the road.
@@ -41,9 +37,10 @@ vec3 streetLight(vec3 at, vec3 n, float exitWidth) {
   // The lamps just behind and just ahead; the next ones are beyond the reach of their beams.
   for (float ahead = 0.0; ahead < 1.5; ahead++) {
     vec3 toLamp = vec3(-LAMP_LATERAL - at.x, LAMP_HEIGHT - at.y, ahead * LAMP_SPACING - past);
-    float sum = lanternLight(toLamp, n) + lanternLight(vec3(LAMP_LATERAL + exitWidth - at.x, toLamp.yz), n);
-    if (beyondMedian > 0.0) sum += beyondMedian * lanternLight(vec3(ONCOMING_LAMPS - at.x, toLamp.yz), n);
-    light += streetLampColor(at.z - past + ahead * LAMP_SPACING) * sum;
+    float station = at.z - past + ahead * LAMP_SPACING;
+    light += streetLamp(station, ${LAMP_ROW.LEFT}) * lanternLight(toLamp, n);
+    light += streetLamp(station, ${LAMP_ROW.RIGHT}) * lanternLight(vec3(LAMP_LATERAL + exitWidth - at.x, toLamp.yz), n);
+    if (beyondMedian > 0.0) light += streetLamp(station, ${LAMP_ROW.ONCOMING}) * beyondMedian * lanternLight(vec3(ONCOMING_LAMPS - at.x, toLamp.yz), n);
   }
   return light * uNight;
 }

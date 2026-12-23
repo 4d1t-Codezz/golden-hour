@@ -10,6 +10,7 @@ import { exitWidthAt } from '../src/world/houstonExits.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
 import { ARCH_STREETS, buildFlyovers, buildOverpass } from '../src/world/overpasses.js';
 import { createRoadsideKit } from '../src/world/roadsideKit.js';
+import { LAMP_POSTS } from '../src/world/lampPosts.js';
 import { FINISH, PARTS } from '../src/world/roadsideParts.js';
 import { ONCOMING, frontageAt } from '../src/world/sideRoads.js';
 import { buildUtilityLines, planUtilityLines } from '../src/world/utilityLines.js';
@@ -53,7 +54,7 @@ function assertRoadClear(kit) {
 }
 
 test('closed roadside parts face outward', () => {
-  for (const [name, { create }] of Object.entries(PARTS)) {
+  for (const [name, { create }] of Object.entries({ ...PARTS, ...LAMP_POSTS })) {
     const { position } = create().attributes;
     const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
     let volume = 0;
@@ -87,12 +88,12 @@ test('every street lamp shines from a lens on a post, over our lanes and over th
   const corners = new Map();
   const cell = (x, z) => `${Math.floor(x)},${Math.floor(z)}`;
   for (const { finish, point } of vertices(kit)) {
-    if (finish !== FINISH.LENS) continue;
+    if (finish !== FINISH.LENS && finish !== FINISH.BOWL) continue;
     const key = cell(point.x, point.z);
     corners.set(key, [...(corners.get(key) ?? []), point.clone()]);
   }
   const lensAt = (lamp) => [-1, 0, 1].some((dx) => [-1, 0, 1].some((dz) => corners.get(cell(lamp.x + dx, lamp.z + dz))?.some((corner) => corner.distanceTo(lamp) < 0.6)));
-  for (const [positions, over] of [[lamps, (lateral, s) => Math.abs(lateral) < HALF_ROAD + exitWidthAt(s)], [oncomingLamps, (lateral) => lateral > ONCOMING[0] && lateral < -HALF_ROAD]]) {
+  for (const [{ positions }, over] of [[lamps, (lateral, s) => Math.abs(lateral) < HALF_ROAD + exitWidthAt(s)], [oncomingLamps, (lateral) => lateral > ONCOMING[0] && lateral < -HALF_ROAD]]) {
     assert.ok(positions.length > 1000);
     for (let i = 0; i < positions.length; i += 3) {
       const lamp = new THREE.Vector3(...positions.slice(i, i + 3));
@@ -148,7 +149,7 @@ test('utility lines stand beside the frontage road and hang above it', () => {
 });
 
 test('thin pipes can be widened along their normals without tearing', () => {
-  for (const [name, { create }] of Object.entries(PARTS)) {
+  for (const [name, { create }] of Object.entries({ ...PARTS, ...LAMP_POSTS })) {
     const { position, normal, finish } = create().attributes;
     const normals = new Map();
     for (let i = 0; i < position.count; i++) {

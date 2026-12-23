@@ -336,32 +336,30 @@ float sunShadowTap(vec3 worldPos, float outside, vec3 viewer) {
   return mix(shadowTileTap(0, worldPos, outside), newer, uShadowFade) * analytic;
 }
 
-// The car is not in the shadow atlas (that is only re-rendered as the car travels), so it gets
-// two analytic terms instead. This one is ambient occlusion: a soft box under the car that only
-// darkens sky light and reflections.
-float carContactShadow(vec3 worldPos) {
-  vec3 p = (uCarMatrixInv * vec4(worldPos, 1.0)).xyz;
-  vec2 q = abs(p.xz - vec2(0.0, ${CAR_FOOTPRINT.centreZ.toFixed(3)})) - vec2(${(CAR_FOOTPRINT.halfX - 0.12).toFixed(3)}, ${(CAR_FOOTPRINT.halfZ - 0.2).toFixed(3)});
-  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
-  float nearGround = smoothstep(1.2, 0.0, abs(p.y));
-  return 1.0 - 0.8 * smoothstep(0.9, -0.4, d) * nearGround;
-}
-
 // Box SDF in the car's ground plane.
 float carSlabDistance(vec2 q, vec2 centre, vec2 halfSize) {
   vec2 e = abs(q - centre) - halfSize;
   return length(max(e, 0.0)) + min(max(e.x, e.y), 0.0);
 }
 
-// The car's sun shadow: the point is traced toward the sun through four horizontal slices of the
-// car (body low and high, cabin, roof). With a low sun the shadow stretches several metres away
-// from the car and its penumbra widens with distance, which grounds the car far better than the
-// box under it did; using the box for the sun term too drew a hard-cornered dark slab around it.
-float carSunShadow(vec3 worldPos) {
-  if (uNight > ${MOONLIT.toFixed(2)}) return 1.0;
+// The car is not in the shadow atlas (that is only re-rendered as the car travels), so it gets
+// two analytic terms instead. This one is for light that comes from all over: the sky and the rows of
+// lamps overhead. Beside the car its side hides part of that, as a long wall would; under it only what
+// slips in below the sill is left.
+float carContactShadow(vec3 worldPos) {
   vec3 p = (uCarMatrixInv * vec4(worldPos, 1.0)).xyz;
-  if (p.y > 1.3 || p.y < -1.0 || dot(p.xz, p.xz) > 144.0) return 1.0;
-  vec3 d = mat3(uCarMatrixInv) * uSunDir;
+  float nearGround = smoothstep(1.2, 0.0, abs(p.y));
+  if (nearGround <= 0.0 || dot(p.xz, p.xz) > 64.0) return 1.0;
+  const float SIDE_HEIGHT = 0.9, SILL_HEIGHT = 0.22;
+  float d = carSlabDistance(p.xz, vec2(0.0, ${CAR_FOOTPRINT.centreZ.toFixed(3)}), vec2(${CAR_FOOTPRINT.halfX.toFixed(3)}, ${CAR_FOOTPRINT.halfZ.toFixed(3)}));
+  float open = d > 0.0 ? 0.5 + 0.5 * d / length(vec2(d, SIDE_HEIGHT)) : 0.5 + 0.5 * d / length(vec2(d, SILL_HEIGHT));
+  return mix(1.0, open, nearGround);
+}
+
+// How much of a ray from p, in the car's space, gets past the car: it is traced through four horizontal
+// slices of the body (low and high, cabin, roof). The edge of the shadow widens with distance, by
+// softness metres per metre.
+float pastCar(vec3 p, vec3 d, float softness) {
   if (d.y < 0.02) return 1.0;
   const vec4 SLICE_HEIGHT = ${glslVec4(CAR_SHADOW_SLICES.map((slice) => slice.height))};
   const vec4 SLICE_HALF_X = ${glslVec4(CAR_SHADOW_SLICES.map((slice) => slice.halfX))};
@@ -373,10 +371,29 @@ float carSunShadow(vec3 worldPos) {
     if (travel < 0.0) continue;
     vec2 q = p.xz + d.xz * travel;
     float dist = carSlabDistance(q, vec2(0.0, SLICE_CENTRE_Z[i]), vec2(SLICE_HALF_X[i], SLICE_HALF_Z[i]));
-    float penumbra = 0.06 + 0.035 * travel;
+    float penumbra = 0.06 + softness * travel;
     occluded = max(occluded, smoothstep(penumbra, -penumbra, dist));
   }
-  return 1.0 - 0.9 * occluded;
+  return 1.0 - occluded;
+}
+
+// The car's sun shadow. With a low sun it stretches several metres away from the car, which grounds the
+// car far better than a box under it did.
+float carSunShadow(vec3 worldPos) {
+  if (uNight > ${MOONLIT.toFixed(2)}) return 1.0;
+  vec3 p = (uCarMatrixInv * vec4(worldPos, 1.0)).xyz;
+  if (p.y > 1.3 || p.y < -1.0 || dot(p.xz, p.xz) > 144.0) return 1.0;
+  return 0.1 + 0.9 * pastCar(p, mat3(uCarMatrixInv) * uSunDir, 0.035);
+}
+
+// What the road mirrors of the lamps ahead is hidden where the car stands in the way.
+float reflectionPastCar(vec3 worldPos, vec3 reflected) {
+  vec3 p = (uCarMatrixInv * vec4(worldPos, 1.0)).xyz;
+  vec3 d = mat3(uCarMatrixInv) * reflected;
+  float away = dot(p.xz, p.xz);
+  // Too far off, or clear of the body and leading away from it: most of the road ahead.
+  if (away > 144.0 || (away > 9.0 && dot(p.xz, d.xz) > 0.0)) return 1.0;
+  return pastCar(p, d, 0.1);
 }
 
 // Colour of the haze seen along a view direction: the base fog colour plus forward scattering
@@ -464,7 +481,7 @@ vec3 shadeDiffuseSunScaled(vec3 albedo, vec3 n, vec3 worldPos, float occlusion, 
   float ndl = max(dot(n, uSunDir), 0.0);
   float shadow = ndl > 0.0 ? sunShadow(worldPos) * carSunShadow(worldPos) : 1.0;
   float contact = carContactShadow(worldPos);
-  return albedo * (ambientLightAt(n, worldPos) * occlusion * mix(1.0, contact, 0.7) + uSunColor * ndl * shadow * sunAccess
+  return albedo * (ambientLightAt(n, worldPos) * occlusion * contact + uSunColor * ndl * shadow * sunAccess
     + headlightDiffuse(n, worldPos));
 }
 

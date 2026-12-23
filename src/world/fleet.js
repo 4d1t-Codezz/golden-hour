@@ -7,6 +7,7 @@ import { COMMERCIAL_LAMPS, createTruckGeometry, createVanGeometry } from './comm
 import { createDippedBeams } from './dippedBeams.js';
 import { createTyre } from './tyre.js';
 import { detailLevels, levelAt } from './vehicleDetail.js';
+import { LENS_GLARE, RADIANCE_PER_NIT } from '../render/glare.js';
 import { STREET_LAMPS, streetLampFrame } from '../render/nightLights.js';
 import { LAYER, LIGHTING_GLSL, MOONLIT, sharedUniforms, withShared } from '../render/sharedLighting.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
@@ -165,14 +166,16 @@ attribute vec3 axle;
 // Of each vehicle: brake light (0 to 1), metres from the player, wheel angle, indicator (-1, 0, 1).
 attribute vec4 state;
 // The street lamps around it: metres ahead to the next pair, metres to the right to its right-hand
-// lantern and from there to the left-hand one; the stations of that pair and of the one behind.
+// lantern and from there to the left-hand one; the stations of that pair and of the one behind, and
+// the rows of its right-hand and of its left-hand lanterns.
 attribute vec3 street;
-attribute vec2 lampStations;
+attribute vec4 lanterns;
 varying float part, brake, distanceToDriver, signalSide;
 varying vec3 paint, world, normalWorld, local, nextLamp;
 varying vec2 travel;
-// Stations of the two pairs of lamps, and metres between the lanterns of a pair.
-flat varying vec3 lampPairs;
+// Metres between the lanterns of a pair, and the attribute lanterns.
+flat varying float lampGap;
+flat varying vec4 lampPairs;
 void main() {
   vec3 p=position, n=normal;
   if(axle.z>.5) {
@@ -188,7 +191,8 @@ void main() {
   // The lamp ahead on the vehicle's right; the other three follow from it.
   travel=normalize(instanceMatrix[2].xz);
   vec2 right=vec2(-travel.y,travel.x);
-  lampPairs=vec3(lampStations,street.z);
+  lampGap=street.z;
+  lampPairs=lanterns;
   nextLamp=instanceMatrix[3].xyz+vec3(0.,LAMP_HEIGHT,0.);
   nextLamp.xz+=travel*street.x+right*street.y;
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
@@ -200,7 +204,8 @@ ${VEHICLE_GLSL}
 varying float part, brake, distanceToDriver, signalSide;
 varying vec3 paint, world, normalWorld, local, nextLamp;
 varying vec2 travel;
-flat varying vec3 lampPairs;
+flat varying float lampGap;
+flat varying vec4 lampPairs;
 
 // The two pairs of street lamps the vehicle is between. A pair fades out before the vehicle has
 // passed the next one, so none ever switches on or off. Under a bridge its own lamps take over: the
@@ -218,18 +223,17 @@ vec3 streetLamps(VehicleSurface s, vec3 N, vec3 V) {
     open=min(open,smoothstep(6.,14.,away));
   }
   if(open<=0.) return sum;
-  vec2 left=vec2(travel.y,-travel.x)*lampPairs.z;
+  vec2 left=vec2(travel.y,-travel.x)*lampGap;
   float ahead=dot(nextLamp.xz-(world.xz-travel*local.z),travel);
   for(int pair=0;pair<2;pair++) {
     float back=float(pair)*LAMP_SPACING;
     float weight=open*(1.-smoothstep(.6*LAMP_SPACING,LAMP_SPACING,abs(ahead-back)));
     if(weight<=0.) continue;
-    vec3 lampColor=streetLampColor(lampPairs[pair]);
     vec3 toLamp=nextLamp-world;
     toLamp.xz-=travel*back;
-    sum+=lampLight(s,N,V,toLamp,lampColor,weight);
+    sum+=lampLight(s,N,V,toLamp,streetLamp(lampPairs[pair],int(lampPairs.z)),weight);
     toLamp.xz+=left;
-    sum+=lampLight(s,N,V,toLamp,lampColor,weight);
+    sum+=lampLight(s,N,V,toLamp,streetLamp(lampPairs[pair],int(lampPairs.w)),weight);
   }
   return sum;
 }
@@ -354,15 +358,6 @@ const VEHICLE_LAMPS = {
   tail: { candela: 8, color: [4.4, 0.09, 0.03] },
   stop: { candela: 100, color: [4.4, 0.09, 0.03] },
 };
-/** Scene radiance of 1 cd/m²: the lamp-lit road has some 0.7 cd/m² and 0.077 here. */
-const RADIANCE_PER_NIT = 0.11;
-/**
- * Glare around a lamp, in cd/m² per candela at 1 m from it. By the Stiles-Holladay formula, 10 times
- * the illuminance at the eye over the angle in degrees squared, the distance cancels out: a lamp's
- * glare keeps its size in metres. A camera lens scatters less than the eye.
- */
-const LENS_GLARE = (10 / (180 / Math.PI) ** 2) * 0.7;
-
 /** `track` places cars that do not come from the traffic simulation (other players) on the road. */
 export async function createFleet(probe, track) {
   const group = new T.Group();
@@ -382,7 +377,7 @@ export async function createFleet(probe, track) {
   function vehicleMesh(shape, name) {
     const geometry = new T.BufferGeometry().setIndex(shape.index);
     for (const [attribute, vertices] of Object.entries(shape.attributes)) geometry.setAttribute(attribute, vertices);
-    for (const [attribute, size] of [['state', 4], ['street', 3], ['lampStations', 2]]) {
+    for (const [attribute, size] of [['state', 4], ['street', 3], ['lanterns', 4]]) {
       geometry.setAttribute(
         attribute,
         new T.InstancedBufferAttribute(new Float32Array(CAPACITY * size), size).setUsage(T.DynamicDrawUsage),
@@ -619,14 +614,14 @@ export async function createFleet(probe, track) {
       const wheelAngle = ((-(car.s || 0) * (car.dir || 1)) / wheelRadius) % (Math.PI * 2);
       const flash = car.merge && car.merge.time % 0.76 < 0.39;
       const indicator = flash ? Math.sign(car.lane - car.merge.lane) : 0;
-      const { ahead, right, gap, next, behind } = streetLampFrame(place);
+      const { ahead, right, gap, next, behind, rows } = streetLampFrame(place);
       for (const mesh of new Set([levels[level], reflections[level]])) {
         const i = mesh.count++;
         mesh.setMatrixAt(i, dummy.matrix);
         mesh.setColorAt(i, color);
         mesh.geometry.attributes.state.setXYZW(i, brakeLight, car.distance, wheelAngle, indicator);
         mesh.geometry.attributes.street.setXYZ(i, ahead, right, gap);
-        mesh.geometry.attributes.lampStations.setXY(i, next, behind);
+        mesh.geometry.attributes.lanterns.setXYZW(i, next, behind, ...rows);
       }
       if (car.distance > 0 && car.distance < 315 && glows.count < CAPACITY * 2) {
         const front = car.dir < 0;
@@ -670,8 +665,8 @@ export async function createFleet(probe, track) {
       // Empty meshes stay visible: a hidden one would only reach the graphics card, with a hitch, when
       // the first car needs it.
       if (mesh.count === 0) continue;
-      const { state, street, lampStations } = mesh.geometry.attributes;
-      for (const attribute of [mesh.instanceMatrix, mesh.instanceColor, state, street, lampStations]) attribute.needsUpdate = true;
+      const { state, street, lanterns } = mesh.geometry.attributes;
+      for (const attribute of [mesh.instanceMatrix, mesh.instanceColor, state, street, lanterns]) attribute.needsUpdate = true;
     }
   }
   return {

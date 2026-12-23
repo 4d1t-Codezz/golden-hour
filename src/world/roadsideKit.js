@@ -1,9 +1,13 @@
 import * as THREE from 'three';
+import { LAMP_ROW } from '../render/nightLights.js';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 import { dataTexture, pavementUniforms } from './pavement.js';
-import { BARRIER_LENGTH, FINISH, PARTS } from './roadsideParts.js';
+import { LAMP_POSTS } from './lampPosts.js';
+import { BARRIER_LENGTH, FINISH, PARTS as PLAIN_PARTS } from './roadsideParts.js';
 import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
+
+const PARTS = Object.freeze({ ...PLAIN_PARTS, ...LAMP_POSTS });
 
 /** Side of the square cells that instances are gathered in, small enough to cull and fade well. */
 const CELL = 310;
@@ -81,6 +85,30 @@ float seams(float x, float period, float halfWidth, float pixel) {
   float d = abs(fract(x / period + 0.5) - 0.5) * period;
   float p = max(pixel, 1e-4);
   return (clamp(d + halfWidth, -0.5 * p, 0.5 * p) - clamp(d - halfWidth, -0.5 * p, 0.5 * p)) / p;
+}
+
+// Lens at this point of a part, or drop glass: what it looks like unlit, and the light it sends to the eye.
+void lampGlass(bool bowl, vec3 n, vec3 view, float pixel, out vec3 color, out vec3 light) {
+  // A median post carries two lamps; the one of the oncoming lanes is on its left.
+  int row = vRoad.x > 0.0 ? ${LAMP_ROW.RIGHT} : vRoad.x > MEDIAN_POSTS ? ${LAMP_ROW.LEFT} : ${LAMP_ROW.ONCOMING};
+  light = (vStation < 0.0 ? streetLampColor(-1.0 - vStation) : streetLamp(vStation, row)) * uNight;
+  float down = -view.y;
+  vec3 sheen = vec3(0.0);
+  if (bowl) {
+    // Prisms in the glass spread the light of the arc tube, brightest where the eye looks straight in.
+    float prisms = mix(0.5 + 0.5 * cos(70.0 * atan(vLocalNormal.z, vLocalNormal.x)), 0.5, smoothstep(0.004, 0.012, pixel));
+    color = vec3(0.4, 0.4, 0.38) * (0.75 + 0.5 * prisms);
+    // By day the sky shines through the glass and in its rim.
+    sheen = uSkyAmbient * (0.16 + 0.22 * prisms + 0.8 * pow(1.0 - max(dot(n, view), 0.0), 3.0));
+    light *= 0.7 + 4.5 * pow(max(dot(n, view), 0.0), 4.0) * smoothstep(-0.3, 0.1, down);
+  } else {
+    // A grid of small lenses over dark board; far away only its mean is left.
+    vec2 toLens = (fract(vLocal.xz / 0.07) - 0.5) * 0.07;
+    float lens = mix(1.0 - smoothstep(0.017, 0.022, length(toLens)), 0.23, smoothstep(0.012, 0.035, pixel));
+    color = mix(vec3(0.05), vec3(0.3), lens);
+    light *= (0.02 + 4.2 * lens) * min(1.6 * (lanternBeam(down) + 1.2 * max(down, 0.0)) / (max(down, 0.0) + 0.08), 5.0);
+  }
+  light += sheen;
 }
 
 // Height of the break in the barriers' slope, and of the wall that bake-barrier.py drew, in metres.
@@ -178,19 +206,26 @@ void main() {
   float pixel = length(fwidth(vWorld));
   vec3 color = vTint, extra = vec3(0.0);
   float occlusion = 0.9;
-  vec3 lampColor = streetLampColor(vStation < 0.0 ? -1.0 - vStation : vStation);
   // Zero under a tunnel's roof, where neither rain nor the light of the street lamps falls.
   float openSky = tunnelSkyVisibility(vWorld);
 
-  if (finish == ${FINISH.REFLECTOR} || finish == ${FINISH.LENS}) {
+  if (finish == ${FINISH.LENS} || finish == ${FINISH.BOWL}) {
+    lampGlass(finish == ${FINISH.BOWL}, n, view, pixel, color, extra);
+  } else if (finish == ${FINISH.REFLECTOR}) {
     vec3 local = (uCarMatrixInv * vec4(vWorld, 1.0)).xyz;
-    extra = finish == ${FINISH.LENS} ? lampColor * (0.1 + 5.0 * uNight) : vTint * (0.1 + 3.4 * uNight * headlightBeam(local));
+    extra = vTint * (0.1 + 3.4 * uNight * headlightBeam(local));
     color *= 0.6;
   } else if (finish == ${FINISH.STEEL} || finish == ${FINISH.PIPE} || finish == ${FINISH.RAIL}) {
     float spangle = texture2D(uRoadWear, face / vec2(1.3, 1.9)).b - 0.5;
     float polish = 1.0;
-    if (finish == ${FINISH.RAIL}) polish = weatherRail(color, at.z, vLocal.y, spangle, pixel);
-    else color *= 1.0 + 0.35 * spangle;
+    if (finish == ${FINISH.RAIL}) {
+      polish = weatherRail(color, at.z, vLocal.y, spangle, pixel);
+    } else {
+      // Rain leaves pale streaks down the zinc, and splash dulls its foot.
+      float streaks = texture2D(uRoadWear, vec2(face.x / 0.61, vLocal.y / 9.0)).g - 0.5;
+      color *= 1.0 + 0.35 * spangle + 0.5 * streaks;
+      if (finish == ${FINISH.PIPE}) color *= mix(0.7, 1.0, smoothstep(0.9, 2.6, vLocal.y));
+    }
     vec3 reflected = reflect(-view, n);
     vec3 sky = mix(uGroundAmbient, mix(hazeColor(reflected), uSkyAmbient, smoothstep(0.0, 0.5, reflected.y)), smoothstep(-0.12, 0.12, reflected.y));
     extra = sky * (0.16 + 0.5 * pow(1.0 - max(dot(n, view), 0.0), 5.0));
@@ -240,9 +275,17 @@ void main() {
   }
 
   vec3 lit = shadeDiffuse(color, n, vWorld, occlusion) + extra;
-  if (finish != ${FINISH.LENS}) {
+  if (finish != ${FINISH.LENS} && finish != ${FINISH.BOWL}) {
     // Bridges hang above the lamps' beams; what reaches them comes off the road and their own lights.
-    lit += color * (vStation < 0.0 ? lampColor * 0.16 * uNight : streetLight(vRoad, normalize(vRoadNormal), 0.0) * openSky);
+    if (vStation < 0.0) {
+      lit += color * streetLampColor(-1.0 - vStation) * 0.16 * uNight;
+    } else if (vRoad.y > LAMP_HEIGHT - 0.5) {
+      // Above the beams only what the bright road below throws back up arrives.
+      lit += color * 0.12 * (0.5 - 0.5 * n.y) * streetLight(vec3(vRoad.x, 0.0, vRoad.z), vec3(0.0, 1.0, 0.0), 0.0) * openSky;
+    } else {
+      // Lanterns throw their light over the road and keep it off their own poles.
+      lit += color * (finish == ${FINISH.PIPE} ? 0.35 : 1.0) * streetLight(vRoad, normalize(vRoadNormal), 0.0) * openSky;
+    }
   }
   // Behind a pipe is either the sky or something darker; far away it must be lost against the sky.
   vec3 behind = hazeColor(-view) * mix(1.0, 0.5, smoothstep(0.08, 0.4, vCover));

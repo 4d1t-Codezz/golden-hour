@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { oncomingHeightAt } from '../game/traffic.js';
-import { ONCOMING_LAMPS, STREET_LAMPS } from '../render/nightLights.js';
+import { LAMP_ROW, MEDIAN_POSTS, ONCOMING_LAMPS, STREET_LAMPS, lampList, streetLamp, streetLampKind } from '../render/nightLights.js';
 import { exitWidthAt } from './houstonExits.js';
 import { WALL_HEIGHT } from './freewayGround.js';
 import { tunnelNear } from './freewayTunnels.js';
+import { lampPostName } from './lampPosts.js';
 import { BARRIER_LENGTH } from './roadsideParts.js';
 import { ONCOMING, frontageAt } from './sideRoads.js';
 
@@ -20,6 +21,8 @@ const SOUND_WALLS = [
 const CONCRETE = 0xa29f97;
 const STEEL = 0x9a9ea1;
 const POST = 0x8e9396;
+/** Galvanised steel of the lamp posts, from new and bright to old and dull. */
+const LAMP_STEEL = [0x9ba0a3, 0x8e9396, 0x868b8c, 0x7e8180];
 
 const near = (stations, s, margin) => stations.some((station) => Math.abs(station - s) < margin);
 
@@ -52,12 +55,12 @@ function stretchBetween(poseAt, s, span) {
 }
 
 /**
- * Barriers, walls and street lamps along the whole loop. Returns the flattened positions of the lamps
- * over our lanes and of those over the oncoming ones.
+ * Barriers, walls and street lamps along the whole loop. Returns the lamps over our lanes and those
+ * over the oncoming ones, each as a lampList().
  */
 export function buildFreewaySides(track, kit, crossings) {
-  const lamps = [];
-  const oncomingLamps = [];
+  const lamps = lampList();
+  const oncomingLamps = lampList();
   const count = Math.round(track.length / BARRIER_LENGTH);
   const step = track.length / count;
   for (let i = 0; i < count; i++) {
@@ -88,15 +91,22 @@ export function buildFreewaySides(track, kit, crossings) {
       const shoulder = side > 0 ? exitWidthAt(s) : 0;
       // A pole here would pass through the bridge; its own lamps light the road.
       if (near(crossings, s, 10)) continue;
-      const hang = (positions, lateral) => {
+      const kind = streetLampKind(s);
+      const hang = (list, lateral, row) => {
         const { x, y, z } = track.lanePose(s, lateral);
-        positions.push(x, y + STREET_LAMPS.height, z);
+        list.positions.push(x, y + STREET_LAMPS.height, z);
+        list.colors.push(...streetLamp(s, row));
+        list.bowls.push(Number(kind === 'sodium'));
       };
-      hang(lamps, side * STREET_LAMPS.lateral + shoulder);
-      if (side < 0) hang(oncomingLamps, ONCOMING_LAMPS);
-      const lateral = side * (STREET_LAMPS.lateral + STREET_LAMPS.arm);
+      hang(lamps, side * STREET_LAMPS.lateral + shoulder, side < 0 ? LAMP_ROW.LEFT : LAMP_ROW.RIGHT);
+      if (side < 0) hang(oncomingLamps, ONCOMING_LAMPS, LAMP_ROW.ONCOMING);
+      const lateral = -side * MEDIAN_POSTS;
       const foot = track.lanePose(s, lateral + shoulder);
-      kit.place(side < 0 ? 'medianLampPost' : 'lampPost', foot, { station: s, lateral, yaw: side > 0 ? Math.PI : 0, color: POST });
+      const post = lampPostName(kind, side < 0);
+      const color = LAMP_STEEL[((s / STREET_LAMPS.spacing) * 7) % 5 % LAMP_STEEL.length];
+      const options = { station: s, lateral, yaw: side > 0 ? Math.PI : 0 };
+      for (const part of [post, `${post}Detail`]) kit.place(part, foot, { ...options, color });
+      kit.place('lampFoot', foot, { ...options, color: CONCRETE });
     }
   }
 
