@@ -30,22 +30,21 @@ const COLUMNS = 6;
 const CHUNK_LENGTH = 480;
 
 const vertexShader = /* glsl */ `
+${LIGHTING_GLSL}
 // Foot of the tree and the side of its picture in metres.
 attribute vec4 place;
 // Picture, share of its width to show (negative to mirror it), and two random numbers for its colour.
 attribute vec4 look;
 // Metres right of the centre line and along the loop.
 attribute vec2 road;
-uniform int uPass;
-uniform vec3 uSunDir;
 varying vec3 vWorld, vRight, vUp, vFacing;
 varying vec3 vPicture;
 varying vec4 vLook;
 varying float vSize;
 varying vec2 vRoad;
-varying vec3 vCrown;
+varying float vSun;
 void main() {
-  bool shadow = uPass == 2;
+  bool shadow = uPass == PASS_SHADOW;
   vec2 toViewer = shadow ? uSunDir.xz : cameraPosition.xz - place.xz;
   vFacing = normalize(vec3(toViewer.x, 0.0, toViewer.y) + vec3(1e-5, 0.0, 0.0));
   vRight = vec3(vFacing.z, 0.0, -vFacing.x);
@@ -63,7 +62,10 @@ void main() {
   vLook = look;
   vSize = place.w;
   vRoad = road;
-  vCrown = place.xyz + vec3(0.0, 0.6 * place.w, 0.0);
+  // The card stands in for a whole crown, so its shadow is looked up on the crown's sunny side.
+  // Light seeps through a crown, which blurs any shadow that falls on it: the corners are enough.
+  vec3 crown = place.xyz + vec3(0.0, 0.6 * place.w, 0.0);
+  vSun = shadow ? 1.0 : 0.12 + 0.88 * sunShadow(mix(crown, vWorld, 0.35) + uSunDir * place.w * 0.4);
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
 
@@ -79,7 +81,7 @@ varying vec3 vPicture;
 varying vec4 vLook;
 varying float vSize;
 varying vec2 vRoad;
-varying vec3 vCrown;
+varying float vSun;
 void main() {
   vec4 texel = texture(uTreeColor, vPicture);
   // Single leaves are finer than the picture. A photo of grass stands in for them: it frays the
@@ -104,15 +106,11 @@ void main() {
   lean.x *= sign(vLook.y);
   vec3 n = normalize(vRight * lean.x + vUp * lean.y + vFacing * sqrt(max(0.05, 1.0 - dot(lean, lean))));
 
-  // The card stands in for a whole crown, so its shadow is looked up on the crown's sunny side.
-  // Light seeps through a crown, which blurs any shadow that falls on it.
-  vec3 crownEdge = mix(vCrown, vWorld, 0.35) + uSunDir * vSize * 0.4;
-  float sun = 0.12 + 0.88 * sunShadow(crownEdge);
   vec3 ray = normalize(vWorld - cameraPosition);
   float front = max(dot(n, uSunDir) * 0.85 + 0.15, 0.0);
   float through = leaf * (0.25 * max(-dot(n, uSunDir), 0.0) + 0.5 * pow(max(dot(ray, uSunDir), 0.0), 5.0));
-  vec3 color = albedo * (ambientLightAt(n, vWorld) + uSunColor * front * sun);
-  color += albedo * vec3(1.05, 1.5, 0.4) * uSunColor * through * sun;
+  vec3 color = albedo * (ambientLightAt(n, vWorld) + uSunColor * front * vSun);
+  color += albedo * vec3(1.05, 1.5, 0.4) * uSunColor * through * vSun;
   color += albedo * headlightDiffuse(n, vWorld);
   // Lamps light the side of the crown that faces the road, and some of it from inside.
   vec3 toRoad = vec3(-sign(vRoad.x) * 0.6, 0.5 + 0.5 * lean.y, 0.3);
