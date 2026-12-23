@@ -38,7 +38,11 @@ class CarEngine extends AudioWorkletProcessor {
     this.port.onmessage = (event) => {
       if (event.data?.type === 'crack') this.synth.crack(event.data.amount ?? 1);
       else if (event.data?.type === 'perspective') this.voicing.setPerspective(event.data.view);
-      else if (event.data?.type === 'engine') this.nextSynth = new EngineSynth(sampleRate, engineLayout(event.data.engine));
+      else if (event.data?.type === 'engine') {
+        const layout = engineLayout(event.data.engine);
+        this.nextSynth = new EngineSynth(sampleRate, layout);
+        this.voicing.setFrontEngine(layout.frontEngine);
+      }
     };
   }
 

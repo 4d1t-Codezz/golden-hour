@@ -23,6 +23,7 @@
 //   gearWhine  gearbox mesh order and loudness
 //   turbo      whistle (Hz, slow to fast), its loudness and that of the blow-off; null without
 //   motors     electric motor whine: Hz per m/s of road speed, and loudness; null without
+//   frontEngine  whether it sits ahead of the driver, for the onboard cameras
 //   trim       output level, so that every engine is about as loud flat out
 
 const FLAT_SIX = {
@@ -51,6 +52,7 @@ const FLAT_SIX = {
   gearWhine: { order: 27, level: 1 },
   turbo: null,
   motors: null,
+  frontEngine: false,
   trim: 1,
 };
 
@@ -97,6 +99,7 @@ export const ENGINE_LAYOUTS = Object.freeze({
     crack: { from: 4200, full: 7000 },
     gearWhine: { order: 23, level: 0.3 },
     turbo: { whistle: [2600, 7200], level: 0.014, blowOff: 0.45 },
+    frontEngine: true,
     trim: 1.1,
   },
 

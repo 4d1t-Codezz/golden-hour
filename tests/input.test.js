@@ -98,3 +98,12 @@ test('rumble: nothing when the car is clean, a strong kick for a crash, a light 
   assert.ok(scrape.weak > 0 && scrape.weak <= 1);
   assert.ok(scrape.duration < crash.duration);
 });
+
+test('rumble: gripping tyres are silent, sliding ones buzz faintly and more the further they slide', () => {
+  assert.equal(rumbleFor(0, 0, 0.2), null);
+  const braking = rumbleFor(0, 0, 0.35);
+  const slide = rumbleFor(0, 0, 0.9);
+  assert.equal(braking.strong, 0);
+  assert.ok(braking.weak > 0 && braking.weak < slide.weak && slide.weak < 0.5);
+  assert.deepEqual(rumbleFor(20, 0, 0.9), rumbleFor(20, 0), 'a crash is not masked by the tyres');
+});
