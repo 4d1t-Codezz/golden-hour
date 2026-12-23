@@ -6,6 +6,7 @@
 // updates never click.
 
 import { createEngineControl } from './engineControl.js';
+import { createMenuSoundPlayer } from './menuSounds.js';
 import {
   rollingNoise,
   windNoise,
@@ -41,6 +42,9 @@ const REVERB_IDLE_SECONDS = 3;
 const MUSIC_DUCK_GAIN = 10 ** (-4 / 20);
 const MUSIC_DUCK_TAU = 0.35;
 const NOISE_SECONDS = 3;
+// With the game paused only the menus sound. After this long without one the audio stops
+// altogether: a running context costs power and keeps the computer from sleeping.
+const MENU_IDLE_MS = 10000;
 
 function createNoiseBuffer(context, seconds, seed) {
   const length = Math.floor(context.sampleRate * seconds);
@@ -260,7 +264,9 @@ export function createCarAudio() {
   let nodes = null;
   let starting = null;
   let userSuspended = false;
-  const volume = { master: 0.8, engine: 1, effects: 0.85 };
+  const volume = { master: 0.8, engine: 1, effects: 0.85, menu: 0.7 };
+  let menuSounds = null;
+  let menuIdleTimer = 0;
   let musicPlaying = false;
 
   const engineControl = createEngineControl();
@@ -277,11 +283,18 @@ export function createCarAudio() {
 
   const set = (param, value, tau) => param.setTargetAtTime(value, context.currentTime, tau);
 
-  function applyVolume() {
+  function applyVolume(glide = 0.05) {
     if (!nodes) return;
     set(nodes.master.gain, volume.master, 0.15);
-    set(nodes.engineVolume.gain, volume.engine, 0.05);
-    set(nodes.effectsVolume.gain, volume.effects, 0.05);
+    set(nodes.engineVolume.gain, userSuspended ? 0 : volume.engine, glide);
+    set(nodes.effectsVolume.gain, userSuspended ? 0 : volume.effects, glide);
+  }
+
+  function stayAwakeForMenus() {
+    clearTimeout(menuIdleTimer);
+    if (!userSuspended || !context) return;
+    context.resume().catch(() => {});
+    menuIdleTimer = setTimeout(() => context.suspend(), MENU_IDLE_MS);
   }
 
   function applyMusicDuck() {
@@ -310,7 +323,10 @@ export function createCarAudio() {
         outputChannelCount: [2],
       });
       nodes = buildGraph(context, engineNode);
-      applyVolume();
+      menuSounds = createMenuSoundPlayer(context, nodes.master);
+      // Started from a menu, the engine must not be heard even for the length of a fade.
+      applyVolume(0.001);
+      stayAwakeForMenus();
       applyMusicDuck();
       if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
       return true;
@@ -581,11 +597,12 @@ export function createCarAudio() {
     start,
     update,
     passBy,
-    setVolume({ master, engine, effects } = {}) {
+    setVolume({ master, engine, effects, menu } = {}) {
       const clamp = (x, fallback) => (typeof x === 'number' && Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : fallback);
       volume.master = clamp(master, volume.master);
       volume.engine = clamp(engine, volume.engine);
       volume.effects = clamp(effects, volume.effects);
+      volume.menu = clamp(menu, volume.menu);
       applyVolume();
     },
     /** Call when a music player starts or stops: the game's own sound steps back a little for it. */
@@ -593,13 +610,22 @@ export function createCarAudio() {
       musicPlaying = Boolean(playing);
       applyMusicDuck();
     },
+    /** The game is paused: it falls silent, and only the menus can still be heard. */
     suspend() {
       userSuspended = true;
-      return context?.suspend();
+      applyVolume();
+      stayAwakeForMenus();
     },
     resume() {
       userSuspended = false;
+      clearTimeout(menuIdleTimer);
+      applyVolume();
       return context?.resume();
+    },
+    /** One of MENU_SOUNDS. */
+    menuSound(name) {
+      stayAwakeForMenus();
+      menuSounds?.play(name, volume.menu);
     },
     get isRunning() {
       return context?.state === 'running' && nodes !== null;
