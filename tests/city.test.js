@@ -409,6 +409,14 @@ test('stores and warehouses have panel joints, downpipes, a glazed way in, doors
   }
 });
 
+test('the forward parts of a glass front are framed in metal, never in brick or render', () => {
+  for (const site of blocks({ looks: ['curtainWall'], width: 100, seeds: 20 })) {
+    for (const { wall, finish } of faces(raised(site)).filter(({ normal, corners }) => normal[2] > 0.9 && corners[2][1] > 5)) {
+      if (finish === FINISH.FACADE) assert.ok(Math.max(...wall) - Math.min(...wall) < 0.06, `seed ${site.seed}: ${wall}`);
+    }
+  }
+});
+
 test('a long block has a way in, under a canopy', () => {
   for (const site of blocks({ looks: BLOCK_LOOKS.filter((look) => look !== 'garage'), width: 66, seeds: 12 })) {
     const canopy = faces(raised(site)).find(({ normal, corners }) => normal[1] < -0.9 && corners.every(([, y]) => y > 2.4 && y < 5) && Math.max(...corners.map(([, , z]) => z)) > 25.5);

@@ -20,6 +20,8 @@ const DARK_METAL = [0.075, 0.078, 0.082];
 const BRONZE = [0.09, 0.065, 0.045];
 const ALUMINIUM = [0.42, 0.43, 0.44];
 const WHITE_PAINT = [0.6, 0.6, 0.58];
+/** What glass fronts are framed in. */
+const METALWORK = [DARK_METAL, BRONZE, ALUMINIUM, WHITE_PAINT];
 
 /** Coated glass: colour of the reflection, share reflected square on, colour of the panel between floors. */
 const COATED = [
@@ -56,6 +58,7 @@ export function blankRecord(record, cladding = {}) {
 
 /** Another cladding for the parts of a building that stand forward, near enough in tone to belong to it. */
 export function secondCladding(random, { wall }) {
+  if (METALWORK.includes(wall)) return { wall: random.pick(METALWORK.filter((metal) => contrast(metal, wall) > 1.3)) };
   const claddings = [
     ...BRICKS.map((tone) => ({ wall: tone, surface: SURFACE.BRICK })),
     ...RENDER.map((tone) => ({ wall: tone, surface: SURFACE.STUCCO })),
