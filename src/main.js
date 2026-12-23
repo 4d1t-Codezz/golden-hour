@@ -19,6 +19,7 @@ import { createDamage } from './game/damage.js';
 import {createTraffic} from './game/traffic.js';
 import {createFleet, TRAFFIC_RANGE} from './world/fleet.js';
 import {createHouston} from './world/houston.js';
+import { FREEWAY_TUNNELS } from './world/freewayTunnels.js';
 import { BODY_PIVOT_HEIGHT, TRACK_HALF, WHEELBASE_HALF, createCar } from './world/car.js';
 import { createShadowAtlas } from './render/shadows.js';
 import { PROBE_FACES_PER_FRAME_BY_TIER, PROBE_SIZE_BY_TIER, createReflectionProbe } from './render/probe.js';
@@ -244,7 +245,7 @@ async function main() {
   const input = createInput(window);
 
   // ---- Car audio: browsers only allow an AudioContext to start from a user gesture ----------
-  const audio = createCarAudio();
+  const audio = createCarAudio({ tunnels: FREEWAY_TUNNELS, overpasses: world.crossings, lapLength: track.length });
   music.subscribe(({ playing }) => audio.setMusicPlaying(Boolean(playing)));
   const audioState = createAudioStateTracker();
   // Menus start audio from the Drive button instead; a click on the title screen must not.
