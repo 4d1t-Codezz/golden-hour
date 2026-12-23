@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { oncomingHeightAt } from '../game/traffic.js';
 import { ONCOMING_LAMPS, STREET_LAMPS } from '../render/nightLights.js';
 import { exitWidthAt } from './houstonExits.js';
 import { WALL_HEIGHT } from './freewayGround.js';
 import { tunnelNear } from './freewayTunnels.js';
 import { BARRIER_LENGTH } from './roadsideParts.js';
-import { ONCOMING, frontageAt, oncomingHeightAt } from './sideRoads.js';
+import { ONCOMING, frontageAt } from './sideRoads.js';
 
 /** Centre of the barriers, whose foot then meets the edge of the road. */
 const BARRIER = 10.9;

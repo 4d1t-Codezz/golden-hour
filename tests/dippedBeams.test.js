@@ -4,7 +4,8 @@ import * as T from 'three';
 import { sharedUniforms } from '../src/render/sharedLighting.js';
 import { createDippedBeams } from '../src/world/dippedBeams.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
-import { ONCOMING, oncomingHeightAt } from '../src/world/sideRoads.js';
+import { oncomingHeightAt } from '../src/game/traffic.js';
+import { ONCOMING } from '../src/world/sideRoads.js';
 
 const track = createHoustonTrack();
 const WHITE = new T.Color(1, 1, 1);

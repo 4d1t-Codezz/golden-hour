@@ -1,7 +1,8 @@
 import * as T from 'three';
+import { oncomingHeightAt } from '../game/traffic.js';
 import { LIGHTING_GLSL, sharedUniforms, withShared } from '../render/sharedLighting.js';
 import { exitWidthAt } from './houstonExits.js';
-import { ONCOMING, oncomingHeightAt } from './sideRoads.js';
+import { ONCOMING } from './sideRoads.js';
 import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
 
 /** Metres ahead of the player within which other vehicles light the road, and where that fades out. */

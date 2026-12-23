@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { oncomingHeightAt } from '../game/traffic.js';
 import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 import { EXIT_LENGTH, HOUSTON_EXITS, exitWidthAt } from './houstonExits.js';
@@ -7,8 +8,6 @@ import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
 
 /** Lateral edges (metres from the centre line) of the oncoming carriageway. */
 export const ONCOMING = Object.freeze([-30, -16]);
-/** Height of the oncoming carriageway, which stays near the ground where ours is raised. */
-export const oncomingHeightAt = (track, s) => Math.max(0.05, track.roadHeightAt(s) * 0.15);
 /** Lateral edges of the frontage road, which swings gently toward and away from the freeway. */
 export function frontageAt(s) {
   const left = 26 + 4 * Math.sin(s / 260);
