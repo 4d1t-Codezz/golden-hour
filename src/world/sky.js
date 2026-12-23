@@ -16,15 +16,19 @@ import { LAYER, LIGHTING_GLSL, withShared, sharedUniforms } from '../render/shar
  *   a   = cloud coverage (1 - transmittance)
  */
 
-const PANORAMA_WIDTH = 1536;
-const PANORAMA_HEIGHT = 768;
+// A screen shows about 54 degrees of the full circle, so even this is a few pixels to a texel.
+const PANORAMA_WIDTH = 4096;
+const PANORAMA_HEIGHT = 1024;
+// Reflections are a fraction of the screen's sharpness. At full detail their few pixels would each
+// catch a stray texel and shimmer.
+export const MIRRORED_CLOUD_LOD = 1.5;
 // Brightest storable cloud radiance (linear). High enough that the forward-scattering silver
 // lining next to the low sun is not clipped flat; 8-bit gamma encoding keeps the darker bases
 // precise anyway.
 const CLOUD_RANGE = 4.0;
-// The bake is split into strips, each flushed on its own, so a slow GPU never sees one huge
+// The bake is split into tiles, each flushed on its own, so a slow GPU never sees one huge
 // draw that could trip the driver's watchdog.
-const BAKE_STRIPS = 8;
+const BAKE_TILE = 256;
 // One full revolution of the cloud dome in this many seconds: slow enough to read as wind.
 const CLOUD_DRIFT_PERIOD_SECONDS = 2400;
 // Sky geometry is a unit cube scaled around the camera; depth is forced to the far plane, so
@@ -59,9 +63,11 @@ const float CIRRUS_ALTITUDE = 8500.0;
 // Longest stretch of the cumulus slab marched along one ray; near the horizon the slab is
 // tens of kilometres long and aerial perspective has faded it anyway.
 const float MAX_MARCH_LENGTH = 24000.0;
-const int MARCH_STEPS = 96;
+const int MARCH_STEPS = 192;
+// Fine enough for the smallest billows; overhead, where the slab is thin, more steps show nothing.
+const float MIN_STEP = 26.0;
 const int LIGHT_STEPS = 4;
-const float EXTINCTION = 0.018;   // per metre at density 1
+const float EXTINCTION = 0.032;   // per metre at density 1
 const float SUN_SCALE = 0.27;     // keeps a sunlit cloud near white against the engine's sun
 const float AMBIENT_SCALE = 0.6;
 const float AERIAL_FADE_DISTANCE = 40000.0;
@@ -146,21 +152,26 @@ float heightFraction(vec3 p) {
   return (altitude - CLOUD_BOTTOM) / (CLOUD_TOP - CLOUD_BOTTOM);
 }
 
-// Cumulus density. A cloud is a flat-based dome: a map of footprints says how tall it grows at each
-// point, round heads push its surface in and out, and a fine noise frays it (view ray only).
-float cumulusDensity(vec3 p, bool withDetail) {
+// Where clouds stand on the map: positive under one, and the more so the taller it grows there.
+float cumulusFootprint(vec2 ground, int octaves) {
+  return fbm(vec3(ground / 7000.0, 0.37), octaves) - mix(0.79, 0.26, uCoverage);
+}
+
+// Cumulus density. A cloud is a flat-based dome: its footprint says how tall it grows at each point,
+// round heads push its surface in and out, and a fine noise frays it (view ray only).
+float cumulusDensity(vec3 p, float footprint, bool withDetail) {
   float h = heightFraction(p);
-  if (h <= 0.0 || h >= 1.0) return 0.0;
-  float footprint = fbm(vec3(p.xz / 7000.0, 0.37), withDetail ? 4 : 3) - mix(0.79, 0.26, uCoverage);
-  if (footprint <= -0.01) return 0.0;
+  if (h <= 0.0 || h >= 1.0 || footprint <= -0.03) return 0.0;
   float heads = billows(p / 800.0);
-  if (withDetail) heads += 0.45 * billows(p / 290.0) + 0.25 * (fbm(p / 170.0, 2) - 0.5);
-  footprint += 0.03 * heads;
+  if (withDetail) heads += 0.5 * billows(p / 290.0) + 0.3 * billows(p / 115.0) + 0.3 * (fbm(p / 70.0, 3) - 0.5);
+  footprint += 0.045 * heads;
   if (footprint <= 0.0) return 0.0;
   float top = sqrt(min(footprint / 0.2, 1.0)) * 0.75;
   // The heads shrink with the cloud, so it thins out at the rim instead of ending in a wall.
   float surface = top - h + 0.4 * heads * min(top * 1.5, 1.0);
-  return smoothstep(0.0, 0.2, surface) * smoothstep(0.0, 0.06, h);
+  // The base is level but not a ceiling: it sags under the heads, and lifts and frays between them.
+  float base = 0.05 - 0.09 * heads;
+  return smoothstep(0.0, 0.09, surface) * smoothstep(base, base + 0.06, h);
 }
 
 // Henyey-Greenstein scaled so an isotropic medium gives 1.
@@ -179,7 +190,8 @@ float sunOpticalDepth(vec3 p) {
   float stepLength = 80.0;
   for (int i = 0; i < LIGHT_STEPS; i++) {
     float mid = t + stepLength * 0.5;
-    depth += cumulusDensity(p + uSunDir * mid, false) * stepLength;
+    vec3 q = p + uSunDir * mid;
+    depth += cumulusDensity(q, cumulusFootprint(q.xz, 3), false) * stepLength;
     t += stepLength;
     stepLength *= 2.2;
   }
@@ -205,7 +217,7 @@ void main() {
 
   float tStart = shellExitDistance(dir, CLOUD_BOTTOM);
   float tEnd = min(shellExitDistance(dir, CLOUD_TOP), tStart + MAX_MARCH_LENGTH);
-  float stepLength = (tEnd - tStart) / float(MARCH_STEPS);
+  float stepLength = max((tEnd - tStart) / float(MARCH_STEPS), MIN_STEP);
   // Interleaved-gradient jitter hides slicing without the blotchy look of white noise.
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 
@@ -216,10 +228,11 @@ void main() {
   vec3 scattered = vec3(0.0);
   float coverage = 0.0;
   float transmittance = 1.0;
-  for (int i = 0; i < MARCH_STEPS; i++) {
-    float t = tStart + (float(i) + jitter) * stepLength;
+  float t = tStart + jitter * stepLength;
+  for (int i = 0; i < MARCH_STEPS && t < tEnd; i++) {
     vec3 p = dir * t;
-    float density = cumulusDensity(p, true);
+    float footprint = cumulusFootprint(p.xz, 4);
+    float density = cumulusDensity(p, footprint, true);
     if (density > 0.002) {
       float sigma = density * EXTINCTION;
       float lightDepth = sunOpticalDepth(p);
@@ -249,6 +262,8 @@ void main() {
       transmittance *= segmentTransmittance;
       if (transmittance < 0.01) break;
     }
+    // In open sky the footprint also tells how far off the nearest cloud is at least.
+    t += max(stepLength, -(footprint + 0.03) * 2500.0);
   }
 
   vec4 high = cirrus(dir, cosTheta);
@@ -292,8 +307,8 @@ vec4 sampleClouds(vec3 dir) {
   float azimuth = atan(dir.x, dir.z);
   float u = azimuth / (2.0 * PI) + 0.5 + uTime / uCloudDriftPeriod;
   float v = sqrt(asin(clamp(dir.y, 0.0, 1.0)) / (0.5 * PI));
-  // Level 0 explicitly: the atan seam would otherwise produce a derivative spike.
-  vec4 baked = textureLod(uCloudMap, vec2(u, v), 0.0);
+  // An explicit level: the atan seam would otherwise produce a derivative spike.
+  vec4 baked = textureLod(uCloudMap, vec2(u, v), uPass == PASS_PROBE ? ${MIRRORED_CLOUD_LOD.toFixed(1)} : 0.0);
   return vec4(pow(baked.rgb, vec3(2.2)) * uCloudRange, baked.a);
 }
 
@@ -393,8 +408,8 @@ function createPanoramaTarget() {
     format: THREE.RGBAFormat,
     depthBuffer: false,
     stencilBuffer: false,
-    generateMipmaps: false,
-    minFilter: THREE.LinearFilter,
+    generateMipmaps: true,
+    minFilter: THREE.LinearMipmapLinearFilter,
     magFilter: THREE.LinearFilter,
     wrapS: THREE.RepeatWrapping,
     wrapT: THREE.ClampToEdgeWrapping,
@@ -434,16 +449,19 @@ function bakeCloudPanorama(renderer, target) {
   try {
     renderer.autoClear = false;
     target.scissorTest = true;
-    const stripHeight = Math.ceil(PANORAMA_HEIGHT / BAKE_STRIPS);
-    for (let strip = 0; strip < BAKE_STRIPS; strip++) {
-      const y = strip * stripHeight;
-      target.scissor.set(0, y, PANORAMA_WIDTH, Math.min(stripHeight, PANORAMA_HEIGHT - y));
-      // setRenderTarget re-reads the target's scissor rectangle.
-      renderer.setRenderTarget(target);
-      renderer.render(bakeScene, bakeCamera);
-      gl.flush();
+    for (let y = 0; y < PANORAMA_HEIGHT; y += BAKE_TILE) {
+      for (let x = 0; x < PANORAMA_WIDTH; x += BAKE_TILE) {
+        // Smaller levels are made once, from the finished picture.
+        target.texture.generateMipmaps = x + BAKE_TILE >= PANORAMA_WIDTH && y + BAKE_TILE >= PANORAMA_HEIGHT;
+        target.scissor.set(x, y, BAKE_TILE, BAKE_TILE);
+        // setRenderTarget re-reads the target's scissor rectangle.
+        renderer.setRenderTarget(target);
+        renderer.render(bakeScene, bakeCamera);
+        gl.flush();
+      }
     }
   } finally {
+    target.texture.generateMipmaps = true;
     target.scissorTest = false;
     target.scissor.set(0, 0, PANORAMA_WIDTH, PANORAMA_HEIGHT);
     renderer.autoClear = previousAutoClear;
