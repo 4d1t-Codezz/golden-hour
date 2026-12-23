@@ -6,6 +6,13 @@
 const TITLE = { radius: 7.4, height: 1.7, lookHeight: 0.55, startAngle: 2.64, speed: 0.043, frameShift: -1.7 };
 const GARAGE = { radius: 7.1, height: 1.35, lookHeight: 0.5, startAngle: 0.75, frameShift: -1.5 };
 const MIN_CLEARANCE = 0.6;
+// Metres around the car that other vehicles leave free: the widest circle of either camera and the length of a truck.
+const FREE_RADIUS = 16;
+
+/** The `vehicles` that do not stand between a menu camera and the car. */
+export function outsideShowcase(vehicles, car) {
+  return vehicles.filter(({ x, z }) => Math.hypot(x - car.x, z - car.z) > FREE_RADIUS);
+}
 
 /**
  * @param {object} p

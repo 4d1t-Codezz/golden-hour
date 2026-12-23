@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { showcaseCameraPose } from '../src/ui/showcaseCamera.js';
+import { outsideShowcase, showcaseCameraPose } from '../src/ui/showcaseCamera.js';
 
 const car = { x: 10, y: 2, z: -5, heading: 0.3 };
 const horizontal = (pose) => Math.hypot(pose.position.x - car.x, pose.position.z - car.z);
@@ -29,4 +29,13 @@ test('garage drag turns and zooms the view', () => {
 test('the camera never goes below the ground plus clearance', () => {
   const pose = showcaseCameraPose({ screen: 'title', time: 0, car, groundAt: () => 100 });
   assert.ok(pose.position.y >= 100.6);
+});
+
+test('no vehicle stands between a menu camera and the car', () => {
+  const car = { x: 100, y: 0, z: -40, heading: 0 };
+  const near = { x: 103.7, z: -34 };
+  const far = { x: 100, z: 10 };
+  assert.deepEqual(outsideShowcase([near, far], car), [far]);
+  const cameras = [0, 1, 2, 3, 4, 5].flatMap((yaw) => ['title', 'garage'].map((screen) => showcaseCameraPose({ screen, time: yaw * 24, car, view: { yaw, pitch: 0, zoom: 1.4 } }).position));
+  for (const { x, z } of cameras) assert.deepEqual(outsideShowcase([{ x, z }], car), [], 'a vehicle at the camera is left out');
 });

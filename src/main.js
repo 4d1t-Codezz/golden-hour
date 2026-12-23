@@ -38,7 +38,7 @@ import { createSectionExposure } from './render/exposure.js';
 import { createCanvasSizeTracker } from './render/canvasSize.js';
 import { createUI } from './ui/menu.js';
 import { createLapTimer } from './ui/lapTimer.js';
-import { showcaseCameraPose } from './ui/showcaseCamera.js';
+import { outsideShowcase, showcaseCameraPose } from './ui/showcaseCamera.js';
 import { createCarAudio } from './audio/carAudio.js';
 import { createAudioStateTracker } from './audio/audioState.js';
 
@@ -465,7 +465,7 @@ async function main() {
     ui.showDamage(damage.report());
     ui.toast(wasDamaged ? 'Back on the freeway · car repaired' : 'Back on the freeway');
     endRun();
-    fleet.update(traffic.update(0, car, rooms.active ? rooms.seconds() : null));
+    placeWaitingTraffic();
   }
 
   // ---- Per-pass statistics for the HUD -----------------------------------------------------
@@ -533,6 +533,17 @@ async function main() {
     });
   }
 
+  /** The title and the garage show the car from close by; the other menus keep the view of the road. */
+  const isShowcase = () => ui.mode === 'title' || (ui.mode !== 'driving' && ui.screen === 'garage');
+  let showcaseShown = false;
+
+  /** Draws the traffic where it stands while time does not pass. */
+  function placeWaitingTraffic() {
+    const vehicles = [...traffic.update(0, car, rooms.active ? rooms.seconds() : null), ...friends];
+    showcaseShown = isShowcase();
+    fleet.update(showcaseShown ? outsideShowcase(vehicles, car) : vehicles);
+  }
+
   function applyShowcaseCamera() {
     const pose = showcaseCameraPose({
       screen: ui.screen === 'garage' ? 'garage' : 'title',
@@ -569,7 +580,7 @@ async function main() {
     if (rolling) {
       const s = track.project(car.x, car.z).s;
       placeOnRoad(s, traffic.recoveryPose(s), 50 * .44704);
-      fleet.update(traffic.update(0, car, rooms.active ? rooms.seconds() : null));
+      placeWaitingTraffic();
     }
     input.reset();
     chase.snap();
@@ -598,7 +609,7 @@ async function main() {
     lapTimer.reset();
     raceTime = 0;
     placeOnRoad(startS);
-    fleet.update(traffic.update(0,car, rooms.active ? rooms.seconds() : null));
+    placeWaitingTraffic();
   }
 
   function uiModeChanged(mode) {
@@ -613,7 +624,7 @@ async function main() {
     else {
       audio.suspend();
       // Driving skips cars behind the camera; menu cameras look around, so bring them back.
-      fleet.update(traffic.update(0, car, rooms.active ? rooms.seconds() : null));
+      placeWaitingTraffic();
     }
     invalidated = true;
   }
@@ -785,7 +796,7 @@ async function main() {
     if (rooms) {
       friends = rooms.update(now, [car.x, car.y, car.z, Math.atan2(Math.sin(car.heading), Math.cos(car.heading)), -carGround.slope, carGround.bank]);
       if (paused && rooms.active) {
-        fleet.update([...traffic.update(0, car, rooms.seconds()), ...friends]);
+        placeWaitingTraffic();
         invalidated = true;
       }
     }
@@ -795,9 +806,13 @@ async function main() {
     if (!paused) {
       simulate(dt);
       chase.update(carPose(), dt);
-    } else if (ui.mode === 'title' || ui.screen === 'garage') {
+    } else if (isShowcase()) {
       showcaseTime += dt;
       applyShowcaseCamera();
+    }
+    if (paused && isShowcase() !== showcaseShown) {
+      placeWaitingTraffic();
+      invalidated = true;
     }
     camera.updateMatrixWorld();
     const handSetExposure = baseExposure * sectionExposure.update(camera.position, dt) * tunnel.update(camera.position, dt);
