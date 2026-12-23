@@ -31,33 +31,111 @@ export function setWeather(preset, freeway) {
   }
 }
 
-// Art-directed 24-hour cycle. Keep the moon above the horizon so the
-// shadow atlas has a valid projection during the night as well.
+/**
+ * The photographed dusk sky (assets/surfaces/belfast-sunset.jpg) as the sky shader shows it.
+ * `meanRadiance` is measured from the file: the cosine-weighted mean over the upper half, which is
+ * what the photo lights a horizontal surface with. The tints are the exposure it is shown at.
+ */
+export const DUSK_PHOTO = Object.freeze({
+  meanRadiance: Object.freeze([0.306, 0.309, 0.445]),
+  duskTint: Object.freeze([0.95, 0.74, 0.64]),
+  nightTint: Object.freeze([0.006, 0.0065, 0.008]),
+  // Share of the photo in the sky at full dusk; the rest is the analytic atmosphere.
+  share: 0.91,
+});
+
+// Sunlight above the air and how much of it each unit of air mass takes away: blue first, so the
+// low sun turns gold and then red by itself.
+const SUN_ABOVE_AIR = [3.3, 3.15, 2.95];
+const AIR_EXTINCTION = [0.1, 0.17, 0.29];
+const MOON = [0.02, 0.026, 0.046];
+// Mean radiance of the clear daytime sky as sky.js draws it, broken cloud included.
+const DAY_SKY = [0.23, 0.29, 0.43];
+// Light spilled into the night air by the city: cool from above, and warm from below, where it
+// comes off lamp-lit road.
+const CITY_SKY_GLOW = [0.026, 0.029, 0.038];
+const CITY_GROUND_GLOW = [0.03, 0.025, 0.018];
+// Mean reflectance of asphalt, concrete and dry verge: what the ground throws back up.
+const GROUND_ALBEDO = [0.13, 0.12, 0.095];
+const DAY_HAZE = [0.27, 0.34, 0.46];
+const DUSK_HAZE = [0.24, 0.17, 0.165];
+const NIGHT_HAZE = [0.009, 0.011, 0.018];
+// The noon sun stands this far off the vertical (x, z), about 55 degrees up: diagonal to most of
+// the loop, so cars and buildings show a lit side and a shaded side instead of a bright top only.
+const NOON_LEAN = { x: 0.35, up: 0.82, z: -0.45 };
+// The moon stays above the horizon so the shadow atlas has a valid projection at night as well.
+const LOWEST_LIGHT = 0.055;
+
+const clamp01 = (value) => Math.min(1, Math.max(0, value));
+const smoothstep = (from, to, value) => {
+  const t = clamp01((value - from) / (to - from));
+  return t * t * (3 - 2 * t);
+};
+const rgb = (channel) => [0, 1, 2].map(channel);
+
+/** Relative air mass at an elevation given as its sine (Kasten & Young 1989). */
+function airMass(sine) {
+  const degrees = (Math.asin(sine) * 180) / Math.PI;
+  return 1 / (sine + 0.50572 * (degrees + 6.07995) ** -1.6364);
+}
+
+/** Sets the sun, sky, ground, haze and road wetness for an hour of the day and a kind of sky. */
 export function houstonLight({ hour, sky }) {
   const phase = ((hour - 6.5) * Math.PI) / 12.5;
   const altitude = Math.sin(phase);
-  const day = Math.min(1, Math.max(0, (altitude + 0.1) * 4.4));
-  const high = Math.min(1, Math.max(0, altitude * 1.55));
-  const rain = sky === 'rain',
-    mist = sky === 'mist',
-    haze = sky === 'haze';
-  // Align the sunset with the brightest part of the cloud panorama.
-  light.uSunDir.value.set(-.18*Math.cos(phase), Math.max(.055, .98*altitude), -Math.cos(phase)).normalize();
-  light.uSunColor.value
-    .setRGB(0.027 + day * 2.64, 0.033 + day * (1.54 + high * .8), 0.058 + day * (1.08 + high * 1.19))
-    .multiplyScalar(rain ? 0.1 : mist ? 0.16 : haze ? 0.81 : 1);
-  light.uSkyAmbient.value.setRGB(0.029 + day * 0.14, 0.034 + day * 0.19, 0.047 + day * 0.285);
-  light.uGroundAmbient.value.setRGB(0.022 + 0.115 * day, 0.023 + 0.104 * day, 0.027 + 0.04 * day);
+  const day = clamp01((altitude + 0.1) * 4.4);
+  const rain = sky === 'rain';
+  const mist = sky === 'mist';
+  const haze = sky === 'haze';
+  const cloudiness = rain ? 1 : mist ? 0.9 : haze ? 0.3 : 0;
+
+  // Dawn and sunset line up with the brightest part of the sky photo.
+  const lean = Math.max(0, altitude);
+  const sun = light.uSunDir.value;
+  sun.set(NOON_LEAN.x * lean - 0.18 * Math.cos(phase), NOON_LEAN.up * lean, NOON_LEAN.z * lean - Math.cos(phase)).normalize();
+  if (sun.y < LOWEST_LIGHT) sun.setY(LOWEST_LIGHT).normalize();
+
+  const sunUp = smoothstep(-0.06, 0.05, altitude) * (rain ? 0.1 : mist ? 0.16 : haze ? 0.81 : 1);
+  const air = airMass(sun.y);
+  light.uSunColor.value.setRGB(
+    ...rgb((c) => SUN_ABOVE_AIR[c] * Math.exp(-AIR_EXTINCTION[c] * air) * sunUp + MOON[c] * (1 - day)),
+  );
+
   const twilight = 1 - Math.min(1, Math.abs(altitude) * 4);
+  const night = 1 - day * (1 - 0.37 * twilight);
+  light.uNight.value = night;
+  light.uCloudCoverage.value = rain ? 0.93 : mist ? 0.82 : haze ? 0.52 : 0.33;
+
+  // The dusk photo takes over from the analytic sky as the sun sinks and, once it has set, fades
+  // by equal ratios to its night level, as the real sky does.
+  const afterglow = 1 - smoothstep(0, 0.45, -altitude);
+  const duskTint = rgb((c) => DUSK_PHOTO.duskTint[c] ** afterglow * DUSK_PHOTO.nightTint[c] ** (1 - afterglow));
+  const duskPhoto = DUSK_PHOTO.share * (1 - smoothstep(0.09, 0.5, sun.y)) * (1 - smoothstep(0.45, 0.85, light.uCloudCoverage.value));
+  light.uDuskPhoto.value = duskPhoto;
+  light.uDuskTint.value.setRGB(...duskTint);
+
+  // Skylight is the mean of what the sky dome shows, so surfaces are lit by the sky behind them.
+  const skylight = rgb(
+    (c) => DAY_SKY[c] * (1 - night) * (1 - duskPhoto) + DUSK_PHOTO.meanRadiance[c] * duskTint[c] * duskPhoto,
+  );
+  const grey = 0.2126 * skylight[0] + 0.7152 * skylight[1] + 0.0722 * skylight[2];
+  // Cloud scatters the sunlight it stops into an even, nearly white light.
+  const overcast = [grey * 1.25, grey * 1.3, grey * 1.38];
+  const ambient = rgb((c) => skylight[c] + (overcast[c] - skylight[c]) * cloudiness);
+  light.uSkyAmbient.value.setRGB(...rgb((c) => ambient[c] + CITY_SKY_GLOW[c] * night));
+  const sunColor = light.uSunColor.value.toArray();
+  light.uGroundAmbient.value.setRGB(
+    ...rgb((c) => GROUND_ALBEDO[c] * (ambient[c] + sunColor[c] * sun.y) + CITY_GROUND_GLOW[c] * night),
+  );
+
   light.uFogColor.value.setRGB(
-    0.009 + day * 0.19 + 0.088 * twilight,
-    0.011 + day * 0.21 + 0.021 * twilight,
-    0.018 + day * 0.28 - 0.009 * twilight,
+    ...rgb((c) => {
+      const lit = DAY_HAZE[c] * (1 - night) * (1 - duskPhoto) + ((DUSK_HAZE[c] * duskTint[c]) / DUSK_PHOTO.duskTint[c]) * duskPhoto;
+      return lit + NIGHT_HAZE[c] * night;
+    }),
   );
   light.uFogDensity.value = 1 / (rain ? 720 : mist ? 970 : haze ? 1600 : 2350 + day * 1350);
-  light.uNight.value = 1 - day * (1 - 0.37 * twilight);
   // Night air leaves the road slightly damp, so lamps and tail lights streak along it.
   light.uRain.value = rain ? 1 : 0;
-  light.uWetness.value = rain || mist ? 1 : 0.4 * Math.max(0, (light.uNight.value - 0.8) * 5);
-  light.uCloudCoverage.value = rain ? 0.93 : mist ? 0.82 : haze ? 0.52 : 0.33;
+  light.uWetness.value = rain || mist ? 1 : 0.4 * Math.max(0, (night - 0.8) * 5);
 }

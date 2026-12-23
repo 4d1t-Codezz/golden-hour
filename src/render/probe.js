@@ -60,7 +60,7 @@ export function sampledLevels(size) {
 // GGX prefilter with filtered importance sampling (Krivanek & Colbert, GPU Gems 3 ch. 20): each
 // sample reads the source mip whose texel matches the solid angle the sample stands for, so a
 // small fixed sample count gives a smooth, noise-free lobe. Assumes N = V (the split-sum
-// approximation). Writes linear radiance: the source holds finalColor's gamma-encoded output.
+// approximation). Source and result are linear radiance.
 const PREFILTER_FRAGMENT_SHADER = /* glsl */ `
 uniform samplerCube uSource;
 uniform int uFace;
@@ -70,10 +70,6 @@ varying vec2 vUv;
 
 const float PI = 3.14159265;
 const int SAMPLES = 32;
-// The sun disk is ~8x the sun colour in the sky shader. Spread over a few texels that would
-// sparkle in sharp reflections and leave a hot blotch in blurred ones; the car shades the sun
-// analytically, so the probe only has to hold the glow around it.
-const float MAX_RADIANCE = 6.0;
 
 vec3 faceDirection(int face, vec2 uv) {
   vec2 st = uv * 2.0 - 1.0;
@@ -83,10 +79,6 @@ vec3 faceDirection(int face, vec2 uv) {
   if (face == 3) return vec3(st.x, -1.0, -st.y);
   if (face == 4) return vec3(st.x, -st.y, 1.0);
   return vec3(-st.x, -st.y, -1.0);
-}
-
-vec3 decode(vec3 c) {
-  return min(pow(max(c, vec3(0.0)), vec3(2.2)), vec3(MAX_RADIANCE));
 }
 
 vec2 hammersley(int i) {
@@ -102,7 +94,7 @@ vec2 hammersley(int i) {
 void main() {
   vec3 n = normalize(faceDirection(uFace, vUv));
   if (uRoughness <= 0.0) {
-    gl_FragColor = vec4(decode(textureLod(uSource, n, 0.0).rgb), 1.0);
+    gl_FragColor = vec4(textureLod(uSource, n, 0.0).rgb, 1.0);
     return;
   }
   vec3 up = abs(n.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
@@ -126,7 +118,7 @@ void main() {
     float pdf = a2 / (PI * d * d) * 0.25;
     float sampleSolidAngle = 1.0 / (float(SAMPLES) * pdf + 1e-6);
     float lod = max(0.5 * log2(sampleSolidAngle / texelSolidAngle) + 1.0, 0.0);
-    sum += decode(textureLod(uSource, l, lod).rgb) * ndl;
+    sum += textureLod(uSource, l, lod).rgb * ndl;
     weight += ndl;
   }
   gl_FragColor = vec4(sum / max(weight, 1e-4), 1.0);

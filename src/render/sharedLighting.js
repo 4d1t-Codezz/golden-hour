@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LAMP_COUNT } from './nightLights.js';
+import { LAMP_COUNT, STREET_LAMPS } from './nightLights.js';
 import { TUNNEL_GLSL, tunnelUniforms } from './tunnelGlsl.js';
 
 /** Which pass is drawing. Materials branch on uPass, e.g. to skip shading in the shadow pass. */
@@ -33,6 +33,9 @@ export const sharedUniforms = {
   uPass: { value: PASS.MAIN },
   uCloudCoverage:{value:.42},
   uNight:{value:0},
+  // Share of the photographed dusk sky in the sky dome, and the light it is shown at (see weather.js).
+  uDuskPhoto: { value: 0 },
+  uDuskTint: { value: new THREE.Color(1, 1, 1) },
   uWetness:{value:0},
   // 1 while rain is falling (the road is then fully wet as well).
   uRain:{value:0},
@@ -120,13 +123,16 @@ export const TONE_CURVE = Object.freeze({
   mixPower: 0.7,
 });
 
-// Rational fit y = (x^2 + a x - b) / (c x^2 + d x + e) of the ACES grey response.
-const CURVE = Object.freeze({ a: 0.0245786, b: 0.000090537, c: 0.983729, d: 0.432951, e: 0.238081 });
+// y = x (x + a) / (c x^2 + d x + e), after the usual rational fit of the ACES grey response. The
+// fit's own toe (a = 0.025, and a small black offset, dropped here) is made for a dark cinema: it
+// buried dark paint, tyres and asphalt in black on a desktop screen. A larger `a` lifts them and
+// leaves the mid-tones and the shoulder where they were.
+const CURVE = Object.freeze({ a: 0.07, c: 0.983729, d: 0.432951, e: 0.238081 });
 
 /** The scalar tone curve: scene value (after exposure) to display-linear, in [0, 1]. */
 export function toneCurve(x) {
-  const { a, b, c, d, e } = CURVE;
-  return Math.min(Math.max((x * (x + a) - b) / (x * (c * x + d) + e), 0), 1);
+  const { a, c, d, e } = CURVE;
+  return Math.min(Math.max((x * (x + a)) / (x * (c * x + d) + e), 0), 1);
 }
 
 /**
@@ -135,12 +141,12 @@ export function toneCurve(x) {
  * for any scene value above it.
  */
 export function inverseToneCurve(y) {
-  const { a, b, c, d, e } = CURVE;
+  const { a, c, d, e } = CURVE;
   const display = Math.min(Math.max(y, 0), 0.985);
   if (display <= toneCurve(0)) return 0;
   const qa = c * display - 1;
   const qb = d * display - a;
-  const qc = e * display + b;
+  const qc = e * display;
   return (-qb - Math.sqrt(qb * qb - 4 * qa * qc)) / (2 * qa);
 }
 
@@ -399,6 +405,18 @@ float headlightBeam(vec3 local) {
   return exp(-spread * spread) * reach / (1.0 + 0.0011 * local.z * local.z);
 }
 
+const vec3 STREET_LAMP_COLOR = vec3(${STREET_LAMPS.color.map((v) => v.toFixed(3)).join(', ')});
+
+// Light of one street lamp, as irradiance over pi on a surface facing it; l is the direction to it.
+// Road lanterns throw their beam out to about 70 degrees from straight down and cut off above
+// that. The far throw is what lights the sides of cars between two lamps.
+float streetLampIrradiance(vec3 toLamp, out vec3 l) {
+  float distanceSquared = dot(toLamp, toLamp);
+  l = toLamp * inversesqrt(distanceSquared);
+  // The lantern is an area source: the added term keeps low overpass lamps from blowing out.
+  return ${STREET_LAMPS.intensity.toFixed(1)} / (distanceSquared + 30.0) * smoothstep(0.1, 0.36, l.y);
+}
+
 // Headlights on anything standing in the beams: traffic, barriers, signs, trees.
 vec3 headlightDiffuse(vec3 n, vec3 worldPos) {
   if (uNight <= 0.0) return vec3(0.0);
@@ -428,7 +446,7 @@ vec3 shadeDiffuse(vec3 albedo, vec3 n, vec3 worldPos, float occlusion) {
 vec3 toneMap(vec3 x) {
   float peak = max(x.r, max(x.g, x.b));
   if (peak <= 1e-6) return vec3(0.0);
-  float mappedPeak = clamp((peak * (peak + ${CURVE.a}) - ${CURVE.b}) / (peak * (${CURVE.c} * peak + ${CURVE.d}) + ${CURVE.e}), 0.0, 1.0);
+  float mappedPeak = clamp((peak * (peak + ${CURVE.a})) / (peak * (${CURVE.c} * peak + ${CURVE.d}) + ${CURVE.e}), 0.0, 1.0);
   float over = max(peak - ${TONE_CURVE.desaturationStart.toFixed(3)}, 0.0);
   float whiteness = over * over / (over * over + ${(TONE_CURVE.whitePoint ** 2).toFixed(3)});
   vec3 ratio = x / peak;
@@ -440,6 +458,10 @@ vec3 toneMap(vec3 x) {
 
 vec4 finalColor(vec3 linearColor, float tag) {
   vec3 color = max(linearColor, vec3(0.0));
+  // The probe averages what it stores into blurred levels, so it needs light, not encoded colour:
+  // the mean of encoded values loses nearly all of a small lamp in a dark tunnel. The cap is for
+  // the sun disk, which materials light with directly; the probe only holds the glow around it.
+  if (uPass == PASS_PROBE) return vec4(min(color, vec3(6.0)), tag);
   if (uPass == PASS_MAIN) color = toneMap(color * uExposure);
   return vec4(pow(color, vec3(1.0 / 2.2)), tag);
 }
