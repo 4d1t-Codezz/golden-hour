@@ -228,6 +228,10 @@ VehicleSurface paintSurface(vec3 color, float flake, float coat, float coatRough
     coat, coatRough, specularAlpha(n, FLAKE_ROUGHNESS), specularAlpha(n, coatRough));
 }
 
+// Tinted window. The tint swallows most of what the pane's second face reflects, so this is hardly
+// above a single surface's 0.04: some 5 % until the view gets grazing, and the dark cabin wins.
+const vec3 TINTED_GLASS_F0 = vec3(0.045);
+
 // Glass and clear lamp covers are blended over what is behind them in a target that already holds
 // tone-mapped, gamma-encoded colour. Adding an encoded reflection to that brightens far too much
 // (a 1 % reflection of the sky became a milky blue veil), so this returns what the reflection adds

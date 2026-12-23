@@ -267,7 +267,7 @@ void main() {
   // Factory paint with a little metallic flake, as most road cars have.
   VehicleSurface painted=paintSurface(paint,.35,1.,.05,N);
   VehicleSurface surface=plainSurface(base,metallic,rough,N);
-  if(k==1) surface.f0=vec3(.06);
+  if(k==1) surface.f0=TINTED_GLASS_F0;
   if(k==2) surface.layer=TRIM_SHEEN;
   if(k==0) surface=painted;
 

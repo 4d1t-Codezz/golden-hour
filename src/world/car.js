@@ -702,14 +702,22 @@ ${CAR_COMMON_GLSL}
 // Radiance of the cabin seen through a window, as a share of the skylight.
 const float CABIN_BRIGHTNESS = 0.03;
 
+// Several models build a window from an outer and an inner skin. One skin already stands for the
+// whole pane: a second one tints twice, and the far window's inner skin was drawn over a street
+// lamp's reflection in the near window except where the steering wheel hid it, so the wheel glowed.
+bool isInnerSkin() {
+  // Windscreen and rear window slope, so the distance along the car counts less.
+  vec3 fromCabin = (vLocalPos - vec3(0.0, 0.6, 0.0)) * vec3(1.0, 1.0, 0.3);
+  return dot(vLocalNormal, fromCabin) < 0.0;
+}
+
 void main() {
   ${shadowPassEarlyOut}
+  if (isInnerSkin()) discard;
   vec3 n = surfaceNormal();
   vec3 v = normalize(cameraPosition - vWorldPos);
-  // Two faces of the pane reflect, so its F0 is above a single surface's 0.04. The cabin behind is
-  // dark, so the sky and treeline dominate, as on a real tinted window.
   VehicleSurface pane = plainSurface(vec3(0.0), 0.0, 0.0, n);
-  pane.f0 = vec3(0.06);
+  pane.f0 = TINTED_GLASS_F0;
   vec3 reflection = shadeVehicle(pane, n, v, 1.0, sunShadowFor(n, vWorldPos), 1.0);
   gl_FragColor = vec4(overlay(reflection, CABIN_BRIGHTNESS * uSkyAmbient.g), TAG_CAR);
 }
