@@ -15,10 +15,10 @@ const CORNER = 26;
 
 /** What to say, and what the button does, while there is no song to show. */
 function explain({ status, source }) {
-  const app = MUSIC_SOURCES[source]?.label;
+  const { label: app, isApp } = MUSIC_SOURCES[source] ?? {};
   return {
     off: { title: 'Music' },
-    connecting: { title: app, text: 'If your Mac asks, allow control' },
+    connecting: { title: app, text: isApp ? 'If your Mac asks, allow control' : 'Loading' },
     silent: { title: app, text: 'Press play to start' },
     closed: { title: app, text: 'Not open yet', action: 'Open' },
     denied: { title: `${app} is blocked`, text: 'Allow it in System Settings › Privacy & Security › Automation', action: 'Try again' },
@@ -27,12 +27,6 @@ function explain({ status, source }) {
     empty: { title: 'My songs', text: 'Play music from this computer', action: 'Choose' },
   }[status];
 }
-
-/** Keys pressed after a click belong to the car again, not to the button. */
-const releasing = (action) => (event) => {
-  action();
-  event.currentTarget.blur();
-};
 
 /**
  * The now-playing card in the corner of the screen. The renderer draws the glass behind it
@@ -47,20 +41,19 @@ export function createMusicCard({ player, onSource, onToast }) {
 
   const tint = el('img', { class: 'ui-music-tint', alt: '', 'aria-hidden': 'true' });
   const cover = el('img', { alt: '' });
-  const coverButton = el('button', { type: 'button', class: 'ui-music-cover', 'aria-label': 'Music options', onclick: releasing(() => setOpen(!open)) }, icon('note'), cover);
+  const coverButton = el('button', { type: 'button', class: 'ui-music-cover', 'aria-label': 'Music options', onclick: () => setOpen(!open) }, icon('note'), cover);
   const title = el('div', { class: 'ui-music-title' });
   const subtitle = el('div', { class: 'ui-music-artist' });
   const progress = el('i');
   const song = el('div', { class: 'ui-music-song', onclick: () => setOpen(!open) }, title, subtitle, el('div', { class: 'ui-music-progress', 'aria-hidden': 'true' }, progress));
-  const control = (name, label, action) => el('button', { type: 'button', class: `ui-music-key is-${name}`, 'aria-label': label, title: label, onclick: releasing(action) }, icon(name));
+  const control = (name, label, action) => el('button', { type: 'button', class: `ui-music-key is-${name}`, 'aria-label': label, title: label, onclick: action }, icon(name));
   const playButton = control('play', 'Play', () => player.toggle());
   playButton.append(icon('pause'));
   const keys = el('div', { class: 'ui-music-keys' },
     control('previous', 'Previous song', () => player.previous()), playButton, control('next', 'Next song', () => player.next()));
-  const actionButton = button('', releasing(act), { variant: 'ui-music-action' });
+  const actionButton = button('', act, { variant: 'ui-music-action' });
 
   const volume = slider({ min: 0, max: 1, step: 0.01, value: 0.8, format: (value) => `${Math.round(value * 100)}%`, onInput: (value) => player.setVolume(value), label: 'Music volume' });
-  volume.element.addEventListener('pointerup', (event) => event.target.blur());
   const sourceChoice = segmented(
     [...player.available.map((key) => ({ value: key, label: MUSIC_SOURCES[key].label })), { value: 'off', label: 'Off' }],
     'off', (value) => onSource(value), 'Play music from');
@@ -71,12 +64,16 @@ export function createMusicCard({ player, onSource, onToast }) {
     onSource('files');
     if (!(await player.chooseFiles(files))) onToast('These songs did not fit in storage. They play until you close the game.');
   });
-  const chooseButton = button('Choose songs', releasing(() => picker.click()));
+  const chooseButton = button('Choose songs', () => picker.click());
   const hint = el('p', { class: 'ui-music-hint', text: player.available.includes('spotify') ? '' : 'Spotify works in the Mac app.' });
   const more = el('div', { class: 'ui-music-more' }, el('div', {}, volume.element, sourceChoice.element, chooseButton, hint));
 
   const element = el('section', { class: 'ui-music', 'aria-label': 'Music' }, tint,
     el('div', { class: 'ui-music-main' }, coverButton, song, keys, actionButton), more, picker);
+
+  // Keys pressed after a click belong to the car again, not to the button. (Activated with a key,
+  // detail is 0 and the focus stays.)
+  element.addEventListener('click', (event) => event.detail > 0 && document.activeElement.blur());
 
   function act() {
     if (state.status === 'closed') player.openApp();

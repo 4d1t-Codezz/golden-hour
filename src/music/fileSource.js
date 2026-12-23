@@ -23,6 +23,9 @@ export function createFileSource({ library, audio = new Audio(), changed, random
   let audioUrl = null;
   let volume = 0.8;
   let failures = 0;
+  let connected = false;
+  // Whether the song on show was meant to play, so that a broken one does not start the next.
+  let wanted = false;
 
   function report() {
     if (!songs.length) return changed({ status: 'empty' });
@@ -41,6 +44,7 @@ export function createFileSource({ library, audio = new Audio(), changed, random
   const release = (url) => url && URL.revokeObjectURL(url);
 
   function play() {
+    wanted = true;
     audio.play().catch(() => {}); // Refused before the first click, or skipped meanwhile: stays paused.
   }
 
@@ -50,6 +54,7 @@ export function createFileSource({ library, audio = new Audio(), changed, random
     release(audioUrl);
     audioUrl = URL.createObjectURL(file);
     audio.src = audioUrl;
+    wanted = start;
     if (start) play();
     const { title, artist, cover } = await readSong(file);
     if (songs[index] !== file) return;
@@ -63,16 +68,20 @@ export function createFileSource({ library, audio = new Audio(), changed, random
 
   // The keyboard's own music keys; play and pause already work without this.
   const mediaSession = globalThis.navigator?.mediaSession;
-  mediaSession?.setActionHandler('nexttrack', () => send('next'));
-  mediaSession?.setActionHandler('previoustrack', () => send('previous'));
+  function useMusicKeys(use) {
+    mediaSession?.setActionHandler('nexttrack', use ? () => send('next') : null);
+    mediaSession?.setActionHandler('previoustrack', use ? () => send('previous') : null);
+  }
 
   audio.volume = volume;
   for (const event of ['play', 'pause', 'seeked', 'durationchange']) audio.addEventListener(event, report);
   audio.addEventListener('playing', () => (failures = 0));
+  // The keyboard's play key still reaches a source that has been switched off.
+  audio.addEventListener('play', () => connected || audio.pause());
   audio.addEventListener('ended', () => show(index + 1, true));
   // A file this browser cannot play: go on, but stop once every song has failed.
   audio.addEventListener('error', () => {
-    if (songs.length && ++failures < songs.length) show(index + 1, true);
+    if (songs.length && ++failures < songs.length) show(index + 1, wanted);
   });
 
   function send(action, value) {
@@ -91,11 +100,21 @@ export function createFileSource({ library, audio = new Audio(), changed, random
 
   return {
     async connect() {
-      if (!songs.length) songs = shuffled(await library.load(), random);
+      connected = true;
+      useMusicKeys(true);
+      if (songs.length) return report();
+      changed({ status: 'connecting' });
+      const saved = await library.load();
+      if (songs.length) return; // Chosen while the saved ones were loading.
+      songs = shuffled(saved, random);
       if (songs.length) await show(0, false);
       else report();
     },
-    disconnect: () => audio.pause(),
+    disconnect() {
+      connected = false;
+      useMusicKeys(false);
+      audio.pause();
+    },
     /** Replaces the songs and starts playing. Resolves to false when they last for this visit only. */
     async choose(files) {
       if (!files.length) return true;

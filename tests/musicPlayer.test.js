@@ -173,6 +173,32 @@ test('files that cannot be played are skipped once, not forever', async () => {
   assert.equal(loads, 2);
 });
 
+test('a broken first song does not start the music by itself', async () => {
+  const { player, audio } = filePlayer([song('A'), song('B')]);
+  player.select('files');
+  await settle();
+  audio.dispatchEvent(new Event('error'));
+  await settle();
+  assert.equal(player.state.playing, false);
+});
+
+test('coming back to my songs goes on where they stopped', async () => {
+  const { player, audio } = filePlayer(['A', 'B', 'C'].map(song));
+  player.select('files');
+  await settle();
+  player.next();
+  await settle();
+  const { title } = player.state;
+  audio.currentTime = 30;
+  player.select(null);
+  await audio.play();
+  assert.equal(audio.paused, true, 'the play key of the keyboard does not wake a source that is off');
+  player.select('files');
+  await settle();
+  assert.equal(player.state.title, title);
+  assert.equal(player.state.position, 30);
+});
+
 test('switching the source silences the old one', async () => {
   const { audio } = filePlayer();
   const player = createMusicPlayer({ desktop: fakeDesktop(), library: { load: async () => [song('A')], save: async () => true }, audio });

@@ -92,6 +92,9 @@ export function createGlassPanel(renderer, fullscreen) {
     behind.minFilter = THREE.LinearMipmapLinearFilter;
     behind.magFilter = THREE.LinearFilter;
     behind.generateMipmaps = true;
+    // The canvas has no alpha, and WebGL refuses to copy it into a format that does.
+    behind.format = THREE.RGBFormat;
+    behind.internalFormat = 'RGB8';
     uniforms.tScene.value = behind;
     uniforms.uTexel.value.set(1 / grown[0], 1 / grown[1]);
   }
