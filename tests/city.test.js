@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { layLot, lotRecords } from '../src/world/cityLots.js';
+import { raiseBuilding } from '../src/world/cityMassing.js';
+import { kerbAt, planCity } from '../src/world/cityPlan.js';
+import { SIGN_WORDS } from '../src/world/citySigns.js';
+import { FacadeGeometry, signedArea } from '../src/world/facadeGeometry.js';
+import { FacadeRecords, RECORD_TEXELS } from '../src/world/facadeRecords.js';
+import { LOOKS } from '../src/world/facadeLooks.js';
+import { footprints } from '../src/world/houstonFootprints.js';
+import { createHoustonTrack } from '../src/world/houstonTrack.js';
+import { overlap, rectangle } from '../src/world/planShapes.js';
+import { sceneryRandom } from '../src/world/random.js';
+
+const track = createHoustonTrack();
+const crossings = [13200, 440, 1170, 1900];
+const ramps = [[track.lanePose(8000, 60).x, track.lanePose(8000, 60).z]];
+const plan = planCity(track, { footprints, crossings, ramps });
+
+/** Every quad must run anticlockwise seen from the side its normal points to, or it is culled. */
+function assertFacesOutward(geometry, name) {
+  const { position, facing } = geometry.arrays;
+  for (let quad = 0; quad < geometry.quads; quad++) {
+    const [a, b, d] = [0, 1, 3].map((corner) => [0, 1, 2].map((axis) => position[(quad * 4 + corner) * 3 + axis]));
+    assert.ok([...a, ...b, ...d].every(Number.isFinite), name);
+    const [ux, uy, uz, vx, vy, vz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2], d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+    const winding = (uy * vz - uz * vy) * facing[quad * 16] + (uz * vx - ux * vz) * facing[quad * 16 + 1] + (ux * vy - uy * vx) * facing[quad * 16 + 2];
+    assert.ok(winding >= -1e-3, `${name}, quad ${quad} is inside out`);
+  }
+}
+
+function raised(site) {
+  const geometry = new FacadeGeometry(64);
+  const records = new FacadeRecords();
+  const top = raiseBuilding(site, { geometry, add: (options) => records.add(options) });
+  return { geometry, records, top };
+}
+
+test('every building stands clear of the freeway and the streets beside it', () => {
+  for (const { ring, look } of plan.sites) {
+    for (const [x, z] of ring) {
+      const at = track.project(x, z);
+      assert.ok(at.distance > kerbAt(at.s, Math.sign(at.lateral)), `${look} at ${Math.round(at.s)} m, ${at.lateral.toFixed(1)} m out`);
+    }
+  }
+});
+
+test('new plots fill gaps on both sides without touching a surveyed building, a bridge or a ramp', () => {
+  assert.ok(plan.lots.filter(({ side }) => side < 0).length > 150);
+  assert.ok(plan.lots.filter(({ side }) => side > 0).length > 100);
+  const surveyed = plan.sites.slice(0, plan.sites.length - plan.lots.filter(({ depth }) => depth).length);
+  for (const lot of plan.lots) {
+    const at = track.lanePose(lot.station, lot.side * (lot.kerb + (lot.set + lot.depth) / 2));
+    const plot = rectangle([at.x, at.z], lot.along, lot.width, lot.set + lot.depth);
+    for (const crossing of crossings) assert.ok(Math.abs(crossing - lot.station) > lot.width / 2 + 10);
+    for (const { ring } of surveyed) {
+      if (Math.hypot(ring[0][0] - at.x, ring[0][1] - at.z) < 250) assert.ok(!overlap(plot, ring), `plot at ${lot.station}`);
+    }
+    for (const [x, z] of ramps) assert.ok(Math.hypot(x - at.x, z - at.z) > 11);
+  }
+});
+
+test('the plan is the same on every load', () => {
+  const again = planCity(track, { footprints, crossings, ramps });
+  assert.deepEqual(again.lots, plan.lots);
+  assert.deepEqual(again.sites.map(({ look, height }) => [look, height]), plan.sites.map(({ look, height }) => [look, height]));
+});
+
+test('walls face outward and reach the surveyed height', () => {
+  const ring = [[0, 0], [0, 30], [44, 30], [44, 0]];
+  assert.ok(signedArea(ring) < 0);
+  for (const look of Object.keys(LOOKS)) {
+    for (const [height, near] of [[7, true], [30, true], [30, false], [190, false]]) {
+      const site = { ring, height, look, seed: 12, near, front: [0, 1] };
+      const { geometry, top } = raised(site);
+      assert.ok(top >= Math.min(height, 6), `${look} ${height} m reaches ${top}`);
+      assertFacesOutward(geometry, `${look} ${height} m`);
+    }
+  }
+});
+
+test('landmark outlines all build', () => {
+  const ring = [[0, 0], [0, 40], [40, 40], [40, 0]];
+  for (const form of ['slab', 'notched', 'chamfered', 'setback', 'wedge', 'stepped', 'pyramid', 'lantern']) {
+    const { geometry, top } = raised({ ring, height: 240, look: 'curtainWall', seed: 3, form, near: false });
+    assertFacesOutward(geometry, form);
+    assert.ok(top >= 239 && top < 300, `${form} tops out at ${top}`);
+  }
+});
+
+test('materials stay within the range of real surfaces', () => {
+  for (const [name, look] of Object.entries(LOOKS)) {
+    for (let seed = 0; seed < 40; seed++) {
+      const { bay, storey, record } = look(sceneryRandom(seed));
+      assert.ok(bay > 1 && storey > 2.5, name);
+      for (const share of record.wall) assert.ok(share >= 0.04 && share <= 0.62, `${name} wall ${record.wall}`);
+      const [left, right, sill, head] = record.opening ?? [0, 1, 0, 1];
+      assert.ok(left < right && sill < head && left >= 0 && right <= 1 && sill >= 0 && head <= 1, name);
+    }
+  }
+});
+
+test('lots face up and records fit the vertex format', () => {
+  const geometry = new FacadeGeometry(64);
+  const records = new FacadeRecords();
+  const add = (options) => records.add(options);
+  const shared = lotRecords(add);
+  for (const side of [-1, 1]) for (const lot of plan.lots.filter((lot) => lot.side === side).slice(0, 20)) layLot(lot, track, { geometry, add }, shared);
+  assertFacesOutward(geometry, 'lot');
+  assert.ok(geometry.quads > 200);
+  assert.ok(records.values.every(Number.isFinite));
+  assert.equal(records.values.length % (RECORD_TEXELS * 4), 0);
+  assert.ok(plan.sites.length * 9 < 65536, 'record numbers are 16 bit');
+});
+
+test('signs use everyday words only', () => {
+  const realNames = /walmart|target|mcdonald|whataburger|h-?e-?b|shell|exxon|chevron|buc-?ee|marriott|hilton|starbucks|kroger|costco|ikea|autozone|walgreens|cvs|public storage/i;
+  for (const word of SIGN_WORDS) assert.doesNotMatch(word, realNames);
+});

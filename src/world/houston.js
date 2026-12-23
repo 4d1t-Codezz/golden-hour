@@ -143,8 +143,8 @@ export async function createHouston(renderer) {
     block(s, 20.5, 2.3, 0.28, 5, 0.28, steel);
     guide(group, track.lanePose(s - 1, 16), 'EXIT', name, 'LOCAL ACCESS', true);
   }
-  put(0, 0, -0.65, 0, 14500, 1, 14500, 0, 0x434337);
   // Crossings and rising curved flyovers, on piers outside the traffic lanes.
+  const ramps = [];
   for (const station of [track.length - 920, ...track.sections.slice(1).map((section) => section.start - 760)]) {
     const p = track.lanePose(station, 0);
     for (const tier of [0, 1]) {
@@ -155,6 +155,7 @@ export async function createHouston(renderer) {
         const x = p.x + 420 * (Math.cos(yaw) - Math.cos(angle));
         const z = p.z + 420 * (Math.sin(angle) - Math.sin(yaw));
         const y = p.y + 9 + tier * 6 + t * 0.014;
+        ramps.push([x, z]);
         put(0, x, y, z, 13, 1.35, 10.44, angle, concrete, -0.014);
         for (const side of [-1, 1])
           put(0, x + side * 6.3 * Math.cos(angle), y + 1, z - side * 6.3 * Math.sin(angle), 0.42, 0.9, 10.4, angle, concrete, -0.014);
@@ -251,6 +252,7 @@ export async function createHouston(renderer) {
       );
     }
   }
+  const buildings = await createHoustonBuildings(track, { crossings, ramps, clouds: sky.cloudTexture });
   const empty = {
     update() {},
     forceUpdate() {},
@@ -265,7 +267,7 @@ export async function createHouston(renderer) {
     forest: empty,
     vegetation: empty,
     tunnel,
-    objects: [sky.mesh, road.mesh, models, ...(verge ? [verge] : []), finish(), lampHalos(lamps), createSideRoads(track), createHoustonBuildings()],
+    objects: [sky.mesh, road.mesh, models, ...(verge ? [verge] : []), finish(), lampHalos(lamps), createSideRoads(track), buildings],
     colliders: [],
     lamps,
   };
