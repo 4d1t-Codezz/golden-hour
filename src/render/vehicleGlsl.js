@@ -114,11 +114,13 @@ vec3 envSpecular(vec3 n, vec3 v, float roughness, vec3 worldPos, float height) {
 // weighted average radiance, so green verges, dark asphalt and blue sky tint the body the way
 // they would in reality instead of one grey ambient colour. Half of it stays the world's shared
 // ambient: the rest of the scene is lit by that, and a car lit by the probe alone (which sees the
-// dark canopy and road) sits visibly darker and duller than everything around it.
+// dark canopy and road) sits visibly darker and duller than everything around it. The lamps of a
+// tunnel shine on the body directly, so they come on top in full, as on the road and the walls.
 vec3 envIrradiance(vec3 n, vec3 worldPos, float height) {
-  vec3 ambient = ambientLightAt(n, worldPos);
-  if (uEnvEnabled < 0.5) return ambient;
-  return mix(ambient, textureLod(uEnvMap, probeDirection(n, worldPos, height), uEnvMaxLod).rgb, 0.5);
+  if (uEnvEnabled < 0.5) return ambientLightAt(n, worldPos);
+  vec3 ambient = ambientLight(n) * tunnelSkyVisibility(worldPos);
+  vec3 around = textureLod(uEnvMap, probeDirection(n, worldPos, height), uEnvMaxLod).rgb;
+  return mix(ambient, around, 0.5) + tunnelLampLight(worldPos, n);
 }
 
 float fresnelSchlick(float f0, float cosTheta) {
