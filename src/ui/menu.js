@@ -627,6 +627,14 @@ export function createUI(options = {}) {
   function goBack(isRepeat = false) {
     // A key held a moment too long must not run through all the screens.
     if (isRepeat) return;
+    // The open music card is one level of its own.
+    if (musicCard.element.classList.contains('is-open')) {
+      sound('back');
+      // Back to the button that opened it, unless the focus is in the menu.
+      if (musicCard.element.contains(document.activeElement)) musicCard.element.querySelector('[aria-expanded]').focus();
+      musicCard.close();
+      return;
+    }
     if (stack.top === 'title') sound('blocked');
     else sound(stack.isRoot ? 'drive' : 'back');
     back();
