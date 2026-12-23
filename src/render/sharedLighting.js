@@ -310,8 +310,12 @@ float sunShadow(vec3 worldPos) {
   // By moonlight nothing would show, and the filter is one of the costliest lookups.
   if (uPass == PASS_SHADOW || uNight > ${MOONLIT.toFixed(2)}) return 1.0;
   float analytic = tunnelSunVisibility(worldPos) * terrainSunVisibility(worldPos, cameraPosition);
-  if (uShadowEnabled < 0.5) return analytic;
-  return analytic * mix(shadowTile(0, worldPos), shadowTile(1, worldPos), uShadowFade);
+  // Deep in a tunnel or behind a hill the filter has nothing to add.
+  if (uShadowEnabled < 0.5 || analytic <= 0.0) return analytic;
+  float newer = shadowTile(1, worldPos);
+  // The older tile only counts while the newer one fades in.
+  if (uShadowFade >= 0.999) return analytic * newer;
+  return analytic * mix(shadowTile(0, worldPos), newer, uShadowFade);
 }
 
 // One unfiltered depth compare, for passes that take many samples per pixel (the volumetric
