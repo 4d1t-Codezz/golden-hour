@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { oncomingHeightAt } from '../game/traffic.js';
+import { LAMP_ROW } from '../render/nightLights.js';
 import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 import { EXIT_LENGTH, HOUSTON_EXITS, exitWidthAt } from './houstonExits.js';
 import { PAVEMENT_GLSL, isConcreteAt, pavementUniforms } from './pavement.js';
+import { LAMP_STREAKS_GLSL, NO_LAMPS, roadBend } from './lampStreaksGlsl.js';
 import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
 
 /** Lateral edges (metres from the centre line) of the oncoming carriageway. */
@@ -24,6 +26,8 @@ attribute vec2 travel;
 attribute vec3 build;
 // Metres from the freeway's centre line, and the width of its ramp at this station.
 attribute vec2 beside;
+attribute vec2 bend;
+varying vec2 vBend;
 varying vec2 vBeside;
 varying vec3 vWorldPos;
 varying vec2 vRoad;
@@ -35,6 +39,7 @@ void main() {
   vTravel = travel;
   vBuild = build;
   vBeside = beside;
+  vBend = bend;
   gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
 }`;
 
@@ -43,7 +48,10 @@ ${LIGHTING_GLSL}
 ${GROUND_NOISE_GLSL}
 ${PAVEMENT_GLSL}
 ${STREET_LIGHT_GLSL}
+${LAMP_STREAKS_GLSL}
 uniform float uWetness;
+uniform float uRain;
+varying vec2 vBend;
 varying vec2 vBeside;
 varying vec3 vWorldPos;
 varying vec2 vRoad;
@@ -96,6 +104,13 @@ void main() {
   float mirrored = 0.62 * envBRDF(mix(0.04, 0.02, uWetness), mix(p.roughness, 0.3, uWetness), max(view.y, 1e-3));
   color = mix(color, analyticSkyReflection(reflect(-view, vec3(0.0, 1.0, 0.0))), mirrored);
   color += albedo * streetLight(vec3(vBeside.x, 0.0, along), vec3(0.0, 1.0, 0.0), vBeside.y);
+  if (kind == ${KIND.ONCOMING} && uNight > 0.0 && uPass == PASS_MAIN) {
+    // As on our own side, from the one row that hangs over these lanes.
+    LampRows lamps = LampRows(LAMP_SPACING, 0.0, LAMP_HEIGHT, ivec2(${LAMP_ROW.ONCOMING}, ${NO_LAMPS}));
+    float film = mix(0.44, 0.26, uWetness) - 0.13 * uRain;
+    color += lampStreaks(lamps, vTravel, vBend, n, view, vec2(vBeside.x - ONCOMING_LAMPS, along), film, mix(0.04, 0.02, uWetness))
+      * uNight * tunnelSkyVisibility(vWorldPos) * (1.0 + 1.2 * uRain);
+  }
   gl_FragColor = finalColor(applyFog(color, vWorldPos), TAG_WORLD);
 }`;
 
@@ -109,7 +124,7 @@ export function createSideRoads(track) {
 
   for (let start = 0; start < track.length; start += CHUNK_LENGTH) {
     const end = Math.min(track.length, start + CHUNK_LENGTH);
-    const data = { position: [], uv: [], travel: [], build: [], beside: [] };
+    const data = { position: [], uv: [], travel: [], build: [], beside: [], bend: [] };
     const indices = [];
 
     function strip(from, to, edges, kind) {
@@ -118,6 +133,7 @@ export function createSideRoads(track) {
         const s = from + ((to - from) * i) / rings;
         const [left, right] = edges(s);
         const width = right - left;
+        const bends = roadBend(track, Math.round(s / track.spacing) % track.count);
         for (const [edge, across] of [[left, 0], [right, width]]) {
           const p = track.lanePose(s, edge);
           const y = kind === KIND.RAMP ? p.y + 0.007 : oncomingHeightAt(track, s);
@@ -126,6 +142,7 @@ export function createSideRoads(track) {
           data.travel.push(Math.sin(p.heading), Math.cos(p.heading));
           data.build.push(width, kind, Number(isConcreteAt(s)));
           data.beside.push(edge, exitWidthAt(s));
+          data.bend.push(...bends);
         }
         if (i) {
           const k = data.position.length / 3 - 2;
@@ -141,7 +158,7 @@ export function createSideRoads(track) {
     }
 
     const geometry = new THREE.BufferGeometry();
-    for (const [name, size] of [['position', 3], ['uv', 2], ['travel', 2], ['build', 3], ['beside', 2]]) {
+    for (const [name, size] of [['position', 3], ['uv', 2], ['travel', 2], ['build', 3], ['beside', 2], ['bend', 2]]) {
       geometry.setAttribute(name, new THREE.Float32BufferAttribute(data[name], size));
     }
     geometry.setIndex(indices);

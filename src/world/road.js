@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import { LAMP_ROW } from '../render/nightLights.js';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 import { exitWidthAt } from './houstonExits.js';
 import { PAVEMENT_GLSL, isConcreteAt, pavementUniforms } from './pavement.js';
 import { SYMBOLS_GLSL, nearestSymbol, symbolTexture } from './pavementSymbols.js';
+import { LAMP_STREAKS_GLSL, roadBend } from './lampStreaksGlsl.js';
 import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
 import { createTrack } from './track.js';
 
@@ -47,6 +49,7 @@ ${GROUND_NOISE_GLSL}
 ${PAVEMENT_GLSL}
 ${SYMBOLS_GLSL}
 ${STREET_LIGHT_GLSL}
+${LAMP_STREAKS_GLSL}
 
 varying vec2 vTravel;
 varying vec2 vSymbol;
@@ -62,8 +65,6 @@ uniform float uRain;
 
 varying vec3 vWorldPos;
 varying vec2 vUv;
-
-const float PI = 3.14159265;
 
 // Interleaved gradient noise: a cheap per-pixel rotation for the blur kernel that TAA averages out.
 float interleavedGradientNoise(vec2 pixel) {
@@ -106,43 +107,6 @@ vec3 sampleMirror(vec3 n, float roughness, out bool valid) {
 
 // Solid lines either side of the five lanes.
 const float EDGE_LINE = 9.25;
-
-const int LAMPS_AHEAD = 5;
-// Tunnel strip lamps are nearly continuous; sampled this far apart their streaks run together.
-const float STRIP_SPACING = 17.0;
-
-// Two rows of lamps beyond this point (row = spacing, distance from the centre line, height) mirrored in the asphalt. Rough tarmac smears each one into a long
-// streak toward the camera, which the blurred planar mirror is far too soft to show.
-vec3 lampStreaks(vec3 row, bool tunnelStrips, vec3 n, vec3 viewDir, float along, float across, float roughness, float f0) {
-  vec2 right = vec2(-vTravel.y, vTravel.x);
-  float heading = dot(viewDir.xz, vTravel) > 0.0 ? -1.0 : 1.0;
-  float toNext = row.x - mod(along * heading, row.x);
-  float bend = 0.5 * (heading > 0.0 ? vBend.x : vBend.y);
-  float a2 = roughness * roughness * roughness * roughness;
-  float ndv = max(dot(n, viewDir), 0.02);
-  float sum = 0.0;
-  vec3 light = vec3(0.0);
-  for (int k = 0; k < LAMPS_AHEAD; k++) {
-    float reach = heading * (toNext + row.x * float(k));
-    vec3 lampColor = tunnelStrips ? uTunnelLampColor * .55 : streetLampColor(along + reach);
-    for (float side = -1.0; side <= 1.0; side += 2.0) {
-      vec2 flatOffset = vTravel * reach + right * (side * row.y - across + bend * reach * reach);
-      vec3 toLamp = vec3(flatOffset.x, row.z, flatOffset.y);
-      float distanceSquared = dot(toLamp, toLamp);
-      vec3 l = toLamp / sqrt(distanceSquared);
-      vec3 h = normalize(l + viewDir);
-      float ndh = max(dot(n, h), 0.0);
-      float d = ndh * ndh * (a2 - 1.0) + 1.0;
-      float ndl = max(dot(n, l), 0.0);
-      float grazing = 1.0 - max(dot(h, viewDir), 0.0);
-      float fresnel = f0 + (1.0 - f0) * grazing * grazing * grazing * grazing * grazing;
-      float streak = a2 / (PI * d * d) * fresnel * ndl / (4.0 * max(ndl, ndv) * ndv + 0.02) * 46.0 / (distanceSquared + 300.0);
-      sum += streak;
-      light += lampColor * streak;
-    }
-  }
-  return light / (1.0 + 2.2 * sum);
-}
 
 // One raindrop per lattice cell, each on its own clock: a ring that spreads from a jittered centre
 // and fades. Returns the surface slope the ring adds.
@@ -315,8 +279,8 @@ void main() {
   float streakRoughness = mix(.46 - .1 * p.tracks - .12 * p.stone, .26, max(damp, puddle)) - .13 * uRain;
   float insideTunnel = uPass == PASS_MAIN ? 1.0 - openSky : 0.0;
   if (insideTunnel > 0.0) {
-    vec3 strips = vec3(STRIP_SPACING, uTunnelLampLateral, 6.0);
-    color += lampStreaks(strips, true, n, viewDir, along, across, streakRoughness, f0) * insideTunnel * unhidden;
+    LampRows strips = LampRows(STRIP_SPACING, uTunnelLampLateral, 6.0, ivec2(TUNNEL_STRIP));
+    color += lampStreaks(strips, vTravel, vBend, n, viewDir, vec2(across, along), streakRoughness, f0) * insideTunnel * unhidden;
   }
   if (uNight > 0.0) {
     vec3 local = (uCarMatrixInv * vec4(vWorldPos,1.)).xyz;
@@ -330,30 +294,15 @@ void main() {
     color += vec3(.84,.89,.96)*lens*beam*6.5*uNight;
     color += albedo*DIPPED_BEAM*beam*uNight*paint*2.4*(1.+1.2*p.stone)*(1.-.85*max(puddle, uRain*openSky));
     color += albedo*light + light*.021*(.12 + .88*(1.-roughness))*(.25 + .75*puddle);
-    if (uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), false, n, viewDir, along, across, streakRoughness, f0) * uNight * openSky * (1. + 1.2 * uRain) * unhidden;
+    if (uPass == PASS_MAIN) {
+      LampRows lamps = LampRows(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT, ivec2(${LAMP_ROW.LEFT}, ${LAMP_ROW.RIGHT}));
+      color += lampStreaks(lamps, vTravel, vBend, n, viewDir, vec2(across, along), streakRoughness, f0) * uNight * openSky * (1. + 1.2 * uRain) * unhidden;
+    }
   }
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);
 }
 `;
-
-/** The lamps whose reflections stand out most are about this far beyond the asphalt that mirrors them. */
-const BEND_REACH = 130;
-
-/**
- * Mean curvature of the centreline over the stretch ahead of sample `i` and over the one behind it,
- * positive to the right of travel: at a distance d the road has moved sideways by half of it times d^2.
- */
-export function roadBend({ count, samplesXZ, tangentsXZ, spacing }, i) {
-  const steps = Math.round(BEND_REACH / spacing);
-  const [tx, tz] = [tangentsXZ[i * 2], tangentsXZ[i * 2 + 1]];
-  return [steps, -steps].map((offset) => {
-    const j = (i + offset + count) % count;
-    const dx = samplesXZ[j * 2] - samplesXZ[i * 2];
-    const dz = samplesXZ[j * 2 + 1] - samplesXZ[i * 2 + 1];
-    return (2 * (dz * tx - dx * tz)) / (offset * spacing) ** 2;
-  });
-}
 
 /**
  * Ribbon along the centreline, following the track's elevation and banking. uv.x runs -1 (left

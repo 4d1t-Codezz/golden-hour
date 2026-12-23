@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { roadBend } from '../src/world/road.js';
+import { roadBend } from '../src/world/lampStreaksGlsl.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
 
 test('lamps seen along a curve lie where the road takes them, not on a straight line ahead', () => {
