@@ -92,10 +92,12 @@ void main() {
   if (uPass == PASS_SHADOW) { gl_FragColor = vec4(1.0); return; }
 
   vec3 albedo = srgbToLinear(texel.rgb);
-  float leaf = smoothstep(-0.004, 0.012, albedo.g - albedo.r);
+  float leaf = smoothstep(0.76, 0.92, albedo.g / max(albedo.r, 1e-3));
   // No two trees are quite the same green.
   albedo *= (0.42 + 0.26 * vLook.z) * (1.0 + 1.6 * leaves);
   albedo.r *= 1.0 - leaf * (0.3 - 0.26 * vLook.w);
+  // Bark and dead fronds weather to grey.
+  albedo = mix(albedo, vec3(1.0, 0.93, 0.84) * dot(albedo, vec3(0.3, 0.5, 0.2)), 0.6 * (1.0 - leaf));
 
   vec2 lean = texture(uTreeShape, vPicture).xy * 2.0 - 1.0;
   lean.x *= sign(vLook.y);
