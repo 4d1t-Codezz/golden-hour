@@ -88,7 +88,7 @@ float paintSymbol(inout Pavement p, vec2 symbol, float across, float fromLane) {
   // Taken before any branch, and from values that run on from lane to lane.
   vec2 scale = vec2(1.0 / (SIZE.x * PICTURES), 1.0 / SIZE.y);
   vec2 dx = vec2(dFdx(across), dFdx(symbol.x)) * scale, dy = vec2(dFdy(across), dFdy(symbol.x)) * scale;
-  bool here = symbol.y < ${(SHIELDS - 0.5).toFixed(1)} ? abs(across) < 1.5 * LANE_WIDTH : across > 1.5 * LANE_WIDTH;
+  bool here = symbol.y < ${(SHIELDS - 0.5).toFixed(1)} ? abs(across) < 1.5 * LANE_WIDTH : abs(across - 2.0 * LANE_WIDTH) < 0.5 * LANE_WIDTH;
   vec2 at = vec2(fromLane / SIZE.x + 0.5, symbol.x / SIZE.y);
   if (!here || symbol.y < 0.0 || min(at.x, at.y) < 0.01 || max(at.x, at.y) > 0.99) return 0.0;
   vec4 texel = textureGrad(uSymbols, vec2((floor(symbol.y + 0.5) + at.x) / PICTURES, at.y), dx, dy);

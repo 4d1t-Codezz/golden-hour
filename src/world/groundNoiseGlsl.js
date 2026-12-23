@@ -46,9 +46,4 @@ float fbmFiltered(vec2 p, float footprint, int octaves) {
   }
   return sum * 1.07;
 }
-
-// Interleaved gradient noise: a cheap pattern per pixel that TAA averages out when it moves with time.
-float interleavedGradientNoise(vec2 pixel) {
-  return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
-}
 `;

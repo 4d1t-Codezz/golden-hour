@@ -60,6 +60,11 @@ varying vec2 vUv;
 
 const float PI = 3.14159265;
 
+// Interleaved gradient noise: a cheap per-pixel rotation for the blur kernel that TAA averages out.
+float interleavedGradientNoise(vec2 pixel) {
+  return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+}
+
 // Squeezes radiance above knee toward ceiling by luminance, so the hue survives. The tone
 // curve desaturates whatever is left very bright, and the low sun mirrored in water would
 // otherwise burn into flat white blotches.
@@ -107,7 +112,7 @@ vec3 lampStreaks(vec3 row, vec3 lampColor, vec3 n, vec3 viewDir, float along, fl
   vec2 right = vec2(-vTravel.y, vTravel.x);
   float heading = dot(viewDir.xz, vTravel) > 0.0 ? -1.0 : 1.0;
   float toNext = row.x - mod(along * heading, row.x);
-  float a2 = pow(roughness, 4.0);
+  float a2 = roughness * roughness * roughness * roughness;
   float ndv = max(dot(n, viewDir), 0.02);
   float sum = 0.0;
   for (int k = 0; k < LAMPS_AHEAD; k++) {
@@ -120,7 +125,8 @@ vec3 lampStreaks(vec3 row, vec3 lampColor, vec3 n, vec3 viewDir, float along, fl
       float ndh = max(dot(n, h), 0.0);
       float d = ndh * ndh * (a2 - 1.0) + 1.0;
       float ndl = max(dot(n, l), 0.0);
-      float fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, viewDir), 0.0), 5.0);
+      float grazing = 1.0 - max(dot(h, viewDir), 0.0);
+      float fresnel = f0 + (1.0 - f0) * grazing * grazing * grazing * grazing * grazing;
       sum += a2 / (PI * d * d) * fresnel * ndl / (4.0 * max(ndl, ndv) * ndv + 0.02) * 46.0 / (distanceSquared + 300.0);
     }
   }
@@ -273,8 +279,9 @@ void main() {
     + uSunColor * NdotL * shadow + headlightDiffuse(n, vWorldPos));
   vec3 color = diffuse * (1.0 - reflectWeight) + reflection * reflectWeight + glint;
 
-  // Rain lays an unbroken film, which draws the lamps out into long, sharp streaks.
-  float streakRoughness = mix(.42, .26, max(damp, puddle)) - .08 * uRain;
+  // Tyres polish their tracks, so lamps shine brighter there; rain lays an unbroken film, which draws
+  // them out into long, sharp streaks.
+  float streakRoughness = mix(.46 - .1 * p.tracks - .12 * p.stone, .26, max(damp, puddle)) - .08 * uRain;
   float insideTunnel = uPass == PASS_MAIN ? 1.0 - openSky : 0.0;
   if (insideTunnel > 0.0) {
     vec3 strips = vec3(STRIP_SPACING, uTunnelLampLateral, 6.0);

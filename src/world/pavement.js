@@ -98,24 +98,38 @@ Pavement layPavement(vec2 world, vec2 road, vec2 pixel, bool concrete, float tra
   // Tyres polish two tracks; oil and exhaust darken the strip between them.
   p.tracks = gaussian((abs(fromLane) - 0.86) / 0.34) * traffic;
   float oil = gaussian(fromLane / 0.36) * traffic * (0.85 + 1.4 * streak);
-  float tone = 1.0 + 0.42 * streak + 0.34 * fineStreak + 0.16 * p.cloud;
+  // Grit and rubber drawn out along the lanes: the only grain that is left at speed.
+  float grain = texture2D(uRoadWear, vec2(across / 0.71, along / 19.0)).g - 0.5;
+  float tone = 1.0 + 0.42 * streak + 0.34 * fineStreak + 0.3 * grain + 0.2 * p.cloud;
 
   float boundary = abs(abs(fromLane) - LANE_WIDTH * 0.5);
   float slab = floor(along / SLAB_LENGTH);
   float toSlabJoint = (abs(fract(along / SLAB_LENGTH) - 0.5) - 0.5) * SLAB_LENGTH;
   // Single slabs shrink below a pixel in the distance; their average has no pattern.
   float slabFade = 1.0 - smoothstep(1.2, 4.0, pixel.y);
-  p.joints = 0.0;
+  // Milled and refilled rectangles, sealed round the edge.
+  float cell = floor(along / 46.0);
+  float hasPatch = step(concrete ? 0.92 : 0.86, hash21(vec2(lane + 11.0, cell)));
+  float start = 4.0 + 22.0 * hash21(vec2(cell, lane + 3.0));
+  float size = 3.0 + (concrete ? 5.0 : 13.0) * hash21(vec2(cell, lane + 5.0));
+  float local = along - cell * 46.0;
+  vec2 inside = vec2(1.72 - abs(fromLane), size * 0.5 - abs(local - start - size * 0.5));
+  float edge = min(inside.x, inside.y);
+  float repaired = hasPatch * smoothstep(-0.5, 0.5, edge / max(footprint, 0.01)) * traffic;
+  float sealed = hasPatch * traffic * stripe(edge, 0.0, 0.03, footprint);
+  // Cracks filled with tar, on some stretches.
+  float tar = texture2D(uRoadWear, road / vec2(18.5, 37.0)).r * step(concrete ? 0.78 : 0.62, hash21(vec2(floor(along / 37.0), 3.0)));
 
   if (concrete) {
     float slabTone = hash21(vec2(lane, slab)) - 0.5;
     float replaced = step(0.955, hash21(vec2(lane + 40.0, slab)));
-    tone *= 1.0 + 0.07 * (hash21(vec2(lane, 7.0)) - 0.5) + slabFade * (0.13 * slabTone + 0.42 * replaced * (hash21(vec2(slab, lane)) - 0.62));
+    tone *= 1.0 + 0.07 * (hash21(vec2(lane, 7.0)) - 0.5) + slabFade * (0.2 * slabTone + 0.42 * replaced * (hash21(vec2(slab, lane)) - 0.62));
     // Dirt gathers along the joints, so they still show when the cut itself is thinner than a pixel.
-    float cut = max(stripe(toSlabJoint, 0.0, 0.007, pixel.y), stripe(boundary, 0.0, 0.008, pixel.x));
+    float cut = max(stripe(toSlabJoint, 0.0, 0.011, pixel.y), stripe(boundary, 0.0, 0.013, pixel.x));
     float grime = max(gaussian(toSlabJoint / 0.16) * slabFade, gaussian(boundary / 0.09) * (1.0 - smoothstep(0.06, 0.3, pixel.x)));
-    p.joints = min(1.0, cut + 0.24 * grime);
-    p.albedo = vec3(0.224, 0.22, 0.21) * tone * (1.0 + 0.85 * p.stone) * (1.0 + 0.04 * p.tracks - 0.48 * oil) * (1.0 - 0.72 * p.joints);
+    p.joints = min(1.0, max(max(cut + 0.3 * grime, 0.8 * tar), sealed));
+    p.albedo = vec3(0.176, 0.175, 0.17) * tone * (1.0 + 0.95 * p.stone) * (1.0 - 0.15 * p.tracks - 0.5 * oil);
+    p.albedo = mix(p.albedo, vec3(0.07, 0.07, 0.071) * (1.0 + 1.1 * p.stone), repaired * 0.85) * (1.0 - 0.78 * p.joints);
     p.roughness = 0.88 - 0.1 * p.tracks;
     // Grooves cut along the lanes to drain them. The pattern leaves before it could shimmer.
     const float GROOVE = 0.0191;
@@ -126,20 +140,9 @@ Pavement layPavement(vec2 world, vec2 road, vec2 pixel, bool concrete, float tra
     // Each lane was paved in one pull, a few hundred metres at a time.
     float pull = hash21(vec2(lane, floor(along / 340.0 + 0.37 * lane))) - 0.5;
     float seam = stripe(boundary, 0.0, 0.014, pixel.x) * smoothstep(-0.1, 0.15, streak + p.cloud);
-    float tar = texture2D(uRoadWear, road / vec2(18.5, 37.0)).r * step(0.62, hash21(vec2(floor(along / 37.0), 3.0)));
-    // Milled and refilled rectangles of newer, blacker asphalt, sealed round the edge.
-    float cell = floor(along / 46.0);
-    float hasPatch = step(0.86, hash21(vec2(lane + 11.0, cell)));
-    float start = 4.0 + 22.0 * hash21(vec2(cell, lane + 3.0));
-    float size = 3.0 + 13.0 * hash21(vec2(cell, lane + 5.0));
-    float local = along - cell * 46.0;
-    vec2 inside = vec2(1.72 - abs(fromLane), size * 0.5 - abs(local - start - size * 0.5));
-    float edge = min(inside.x, inside.y);
-    float repaired = hasPatch * smoothstep(-0.5, 0.5, edge / max(footprint, 0.01)) * traffic;
-    float sealed = hasPatch * traffic * stripe(edge, 0.0, 0.03, footprint);
     p.joints = min(1.0, max(max(0.7 * seam, tar), sealed));
     tone *= 1.0 + 0.24 * pull;
-    p.albedo = vec3(0.118, 0.1165, 0.113) * tone * (1.0 + 1.5 * p.stone) * (1.0 - 0.1 * p.tracks - 0.3 * oil);
+    p.albedo = vec3(0.118, 0.1165, 0.113) * tone * (1.0 + 1.5 * p.stone) * (1.0 - 0.12 * p.tracks - 0.4 * oil);
     p.albedo = mix(p.albedo, vec3(0.06, 0.06, 0.062) * (1.0 + 1.1 * p.stone), repaired * 0.75);
     p.albedo = mix(p.albedo, vec3(0.022), 0.8 * p.joints);
     p.roughness = 0.86 - 0.1 * p.tracks - 0.3 * tar;
