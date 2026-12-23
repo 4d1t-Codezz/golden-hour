@@ -371,6 +371,8 @@ function raiseTower(build) {
   const crownGlow = random.chance(0.6) ? random.between(0.7, 1.5) : 0;
   const crown = add({ ...record, glow: crownGlow, warmth: crownColour[0] >= crownColour[2] ? 0.7 : 0.05, lit: record.lit * 0.6 });
   const band = add(lit(crownColour, 1.5));
+  // Light strips stand a third of a metre off the wall: any closer and the two flicker from afar.
+  const proud = (outline) => scaled(outline, centre, 1 + 0.7 / width);
   const louvre = add({ ...LOUVRE_WALL, wall: record.wall.map((c) => c * 0.55), seed: record.seed });
 
   const podium = random.chance(0.4) && !site.form ? base + look.storey * 2 : 0;
@@ -450,11 +452,11 @@ function raiseTower(build) {
     tier(shape, height * 0.955);
     const screen = add({ ...record, wall: [0.4, 0.42, 0.44], glow: 1.1, warmth: crownColour[0] >= crownColour[2] ? 0.7 : 0.05, lit: 1, blinds: 1, roomDepth: 2 });
     shell(build, shape, y, height, screen, { storey: 5 });
-    plainShell(build, scaled(shape, centre, 1.003), height - 0.7, height, band);
+    plainShell(build, proud(shape), height - 0.7, height, band);
     y = height;
   } else {
     tier(shape, height * 0.965);
-    if (random.chance(0.55)) plainShell(build, scaled(shape, centre, 1.003), y - 1.3, y - 0.2, band);
+    if (random.chance(0.55)) plainShell(build, proud(shape), y - 1.3, y - 0.2, band);
     flatTop(build, shape, y);
     penthouse(shape, random.between(0.5, 0.8), Math.max(4, height * 0.035));
     if (height > 200 || random.chance(0.2)) mast(height * 0.1);

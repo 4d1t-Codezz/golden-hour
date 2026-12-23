@@ -144,28 +144,40 @@ vec3 skyLight(vec3 dir) {
   return sky + vec3(0.052, 0.026, 0.013) * exp(-elevation * 11.0) * night;
 }
 
+// One random value per plot of ground, blending over the gap to its neighbours.
+float plotValue(vec2 plot, float salt) {
+  vec2 cell = floor(plot) + salt;
+  vec2 f = smoothstep(0.35, 0.65, fract(plot));
+  return mix(
+    mix(hash21(cell), hash21(cell + vec2(1.0, 0.0)), f.x),
+    mix(hash21(cell + vec2(0.0, 1.0)), hash21(cell + vec2(1.0, 1.0)), f.x), f.y);
+}
+
 // What a window mirrors: the sky, and below it the city across the street. The blocks stand on a
-// grid a street's width away, so the reflection slides over the facade as the camera moves.
-vec3 mirrored(vec3 from, vec3 dir) {
+// grid a street's width away, so the reflection slides over the facade as the camera moves. They are
+// large, soft and duller than the sky, sunlit or not, or the panes would break them into squares.
+vec3 mirrored(vec3 from, vec3 dir, float footprint) {
+  const float AWAY = 95.0, LOWEST = 6.0, HIGHEST = 64.0, SOFT = 5.0;
   float level = max(length(dir.xz), 1e-3);
   vec2 across = dir.xz / level;
-  float rise = dir.y / level;
+  float reach = from.y + dir.y / level * AWAY;
   vec3 street = mix(uGroundAmbient, uSkyAmbient, 0.3) * 0.22 + uSunColor * max(uSunDir.y, 0.0) * 0.05
     + vec3(0.05, 0.03, 0.013) * uNight;
-  float away = 95.0;
-  vec2 plot = (from.xz + across * away) / 38.0;
-  float height = 6.0 + 58.0 * pow(hash21(floor(plot)), 3.0);
-  float reach = from.y + rise * away;
   if (reach < -0.8) return street;
-  float blocked = 1.0 - smoothstep(-1.0, 1.0, reach - height);
+  vec2 plot = (from.xz + across * AWAY) / 62.0;
+  float blocked = 0.0;
+  if (reach < HIGHEST + SOFT) {
+    float height = LOWEST + (HIGHEST - LOWEST) * pow(plotValue(plot, 0.0), 2.4);
+    blocked = 1.0 - smoothstep(-SOFT, SOFT, reach - height);
+  }
   vec3 light = blocked < 1.0 ? skyLight(vec3(dir.x, abs(dir.y), dir.z)) : vec3(0.0);
   if (blocked > 0.0) {
     float facing = max(-dot(across, uSunDir.xz), 0.0);
-    float tone = 0.16 + 0.3 * hash21(floor(plot) + 7.0);
-    vec3 block = tone * (uSkyAmbient * 0.75 + uSunColor * facing * 0.6);
-    float storeys = 0.62 + 0.38 * smoothstep(0.25, 0.45, abs(fract(reach / 3.6) - 0.5));
-    block *= storeys;
-    block += mix(NEUTRAL, COOL, hash21(floor(plot) + 3.0)) * 0.05 * uNight * (1.0 - storeys) * 2.6;
+    float tone = 0.2 + 0.16 * plotValue(plot, 7.0);
+    // Floors of the block across the street, until they are too small for the pixels.
+    float storeys = mix(smoothstep(0.25, 0.45, abs(fract(reach / 3.6) - 0.5)), 0.5, smoothstep(0.4, 1.2, footprint));
+    vec3 block = tone * (uSkyAmbient * 0.9 + uSunColor * facing * 0.32) * (0.8 + 0.2 * storeys);
+    block += mix(NEUTRAL, COOL, plotValue(plot, 3.0)) * 0.05 * uNight * (1.0 - storeys);
     light = mix(light, block, blocked);
   }
   return mix(street, light, smoothstep(-0.8, 0.8, reach));
@@ -266,6 +278,8 @@ void main() {
   vec2 metres = vCell * vCellSize;
   // A little wider than the pixel: a box of exactly one pixel still lets fins about as fine as that beat into moire.
   vec2 w = max(fwidth(vCell) * 1.4, vec2(1e-5));
+  // Stripes about two pixels apart beat against the pixel grid, so they are blurred together sooner.
+  w *= 1.0 + smoothstep(0.45, 0.7, w);
   float footprint = max(length(fwidth(vWorld)), 1e-4);
   int layer = int(rWall.a + 0.5);
   vec2 offset = vec2(hash21(vec2(rRoom.x, 3.0)), hash21(vec2(rRoom.x, 8.0)));
@@ -448,11 +462,13 @@ void main() {
 
     vec3 panelColor = rSpandrel.rgb * inLight;
     if (rGlass.a > 0.0) {
-      // Panes are never quite in one plane, so each mirrors a slightly different piece of sky.
+      // Panes are never quite in one plane, so each mirrors a slightly different piece of sky. Any
+      // more than this, or on panes a few pixels wide, clouds and blocks would turn to noise.
       vec2 pane = vec2(floor(paneX), floor(g.y * 2.0));
       float paneFade = smoothstep(0.3, 0.8, max(w.x / perPane, w.y));
-      vec2 tilt = (vec2(hash21(pane + rRoom.x), hash21(pane + rRoom.x + 33.0)) - 0.5) * 0.028 * (1.0 - paneFade);
-      vec2 bow = (vec2(fract(paneX), fract(g.y)) - 0.5) * 0.012 * (1.0 - paneFade);
+      float levelled = smoothstep(0.12, 0.4, max(w.x / perPane, w.y));
+      vec2 tilt = (vec2(hash21(pane + rRoom.x), hash21(pane + rRoom.x + 33.0)) - 0.5) * 0.007 * (1.0 - levelled);
+      vec2 bow = (vec2(fract(paneX), fract(g.y)) - 0.5) * 0.005 * (1.0 - levelled);
       vec3 glassNormal = normalize(n + tangent * (tilt.x + bow.x) + vec3(0.0, tilt.y + bow.y, 0.0));
       float facing = clamp(-dot(dir, glassNormal), 0.0, 1.0);
       float mirrorShare = rGlass.a + (1.0 - rGlass.a) * pow(1.0 - facing, 5.0);
@@ -460,7 +476,7 @@ void main() {
       float paneDraw = hash21(pane + rRoom.x + 300.0);
       mirrorShare *= mix(1.0, rGlass.a < 0.12 && paneDraw > 0.955 ? 0.12 : 0.82 + 0.36 * fract(paneDraw * 17.0), 1.0 - paneFade);
       vec3 bounced = reflect(dir, glassNormal);
-      vec3 reflection = (vision + panel) > 0.002 ? mirrored(vWorld, bounced) : uSkyAmbient;
+      vec3 reflection = (vision + panel) > 0.002 ? mirrored(vWorld, bounced, footprint) : uSkyAmbient;
       // Far off a facade's panes blur into one broad glint; close by each pane flashes on its own.
       float spread = mix(2600.0, 420.0, smoothstep(0.02, 0.5, footprint));
       float glint = pow(max(dot(bounced, uSunDir), 0.0), spread) * spread * 0.016;
@@ -473,7 +489,9 @@ void main() {
     result += vision * behindGlass + panel * panelColor;
     color = result;
   } else if (finish == ${FINISH.GLOW}) {
-    color = rWall.rgb * mix(0.25, 1.0, uNight) * rWear.w;
+    // By day the lamps are off, and what shows is their pale housing.
+    float on = lampsOn();
+    color = shadeDiffuse(mix(vec3(0.5), rWall.rgb, 0.2), n, vWorld, 0.95) * (1.0 - on) + rWall.rgb * on * rWear.w;
   } else if (finish == ${FINISH.SIGN}) {
     // Lit from inside at night; the wall shows between loose letters. Cells are texture coordinates.
     vec4 ink = texture2D(uSigns, vCell);
