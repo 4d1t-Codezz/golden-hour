@@ -328,6 +328,50 @@ CARS['bmw-m4-traffic'] = CARS['bmw-m4'] | {
 }
 
 
+# The Model 3 comes as one mesh per material, so its loose parts are told apart by where they are.
+def model_3_glass(p, low, high):
+    covers_lamp = high.y < -1.4 or low.y > 1.85
+    return None if covers_lamp else 'glass'
+
+
+def model_3_body(p, low, high):
+    is_grille_bar = high.x - low.x < .03 and high.z < .45
+    return 'SATIN_BLACK' if is_grille_bar else 'paint'
+
+
+def model_3_white_lamps(p, low, high):
+    return 'DRL' if p.y < 0 else 'SATIN_BLACK'
+
+
+# For traffic: no cabin behind the dark windows, no covers over the lamps.
+CARS['tesla-model-3-traffic'] = {
+    # The source's wheels stand 2 % too close together for its length, and the length shows more.
+    'wheelbase': 2.93,
+    'tyre': .334,
+    'lathe': True,
+    'seams': True,
+    'roles': [
+        (r'/(licenseplate.*|white|wood|blacksuade|.*interior|interiorgray)$', None),
+        (r'/carpaint$', model_3_body),
+        (r'/glass(dark)?$', model_3_glass),
+        (r'/orangelights$', None),
+        (r'/redlight$', 'TAIL_LIGHT'),
+        (r'/innerlights$', model_3_white_lamps),
+        (r'/innerlightmetals$', 'HEADLIGHT_HOUSING'),
+        (r'/mirror$', 'MIRROR_GLASS'),
+        (r'/tirerubber$', 'TYRE'),
+        (r'/tire_rims$', 'RIM'),
+        (r'/breaks$', 'CALIPER'),
+        (r'/carbrand$', 'BADGE'),
+        (r'/silver$', 'GLOSS_BLACK'),
+        (r'/blackwash$', within((-.17, -2.6, .3), (.17, -2.2, .52), None, within((-.17, 2.2, .6), (.17, 2.6, .85), None, 'SATIN_BLACK'))),
+    ],
+    'budget': {'paint': 8000, 'glass': 500, 'TYRE': 900, 'RIM': 1300, 'CALIPER': 160, 'SATIN_BLACK': 1500, 'GLOSS_BLACK': 800,
+               'HEADLIGHT_HOUSING': 300, 'DRL': 700, 'TAIL_LIGHT': 900, 'MIRROR_GLASS': 80, 'BADGE': 200},
+    'panels': [('PLATE', -1, .152, .39, .542, 0), ('PLATE', 1, .152, .67, .822, 0)],
+}
+
+
 def role_of(key, rules):
     for pattern, role in rules:
         if re.search(pattern, key):
@@ -667,6 +711,9 @@ def lathe_tyres(obj, segments=64, detail=.012):
         hub = (low + high) / 2
         section = [Vector((p.x, math.hypot(p.y - hub.y, p.z - hub.z))) for p in points
                    if (p.x > 0) == left and (p.y < 0) == front]
+        # A rubber hub cap is not part of the tyre: the outline would close over the rim.
+        outer = max(p.y for p in section)
+        section = [p for p in section if p.y > outer / 2]
         hull = []
         for i in convex_hull_2d(section):
             if not hull or (section[i] - hull[-1]).length > detail:
@@ -1039,7 +1086,8 @@ def main():
         simplify(obj, car['budget'].get(role))
     for name in [name for name in parts if ':' in name]:
         rename(parts, name, name.split(':')[0])
-    blacken_bores(parts)
+    if 'EXHAUST' in parts:
+        blacken_bores(parts)
     for inner, outer, low, high, y in car.get('backing', []):
         for side in (-1, 1):
             panel = bpy.data.meshes.new('backing')
