@@ -544,11 +544,15 @@ export function createUI(options = {}) {
   }
   document.addEventListener('pointerdown', (event) => setDevice(event.pointerType === 'mouse' ? 'mouse' : 'touch'), true);
   document.addEventListener('focusin', () => showHints());
+  // The click may have opened or closed the music card.
+  root.addEventListener('click', () => showHints());
+
+  const isMusicOpen = () => musicCard.element.classList.contains('is-open');
 
   function showHints() {
     const focused = document.activeElement;
     const screenHints = {
-      back: stack.top === 'title' ? null : stack.isRoot ? 'Resume' : 'Back',
+      back: isMusicOpen() ? 'Close music' : stack.top === 'title' ? null : stack.isRoot ? 'Resume' : 'Back',
       start: mode === 'title' ? 'Drive' : 'Resume',
       adjusts: focused?.type === 'range' || Boolean(focused?.closest('.ui-segmented')),
       turnsCar: stack.top === 'garage',
@@ -631,11 +635,12 @@ export function createUI(options = {}) {
     // A key held a moment too long must not run through all the screens.
     if (isRepeat) return;
     // The open music card is one level of its own.
-    if (musicCard.element.classList.contains('is-open')) {
+    if (isMusicOpen()) {
       sound('back');
       // Back to the button that opened it, unless the focus is in the menu.
       if (musicCard.element.contains(document.activeElement)) musicCard.element.querySelector('[aria-expanded]').focus();
       musicCard.close();
+      showHints();
       return;
     }
     if (stack.top === 'title') sound('blocked');
