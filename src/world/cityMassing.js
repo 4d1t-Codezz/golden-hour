@@ -159,6 +159,7 @@ function facesRoad(edge, front) {
 
 /** Edges of the outline that look toward the freeway. */
 const frontEdges = ({ site }) => edges(site.ring).filter((edge) => lengthOf(edge) > 6 && facesRoad(edge, site.front));
+const longestFront = (build) => frontEdges(build).sort((a, b) => lengthOf(b) - lengthOf(a))[0];
 
 const alongEdge = ([a, b], metres, out = 0) => {
   const length = lengthOf([a, b]);
@@ -251,7 +252,7 @@ function shopFronts(build, top) {
 /** A glazed door under a canopy, in the middle of the longest wall that looks toward the freeway. */
 function entrance(build) {
   const { random, geometry, add, record, trim } = build;
-  const edge = frontEdges(build).sort((a, b) => lengthOf(b) - lengthOf(a))[0];
+  const edge = longestFront(build);
   if (!edge || lengthOf(edge) < 12) return;
   const middle = lengthOf(edge) * random.pick([0.5, 0.5, 0.25]);
   const half = random.between(2.2, 3.6);
@@ -332,7 +333,7 @@ function raiseBlock(build) {
   }
   const roof = flatTop(build, ring, top);
   if (look.hotelSign && site.near) {
-    const edge = frontEdges(build).sort((a, b) => lengthOf(b) - lengthOf(a))[0];
+    const edge = longestFront(build);
     const board = add({ finish: FINISH.SIGN, wall: record.wall, scale: 3 });
     if (edge) wallSign(build, edge, lengthOf(edge) / 2, Math.min(15, lengthOf(edge) * 0.6), top - 2.6, random.pick(HOTEL_SIGNS), board);
   }
