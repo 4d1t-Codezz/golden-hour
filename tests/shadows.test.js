@@ -132,6 +132,15 @@ test('atlas renders on first update, then only after 25 m of travel and a finish
   assert.equal(renderer.calls[2].viewportX, 0);
 });
 
+test('no shadows are drawn by moonlight, and the sun has fresh ones as soon as it is back', (t) => {
+  t.after(() => (sharedUniforms.uNight.value = 0));
+  const atlas = createShadowAtlas(recordingRenderer());
+  sharedUniforms.uNight.value = 1;
+  for (let z = 0; z <= 200; z += 25) assert.equal(atlas.update(new THREE.Scene(), 0, z, 1), false);
+  sharedUniforms.uNight.value = 0.9;
+  assert.equal(atlas.update(new THREE.Scene(), 0, 200, 1), true);
+});
+
 test('shadow matrix maps the focus to the tile centre with depth inside the range', () => {
   const renderer = recordingRenderer();
   const atlas = createShadowAtlas(renderer);

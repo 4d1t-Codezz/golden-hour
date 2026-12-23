@@ -1,10 +1,11 @@
 export const release = {
-  version: '1.15.0',
-  title: 'Rosso',
+  version: '1.16.0',
+  title: 'Clear Day',
   notes: [
-    'The Ferrari 488 GTB joins the garage, in red.',
-    'Windows, carbon and black paint look black by day instead of navy blue.',
-    'White and silver paint keep their shape in full sun.',
-    'Glass towers mirror the sky and the city around them, and far buildings flicker less.',
+    'Clear blue daytime sky, sharper shadows and trees with real, ragged crowns.',
+    'New hotels, brick blocks and shops line the freeway.',
+    'A new BMW M4, and a number plate on every car.',
+    'In rain, street lamps mirror in the road along every curve.',
+    'Oncoming headlights dazzle at night, and downtown glows in the haze.',
   ],
 };

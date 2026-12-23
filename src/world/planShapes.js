@@ -21,6 +21,21 @@ export function centroid(ring) {
 
 export const scaled = (ring, [cx, cz], share) => ring.map(([x, z]) => [cx + (x - cx) * share, cz + (z - cz) * share]);
 
+/** The outline moved outward by `out` metres along every wall. */
+export function widened(ring, out) {
+  const outwardFrom = ([ax, az], [bx, bz]) => {
+    const length = Math.hypot(bx - ax, bz - az);
+    return [(az - bz) / length, (bx - ax) / length];
+  };
+  return ring.map((corner, i) => {
+    const [ux, uz] = outwardFrom(ring[(i + ring.length - 1) % ring.length], corner);
+    const [vx, vz] = outwardFrom(corner, ring[(i + 1) % ring.length]);
+    // A very sharp corner would throw its point far out, so the mitre is capped.
+    const share = out / Math.max(0.4, 1 + ux * vx + uz * vz);
+    return [corner[0] + (ux + vx) * share, corner[1] + (uz + vz) * share];
+  });
+}
+
 /** Rectangle of `width` along the unit vector `along` and `depth` across it, oriented. */
 export function rectangle([cx, cz], [alongX, alongZ], width, depth) {
   const corner = (u, v) => [cx + alongX * u * width * 0.5 - alongZ * v * depth * 0.5, cz + alongZ * u * width * 0.5 + alongX * v * depth * 0.5];

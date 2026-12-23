@@ -6,11 +6,13 @@ import { createAutoExposure } from './autoExposure.js';
 import { createExposureMeter } from './exposureMeter.js';
 
 /**
- * Post chain, four fullscreen passes plus a tiny exposure meter:
+ * Post chain, five fullscreen passes plus a tiny exposure meter:
  *   1. bright-pass + downsample to quarter resolution; alpha gets the sun-shaft occlusion mask
  *   2. gaussian blur, horizontal
  *   3. gaussian blur, vertical
- *   4. develop to the canvas: motion blur, bloom, sun shafts, sharpening, grade, vignette, grain
+ *   4. glow: halos of three widths and the night streaks, gathered at quarter resolution, where
+ *      their many taps cost a sixteenth of what they would on the canvas
+ *   5. develop to the canvas: motion blur, bloom, sun shafts, sharpening, grade, vignette, grain
  *   +  meter: the frame's luminance at 64x36, for the eye adaptation (exposureMeter.js)
  *
  * Input colours are already filmic tone-mapped by finalColor() and gamma-encoded 8-bit (alpha =
@@ -97,12 +99,41 @@ void main() {
 }
 `;
 
+// Three bloom radii from one blurred level: the tight core, a wide halo, and a very wide glow
+// (two rings of four taps, rotated against each other so the taps do not line up).
+const GLOW_GLSL = /* glsl */ `
+uniform sampler2D tBloom;
+uniform vec2 uBloomTexel;
+uniform float uNight;
+varying vec2 vUv;
+${BLOOM_ENCODING_GLSL}
+
+vec3 bloomAt(vec2 texels) { return decodeBloom(texture(tBloom, vUv + texels * uBloomTexel).rgb); }
+
+void main() {
+  vec3 core = bloomAt(vec2(0.0));
+  vec3 wide = 0.25 * (bloomAt(vec2(7.0, 7.0)) + bloomAt(vec2(-7.0, 7.0)) + bloomAt(vec2(7.0, -7.0)) + bloomAt(vec2(-7.0, -7.0)));
+  vec3 veryWide = 0.25 * (bloomAt(vec2(20.0, 0.0)) + bloomAt(vec2(-20.0, 0.0)) + bloomAt(vec2(0.0, 20.0)) + bloomAt(vec2(0.0, -20.0)));
+  vec3 glow = core * 0.6 + wide * 0.5 + veryWide * 0.4;
+  // Anamorphic streak: lamps and headlights at night smear sideways, as through a real lens.
+  if (uNight > 0.0) {
+    vec3 streak = vec3(0.0);
+    for (int i = 1; i <= 6; i++) {
+      float reach = 9.0 * float(i);
+      streak += exp(-0.55 * float(i)) * (bloomAt(vec2(reach, 0.0)) + bloomAt(vec2(-reach, 0.0)));
+    }
+    glow += streak * vec3(0.55, 0.75, 1.0) * 0.16 * uNight;
+  }
+  gl_FragColor = vec4(encodeBloom(glow), 1.0);
+}
+`;
+
 const DEVELOP_GLSL = /* glsl */ `
 uniform sampler2D tColor;
 uniform sampler2D tDepth;
 uniform sampler2D tBloom;
+uniform sampler2D tGlow;
 uniform vec2 uDisplayTexel;
-uniform vec2 uBloomTexel;
 uniform float uAspect;
 uniform mat4 uInvViewProj;
 uniform mat4 uPrevViewProj;
@@ -331,42 +362,19 @@ void main() {
 
   vec3 linearColor = pow(col, vec3(2.2));
 
-  // Three bloom radii from one blurred level: the tight core, a wide halo, and a very wide glow
-  // (two rings of four taps, rotated against each other so the taps do not line up).
-  vec3 bloomCore = decodeBloom(texture(tBloom, vUv).rgb);
-  vec2 wide = uBloomTexel * 7.0;
-  vec3 bloomWide = 0.25 * (
-    decodeBloom(texture(tBloom, vUv + vec2(wide.x, wide.y)).rgb) +
-    decodeBloom(texture(tBloom, vUv + vec2(-wide.x, wide.y)).rgb) +
-    decodeBloom(texture(tBloom, vUv + vec2(wide.x, -wide.y)).rgb) +
-    decodeBloom(texture(tBloom, vUv + vec2(-wide.x, -wide.y)).rgb));
-  vec2 veryWide = uBloomTexel * 20.0;
-  vec3 bloomVeryWide = 0.25 * (
-    decodeBloom(texture(tBloom, vUv + vec2(veryWide.x, 0.0)).rgb) +
-    decodeBloom(texture(tBloom, vUv - vec2(veryWide.x, 0.0)).rgb) +
-    decodeBloom(texture(tBloom, vUv + vec2(0.0, veryWide.y)).rgb) +
-    decodeBloom(texture(tBloom, vUv - vec2(0.0, veryWide.y)).rgb));
+  vec3 glow = decodeBloom(texture(tGlow, vUv).rgb);
   // Sunlight scattered by the air between the camera and the surface: the beams through the
   // canopy. Added before bloom so the brightest beams glow a little.
   float depth = texture(tDepth, vUv).r;
-  float pixelDistance = depth >= 0.99999 ? ${(VOLUMETRIC.maxDistance * 4).toFixed(1)} : viewDistance(depth);
-  if (uVolumetricColor.r > 0.0) linearColor += volumetricLight(vUv, pixelDistance);
-
-  linearColor += (bloomCore * 0.6 + bloomWide * 0.5 + bloomVeryWide * 0.4) * mix(DAY_BLOOM, NIGHT_BLOOM, uNight);
-  // Raindrops only show where light catches them: against lamps and headlights at night. Against
-  // a grey daytime sky they are faint.
-  if (uRain > 0.0) linearColor += rainfall(vUv) * uRain * (0.4 * mix(0.3, 1.0, uNight) * linearColor + 1.3 * bloomWide + vec3(0.006, 0.007, 0.009));
-  // Anamorphic streak: lamps and headlights at night smear sideways, as through a real lens.
-  if (uNight > 0.0) {
-    vec3 streak = vec3(0.0);
-    for (int i = 1; i <= 6; i++) {
-      float reach = uBloomTexel.x * 9.0 * float(i);
-      float weight = exp(-0.55 * float(i));
-      streak += weight * (decodeBloom(texture(tBloom, vUv + vec2(reach, 0.0)).rgb) + decodeBloom(texture(tBloom, vUv - vec2(reach, 0.0)).rgb));
-    }
-    linearColor += streak * vec3(0.55, 0.75, 1.0) * 0.16 * uNight * mix(DAY_BLOOM, NIGHT_BLOOM, uNight);
+  if (uVolumetricColor.r > 0.0) {
+    float pixelDistance = depth >= 0.99999 ? ${(VOLUMETRIC.maxDistance * 4).toFixed(1)} : viewDistance(depth);
+    linearColor += volumetricLight(vUv, pixelDistance);
   }
 
+  linearColor += glow * mix(DAY_BLOOM, NIGHT_BLOOM, uNight);
+  // Raindrops only show where light catches them: against lamps and headlights at night. Against
+  // a grey daytime sky they are faint.
+  if (uRain > 0.0) linearColor += rainfall(vUv) * uRain * (0.4 * mix(0.3, 1.0, uNight) * linearColor + 0.87 * glow + vec3(0.006, 0.007, 0.009));
   // Shafts are light added by the air: screen-like so they lift dark areas more than bright ones.
   vec3 shafts = sunShafts(noise, depth);
   linearColor += shafts * (1.0 - 0.6 * clamp(linearColor, 0.0, 1.0));
@@ -418,6 +426,7 @@ export function createPost(renderer, fullscreen) {
   // Ping-pong pair: bright -> A, blur H A -> B, blur V B -> A, develop reads A.
   const bloomA = createQuarterTarget();
   const bloomB = createQuarterTarget();
+  const glow = createQuarterTarget();
 
   const brightMaterial = createFullscreenMaterial({
     fragmentShader: BRIGHT_PASS_GLSL,
@@ -438,12 +447,21 @@ export function createPost(renderer, fullscreen) {
     uniforms: { tSource: { value: bloomB.texture }, uDirection: { value: new THREE.Vector2(0, 1) } },
   });
 
+  const glowMaterial = createFullscreenMaterial({
+    fragmentShader: GLOW_GLSL,
+    uniforms: {
+      tBloom: { value: bloomA.texture },
+      uBloomTexel: { value: new THREE.Vector2(1, 1) },
+      uNight: sharedUniforms.uNight,
+    },
+  });
+
   const developUniforms = {
     tColor: { value: null },
     tDepth: { value: null },
     tBloom: { value: bloomA.texture },
+    tGlow: { value: glow.texture },
     uDisplayTexel: { value: new THREE.Vector2(1, 1) },
-    uBloomTexel: { value: new THREE.Vector2(1, 1) },
     uAspect: { value: 1 },
     uInvViewProj: { value: new THREE.Matrix4() },
     uPrevViewProj: { value: new THREE.Matrix4() },
@@ -474,24 +492,26 @@ export function createPost(renderer, fullscreen) {
     const quarterHeight = Math.max(1, Math.floor(height / 4));
     bloomA.setSize(quarterWidth, quarterHeight);
     bloomB.setSize(quarterWidth, quarterHeight);
+    glow.setSize(quarterWidth, quarterHeight);
 
     brightMaterial.uniforms.uSourceTexel.value.set(1 / width, 1 / height);
     blurHorizontalMaterial.uniforms.uDirection.value.set(1 / quarterWidth, 0);
     blurVerticalMaterial.uniforms.uDirection.value.set(0, 1 / quarterHeight);
     developUniforms.uDisplayTexel.value.set(1 / width, 1 / height);
-    developUniforms.uBloomTexel.value.set(1 / quarterWidth, 1 / quarterHeight);
+    glowMaterial.uniforms.uBloomTexel.value.set(1 / quarterWidth, 1 / quarterHeight);
     developUniforms.uAspect.value = width / height;
     const volume = volumetrics.setSize(width, height);
     developUniforms.uVolumetricTexel.value.set(1 / volume.width, 1 / volume.height);
   }
 
-  /** Runs the four passes; the last one draws to the canvas (render target null). */
+  /** Runs the five passes; the last one draws to the canvas (render target null). */
   function render(params) {
     brightMaterial.uniforms.tColor.value = params.colorTexture;
     brightMaterial.uniforms.tDepth.value = params.depthTexture;
     fullscreen.render(renderer, brightMaterial, bloomA);
     fullscreen.render(renderer, blurHorizontalMaterial, bloomB);
     fullscreen.render(renderer, blurVerticalMaterial, bloomA);
+    fullscreen.render(renderer, glowMaterial, glow);
     exposureMeter.measure(params.colorTexture, params.meterSync);
 
     // Moonlight is too faint to draw visible beams, so night skips the march.

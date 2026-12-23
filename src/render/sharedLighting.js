@@ -25,6 +25,9 @@ const SUN_AZIMUTH_DEG = -78; // atan2(x, z) of the horizontal sun direction
 const sunElevation = (SUN_ELEVATION_DEG * Math.PI) / 180;
 const sunAzimuth = (SUN_AZIMUTH_DEG * Math.PI) / 180;
 
+/** From this value of uNight on only the moon shines: too faint for its shadows to show. */
+export const MOONLIT = 0.99;
+
 const lampSlot = () => ({ at: new THREE.Vector4(), color: new THREE.Vector3() });
 
 /**
@@ -304,8 +307,8 @@ float terrainSunVisibility(vec3 worldPos, vec3 viewer) {
 }
 
 float sunShadow(vec3 worldPos) {
-  // Moonlight is too faint for its shadows to show, and the filter is one of the costliest lookups.
-  if (uPass == PASS_SHADOW || uNight > 0.99) return 1.0;
+  // By moonlight nothing would show, and the filter is one of the costliest lookups.
+  if (uPass == PASS_SHADOW || uNight > ${MOONLIT.toFixed(2)}) return 1.0;
   float analytic = tunnelSunVisibility(worldPos) * terrainSunVisibility(worldPos, cameraPosition);
   if (uShadowEnabled < 0.5) return analytic;
   return analytic * mix(shadowTile(0, worldPos), shadowTile(1, worldPos), uShadowFade);
@@ -355,7 +358,7 @@ float carSlabDistance(vec2 q, vec2 centre, vec2 halfSize) {
 // from the car and its penumbra widens with distance, which grounds the car far better than the
 // box under it did; using the box for the sun term too drew a hard-cornered dark slab around it.
 float carSunShadow(vec3 worldPos) {
-  if (uNight > 0.99) return 1.0;
+  if (uNight > ${MOONLIT.toFixed(2)}) return 1.0;
   vec3 p = (uCarMatrixInv * vec4(worldPos, 1.0)).xyz;
   if (p.y > 1.3 || p.y < -1.0 || dot(p.xz, p.xz) > 144.0) return 1.0;
   vec3 d = mat3(uCarMatrixInv) * uSunDir;

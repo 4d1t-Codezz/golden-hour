@@ -18,7 +18,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
-from mathutils.geometry import barycentric_transform, convex_hull_2d
+from mathutils.geometry import barycentric_transform, convex_hull_2d, intersect_point_line
 from mathutils.kdtree import KDTree
 
 # These turn with the wheels, so nothing they cover counts as hidden.
@@ -56,9 +56,8 @@ def amg_gaps(p, low, high):
     The chase camera looks so flatly over the tail, the roof and the front wings that a gap across
     them is thinner than a pixel and breaks up into dashes. Those are closed.
     """
-    across_roof = .3 < abs(p.x) < .58 and .1 < p.y < .5 and p.z > .9
     on_wing = p.y < -.85 and abs(p.x) > (.6 if p.y < -1.15 else .65)
-    return 'CLOSED_GAP' if p.y > 1.4 or across_roof or on_wing else 'GAP'
+    return 'CLOSED_GAP' if p.y > 1.4 or p.z > .9 or on_wing else 'GAP'
 
 
 # The Koenigsegg comes as one mesh per material, so its loose parts are told apart by where they are.
@@ -110,6 +109,9 @@ def koenigsegg_brakes(p, low, high):
 #              the nose or 1 for the tail, half width, lowest and highest z, how much the corners are cut
 #   tyre       real tyre radius in metres, for a source whose wheels are too big: they shrink and
 #              the body comes down with their hubs
+#   turned     degrees the source's front wheels are steered to the car's right, to straighten them
+#   curved     the source is coarse: bend its edges into the curves its shading suggests
+#   seams      draw the joints between the panels as dark lines
 #   seals      the windows are bare sheets of glass: lay a rubber seal over the gap around them
 #   lids       panel gaps to paint over because the chase camera sees them thinner than a pixel, which
 #              breaks them up into dashes: the (x, y) of both ends, mirrored to both sides
@@ -264,6 +266,53 @@ CARS = {
                    'SEAT': 5000, 'INTERIOR': 14000, 'TAIL_LIGHT': 3000, 'BRAKE_LIGHT': 1200, 'DRL': 1500,
                    'HEADLIGHT_HOUSING': 3000, 'glass': 5000, 'lens': 2000, 'EXHAUST': 1200, 'DARK_CHROME': 4000},
     },
+    'bmw-m4': {
+        'wheelbase': 2.857,
+        'lathe': True,
+        'turned': 20,
+        'curved': True,
+        'seams': True,
+        'roles': [
+            (r'/object002_.*_692$', 'paint'),
+            (r'/platebolts', None),
+            (r'/(dashboard|steering wheel|plds|box003|plane003|interior|seatbelt|sunvisors|object002)', 'INTERIOR'),
+            (r'/(seats|rearseats|rear_seatbackrest)', 'SEAT'),
+            (r'/tire.*_75[12]$', 'TYRE'),
+            (r'/tire', 'RIM_CENTRE'),
+            (r'/rim', 'RIM'),
+            (r'/brake disc', 'DISC'),
+            (r'/brake', 'CALIPER'),
+            (r'/glsslight.*_716$', 'DRL'),
+            (r'/glsslight.*_717$', 'DARK_CHROME'),
+            # A second skin and a cover in front of the daytime lights.
+            (r'/glsslight', None),
+            (r'/headlight_.*#701_', 'HEADLIGHT_HOUSING'),
+            (r'/headlight_.*_706$', 'SATIN_BLACK'),
+            # The strip along the top of the headlight.
+            (r'/laser', 'DARK_CHROME:strip'),
+            (r'/headglass', 'lens'),
+            # Seen flat along the side it mirrors the sky and hides the red lamp.
+            (r'/tailglass', None),
+            (r'/tailpiece_.*_7(39|40)$', 'TAIL_LIGHT'),
+            (r'/tailpiece_.*_738$', 'BRAKE_LIGHT'),
+            (r'/tailpiece_.*#701_', 'LAMP'),
+            (r'/tailpiece_.*_717$', 'DARK_CHROME'),
+            (r'_(738|279)$', 'REFLECTOR_RED'),
+            (r'/(cylinder|front_?logo|sidelogos|rear_logo)', 'BADGE'),
+            (r'/exhausts', 'EXHAUST'),
+            (r'_692$', 'paint'),
+            (r'/(glass|\w+_door)_.*_699$', 'glass'),
+            (r'_door_.*_932$', 'MIRROR_GLASS'),
+            (r'/(body|grilles|fgrllpiece|spoiler|headlight|\w+_door)_.*_694$|/(grilles|fgrllpiece|headlight)|_698$', 'GLOSS_BLACK'),
+            (r'_door_', 'INTERIOR'),
+            (r'', 'SATIN_BLACK'),
+        ],
+        # Through the open grille you would look into the cabin.
+        'backing': [(0, .44, .3, .79, -1.95)],
+        'budget': {'RIM': 20000, 'RIM_CENTRE': 4000, 'DISC': 5000, 'CALIPER': 4000, 'EXHAUST': 3000,
+                   'SATIN_BLACK': 16000, 'GLOSS_BLACK': 20000, 'DARK_CHROME:strip': 1000,
+                   'INTERIOR': 12000, 'SEAT': 10000, 'BADGE': 2500},
+    },
 }
 
 
@@ -402,7 +451,87 @@ def to_car_space(tyre_points, wheelbase):
     return Matrix.Scale(scale, 4) @ Matrix.Translation((-middle_x, -(axle[True] + axle[False]) / 2, -ground))
 
 
-def fill_gaps(mesh, width=.009, raised=.0025):
+def straighten(parts, degrees):
+    """Points the front wheels straight ahead and puts the middle of the rear axle on the centre line."""
+    middles = {corner: (low + high) / 2 for corner, (low, high) in hubs([v.co for v in parts['TYRE'].data.vertices]).items()}
+    centre = (middles[True, False].x + middles[False, False].x) / 2
+    # Steering moved the hubs too: around the pivot, one forward and one back.
+    half_track = (middles[True, True].x - middles[False, True].x) / 2
+    axle = (middles[True, True].y + middles[False, True].y) / 2
+    turn = {}
+    for left, side in ((True, 1), (False, -1)):
+        hub = middles[left, True]
+        straight = Vector((centre + side * half_track, axle, hub.z))
+        turn[left] = Matrix.Translation(straight) @ Matrix.Rotation(math.radians(degrees), 4, 'Z') @ Matrix.Translation(-hub)
+    for role in WHEEL_ROLES & parts.keys():
+        for v in parts[role].data.vertices:
+            if v.co.y < 0:
+                v.co = turn[v.co.x > centre] @ v.co
+    for obj in parts.values():
+        obj.data.transform(Matrix.Translation((-centre, 0, 0)))
+
+
+def curve_edges(objects, step=.0005, rounds=3):
+    """
+    Rounds off a coarse body. The normals at both ends of an edge say how the surface between them
+    curves; where that leaves the straight edge by more than step, the edge gets a corner there and
+    its faces are split. Faces that share an edge, of whichever part, share that corner, so none tear.
+    """
+    place = lambda co: tuple(round(c, 4) for c in co)
+    for _ in range(rounds):
+        bends = {}
+        for obj in objects:
+            mesh = obj.data
+            for polygon in mesh.polygons:
+                loops = polygon.loop_indices
+                for one, two in zip(loops, [*loops[1:], loops[0]]):
+                    a, b = (mesh.vertices[mesh.loops[loop].vertex_index].co for loop in (one, two))
+                    m, n = (mesh.corner_normals[loop].vector for loop in (one, two))
+                    bend = ((a - b).dot(m) * m + (b - a).dot(n) * n) / 8
+                    bends.setdefault(frozenset((place(a), place(b))), []).append(bend)
+        bends = {edge: sum(found, Vector()) / len(found) for edge, found in bends.items()}
+        bends = {edge: bend for edge, bend in bends.items() if bend.length > step}
+        for obj in objects:
+            split_edges(obj.data, lambda a, b: bends.get(frozenset((place(a), place(b)))))
+
+
+def split_edges(mesh, bend_of):
+    """Splits the edges of a triangle mesh that have a bend, and its triangles with them."""
+    points = [v.co.copy() for v in mesh.vertices]
+    middles, faces, normals = {}, [], []
+    for polygon in mesh.polygons:
+        corners = [(v, mesh.corner_normals[loop].vector.copy()) for v, loop in zip(polygon.vertices, polygon.loop_indices)]
+        halves = []
+        for (a, m), (b, n) in zip(corners, corners[1:] + corners[:1]):
+            edge = frozenset((a, b))
+            if edge not in middles:
+                bend = bend_of(points[a], points[b])
+                middles[edge] = bend and len(points)
+                if bend:
+                    points.append((points[a] + points[b]) / 2 + bend)
+            halves.append(middles[edge] and (middles[edge], (m + n).normalized()))
+        # Start at the corner after an edge that stays whole or, if all or none do, anywhere.
+        first = next((i for i in range(3) if halves[i] and not halves[i - 1]), 0)
+        a, b, c = corners[first:] + corners[:first]
+        ab, bc, ca = halves[first:] + halves[:first]
+        if ab and bc and ca:
+            pieces = [(a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca)]
+        elif ab and bc:
+            pieces = [(ab, b, bc), (a, ab, bc), (a, bc, c)]
+        elif ab:
+            pieces = [(a, ab, c), (ab, b, c)]
+        else:
+            pieces = [(a, b, c)]
+        for piece in pieces:
+            faces.append([v for v, _ in piece])
+            normals += [normal for _, normal in piece]
+    mesh.clear_geometry()
+    mesh.from_pydata(points, [], faces)
+    mesh.polygons.foreach_set('use_smooth', [True] * len(faces))
+    mesh.normals_split_custom_set(normals)
+
+
+def fill_gaps(mesh, width=.012, raised=.0025):
     """
     Brings the dark strips between panels up to the paint and widens them: a true 5 mm gap is
     thinner than a pixel from the chase camera and breaks up into dashes.
@@ -635,6 +764,71 @@ def trim_lining(parts):
     keep_faces(mesh, lambda face: face.index not in outside)
 
 
+def add_seams(parts, reach=.008, half_width=.006, proud=.0012):
+    """
+    A dark ribbon over every joint between two panels, resting on the panels beside it. The joints
+    themselves are 1 to 3 mm wide, less than a pixel, and their lit edges break up into dashes.
+    """
+    paint = bmesh.new()
+    paint.from_mesh(parts['paint'].data)
+    bmesh.ops.remove_doubles(paint, verts=paint.verts, dist=4e-5)
+    paint.normal_update()
+    rims = [edge for edge in paint.edges if edge.is_boundary]
+    spots = [(edge.verts[0].co.lerp(edge.verts[1].co, i / steps), edge)
+             for edge in rims for steps in [math.ceil(edge.calc_length() / .005)] for i in range(steps + 1)]
+    near = KDTree(len(spots))
+    for i, (spot, _) in enumerate(spots):
+        near.insert(spot, i)
+    near.balance()
+    surface = surface_tree([parts['paint']])
+    faces = parts['paint'].data.polygons
+
+    def row_at(v):
+        """Both ends of the ribbon across the joint at v; None where no other panel is that close."""
+        along = Vector()
+        for edge in v.link_edges:
+            if edge.is_boundary:
+                way = (edge.other_vert(v).co - v.co).normalized()
+                along += way if along.dot(way) >= 0 else -way
+        opposite = []
+        for _, i, _ in near.find_range(v.co, reach + .003):
+            edge = spots[i][1]
+            a, b = (end.co for end in edge.verts)
+            spot, share = intersect_point_line(v.co, a, b)
+            gap = spot - v.co
+            if v not in edge.verts and -.01 < share < 1.01 and gap.length < reach and abs(gap.dot(along)) <= .5 * gap.length * along.length:
+                opposite.append(spot)
+        if not opposite:
+            return None
+        middle = v.co.lerp(min(opposite, key=lambda spot: (spot - v.co).length), .5)
+        # Which way the skin looks here: the panels' folded edges and the door frames behind them do
+        # not face away from the middle of the car.
+        away = (middle - Vector((0, max(-1.6, min(1.6, middle.y)), .5))).normalized()
+        out = sum((normal * faces[i].area * max(0, normal.dot(away)) ** 2
+                   for _, normal, i, _ in surface.find_nearest_range(middle, .02)), Vector()).normalized()
+        across = along.cross(out).normalized() * half_width
+        ends = [surface.ray_cast(middle + side + out * .02, -out, .04)[0] for side in (across, -across)]
+        return None if None in ends else [end + out * proud for end in ends] + [out]
+
+    rows = {v: row_at(v) for v in {v for edge in rims for v in edge.verts}}
+    joints = [(rows[a], rows[b]) for a, b in (edge.verts for edge in rims) if rows[a] and rows[b]]
+    paint.free()
+    corners, quads = [], []
+    for (a, b, out), (c, d, _) in joints:
+        # The ends of neighbouring rows may lie the other way round.
+        if (c - a).length > (d - a).length:
+            c, d = d, c
+        quad = [a, b, d, c]
+        if (b - a).cross(d - a).dot(out) < 0:
+            quad.reverse()
+        quads.append(range(len(corners), len(corners) + 4))
+        corners += quad
+    mesh = bpy.data.meshes.new('seams')
+    mesh.from_pydata(corners, [], quads)
+    mesh.update()
+    merge(parts, 'SATIN_BLACK', mesh)
+
+
 def add_seals(parts, inner=.022, outer=.004, proud=.003):
     """
     A dark ribbon around every sheet of glass, just above its surface. The body's flanges cut through
@@ -819,6 +1013,8 @@ def main():
     name, source, output = sys.argv[sys.argv.index('--') + 1:]
     car = CARS[name]
     parts = load(Path(source).resolve(), car)
+    if 'turned' in car:
+        straighten(parts, car['turned'])
     if 'GAP' in parts:
         close_gaps(parts)
         fill_gaps(parts['GAP'].data)
@@ -826,6 +1022,8 @@ def main():
     if car.get('lathe'):
         lathe_tyres(parts['TYRE'])
     cull_hidden(parts)
+    if car.get('curved'):
+        curve_edges([obj for role, obj in parts.items() if role not in {'TYRE', 'INTERIOR', 'SEAT', 'BADGE'}])
     for role, obj in parts.items():
         simplify(obj, car['budget'].get(role))
     for name in [name for name in parts if ':' in name]:
@@ -841,6 +1039,8 @@ def main():
         add_cabin(parts, **car['cabin'])
         simplify(parts['INTERIOR'], car['budget'].get('INTERIOR'))
         trim_lining(parts)
+    if car.get('seams'):
+        add_seams(parts)
     if car.get('seals'):
         add_seals(parts)
     for start, end in car.get('lids', []):
