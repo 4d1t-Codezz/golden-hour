@@ -4,7 +4,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { CAR_HALF_LENGTH, TRAFFIC_TYPES, trafficSeed } from '../game/trafficTypes.js';
 import { COMMERCIAL_LAMPS, createTruckGeometry, createVanGeometry } from './commercialVehicles.js';
-import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
+import { STREET_LAMPS, streetLampFrame } from '../render/nightLights.js';
+import { LAYER, LIGHTING_GLSL, sharedUniforms, withShared } from '../render/sharedLighting.js';
+import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
 
 // The coupe shares the drivable M4's source model: a decimated copy lost panels and mixed paint
 // with trim. Its materials are mapped to the same roles the player car uses.
@@ -16,22 +18,27 @@ const m4Role = (material) =>
   : /chrome|rim/.test(material) ? 4
   : 2;
 // `lamps`: glow positions in model space, tail lamps [x, y, z] and then headlamps [x, y, z].
+// `cabin`: how much narrower and shorter the body is above its waist, for the shadow it casts.
+const CAR_CABIN = [0.76, 0.5];
 const MODELS = [
-  { name: 'suv', lamps: [0.72, 1.12, -2.27, 0.71, 0.94, 2.29] },
-  { name: 'electric', lamps: [0.66, 0.88, -2.31, 0.69, 0.72, 2.23] },
+  { name: 'suv', cabin: [0.84, 0.72], lamps: [0.72, 1.12, -2.27, 0.71, 0.94, 2.29] },
+  { name: 'electric', cabin: CAR_CABIN, lamps: [0.66, 0.88, -2.31, 0.69, 0.72, 2.23] },
   {
     name: 'm4-coupe',
     url: '../../assets/car/bmw_m4.glb',
     length: 4.79,
     role: m4Role,
     skip: /engine|dash/,
+    cabin: CAR_CABIN,
     lamps: [0.69, 0.88, -2.22, 0.68, 0.66, 2.17],
   },
-  { name: 'van', create: createVanGeometry, lamps: COMMERCIAL_LAMPS.van },
-  { name: 'truck', create: createTruckGeometry, lamps: COMMERCIAL_LAMPS.truck },
+  { name: 'van', create: createVanGeometry, cabin: [0.94, 0.84], lamps: COMMERCIAL_LAMPS.van },
+  { name: 'truck', create: createTruckGeometry, cabin: [1, 0.86], lamps: COMMERCIAL_LAMPS.truck },
 ];
 const MODEL_INDEX = new Map(MODELS.map(({ name }, index) => [name, index]));
 const CAPACITY = 96;
+// Farther than this a car's shadow on the road is a few pixels.
+const SUN_SHADOW_RANGE = 140;
 // Common factory finishes: white, silver, black and greys dominate real traffic.
 const paintColors = ['#d8dbdc', '#8d949b', '#0c0e11', '#1d3559', '#7b1518', '#3b4046', '#21392e', '#a99b80'].map(
   (hex) => new T.Color(hex),
@@ -133,8 +140,10 @@ function setAxlesFromRims(geometries) {
 const vertex = `
 attribute float role, stopLight, distanceAlong, wheelAngle, indicator;
 attribute vec3 axle;
+attribute vec2 street;
 varying float part, brake, distanceToDriver, signalSide;
-varying vec3 paint, world, normalWorld, local;
+varying vec3 paint, world, normalWorld, local, nextLamp;
+varying vec2 travel;
 void main() {
   vec3 p=position, n=normal;
   if(axle.z>.5) {
@@ -147,38 +156,58 @@ void main() {
   normalWorld=mat3(instanceMatrix)*n;
   signalSide=indicator;
   paint=instanceColor;part=role;brake=stopLight;distanceToDriver=distanceAlong;
+  // The lamp ahead on the vehicle's right (its -x side); the other three follow from it.
+  travel=normalize(instanceMatrix[2].xz);
+  vec2 right=vec2(-travel.y,travel.x);
+  nextLamp=instanceMatrix[3].xyz+vec3(0.,LAMP_HEIGHT,0.);
+  nextLamp.xz+=travel*street.x+right*(LAMP_LATERAL-street.y);
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
 }`;
 
 const fragment = `
 ${LIGHTING_GLSL}
-uniform samplerCube fleetEnv;
-uniform float envEnabled;
+${VEHICLE_GLSL}
 varying float part, brake, distanceToDriver, signalSide;
-varying vec3 paint, world, normalWorld, local;
+varying vec3 paint, world, normalWorld, local, nextLamp;
+varying vec2 travel;
+
+// The two pairs of street lamps the vehicle is between. A pair fades out before the vehicle has
+// passed the next one, so none ever switches on or off.
+vec3 streetLamps(VehicleSurface s, vec3 N, vec3 V) {
+  vec3 sum=vec3(0.);
+  vec2 left=vec2(travel.y,-travel.x)*2.*LAMP_LATERAL;
+  float ahead=dot(nextLamp.xz-(world.xz-travel*local.z),travel);
+  for(int pair=0;pair<2;pair++) {
+    float back=float(pair)*LAMP_SPACING;
+    float weight=1.-smoothstep(.6*LAMP_SPACING,LAMP_SPACING,abs(ahead-back));
+    if(weight<=0.) continue;
+    vec3 toLamp=nextLamp-world;
+    toLamp.xz-=travel*back;
+    sum+=lampLight(s,N,V,toLamp,weight);
+    toLamp.xz+=left;
+    sum+=lampLight(s,N,V,toLamp,weight);
+  }
+  return sum;
+}
+
 void main() {
   float range=1.-smoothstep(245.,320.,abs(distanceToDriver));
   if(range < fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))) discard;
-  if(uPass==PASS_SHADOW){gl_FragColor=vec4(1.);return;}
   vec3 N=normalize(normalWorld), V=normalize(cameraPosition-world);
-  vec3 R=reflect(-V,N);
-  float fresnel=pow(1.-max(0.,dot(N,V)),5.);
-  float op=1.-smoothstep(.016,.15,abs(R.y-.035));
-  vec3 sky=mix(uGroundAmbient*.35,uSkyAmbient*1.7,smoothstep(-.13,.25,R.y));
-  sky+=uSkyAmbient*op*.38;
   int k=int(part+.5);
-  float rough=k==1?.12:k==4?.3:k==0?.17:.88;
-  if(envEnabled>.5 && k<=4) {
-    vec3 rg=textureLod(fleetEnv,vec3(-R.x,R.y,R.z),rough*5.5).rgb;
-    sky=mix(sky, min(rg,vec3(1.6)), .7);
+  vec3 base=TRIM_ALBEDO, emission=vec3(0.);
+  float metallic=0., rough=TRIM_ROUGHNESS;
+  if(k==1) { base=vec3(.005,.006,.007); rough=.03; }
+  if(k==3) { base=vec3(.034,.034,.035)*(1.+.19*sin(73.*local.x)); rough=.8; }
+  if(k==4) { base=vec3(.42,.44,.46); metallic=1.; rough=.36; }
+  if(k==5) {
+    base=vec3(.25,.01,.01); rough=.15;
+    float ribs=.73+.27*smoothstep(.35,.64,fract(local.y*21.));
+    emission=(TAIL_LAMP*mix(.4,1.,uNight)+BRAKE_LAMP*brake)*ribs;
   }
-  // Metallic-flake paint: a darker base lets the clear coat's reflection carry the colour.
-  vec3 base=paint*.82;
-  if(k==1) base=vec3(.009,.015,.019);
-  if(k==2) base=vec3(.021,.023,.025);
-  if(k==3) base=vec3(.014,.015,.016)*(1.+.19*sin(73.*local.x));
-  if(k==4) base=vec3(.31,.34,.36);
-  if(k==8) base=vec3(.039,.036,.031);
+  if(k==6) { base=vec3(.5); rough=.1; emission=vec3(.72,.80,.9)*(.22+uNight*1.22); }
+  if(k==7) { base=vec3(.4,.14,.02); rough=.2; emission=vec3(.56,.19,.026)*(.1+.55*uNight); }
+  if(k==8) { base=vec3(.039,.036,.031); rough=.8; }
   if(k==9) {
     // Cargo box: white panels with a seam every 1.2 m, and the slats of the roll-up rear door.
     float door=step(.7,abs(normalize(normalWorld).y)<.5 && local.z<-3.86 ? 1. : 0.);
@@ -187,39 +216,93 @@ void main() {
     float seam=1.-smoothstep(width*.5,width,abs(fract(at)-.5));
     base=vec3(.56,.57,.56)*(1.-.45*seam*clamp(.3/width,0.,1.));
     base*=.86+.14*smoothstep(1.,1.9,local.y);
+    rough=.4;
   }
   if(k==10) base=vec3(.61,.65,.68);
-  vec3 color=shadeDiffuse(base,N,world,.93);
-  float coat=k==1?.21:k==4?.31:k==0?.11+.1*paint.g:.017;
-  color+=sky*(coat+fresnel*(k<=1?.9:.28))*(k==0?mix(vec3(1.),paint*1.6+.25,.35):vec3(1.));
-  if(k<=1 || k==4) color+=min(vec3(.46),uSunColor*pow(max(0.,dot(R,uSunDir)),mix(260.,14.,rough))*.55)*sunShadow(world);
-  // Local warm street light reads on roof, hood, sides and glass as a vehicle crosses each pool.
-  float pool=pow(.5+.5*sin(world.x*.078+world.z*.090),5.);
-  if(k<5) color+=(base*.31+sky*.27)*vec3(1.,.74,.46)*uNight*max(0.,N.y+.27)*pool;
-  if(k==5) {
-    float lens=.73+.27*smoothstep(.35,.64,fract(local.y*21.));
-    color=vec3(.53,.013,.007)*lens*(.42+2.1*uNight+4.*brake)+sky*.07;
-  }
-  if(k==6) color=vec3(.72,.80,.9)*(.22+uNight*1.22)+sky*.15;
-  if(k==7) color=vec3(.56,.19,.026)*(.25+.55*uNight);
+  if(signalSide*local.x>.46 && (k==5 || k==7)) emission=vec3(2.6,.62,.02);
 
-  if (signalSide*local.x>.46 && (k==5 || k==7)) color=vec3(2.6,.62,.02);
-  color*=mix(.61,1.,smoothstep(.06,.67,local.y));
+  // Factory paint with a little metallic flake, as most road cars have.
+  VehicleSurface painted=paintSurface(paint,.35,1.,.05,N);
+  VehicleSurface surface=plainSurface(base,metallic,rough,N);
+  if(k==1) surface.f0=vec3(.06);
+  if(k==2) surface.layer=TRIM_SHEEN;
+  if(k==0) surface=painted;
+
+  float shadow=dot(N,uSunDir)>0. ? sunShadow(world)*carSunShadow(world) : 1.;
+  vec3 color=environmentLight(surface,N,V,groundOcclusion(local.y),world,local.y)+sunLight(surface,N,V,shadow);
+  if(uNight>0.) color+=streetLamps(surface,N,V)*uNight*tunnelSkyVisibility(world);
+  color+=surface.diffuse*headlightDiffuse(N,world)+emission;
   gl_FragColor=finalColor(applyFog(color,world),.5);
 }`;
 
-export async function createFleet(probeTexture) {
+/**
+ * Sun shadows of the traffic on the road. The shadow atlas is only redrawn every 25 m the player
+ * travels, so a moving car's shadow in it would trail behind the car and jump. Each vehicle draws
+ * its own instead: a road-level quad whose points look for the body in the direction of the sun.
+ */
+const sunShadowVertex = `
+uniform vec3 uSunDir;
+attribute vec3 size;
+attribute vec2 cabin;
+varying vec3 toSun, extent;
+varying vec2 point, waist;
+varying vec3 world;
+void main() {
+  extent=size; waist=cabin;
+  toSun=transpose(mat3(instanceMatrix))*uSunDir;
+  toSun.y=max(toSun.y,.09);
+  // Stretch the footprint to where the roof's shadow ends.
+  vec2 reach=-toSun.xz/toSun.y*size.y;
+  point=position.xz*(size.xz+.4)+reach*step(vec2(0.),position.xz*reach);
+  world=(instanceMatrix*vec4(point.x,.03,point.y,1.)).xyz;
+  gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+}`;
+const sunShadowFragment = `
+${LIGHTING_GLSL}
+varying vec3 toSun, extent, world;
+varying vec2 point, waist;
+void main() {
+  float shade=0.;
+  for(int i=0;i<5;i++) {
+    float level=.2+.2*float(i);
+    float travelled=level*extent.y/toSun.y;
+    vec2 halfSize=extent.xz*mix(vec2(1.),waist,step(.7,level));
+    vec2 q=abs(point+toSun.xz*travelled)-halfSize;
+    float outside=length(max(q,0.))+min(max(q.x,q.y),0.);
+    float penumbra=.05+.03*travelled;
+    shade=max(shade,smoothstep(penumbra,-penumbra,outside));
+  }
+  // The share of the road's light that comes straight from the sun is what the shadow takes away.
+  // The blend multiplies gamma-encoded colour, hence the root.
+  vec3 weights=vec3(.2126,.7152,.0722);
+  float sun=dot(uSunColor,weights)*uSunDir.y*sunShadowTap(world,1.,cameraPosition);
+  float left=1.-shade*sun/(sun+dot(uSkyAmbient,weights));
+  gl_FragColor=vec4(0.,0.,0.,1.-pow(left,1./2.2));
+}`;
+
+/** Station, lateral position and direction of travel of any vehicle on the road. */
+function roadPosition(car, track) {
+  if (car.lateral !== undefined) return car;
+  const { s, lateral } = track.project(car.x, car.z);
+  return { s, lateral, dir: Math.cos(car.heading - track.lanePose(s, 0).heading) < 0 ? -1 : 1 };
+}
+
+/** `track` places cars that do not come from the traffic simulation (other players) on the road. */
+export async function createFleet(probe, track) {
   const group = new T.Group();
-  const environment = { value: probeTexture };
-  const enabled = { value: Number(Boolean(probeTexture)) };
+  const environment = createEnvironmentUniforms();
+  setEnvironment(environment, probe.texture, probe);
+  const lampDefines = {
+    LAMP_SPACING: STREET_LAMPS.spacing.toFixed(2),
+    LAMP_LATERAL: STREET_LAMPS.lateral.toFixed(2),
+    LAMP_HEIGHT: STREET_LAMPS.height.toFixed(2),
+  };
   const models = await Promise.all(
     MODELS.map(async (model) => {
       const geometry = model.create ? model.create() : await loadGeometry(model);
       const material = new T.ShaderMaterial({
-        uniforms: withShared({
-          fleetEnv: environment,
-          envEnabled: enabled,
-        }),
+        uniforms: withShared(environment),
+        defines: lampDefines,
         vertexShader: vertex,
         fragmentShader: fragment,
       });
@@ -229,12 +312,13 @@ export async function createFleet(probeTexture) {
           new T.InstancedBufferAttribute(new Float32Array(CAPACITY), 1).setUsage(T.DynamicDrawUsage),
         );
       }
+      geometry.setAttribute('street', new T.InstancedBufferAttribute(new Float32Array(CAPACITY * 2), 2).setUsage(T.DynamicDrawUsage));
+      geometry.computeBoundingBox();
       const mesh = new T.InstancedMesh(geometry, material, CAPACITY);
       mesh.name = 'Traffic ' + model.name;
       mesh.count = 0;
       mesh.frustumCulled = false;
       mesh.layers.enable(LAYER.MIRROR);
-      mesh.layers.enable(LAYER.SHADOW_CASTER);
       mesh.setColorAt(0, paintColors[0]);
       group.add(mesh);
       return mesh;
@@ -329,6 +413,34 @@ export async function createFleet(probeTexture) {
   const contacts = new T.InstancedMesh(shadowGeometry, shadowMaterial, 96);
   contacts.frustumCulled = false;
   group.add(contacts);
+
+  const sunShadowGeometry = new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+  const castSize = new T.InstancedBufferAttribute(new Float32Array(CAPACITY * 3), 3);
+  const castCabin = new T.InstancedBufferAttribute(new Float32Array(CAPACITY * 2), 2);
+  sunShadowGeometry.setAttribute('size', castSize);
+  sunShadowGeometry.setAttribute('cabin', castCabin);
+  const sunShadows = new T.InstancedMesh(
+    sunShadowGeometry,
+    new T.ShaderMaterial({
+      uniforms: withShared(),
+      vertexShader: sunShadowVertex,
+      fragmentShader: sunShadowFragment,
+      transparent: true,
+      depthWrite: false,
+      blending: T.CustomBlending,
+      blendSrc: T.ZeroFactor,
+      blendDst: T.OneMinusSrcAlphaFactor,
+      blendSrcAlpha: T.ZeroFactor,
+      blendDstAlpha: T.OneFactor,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    }),
+    CAPACITY,
+  );
+  sunShadows.frustumCulled = false;
+  // Under the contact shadows, lamps and glows.
+  sunShadows.renderOrder = -1;
+  group.add(sunShadows);
   const marker = document.createElement('canvas');
   marker.width = 192;
   marker.height = 36;
@@ -360,7 +472,10 @@ export async function createFleet(probeTexture) {
   function update(cars, camera = null) {
     for (const mesh of models) mesh.count = 0;
     contacts.count = 0;
+    sunShadows.count = 0;
     glows.count = 0;
+    // Moonlight is too faint for its shadows to show.
+    const sunny = sharedUniforms.uNight.value < 0.99;
     let markerCount = 0;
     for (const sprite of markers) sprite.visible = false;
     for (const car of cars) {
@@ -399,7 +514,15 @@ export async function createFleet(probeTexture) {
       const flash = car.merge && car.merge.time % 0.76 < 0.39;
       a.indicator.setX(i, flash ? Math.sign(car.lane - car.merge.lane) : 0);
       a.distanceAlong.setX(i, car.distance);
+      const { ahead, across } = streetLampFrame(roadPosition(car, track));
+      a.street.setXY(i, ahead, across);
       a.wheelAngle.setX(i, ((-(car.s || 0) * (car.dir || 1)) / wheelRadius) % (Math.PI * 2));
+      if (sunny && Math.abs(car.distance) < SUN_SHADOW_RANGE && sunShadows.count < CAPACITY) {
+        const shadow = sunShadows.count++;
+        castSize.setXYZ(shadow, halfX, mesh.geometry.boundingBox.max.y, halfZ);
+        castCabin.setXY(shadow, ...MODELS[index].cabin);
+        sunShadows.setMatrixAt(shadow, dummy.matrix);
+      }
       if (Math.abs(car.distance) < 90 && contacts.count < CAPACITY) {
         dummy.position.y += 0.025;
         // The contact shadow is drawn for a car and stretched to longer vehicles.
@@ -414,18 +537,21 @@ export async function createFleet(probeTexture) {
     glows.instanceMatrix.needsUpdate = true;
     braking.needsUpdate = true;
     contacts.instanceMatrix.needsUpdate = true;
+    sunShadows.instanceMatrix.needsUpdate = true;
+    castSize.needsUpdate = true;
+    castCabin.needsUpdate = true;
     for (const mesh of models) {
       mesh.instanceMatrix.needsUpdate = true;
       mesh.instanceColor.needsUpdate = true;
-      for (const key of ['stopLight', 'distanceAlong', 'wheelAngle', 'indicator'])
+      for (const key of ['stopLight', 'distanceAlong', 'wheelAngle', 'indicator', 'street'])
         mesh.geometry.attributes[key].needsUpdate = true;
     }
   }
   return {
     group,
     update,
-    setEnvMap(texture) {
-      environment.value = texture;
+    setEnvMap(texture, next) {
+      setEnvironment(environment, texture, next);
     },
   };
 }

@@ -33,10 +33,11 @@ varying vec2 vUv;
 ${BLOOM_ENCODING_GLSL}
 
 // Display-referred (already tone-mapped) values: the curve maps scene white ~1.5 to about 0.75.
-// Lamps are the brightest thing in a night frame but map far lower than a sunlit cloud.
-const float DAY_THRESHOLD = 0.6;
-const float NIGHT_THRESHOLD = 0.4;
-const float KNEE = 0.25;
+// Highlights fade into the bloom between these two levels. At night only the lamps themselves may
+// glow: they reach ~1, white paint right under one ~0.8.
+const vec2 DAY_GLOW_RANGE = vec2(0.35, 1.35);
+const vec2 NIGHT_GLOW_RANGE = vec2(0.78, 1.0);
+const float GLOW_SHARE = 0.6;
 // A small share of ALL light also blooms: the veiling glare of hazy air and a diffusion filter.
 // It softens edges against bright sky and lifts shadows next to highlights, which a pure
 // threshold bloom cannot do.
@@ -45,11 +46,8 @@ const float DIFFUSION = 0.015;
 vec3 brightTap(vec2 uv, out float weight, out float shaftSource) {
   vec3 linearColor = pow(texture(tColor, uv).rgb, vec3(2.2));
   float brightness = max(linearColor.r, max(linearColor.g, linearColor.b));
-  float threshold = mix(DAY_THRESHOLD, NIGHT_THRESHOLD, uNight);
-  // Soft knee so highlights fade into the bloom instead of popping in at the threshold.
-  float soft = clamp(brightness - threshold + KNEE, 0.0, 2.0 * KNEE);
-  soft = soft * soft / (4.0 * KNEE + 1e-5);
-  float contribution = max(soft, brightness - threshold) / max(brightness, 1e-5) + DIFFUSION;
+  vec2 range = mix(DAY_GLOW_RANGE, NIGHT_GLOW_RANGE, uNight);
+  float contribution = GLOW_SHARE * smoothstep(range.x, range.y, brightness) + DIFFUSION;
   float luminance = dot(linearColor, vec3(0.2126, 0.7152, 0.0722));
   // Karis weighting stops single bright pixels (sun glints) from flickering as large blobs.
   weight = 1.0 / (1.0 + luminance);
