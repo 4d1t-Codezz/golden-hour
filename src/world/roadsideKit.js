@@ -103,7 +103,7 @@ void lampGlass(bool bowl, vec3 n, vec3 view, float pixel, out vec3 color, out ve
     vec2 toLens = (fract(vLocal.xz / 0.07) - 0.5) * 0.07;
     float lens = mix(1.0 - smoothstep(0.017, 0.022, length(toLens)), 0.23, smoothstep(0.012, 0.035, pixel));
     color = mix(vec3(0.05), vec3(0.3), lens);
-    light *= (0.02 + 4.2 * lens) * min(1.6 * (lanternBeam(down) + 0.6 * max(down, 0.0)) / (max(down, 0.0) + 0.08), 5.0);
+    light *= (0.02 + 4.2 * lens) * min(1.6 * (lanternBeam(down) + 1.2 * max(down, 0.0)) / (max(down, 0.0) + 0.08), 5.0);
   }
   light += sheen;
 }

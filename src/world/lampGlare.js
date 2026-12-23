@@ -32,7 +32,7 @@ void main() {
   float down = -toEye.y / away;
   // Lanterns point at the road: none of their light goes up, and hardly any far along it. Drop glass
   // also shines to the sides.
-  float stray = mix(0.6 * max(down, 0.0), 0.28 * smoothstep(-0.12, 0.06, down), bowl);
+  float stray = mix(1.2 * max(down, 0.0), 0.28 * smoothstep(-0.12, 0.06, down), bowl);
   float candela = ${CANDELA.toFixed(1)} * (lanternBeam(down) + stray);
   float reached = exp(-uFogDensity * away);
   vGlare.x = candela * ${(LENS_GLARE * CLEAN_LENS * RADIANCE_PER_NIT).toExponential(3)} * reached;
