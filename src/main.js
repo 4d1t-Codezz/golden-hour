@@ -599,6 +599,8 @@ async function main() {
     if (mode === 'driving') {
       camera.clearViewOffset();
       input.reset();
+      // The B that closed the menu must not rejoin and repair as well.
+      input.takePressed();
       chase.snap();
     }
     else {
