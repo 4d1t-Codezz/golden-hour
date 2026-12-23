@@ -11,6 +11,9 @@ import {
   windNoise,
   rainNoise,
   tyreSqueal,
+  jointHits,
+  jointThump,
+  generateJointSound,
   tunnelMix,
   generateImpulseResponse,
   perspectiveMix,
@@ -60,6 +63,13 @@ function createGravelBuffer(context) {
     const decay = 40 + next() * 200;
     for (let i = 0; i < 400; i++) data[at + i] += (next() * 2 - 1) * amplitude * Math.exp(-i / decay);
   }
+  return buffer;
+}
+
+function createJointBuffer(context) {
+  const data = generateJointSound(context.sampleRate);
+  const buffer = context.createBuffer(1, data.length, context.sampleRate);
+  buffer.copyToChannel(data, 0);
   return buffer;
 }
 
@@ -220,6 +230,7 @@ function buildGraph(context, engineNode) {
     scrapeHigh,
     effectsBus,
     noise,
+    jointSound: createJointBuffer(context),
   };
 }
 
@@ -254,6 +265,7 @@ export function createCarAudio() {
   let reverbIdle = 0;
   let reverbConnected = false;
   let clock = 0;
+  let along = NaN;
 
   const set = (param, value, tau) => param.setTargetAtTime(value, context.currentTime, tau);
 
@@ -380,6 +392,16 @@ export function createCarAudio() {
     crunch.stop(now + 0.9);
   }
 
+  /** One axle crossing a pour joint, `delay` seconds from now. */
+  function playJoint(delay, level) {
+    const source = context.createBufferSource();
+    source.buffer = nodes.jointSound;
+    const gain = context.createGain();
+    gain.gain.value = level;
+    source.connect(gain).connect(nodes.effectsBus);
+    source.start(context.currentTime + delay);
+  }
+
   let boosting = false;
   let boostHiss = null;
 
@@ -493,6 +515,12 @@ export function createCarAudio() {
     set(nodes.gravelGain.gain, rolling.gravel * 0.5 * perspective.road, MEDIUM);
     set(nodes.gravelClickGain.gain, rolling.gravel > 0 ? 1.4 : 0, MEDIUM);
     set(nodes.gravelClicks.playbackRate, 0.5 + speed / 25, MEDIUM);
+
+    if (surface === 'asphalt') {
+      const level = jointThump(speed) * perspective.road;
+      for (const delay of jointHits(along, state.along, dt, state.wheelbase)) playJoint(delay, level);
+    }
+    along = state.along;
 
     const wind = windNoise(speed);
     // Slow gusts so a steady cruise does not sound like a fan.

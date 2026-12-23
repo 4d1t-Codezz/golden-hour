@@ -698,7 +698,7 @@ async function main() {
       impactSpeed = Math.max(impactSpeed, impact.speed);
       scrapeSpeed = Math.max(scrapeSpeed, impact.slideSpeed ?? 0);
     }
-    input.rumble(impactSpeed, scrapeSpeed);
+    input.rumble(impactSpeed, scrapeSpeed, Math.max(...car.wheelSlip));
     const pass = traffic.lastPass;
     if (pass && pass !== previousPass) {
       audio.passBy(pass.side, pass.kind, pass.model);
@@ -727,9 +727,11 @@ async function main() {
       reverse: car.gear === -1 ? 1 : 0,
       headlights: Math.max(DRL_LEVEL, tunnelFactor, sharedUniforms.uNight.value),
     });
+    const along = track.project(car.x, car.z).s;
     audio.update(
       audioState.update(car, controls, {
         grip,
+        along,
         tunnel: tunnelFactor,
         rain: sharedUniforms.uRain.value,
         impact: Math.min(1, impactSpeed / IMPACT_FULL_SPEED),
@@ -738,7 +740,7 @@ async function main() {
       }),
       dt,
     );
-    updateDrivingUi(dt, track.project(car.x, car.z).s);
+    updateDrivingUi(dt, along);
   }
 
   function frame(now) {

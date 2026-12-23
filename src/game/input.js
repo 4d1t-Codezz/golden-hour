@@ -127,15 +127,25 @@ const RUMBLE_IMPACT_MIN = 1;
 const RUMBLE_IMPACT_FULL = 14;
 const RUMBLE_SCRAPE_MIN = 1.5;
 const RUMBLE_SCRAPE_FULL = 20;
+// vehicle.js reports about 0.3 for a tyre at its grip limit and 0.35 for one held by the ABS.
+const RUMBLE_SLIP_MIN = 0.3;
+const RUMBLE_SLIP_MAX = 0.45;
 
-/** Pad vibration for one step's worst impact and scrape speeds (m/s), or null for none. */
-export function rumbleFor(impactSpeed, scrapeSpeed) {
+/**
+ * Pad vibration for one step's worst impact and scrape speeds (m/s) and worst tyre slip (0..1),
+ * or null for none. Sliding tyres buzz faintly: the limit is felt before it is overrun.
+ */
+export function rumbleFor(impactSpeed, scrapeSpeed, tyreSlip = 0) {
   if (impactSpeed > RUMBLE_IMPACT_MIN) {
     const strength = clamp(impactSpeed / RUMBLE_IMPACT_FULL, 0.2, 1);
     return { strong: strength, weak: strength, duration: 160 + 220 * strength };
   }
   if (scrapeSpeed > RUMBLE_SCRAPE_MIN) {
     return { strong: 0, weak: clamp(scrapeSpeed / RUMBLE_SCRAPE_FULL, 0.15, 0.7), duration: 90 };
+  }
+  if (tyreSlip > RUMBLE_SLIP_MIN) {
+    const slide = (tyreSlip - RUMBLE_SLIP_MIN) / (1 - RUMBLE_SLIP_MIN);
+    return { strong: 0, weak: Math.min(RUMBLE_SLIP_MAX, 0.08 + 0.6 * slide), duration: 90 };
   }
   return null;
 }
@@ -217,9 +227,9 @@ export function createInput(target = window) {
       pollGamepad();
       return pressed.splice(0, pressed.length);
     },
-    /** Vibrates the active pad for an impact or scrape; pads without rumble ignore it. */
-    rumble(impactSpeed, scrapeSpeed) {
-      const effect = rumbleFor(impactSpeed, scrapeSpeed);
+    /** Vibrates the active pad for an impact, a scrape or sliding tyres; pads without rumble ignore it. */
+    rumble(impactSpeed, scrapeSpeed, tyreSlip) {
+      const effect = rumbleFor(impactSpeed, scrapeSpeed, tyreSlip);
       const actuator = effect && firstGamepad()?.vibrationActuator;
       actuator?.playEffect?.('dual-rumble', {
         duration: effect.duration,

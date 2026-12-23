@@ -213,6 +213,8 @@ export function createVehicle(x, z, heading, spec = DEFAULT_SPEC) {
     modifiers: defaultModifiers(),
     assists: { traction: true, stability: true },
     stabilityActive: false,
+    // True while traction control is holding back more torque than the driven tyres can use.
+    tractionActive: false,
     impactCount: 0,
     impactSpeed: 0,
     // Engine revs being raised to match a lower gear (0/1), for the sound.
@@ -582,6 +584,7 @@ function substep(car, pedals, mods, grip, env, h) {
   let forceY = 0;
   let moment = 0;
   let maxSpin = 0;
+  car.tractionActive = false;
   for (let i = 0; i < 4; i++) {
     const wheel = spec.wheels[i];
     const tyre = wheel.front ? tyres.front : tyres.rear;
@@ -631,6 +634,7 @@ function substep(car, pedals, mods, grip, env, h) {
         // It works on measured wheel slip, so it stays below the very peak.
         const spare = Math.sqrt(Math.max(0, capacity * capacity - lateralPure * lateralPure)) * spec.tractionEfficiency;
         const allowed = Math.max(spare, capacity * 0.25);
+        if (Math.abs(driving) > allowed) car.tractionActive = true;
         driving = clamp(driving, -allowed, allowed);
       }
       const demand = driving - braking;

@@ -5,6 +5,9 @@ import {
   rollingNoise,
   windNoise,
   tyreSqueal,
+  jointHits,
+  jointThump,
+  generateJointSound,
   tunnelMix,
   generateImpulseResponse,
 } from '../src/audio/mixModel.js';
@@ -46,6 +49,52 @@ test('tyres squeal only once they slide, and only properly on tarmac', () => {
   assert.ok(tyreSqueal(0.8, 30, 'grass').gain < sliding.gain * 0.3);
   assert.equal(tyreSqueal(0.8, 0, 'asphalt').gain, 0, 'a parked car cannot squeal');
   assert.ok(tyreSqueal(0.9, 30, 'asphalt').frequency > tyreSqueal(0.3, 30, 'asphalt').frequency);
+});
+
+test('a tyre hums as it reaches its limit, well short of a full squeal', () => {
+  const nearing = tyreSqueal(0.15, 30, 'asphalt').gain;
+  const limit = tyreSqueal(0.3, 30, 'asphalt').gain;
+  assert.ok(nearing > 0.05 && nearing < limit);
+  assert.ok(limit > 0.2 && limit < tyreSqueal(0.8, 30, 'asphalt').gain * 0.5);
+});
+
+test('each axle beats once on every pour joint, the rear a wheelbase behind the front', () => {
+  const speed = 30;
+  const dt = 1 / 60;
+  const wheelbase = 2.6;
+  const beats = [];
+  for (let i = 0; i < 600; i++) {
+    for (const delay of jointHits(i * dt * speed, (i + 1) * dt * speed, dt, wheelbase)) beats.push(i * dt + delay);
+  }
+  beats.sort((a, b) => a - b);
+  // 300 m of road has 49 joints for each axle.
+  assert.ok(Math.abs(beats.length - 98) <= 1, `${beats.length} beats`);
+  const gaps = beats.slice(1).map((beat, i) => beat - beats[i]);
+  const [axles, rest] = [wheelbase / speed, (6.1 - wheelbase) / speed];
+  for (const gap of gaps) assert.ok(Math.min(Math.abs(gap - axles), Math.abs(gap - rest)) < 1e-6, `gap ${gap}`);
+});
+
+test('no joint beats while parked, after a reset or on a road without them', () => {
+  assert.deepEqual(jointHits(100, 100, 1 / 60, 2.6), []);
+  assert.deepEqual(jointHits(100, 9000, 1 / 60, 2.6), []);
+  assert.deepEqual(jointHits(NaN, 100, 1 / 60, 2.6), []);
+  assert.deepEqual(jointHits(undefined, undefined, 1 / 60, 2.6), []);
+});
+
+test('the joint beat is a short thump that grows with speed', () => {
+  const sound = generateJointSound(48000);
+  assert.ok(sound.every((x) => Math.abs(x) <= 1));
+  assert.ok(Math.abs(sound[0]) < 0.05 && Math.abs(sound.at(-1)) < 0.02, 'starts and ends without a click');
+  assert.ok(jointThump(55) > jointThump(15) * 2);
+  assert.equal(jointThump(0), 0);
+});
+
+test('traction control lets the driven tyres be heard on a hard launch', () => {
+  const tracker = createAudioStateTracker();
+  const car = { wheelSlip: [0, 0, 0, 0], speed: 10, tractionActive: true };
+  const launch = tracker.update(car, { throttle: 1 }, { grip: 1 });
+  assert.ok(tyreSqueal(launch.wheelSlip, 10, 'asphalt').gain > 0.05);
+  assert.equal(tracker.update({ ...car, tractionActive: false }, { throttle: 1 }, { grip: 1 }).wheelSlip, 0);
 });
 
 test('tunnel mix adds wet reverb and keeps the dry path', () => {
