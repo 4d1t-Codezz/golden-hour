@@ -12,7 +12,7 @@ const icon = (name) => el('span', { class: 'ui-music-icon', 'aria-hidden': 'true
 
 const SAFE_COVER = /^(https:|blob:|data:image\/)/;
 const CORNER = 26;
-const TINT_SIZE = 24;
+const TINT_SIZE = 32;
 
 /** What to say, and what the button does, while there is no song to show. */
 function explain({ status, source }) {
@@ -36,9 +36,9 @@ function explain({ status, source }) {
 function paintTint(canvas, cover) {
   const context = canvas.getContext('2d');
   const middle = TINT_SIZE / 2;
-  const glow = context.createRadialGradient(middle, middle, middle * 0.25, middle, middle, middle);
-  glow.addColorStop(0, '#000');
-  glow.addColorStop(1, 'transparent');
+  const glow = context.createRadialGradient(middle, middle, 0, middle, middle, middle);
+  // Eased, or the end of the glow shows as an edge.
+  for (const [at, alpha] of [[0, 1], [0.35, 0.72], [0.65, 0.24], [0.85, 0.05], [1, 0]]) glow.addColorStop(at, `rgba(0, 0, 0, ${alpha})`);
   context.globalCompositeOperation = 'copy';
   context.filter = 'saturate(1.7) blur(2px)';
   context.drawImage(cover, 0, 0, TINT_SIZE, TINT_SIZE);
@@ -192,5 +192,6 @@ export function createMusicCard({ player, onSource, onToast }) {
     get glass() {
       return rect;
     },
+    close: () => setOpen(false),
   };
 }
