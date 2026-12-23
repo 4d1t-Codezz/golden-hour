@@ -19,6 +19,7 @@ const float SCREEN_HEIGHT = 1100.0;
 // Where the part stands among the street lamps: metres along the freeway (negative for the bridges
 // that cross it), which way it points along it (1, -1, or 0 if across), and metres right of the
 // centre line, counted as if no ramp pushed the lamps outward.
+// Station, or for anything not beside the road -1 minus its station; which way it faces; lateral.
 attribute vec3 station;
 // Radius of a pipe in the part's own units.
 attribute float thickness;
@@ -89,10 +90,11 @@ void main() {
   float pixel = length(fwidth(vWorld));
   vec3 color = vTint, extra = vec3(0.0);
   float occlusion = 0.9;
+  vec3 lampColor = streetLampColor(vStation < 0.0 ? -1.0 - vStation : vStation);
 
   if (finish == ${FINISH.REFLECTOR} || finish == ${FINISH.LENS}) {
     vec3 local = (uCarMatrixInv * vec4(vWorld, 1.0)).xyz;
-    extra = finish == ${FINISH.LENS} ? vTint * (0.1 + 5.0 * uNight) : vTint * (0.1 + 3.4 * uNight * headlightBeam(local));
+    extra = finish == ${FINISH.LENS} ? lampColor * (0.1 + 5.0 * uNight) : vTint * (0.1 + 3.4 * uNight * headlightBeam(local));
     color *= 0.6;
   } else if (finish == ${FINISH.STEEL} || finish == ${FINISH.PIPE}) {
     float spangle = texture2D(uRoadWear, face / vec2(1.3, 1.9)).b - 0.5;
@@ -145,7 +147,7 @@ void main() {
   vec3 lit = shadeDiffuse(color, n, vWorld, occlusion) + extra;
   if (finish != ${FINISH.LENS}) {
     // Bridges hang above the lamps' beams; what reaches them comes off the road and their own lights.
-    lit += color * (vStation < 0.0 ? STREET_LAMP_COLOR * 0.16 * uNight : streetLight(vRoad, normalize(vRoadNormal), 0.0));
+    lit += color * (vStation < 0.0 ? lampColor * 0.16 * uNight : streetLight(vRoad, normalize(vRoadNormal), 0.0));
   }
   // Behind a pipe is either the sky or something darker; far away it must be lost against the sky.
   vec3 behind = hazeColor(-view) * mix(1.0, 0.5, smoothstep(0.08, 0.4, vCover));
@@ -154,9 +156,9 @@ void main() {
 
 /**
  * Collects standard roadside parts (roadsideParts.js) and draws each kind with instancing, one draw
- * call per part and neighbourhood.
+ * call per part and neighbourhood. `stationAt` finds the station of a place, for the lamps' colour.
  */
-export function createRoadsideKit() {
+export function createRoadsideKit(stationAt = () => 0) {
   const cells = new Map();
   const matrix = new THREE.Matrix4();
   const quaternion = new THREE.Quaternion();
@@ -164,11 +166,12 @@ export function createRoadsideKit() {
   const position = new THREE.Vector3();
   const size = new THREE.Vector3();
 
-  function push(part, station, color) {
+  function push(part, [station, facing, lateral], color) {
+    const along = station < 0 ? -1 - stationAt(position.x, position.z) : station;
     const cell = PARTS[part].reach ? CELL : WIDE_CELL;
     const key = [part, Math.floor(position.x / cell), Math.floor(position.z / cell)].join('/');
     if (!cells.has(key)) cells.set(key, { part, items: [] });
-    cells.get(key).items.push({ matrix: matrix.compose(position, quaternion, size).clone(), station, color: new THREE.Color(color) });
+    cells.get(key).items.push({ matrix: matrix.compose(position, quaternion, size).clone(), station: [along, facing, lateral], color: new THREE.Color(color) });
   }
 
   /** Stands `part` at a pose from the track, turned by `yaw` and stretched by `scale`. */

@@ -180,12 +180,12 @@ vec3 sunLight(VehicleSurface s, vec3 n, vec3 v, float shadow) {
   return directLight(s, n, v, uSunDir, SUN_MIN_ALPHA) * uSunColor * shadow;
 }
 
-// One street lamp: warm light whose highlight slides along the panels as the car passes under it.
-vec3 lampLight(VehicleSurface s, vec3 n, vec3 v, vec3 toLamp, float weight) {
+// One street lamp: light whose highlight slides along the panels as the car passes under it.
+vec3 lampLight(VehicleSurface s, vec3 n, vec3 v, vec3 toLamp, vec3 lampColor, float weight) {
   vec3 l;
   float irradiance = streetLampIrradiance(toLamp, l) * weight;
   if (irradiance <= 1e-3) return vec3(0.0);
-  return directLight(s, n, v, l, LAMP_MIN_ALPHA) * STREET_LAMP_COLOR * irradiance;
+  return directLight(s, n, v, l, LAMP_MIN_ALPHA) * lampColor * irradiance;
 }
 
 vec3 environmentLight(VehicleSurface s, vec3 n, vec3 v, float occlusion, vec3 worldPos, float height) {
