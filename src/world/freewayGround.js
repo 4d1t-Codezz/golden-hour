@@ -101,7 +101,7 @@ export function createFreewayGround(track) {
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
     const mesh = new THREE.Mesh(geometry, material);
-    mesh.layers.enable(LAYER.MIRROR);
+    // Not in the wet road's mirror: nothing below the road's own level can show there.
     mesh.layers.enable(LAYER.PROBE);
     group.add(mesh);
   }

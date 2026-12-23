@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
+import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 import { EXIT_LENGTH, HOUSTON_EXITS, exitWidthAt } from './houstonExits.js';
 import { PAVEMENT_GLSL, isConcreteAt, pavementUniforms } from './pavement.js';
@@ -141,9 +141,8 @@ export function createSideRoads(track) {
       geometry.setAttribute(name, new THREE.Float32BufferAttribute(data[name], size));
     }
     geometry.setIndex(indices);
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.layers.enable(LAYER.MIRROR);
-    group.add(mesh);
+    // Not in the wet road's mirror: nothing below the road's own level can show there.
+    group.add(new THREE.Mesh(geometry, material));
   }
   return group;
 }
