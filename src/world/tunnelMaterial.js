@@ -4,7 +4,7 @@ import { DETAIL_RANGE, SURFACE, SURFACE_METRES } from './facadeSurfaces.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 import { PATTERN_GLSL } from './patternGlsl.js';
 import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
-import { BAY, BEAM, BORE, LAMP_GLASS, LAMP_LATERAL, NICHE, ONCOMING_BORE, TILE_TOP, lampHeight } from './tunnelProfile.js';
+import { BAY, BORE, LAMP_GLASS, LAMP_LATERAL, NICHE, ONCOMING_BORE, TILE_TOP, lampHeight } from './tunnelProfile.js';
 
 /**
  * What the parts of a freeway tunnel are made of: colour, how strongly it mirrors, the photo it is
@@ -212,7 +212,7 @@ void tile(inout Surface s, vec2 at, vec2 w) {
   // Spray from the road dries on the foot.
   soot += 0.4 * (1.0 - smoothstep(1.0, 1.7, height)) * (0.5 + 0.5 * cloud);
   s.soot = clamp(soot, 0.0, 0.92);
-  float seep = 0.85 * drips(at.x, ${float(TILE_TOP)} - height, seed);
+  float seep = 0.6 * drips(at.x, ${float(TILE_TOP)} - height, seed);
   s.albedo = mix(s.albedo, SEEPAGE, seep);
   s.gloss *= 1.0 - seep;
 }

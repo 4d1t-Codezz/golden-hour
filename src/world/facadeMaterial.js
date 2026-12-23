@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
 import { PATTERN_GLSL } from './patternGlsl.js';
-import { SIGN_ALBEDO } from './citySigns.js';
+import { SIGN_ALBEDO, SIGN_LIGHT_GLSL } from './citySigns.js';
 import { DETAIL_RANGE, SURFACE_METRES } from './facadeSurfaces.js';
 import { CELL_RANGE } from './facadeGeometry.js';
 import { MIRRORED_CLOUD_LOD } from './sky.js';
@@ -90,6 +90,7 @@ const vec3 COOL = vec3(0.74, 0.88, 1.0);
 const vec3 NEUTRAL = vec3(1.0, 0.86, 0.66);
 const vec3 AMBER = vec3(1.0, 0.62, 0.3);
 
+${SIGN_LIGHT_GLSL}
 vec3 lampColor(float warmth) {
   return warmth < 0.5 ? mix(COOL, NEUTRAL, warmth * 2.0) : mix(NEUTRAL, AMBER, warmth * 2.0 - 1.0);
 }
@@ -532,7 +533,7 @@ void main() {
     // Lit from inside at night; the wall shows between loose letters. Cells are texture coordinates.
     vec4 ink = texture2D(uSigns, vCell, texelBias());
     vec3 face = mix(rWall.rgb, ink.rgb * ${SIGN_ALBEDO}, ink.a);
-    color = shadeDiffuse(face, n, vWorld, 0.95) + ink.rgb * ink.a * uNight * rWear.w;
+    color = shadeDiffuse(face, n, vWorld, 0.95) + signLight(vCell, ink) * uNight * rWear.w;
   } else {
     float polish = rFrame.a;
     if (finish == ${FINISH.LOUVRE}) {
