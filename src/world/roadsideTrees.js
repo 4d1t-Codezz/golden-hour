@@ -121,7 +121,7 @@ void main() {
   color += albedo * streetLight(vec3(vRoad.x, vWorld.y, vRoad.y), toRoad, 0.0) * mix(0.3, 0.9, vPicture.y);
   // Light off the pavement and the haze above it is all that reaches a crown higher than the lamps.
   float fromRoad = vRoad.x / 24.0;
-  color += albedo * STREET_LAMP_COLOR * uNight * 0.3 * (1.0 - 0.5 * lean.y) / (1.0 + fromRoad * fromRoad);
+  color += albedo * streetLampColor(vRoad.y) * uNight * 0.3 * (1.0 - 0.5 * lean.y) / (1.0 + fromRoad * fromRoad);
   color *= mix(1.0, 0.75, uWetness);
   gl_FragColor = finalColor(applyFog(color, vWorld), TAG_WORLD);
 }`;
