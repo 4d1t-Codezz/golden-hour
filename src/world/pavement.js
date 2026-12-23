@@ -1,0 +1,187 @@
+import * as THREE from 'three';
+import { surfaceTexture } from './surfaceTexture.js';
+
+/**
+ * The surface of every freeway road: aged concrete slabs or asphalt, worn by traffic. Shared by the
+ * main carriageway (road.js) and the ramps and side roads (sideRoads.js), so they meet as one road.
+ * All variation comes from mipmapped textures (scripts/bake-ground.py), which fade to their average
+ * in the distance by themselves.
+ */
+
+/** Stations (metres) paved in concrete; the rest of the loop has an asphalt overlay. */
+export const CONCRETE_STRETCHES = Object.freeze(
+  [[0, 320], [3260, 9420], [11740, 17680], [23480, 27860], [29440, Infinity]].map(Object.freeze),
+);
+
+export function isConcreteAt(s) {
+  return CONCRETE_STRETCHES.some(([start, end]) => s >= start && s < end);
+}
+
+/** A mipmapped texture of measurements rather than colours. */
+export function dataTexture(file) {
+  const texture = surfaceTexture(file);
+  texture.colorSpace = THREE.NoColorSpace;
+  // The road is always seen at a grazing angle, where a low setting blurs it a few metres ahead.
+  texture.anisotropy = 8;
+  return texture;
+}
+
+export function pavementUniforms() {
+  return {
+    uAsphaltDetail: { value: dataTexture('road-asphalt.jpg') },
+    uConcreteDetail: { value: dataTexture('road-concrete.jpg') },
+    uRoadWear: { value: dataTexture('road-wear.jpg') },
+  };
+}
+
+/** Needs GROUND_NOISE_GLSL for hash21. Lengths are metres; `road` is (across, along). */
+export const PAVEMENT_GLSL = /* glsl */ `
+uniform sampler2D uAsphaltDetail, uConcreteDetail, uRoadWear;
+
+const float LANE_WIDTH = 3.7;
+// Sawn joints between concrete slabs, 15 feet apart.
+const float SLAB_LENGTH = 4.57;
+
+struct Pavement {
+  vec3 albedo;
+  // Slope of the texture along world x and z.
+  vec2 slope;
+  float roughness;
+  // Height of the stones, centred on zero: paint wears off the high ones first.
+  float stone;
+  // Where tyres run, 0..1. These tracks are polished and slightly sunken, so they also hold water.
+  float tracks;
+  // Joints and sealed cracks, 0..1.
+  float joints;
+  // Soft uneven tone, centred on zero.
+  float cloud;
+};
+
+// Share of a pixel covered by the stripe |x - centre| < halfWidth: distant lines thin out smoothly
+// instead of breaking into dashes of aliasing.
+float stripe(float x, float centre, float halfWidth, float footprint) {
+  float pixel = max(footprint, 1e-4), d = x - centre;
+  return (clamp(d + halfWidth, -0.5 * pixel, 0.5 * pixel) - clamp(d - halfWidth, -0.5 * pixel, 0.5 * pixel)) / pixel;
+}
+
+float gaussian(float x) { return exp(-x * x); }
+
+// One lane is centred on across = 0 and the others lie LANE_WIDTH apart. traffic fades the wear to
+// nothing on shoulders; deck is 1 on bridge decks.
+Pavement layPavement(vec2 world, vec2 road, vec2 pixel, bool concrete, float traffic, float deck) {
+  Pavement p;
+  float across = road.x, along = road.y;
+  float lane = floor(across / LANE_WIDTH + 0.5);
+  float fromLane = across - lane * LANE_WIDTH;
+  float footprint = max(pixel.x, pixel.y);
+
+  // The second lookup is larger and turned, so the photo's repeat never lines up.
+  const float FINE = 0.47;
+  const mat2 COARSE = mat2(0.118, 0.071, -0.071, 0.118);
+  vec2 dx = dFdx(world), dy = dFdy(world);
+  vec3 fine, coarse;
+  if (concrete) {
+    fine = textureGrad(uConcreteDetail, world * FINE, dx * FINE, dy * FINE).rgb;
+    coarse = textureGrad(uConcreteDetail, COARSE * world, COARSE * dx, COARSE * dy).rgb;
+  } else {
+    fine = textureGrad(uAsphaltDetail, world * FINE, dx * FINE, dy * FINE).rgb;
+    coarse = textureGrad(uAsphaltDetail, COARSE * world, COARSE * dx, COARSE * dy).rgb;
+  }
+  p.stone = (fine.r - 0.5) + 0.55 * (coarse.r - 0.5);
+  // The photo's y axis points along +z.
+  p.slope = (fine.gb * 2.0 - 1.0) * 0.8 + (coarse.gb * 2.0 - 1.0) * 0.3;
+
+  float streak = texture2D(uRoadWear, vec2(across / 9.7, along / 210.0)).g - 0.5;
+  float fineStreak = texture2D(uRoadWear, vec2(across / 2.7 + 0.37, along / 67.0)).g - 0.5;
+  p.cloud = texture2D(uRoadWear, road / vec2(23.0, 41.0)).b - 0.5;
+
+  // Tyres polish two tracks; oil and exhaust darken the strip between them.
+  p.tracks = gaussian((abs(fromLane) - 0.86) / 0.34) * traffic;
+  float oil = gaussian(fromLane / 0.36) * traffic * (0.85 + 1.4 * streak);
+  float tone = 1.0 + 0.42 * streak + 0.34 * fineStreak + 0.16 * p.cloud;
+
+  float boundary = abs(abs(fromLane) - LANE_WIDTH * 0.5);
+  float slab = floor(along / SLAB_LENGTH);
+  float toSlabJoint = (abs(fract(along / SLAB_LENGTH) - 0.5) - 0.5) * SLAB_LENGTH;
+  // Single slabs shrink below a pixel in the distance; their average has no pattern.
+  float slabFade = 1.0 - smoothstep(1.2, 4.0, pixel.y);
+  p.joints = 0.0;
+
+  if (concrete) {
+    float slabTone = hash21(vec2(lane, slab)) - 0.5;
+    float replaced = step(0.955, hash21(vec2(lane + 40.0, slab)));
+    tone *= 1.0 + 0.07 * (hash21(vec2(lane, 7.0)) - 0.5) + slabFade * (0.13 * slabTone + 0.42 * replaced * (hash21(vec2(slab, lane)) - 0.62));
+    // Dirt gathers along the joints, so they still show when the cut itself is thinner than a pixel.
+    float cut = max(stripe(toSlabJoint, 0.0, 0.007, pixel.y), stripe(boundary, 0.0, 0.008, pixel.x));
+    float grime = max(gaussian(toSlabJoint / 0.16) * slabFade, gaussian(boundary / 0.09) * (1.0 - smoothstep(0.06, 0.3, pixel.x)));
+    p.joints = min(1.0, cut + 0.24 * grime);
+    p.albedo = vec3(0.234, 0.229, 0.217) * tone * (1.0 + 0.85 * p.stone) * (1.0 + 0.04 * p.tracks - 0.48 * oil) * (1.0 - 0.72 * p.joints);
+    p.roughness = 0.88 - 0.1 * p.tracks;
+    // Grooves cut along the lanes to drain them. The pattern leaves before it could shimmer.
+    const float GROOVE = 0.0191;
+    float grooveFade = 1.0 - smoothstep(0.2, 0.5, pixel.x / GROOVE);
+    float groove = cos(6.2831853 * across / GROOVE) * grooveFade;
+    p.albedo *= 1.0 - 0.13 * max(groove, 0.0) - 0.04 * (1.0 - grooveFade);
+  } else {
+    // Each lane was paved in one pull, a few hundred metres at a time.
+    float pull = hash21(vec2(lane, floor(along / 340.0 + 0.37 * lane))) - 0.5;
+    float seam = stripe(boundary, 0.0, 0.014, pixel.x) * smoothstep(-0.1, 0.15, streak + p.cloud);
+    float tar = texture2D(uRoadWear, road / vec2(18.5, 37.0)).r * step(0.62, hash21(vec2(floor(along / 37.0), 3.0)));
+    // Milled and refilled rectangles of newer, blacker asphalt, sealed round the edge.
+    float cell = floor(along / 46.0);
+    float hasPatch = step(0.86, hash21(vec2(lane + 11.0, cell)));
+    float start = 4.0 + 22.0 * hash21(vec2(cell, lane + 3.0));
+    float size = 3.0 + 13.0 * hash21(vec2(cell, lane + 5.0));
+    float local = along - cell * 46.0;
+    vec2 inside = vec2(1.72 - abs(fromLane), size * 0.5 - abs(local - start - size * 0.5));
+    float edge = min(inside.x, inside.y);
+    float repaired = hasPatch * smoothstep(-0.5, 0.5, edge / max(footprint, 0.01)) * traffic;
+    float sealed = hasPatch * traffic * stripe(edge, 0.0, 0.03, footprint);
+    p.joints = min(1.0, max(max(0.7 * seam, tar), sealed));
+    tone *= 1.0 + 0.24 * pull;
+    p.albedo = vec3(0.118, 0.1165, 0.113) * tone * (1.0 + 1.5 * p.stone) * (1.0 - 0.1 * p.tracks - 0.3 * oil);
+    p.albedo = mix(p.albedo, vec3(0.06, 0.06, 0.062) * (1.0 + 1.1 * p.stone), repaired * 0.75);
+    p.albedo = mix(p.albedo, vec3(0.022), 0.8 * p.joints);
+    p.roughness = 0.86 - 0.1 * p.tracks - 0.3 * tar;
+  }
+
+  // Tyre marks: a pair of black streaks where somebody braked hard.
+  float markCell = floor(along / 170.0);
+  float braked = step(0.72, hash21(vec2(lane + 21.0, markCell))) * traffic;
+  float markAlong = along - markCell * 170.0 - 20.0 - 90.0 * hash21(vec2(markCell, lane + 9.0));
+  float drift = 0.5 * (hash21(vec2(markCell, 2.0)) - 0.5) + 0.00035 * markAlong * markAlong * (hash21(vec2(2.0, markCell)) - 0.5);
+  float marks = braked * smoothstep(0.0, 4.0, markAlong) * (1.0 - smoothstep(12.0, 34.0, markAlong))
+    * stripe(abs(fromLane - drift), 0.78, 0.1, pixel.x) * (0.75 + fineStreak);
+  p.albedo *= 1.0 - 0.45 * marks;
+
+  if (deck > 0.5) {
+    // Bridge expansion joint: two steel edges and a black gap between lighter concrete headers.
+    float toJoint = (fract(along / 40.0 + 0.5) - 0.5) * 40.0;
+    float header = stripe(toJoint, 0.0, 0.42, pixel.y);
+    float steel = stripe(abs(toJoint), 0.065, 0.025, pixel.y);
+    float gap = stripe(toJoint, 0.0, 0.04, pixel.y);
+    p.albedo = mix(p.albedo, vec3(0.3, 0.29, 0.27) * (1.0 + 0.6 * p.stone), header * 0.8);
+    p.albedo = mix(mix(p.albedo, vec3(0.13), steel), vec3(0.012), gap);
+    p.joints = max(p.joints, gap);
+  }
+  return p;
+}
+
+// Thermoplastic marking: bright where fresh, worn off the high stones and thin where tyres cross.
+void paintMarking(inout Pavement p, vec3 color, float coverage) {
+  float worn = smoothstep(-0.32, 0.12, 0.35 + 0.8 * p.cloud - 0.95 * p.stone - 0.22 * p.tracks);
+  float paint = coverage * mix(0.35, 1.0, worn) * (1.0 - 0.5 * p.joints);
+  p.albedo = mix(p.albedo, color * (0.94 + 0.3 * p.stone), paint);
+  p.roughness = mix(p.roughness, 0.6, paint);
+  p.slope *= 1.0 - 0.6 * paint;
+}
+const vec3 WHITE_PAINT = vec3(0.58, 0.57, 0.53);
+const vec3 YELLOW_PAINT = vec3(0.56, 0.31, 0.03);
+
+// Grit and rubber crumbs that traffic throws clear of the lanes; amount is 0..1.
+void addDebris(inout Pavement p, float amount) {
+  float dirt = clamp(amount * (0.62 + 1.5 * p.cloud), 0.0, 1.0);
+  p.albedo = mix(p.albedo, vec3(0.152, 0.128, 0.098) * (1.0 + 1.2 * p.stone), dirt * 0.7);
+  p.roughness = mix(p.roughness, 0.95, dirt);
+}
+`;

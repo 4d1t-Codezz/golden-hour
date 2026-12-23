@@ -10,18 +10,19 @@ import { sharedUniforms } from './render/sharedLighting.js';
 import { jitterSequence } from './core/halton.js';
 import { CPU_FALLBACK_TARGET_MS, QUALITY_TIERS, budgetScale, DynamicScale, frameCostSample } from './core/quality.js';
 import { upcomingBend } from './game/bends.js';
-import { createVehicle, resetVehicle, stepVehicle, RECOVERY_SPEED } from './game/vehicle.js';
+import { createVehicle, resetVehicle, setVehicleSpec, stepVehicle, RECOVERY_SPEED } from './game/vehicle.js';
+import { carSpec } from './game/carSpecs.js';
 import { createInput } from './game/input.js';
 import { createChaseCamera } from './game/chaseCamera.js';
 import { createCollision } from './game/collision.js';
 import { createDamage } from './game/damage.js';
 import {createTraffic} from './game/traffic.js';
-import {createFleet} from './world/fleet.js';
+import {createFleet, TRAFFIC_RANGE} from './world/fleet.js';
 import {createHouston} from './world/houston.js';
 import { BODY_PIVOT_HEIGHT, TRACK_HALF, WHEELBASE_HALF, createCar } from './world/car.js';
 import { createShadowAtlas } from './render/shadows.js';
 import { PROBE_FACES_PER_FRAME_BY_TIER, PROBE_SIZE_BY_TIER, createReflectionProbe } from './render/probe.js';
-import { nearestLamps } from './render/nightLights.js';
+import { nearestLamps, rateLamps } from './render/nightLights.js';
 import { createRun, loadRuns, rankRuns, saveRuns } from './game/run.js';
 import { MIRROR_SCALE_BY_TIER, createPlanarMirror } from './render/mirror.js';
 import { createFullscreen } from './render/fullscreen.js';
@@ -161,7 +162,7 @@ async function main() {
     onSettingsChange: (settings) => applySettings(settings),
     onModel: async model => {
       try {
-        await carModel.setModel(model);
+        await selectCar(model);
         invalidated = true;
       } catch (error) {
         console.warn('Could not load the selected car', error);
@@ -206,6 +207,8 @@ async function main() {
   const world = await createHouston(renderer);
   worldBuilt = true;
   const { track, road, terrain, tunnel, vegetation, forest } = world;
+  const lamps = rateLamps(world.lamps, terrain.heightAt);
+  const bridgeLamps = lamps.filter(({ underBridge }) => underBridge);
   // Eye adaptation multiplies the base exposure while the camera is inside a tunnel.
   const baseExposure = sharedUniforms.uExposure.value;
   // Each stretch of the lap is metered on its own: shaded forest opens up, the open bridge closes down.
@@ -214,6 +217,10 @@ async function main() {
   const scene = new THREE.Scene();
   const sparks = createSparks({ groundAt: terrain.heightAt });
   scene.add(...world.objects, carModel.group, sparks.mesh);
+  // Each frame draws the scene up to four times (shadows, reflections, main view) in one and the same
+  // pose, and only the vehicles ever move: renderFrame places those once, the rest stays as placed here.
+  scene.matrixWorldAutoUpdate = false;
+  scene.updateMatrixWorld();
 
   ui.setLoadingProgress(.61,'Lighting the road');
   await yieldToPaint();
@@ -253,8 +260,14 @@ async function main() {
   const startS = HOUSTON_START;
   const start = track.lanePose(startS);
   const car = createVehicle(start.x, start.z, start.heading);
+  /** Shows a garage car and gives the simulation, and through it the sound and HUD, its machinery. */
+  async function selectCar(model) {
+    await carModel.setModel(model);
+    // Another car may have been picked while this one loaded.
+    if (ui.model === model) setVehicleSpec(car, carSpec(model));
+  }
   let traffic=createTraffic(track,startS,true,session);
-  const fleet = await createFleet(probe.texture);
+  const fleet = await createFleet(probe, track);
   const exhaust = createExhaust();
   carModel.group.add(exhaust.group);
   const spray = createSpray();
@@ -374,7 +387,8 @@ async function main() {
     carModel.setWheels(car.steerAngle, rollDistance);
     group.updateMatrixWorld(true);
     // Shaders use the chassis for the car's contact shadow on the road.
-    nearestLamps(world.lamps, car.x, car.z, sharedUniforms.uStreetLamps.value);
+    nearestLamps(lamps, car, sharedUniforms.uStreetLamps.value);
+    nearestLamps(bridgeLamps, car, sharedUniforms.uBridgeLamps.value, TRAFFIC_RANGE);
     sharedUniforms.uCarMatrixInv.value.copy(group.matrixWorld).invert();
     bodyFrame.multiplyMatrices(bodyPivot.matrixWorld, unpivot);
     bodyFrameInverse.copy(bodyFrame).invert();
@@ -457,7 +471,7 @@ async function main() {
     dynamicScale = null;
     if (probe.setSize(PROBE_SIZE_BY_TIER[key])) {
       carModel.setEnvMap(probe.texture, probe);
-      fleet.setEnvMap(probe.texture);
+      fleet.setEnvMap(probe.texture, probe);
       probe.renderAll(scene, probePosition());
     }
     ui.setSetting('quality', key);
@@ -818,6 +832,9 @@ async function main() {
     // Frozen time while parked keeps animated detail (clouds, ripples, sky dither) identical
     // between accumulated samples.
     if (!parked) sharedUniforms.uTime.value += dt;
+    carModel.group.updateMatrixWorld();
+    fleet.group.updateMatrixWorld();
+    world.prepareView(camera.position);
 
     camera.updateProjectionMatrix();
     viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -954,7 +971,7 @@ async function main() {
 
   ui.setLoadingProgress(0.75, 'Loading car');
   await carModel.ready;
-  await carModel.setModel(ui.model).catch(error => console.warn("Could not load saved car", error));
+  await selectCar(ui.model).catch(error => console.warn("Could not load saved car", error));
   ui.setLoadingProgress(1, 'Ready');
   // ?debug skips the menus so scripted checks and screenshots start on the road.
   ui.finishLoading(debugMode ? null : 'title');

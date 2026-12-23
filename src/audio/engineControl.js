@@ -4,6 +4,7 @@
 // downshift. Pure, so node tests can drive it with the real vehicle model.
 
 import { rpmFraction, overrunIntensity, limiterEngaged } from './engineModel.js';
+import { DEFAULT_LAYOUT, engineLayout } from './engineLayouts.js';
 
 // Ignition cut at the start of an upshift; the clutch swap completes within the gearbox's own
 // shift time, so the cut is capped here.
@@ -11,9 +12,9 @@ export const UPSHIFT_CUT_SECONDS = 0.075;
 // Throttle blip on a downshift: the ECU opens the plate to match the lower gear's revs.
 const BLIP_LOAD = 0.8;
 const BLIP_THROTTLE = 0.65;
-// An upshift on power above these revs cracks: the cut leaves unburnt mixture in the hot pipes.
-export const CRACK_MIN_RPM = 5500;
-const CRACK_FULL_RPM = 9000;
+// An upshift on power above the layout's crack revs cracks: the cut leaves unburnt mixture in the
+// hot pipes. These are the flat-six's.
+export const CRACK_MIN_RPM = DEFAULT_LAYOUT.crack.from;
 const CRACK_MIN_THROTTLE = 0.6;
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
@@ -27,13 +28,15 @@ export function createEngineControl() {
 
   return {
     /**
-     * state: { rpm, maxRpm, throttle, load, shifting, shiftUp?, limiter? }.
+     * state: { rpm, maxRpm, throttle, load, shifting, shiftUp?, limiter?, engine? (layout name) }.
      * Returns the synth parameters plus `crack` (0 or an afterfire strength to queue).
      */
     update(state, dt) {
       const rpm = Math.max(0, state.rpm);
       const maxRpm = state.maxRpm;
-      const rpmFrac = rpmFraction(rpm, maxRpm);
+      const layout = engineLayout(state.engine);
+      const { crack: crackRpm } = layout;
+      const rpmFrac = rpmFraction(rpm, maxRpm, layout);
       let throttle = clamp01(state.throttle);
       let load = clamp01(state.load);
       let crack = 0;
@@ -42,8 +45,8 @@ export function createEngineControl() {
         shiftAge = 0;
         // Without the gearbox's own flag, a shift on power is an upshift and one off it a downshift.
         shiftUp = typeof state.shiftUp === 'boolean' ? state.shiftUp : throttle > 0.3;
-        if (shiftUp && throttle > CRACK_MIN_THROTTLE && rpm > CRACK_MIN_RPM) {
-          crack = 0.6 + 0.4 * clamp01((rpm - CRACK_MIN_RPM) / (CRACK_FULL_RPM - CRACK_MIN_RPM));
+        if (shiftUp && throttle > CRACK_MIN_THROTTLE && rpm > crackRpm.from) {
+          crack = 0.6 + 0.4 * clamp01((rpm - crackRpm.from) / (crackRpm.full - crackRpm.from));
         }
       } else if (state.shifting) shiftAge += dt;
       wasShifting = Boolean(state.shifting);

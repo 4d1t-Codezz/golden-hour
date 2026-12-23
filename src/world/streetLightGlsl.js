@@ -1,0 +1,41 @@
+import { STREET_LAMPS } from '../render/nightLights.js';
+
+/**
+ * Brightness of the pools of light, as irradiance over pi times the square of the distance: about 1.3
+ * on the road below a lamp and a third of that midway to the next. Kept apart from the lamps'
+ * strength on car paint (STREET_LAMPS.intensity), so that tuning one leaves the other alone.
+ */
+const POOL_STRENGTH = 162;
+
+/**
+ * Light of the two rows of street lamps on anything beside or on the freeway. Needs LIGHTING_GLSL.
+ * Positions and normals are in the road's own frame: metres right of the centre line, above the road
+ * and along the loop.
+ */
+export const STREET_LIGHT_GLSL = /* glsl */ `
+const float LAMP_SPACING = ${STREET_LAMPS.spacing.toFixed(1)};
+const float LAMP_LATERAL = ${STREET_LAMPS.lateral.toFixed(2)};
+const float LAMP_HEIGHT = ${STREET_LAMPS.height.toFixed(2)};
+const float POOL_STRENGTH = ${POOL_STRENGTH.toFixed(1)};
+
+// The right-hand row moves out by exitWidth where a ramp runs beside the road.
+vec3 streetLight(vec3 at, vec3 n, float exitWidth) {
+  if (uNight <= 0.0) return vec3(0.0);
+  float past = mod(at.z, LAMP_SPACING);
+  float sum = 0.0;
+  // The lamps just behind and just ahead; the next ones are beyond the reach of their beams.
+  for (float ahead = 0.0; ahead < 1.5; ahead++) {
+    for (float side = -1.0; side < 1.5; side += 2.0) {
+      vec3 toLamp = vec3(side * LAMP_LATERAL + max(side, 0.0) * exitWidth - at.x, LAMP_HEIGHT - at.y, ahead * LAMP_SPACING - past);
+      float distanceSquared = dot(toLamp, toLamp);
+      vec3 l = toLamp * inversesqrt(distanceSquared);
+      // Road lanterns throw more light outward than down, to even out the road, and cut off near
+      // the horizon.
+      float outward = 1.0 - l.y;
+      float beam = (1.0 + 2.4 * outward * outward) * smoothstep(0.1, 0.36, l.y);
+      sum += POOL_STRENGTH / (distanceSquared + 30.0) * beam * max(dot(n, l), 0.0);
+    }
+  }
+  return STREET_LAMP_COLOR * sum * uNight;
+}
+`;

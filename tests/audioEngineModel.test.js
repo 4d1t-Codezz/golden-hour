@@ -8,8 +8,6 @@ import {
   EVENT_EXHAUST,
   EVENT_INTAKE,
   EVENT_VALVE_SEAT,
-  FIRING_ORDER,
-  bankOf,
   rpmFraction,
   crankSeconds,
   pipeDelaySamples,
@@ -56,7 +54,7 @@ test('blowdowns are spaced about 120 degrees apart and alternate between the ban
     assert.ok(Math.abs(spacing - 120) < 6, `spacing ${spacing}`);
     assert.notEqual(exhaust[i].bank, exhaust[i - 1].bank);
   }
-  assert.deepEqual(FIRING_ORDER.map(bankOf), [0, 1, 0, 1, 0, 1]);
+  assert.equal(exhaust[0].bank, 0);
 });
 
 test('rpmFraction maps idle to 0 and the redline to 1', () => {

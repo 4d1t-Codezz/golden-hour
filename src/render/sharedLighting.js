@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LAMP_COUNT, STREET_LAMPS } from './nightLights.js';
+import { BRIDGE_LAMP_COUNT, LAMP_COUNT, STREET_LAMPS } from './nightLights.js';
 import { TUNNEL_GLSL, tunnelUniforms } from './tunnelGlsl.js';
 
 /** Which pass is drawing. Materials branch on uPass, e.g. to skip shading in the shadow pass. */
@@ -39,8 +39,10 @@ export const sharedUniforms = {
   uWetness:{value:0},
   // 1 while rain is falling (the road is then fully wet as well).
   uRain:{value:0},
-  // Street lamps nearest the car: world position, and a weight that fades as lamps swap.
+  // Lamps nearest the car, and those under the bridge nearest to it: world position and strength,
+  // which fades as lamps swap.
   uStreetLamps: { value: Array.from({ length: LAMP_COUNT }, () => new THREE.Vector4()) },
+  uBridgeLamps: { value: Array.from({ length: BRIDGE_LAMP_COUNT }, () => new THREE.Vector4()) },
   uTime: { value: 0 },
   uSunDir: {
     value: new THREE.Vector3(
@@ -211,6 +213,7 @@ uniform int uPass;
 uniform float uTime;
 uniform float uNight;
 uniform vec4 uStreetLamps[${LAMP_COUNT}];
+uniform vec4 uBridgeLamps[${BRIDGE_LAMP_COUNT}];
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uSkyAmbient;
@@ -408,13 +411,12 @@ float headlightBeam(vec3 local) {
 const vec3 STREET_LAMP_COLOR = vec3(${STREET_LAMPS.color.map((v) => v.toFixed(3)).join(', ')});
 
 // Light of one street lamp, as irradiance over pi on a surface facing it; l is the direction to it.
-// Road lanterns throw their beam out to about 70 degrees from straight down and cut off above
-// that. The far throw is what lights the sides of cars between two lamps.
+// Road lanterns fade out between 60 and 85 degrees from straight down. The far throw is what
+// lights the sides of cars between two lamps, much more weakly than the roofs below one.
 float streetLampIrradiance(vec3 toLamp, out vec3 l) {
   float distanceSquared = dot(toLamp, toLamp);
   l = toLamp * inversesqrt(distanceSquared);
-  // The lantern is an area source: the added term keeps low overpass lamps from blowing out.
-  return ${STREET_LAMPS.intensity.toFixed(1)} / (distanceSquared + 30.0) * smoothstep(0.1, 0.36, l.y);
+  return ${STREET_LAMPS.intensity.toFixed(1)} / (distanceSquared + ${STREET_LAMPS.softening.toFixed(1)}) * smoothstep(0.08, 0.5, l.y);
 }
 
 // Headlights on anything standing in the beams: traffic, barriers, signs, trees.
@@ -424,8 +426,8 @@ vec3 headlightDiffuse(vec3 n, vec3 worldPos) {
   float beam = headlightBeam(local);
   if (beam <= 0.0) return vec3(0.0);
   float facing = max(dot(mat3(uCarMatrixInv) * n, normalize(vec3(0.0, 0.65, 2.0) - local)), 0.0);
-  // The dipped cut-off: little light above bonnet height.
-  float cutoff = mix(0.06, 1.0, 1.0 - smoothstep(0.75, 1.7, local.y));
+  // The dipped cut-off: little light above bumper height, or the back of a truck glows like a screen.
+  float cutoff = mix(0.06, 1.0, 1.0 - smoothstep(0.65, 1.15, local.y));
   return vec3(1.45, 1.6, 1.8) * beam * facing * cutoff * uNight;
 }
 

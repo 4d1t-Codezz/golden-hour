@@ -1,15 +1,18 @@
 // Offline check of the procedural engine: renders scripted scenarios with the same synthesiser
 // the audio worklet runs, writes WAV files to audio-check/ and prints objective measurements
-// (firing-order peaks, level stability, clicks, shift behaviour, CPU cost).
+// (firing-order peaks, level stability, clicks, shift behaviour, CPU cost): the GT3 RS in detail,
+// then every car of the garage side by side.
 //   node scripts/audioCheck.mjs
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FlatSixSynth } from '../src/audio/engineSynth.js';
+import { EngineSynth } from '../src/audio/engineSynth.js';
+import { ENGINE_LAYOUTS } from '../src/audio/engineLayouts.js';
 import { EngineVoicing } from '../src/audio/engineVoicing.js';
 import { createEngineControl } from '../src/audio/engineControl.js';
 import { createAudioStateTracker } from '../src/audio/audioState.js';
 import { firingFrequency } from '../src/audio/engineModel.js';
+import { CAR_SPECS } from '../src/game/carSpecs.js';
 import { createVehicle, stepVehicle } from '../src/game/vehicle.js';
 
 const SR = 48000;
@@ -42,8 +45,8 @@ function writeWav(name, samples) {
  * Renders `seconds` of audio through the worklet's synth and voicing, heard from camera `view`;
  * `frameState(t)` returns the drivetrain state each 60 Hz frame.
  */
-function render(seconds, frameState, seed, view = 'chase') {
-  const synth = new FlatSixSynth(SR, seed);
+function render(seconds, frameState, seed, view = 'chase', layout = undefined) {
+  const synth = new EngineSynth(SR, layout, seed);
   const voicing = new EngineVoicing(SR);
   voicing.setPerspective(view);
   voicing.mix = { ...voicing.target };
@@ -61,7 +64,7 @@ function render(seconds, frameState, seed, view = 'chase') {
     const t = at / SR;
     if (t >= nextFrame) {
       const state = frameState(t);
-      params = control.update(state, FRAME);
+      params = { ...control.update(state, FRAME), spool: state.spool ?? 0, speed: state.speed ?? 0 };
       if (params.crack > 0) synth.crack(params.crack);
       trace.push({ t, rpm: state.rpm, gear: state.gear, cut: params.cut });
       nextFrame += FRAME;
@@ -473,23 +476,26 @@ report.steady = steady;
 }
 
 // ---- 5. CPU cost (synth and voicing, as the worklet runs them) ------------------------------
-{
-  const synth = new FlatSixSynth(SR, 1);
+function cpuPercent(layout, rpm, maxRpm) {
+  const synth = new EngineSynth(SR, layout, 1);
   const voicing = new EngineVoicing(SR);
   const exhaust = new Float32Array(BLOCK);
   const bay = new Float32Array(BLOCK);
-  const params = { rpm: 7000, maxRpm: 9500, load: 1, throttle: 1, cut: 0, limiter: 0, overrun: 0.3 };
-  const blocks = (10 * SR) / BLOCK;
-  const block = () => {
-    synth.render(params, exhaust, bay);
-    voicing.process(exhaust, bay);
-  };
-  for (let b = 0; b < blocks / 10; b++) block();
-  const start = process.hrtime.bigint();
-  for (let b = 0; b < blocks; b++) block();
-  const ms = Number(process.hrtime.bigint() - start) / 1e6;
-  report.cpu = { msPer10s: fmt(ms, 0), percentOfOneCore: fmt((ms / 10000) * 100, 2) };
+  const params = { rpm, maxRpm, load: 1, throttle: 1, cut: 0, limiter: 0, overrun: 0.3, spool: 1, speed: 60 };
+  const seconds = 0.1;
+  let best = Infinity;
+  // The quickest of many short runs: the others were interrupted by whatever else the machine does.
+  for (let run = 0; run < 150; run++) {
+    const start = process.hrtime.bigint();
+    for (let b = 0; b < (seconds * SR) / BLOCK; b++) {
+      synth.render(params, exhaust, bay);
+      voicing.process(exhaust, bay);
+    }
+    best = Math.min(best, Number(process.hrtime.bigint() - start) / 1e9);
+  }
+  return (best / seconds) * 100;
 }
+report.cpu = { percentOfOneCore: fmt(cpuPercent(ENGINE_LAYOUTS.flatSix, 7000, 9500), 2) };
 
 // ---- 6. Targets from recordings of high-revving naturally aspirated flat-six race engines -----
 {
@@ -514,4 +520,52 @@ report.steady = steady;
 
 for (const row of steady) delete row._features;
 console.log(JSON.stringify(report, null, 1));
+
+// ---- 7. Every car: how its engine differs, and that none clips, clicks or costs too much --------
+const garage = {};
+for (const [id, spec] of Object.entries(CAR_SPECS)) {
+  const layout = ENGINE_LAYOUTS[spec.engine];
+  const steadyAt = (rpm, load, seconds = 1.5) =>
+    render(seconds, () => ({ rpm, maxRpm: spec.maxRpm, throttle: load, load, shifting: false, engine: spec.engine, spool: spec.turbo ? load : 0, speed: load ? 50 : 0 }), 7, 'chase', layout).out;
+  const pull = steadyAt(spec.redline * 0.9, 1);
+  const cruise = steadyAt(spec.redline * 0.4, 0.4);
+  const idle = steadyAt(spec.idleRpm, 0);
+  const from = SR / 2;
+  const firing = layout.banks.length / 2;
+  const orders = (signal, rpm) =>
+    Array.from({ length: 2 * firing + 1 }, (_, k) => (k + 1) / 2)
+      .map((order) => ({ order, level: goertzel(signal, from, signal.length, (rpm / 60) * order) }))
+      .sort((a, b) => b.level - a.level);
+  const loudest = (list) => list.slice(0, 3).map(({ order, level }) => `${order} (${fmt(level - list[0].level, 0)})`).join(' ');
+  const car = createVehicle(0, 0, 0, spec);
+  const tracker = createAudioStateTracker();
+  let lastT = -FRAME;
+  const launch = render(
+    12,
+    (t) => {
+      const controls = { throttle: t > 1 && t < 9 ? 1 : 0, brake: t > 10 ? 0.6 : 0, steer: 0, handbrake: false };
+      stepVehicle(car, controls, t - lastT, 1);
+      lastT = t;
+      return tracker.update(car, controls, { grip: 1 });
+    },
+    11,
+    'chase',
+    layout,
+  ).out;
+  writeWav(`car-${id}.wav`, launch);
+  garage[id] = {
+    engine: spec.engine,
+    'firing order': firing,
+    'loudest orders, pull': loudest(orders(pull, spec.redline * 0.9)),
+    'loudest, cruise': loudest(orders(cruise, spec.redline * 0.4)),
+    'pull dB': fmt(rmsDb(pull, from)),
+    'cruise dB': fmt(rmsDb(cruise, from)),
+    'idle dB': fmt(rmsDb(idle, from)),
+    'centroid Hz pull/cruise/idle': [pull, cruise, idle].map((x) => fmt(spectralCentroid(x, from, x.length), 0)).join('/'),
+    'launch peak': fmt(peakOf(launch), 2),
+    'launch click': fmt(clickRatio(launch, SR / 4), 2),
+    'cpu %': fmt(cpuPercent(layout, spec.redline * 0.9, spec.maxRpm), 2),
+  };
+}
+console.table(garage);
 console.log(`WAV files in ${outDir}`);

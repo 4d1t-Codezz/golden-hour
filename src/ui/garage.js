@@ -1,6 +1,8 @@
 // Livery editor panel. Every edit is applied live through onChange (the car repaints at once);
 // Save persists to localStorage, Revert returns to the last saved livery.
 import { FINISHES, LIVERY_PRESETS, MAX_NUMBER_LENGTH, STRIPE_STYLES, sanitizeLivery, sanitizeNumber } from '../game/livery.js';
+import { CAR_SPECS } from '../game/carSpecs.js';
+import { carFigures } from './format.js';
 import { loadLivery, randomLivery, saveLivery } from './liveryStore.js';
 import { button, colorField, el, row, segmented, slider } from './widgets.js';
 
@@ -52,8 +54,10 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
     selector.append(el('option',{value,text:label}));
   }
   selector.value = model;
+  const figures = el('p', { class: 'ui-car-figures', text: carFigures(CAR_SPECS[model]) });
   selector.addEventListener('change', () => {
     model = selector.value;
+    figures.textContent = carFigures(CAR_SPECS[model]);
     onModel(model);
     try { storage?.setItem('drive.model',model); }
     catch { onToast?.('Car selected for this session'); }
@@ -127,7 +131,7 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
   const body = el(
     'div',
     { class: 'ui-garage-body' },
-    group('Car', selector),
+    group('Car', selector, figures),
     group('Presets', presets),
     group(
       'Paint',
