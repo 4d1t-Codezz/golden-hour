@@ -48,7 +48,7 @@ function arrayTexture(data, size) {
 }
 
 /** Every layer at its average: what the city shows if the image cannot be loaded. */
-export function plainSurfaces() {
+function plainSurfaces() {
   const average = Math.round(255 * (1.055 * (1 / DETAIL_RANGE) ** (1 / 2.4) - 0.055));
   return arrayTexture(new Uint8Array(LAYERS * 4).fill(average), 1);
 }

@@ -62,7 +62,7 @@ const PLOT_WEIGHTS = {
 };
 
 /** The look of a surveyed building, from the size and place the survey gives. */
-export function lookFor({ height, area, slender }, district, random) {
+function lookFor({ height, area, slender }, district, random) {
   if (height >= 62) {
     return random.weighted({ curtainWall: 5, piers: 2.2, stripWindow: 1.6, punched: 0.8, apartments: slender && height < 170 ? 1.6 : 0 });
   }

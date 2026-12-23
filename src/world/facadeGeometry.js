@@ -122,7 +122,7 @@ export function signedArea(ring) {
   return sum / 2;
 }
 
-export function isConvex(ring) {
+function isConvex(ring) {
   let turn = 0;
   for (let i = 0; i < ring.length; i++) {
     const [a, b, c] = [ring[i], ring[(i + 1) % ring.length], ring[(i + 2) % ring.length]];

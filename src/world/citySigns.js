@@ -56,7 +56,7 @@ function texturePatch(layout, index) {
 }
 
 const patches = (layout, list) => Object.freeze(list.map((_, index) => texturePatch(layout, index)));
-export const FASCIA_SIGNS = patches(FASCIA, FASCIAS);
+const FASCIA_SIGNS = patches(FASCIA, FASCIAS);
 export const PYLON_SIGNS = patches(PYLON, PYLONS);
 export const BILLBOARD_SIGNS = patches(BILLBOARD, BILLBOARDS);
 const fasciasFor = (words) => Object.freeze(words.map((word) => FASCIA_SIGNS[FASCIAS.findIndex(([text]) => text === word)]));
