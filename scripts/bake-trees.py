@@ -3,7 +3,7 @@
 usage: blender -b -t 4 -P scripts/bake-trees.py -- <models> <out> <species>
 
 <models> holds the unpacked 1K glTFs of the Poly Haven (CC0) trees, each with the leaf mask saved as
-alpha.jpg. Pines and palms are grown here. Every view becomes two square pictures in <out>:
+alpha.jpg. Live oaks, pines and palms are grown here. Every view becomes two square pictures in <out>:
 <species>-<view>-color.png, and -data.png with the camera-space normal in red and green and ambient
 occlusion in blue. Pack them with scripts/pack-trees.py.
 """
@@ -17,24 +17,17 @@ from mathutils import Matrix, Vector
 
 models, out, species = Path(sys.argv[-3]), Path(sys.argv[-2]), sys.argv[-1]
 SIZE = 512
-# source file, objects to keep, views
-SPECIES = {
-    'oak-a': ('jacaranda_tree', '', 6),
-    'oak-b': ('island_tree_01', '', 6),
-    'myrtle': ('island_tree_02', '', 4),
-    'shrub-a': ('searsia_lucida', '_a_', 2),
-    'shrub-b': ('searsia_lucida', '_b_', 2),
-    'shrub-c': ('searsia_burchellii', '_large', 2),
-    'pine': (None, 0, 5),
-    'palm': (None, 0, 3),
-}
-rng = np.random.default_rng(1836)
+rng = np.random.default_rng([1836, *species.encode()])
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 
 
-def material(name, color, mask=None, foliage=False):
-    """An unlit material that shows either its colour or its normal and occlusion."""
+def material(name, color, mask=None, foliage=None):
+    """An unlit material that shows either its colour or its normal and occlusion.
+
+    foliage says where the outward direction of a leaf's surroundings comes from: 'bulge', stored
+    with a tree grown here, or 'centre', away from the middle of the crown.
+    """
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nodes, links = m.node_tree.nodes, m.node_tree.links
@@ -61,13 +54,17 @@ def material(name, color, mask=None, foliage=False):
     links.new(facing.outputs[0], leaf.inputs['Scale'])
     normal = leaf.outputs[0]
     if foliage:
-        away = node('ShaderNodeVectorMath', operation='SUBTRACT')
-        away.name = 'away'
-        links.new(geometry.outputs['Position'], away.inputs[0])
+        if foliage == 'bulge':
+            outward = node('ShaderNodeAttribute', attribute_name='bulge').outputs['Vector']
+        else:
+            away = node('ShaderNodeVectorMath', operation='SUBTRACT')
+            away.name = 'away'
+            links.new(geometry.outputs['Position'], away.inputs[0])
+            outward = away.outputs[0]
         crown = node('ShaderNodeVectorMath', operation='NORMALIZE')
-        links.new(away.outputs[0], crown.inputs[0])
+        links.new(outward, crown.inputs[0])
         blend = node('ShaderNodeMix', data_type='VECTOR')
-        blend.inputs['Factor'].default_value = 0.6
+        blend.inputs['Factor'].default_value = 0.72
         links.new(normal, blend.inputs[4])
         links.new(crown.outputs[0], blend.inputs[5])
         unit = node('ShaderNodeVectorMath', operation='NORMALIZE')
@@ -121,30 +118,33 @@ def load(folder, only):
                 if not picture.exists():
                     picture = base / 'textures' / f'{folder}_diff_1k.jpg'
                 cut = part in ('leaves', 'twigs')
-                made[name] = material(name + ' unlit', picture, base / 'alpha.jpg' if cut else None, part == 'leaves')
+                made[name] = material(name + ' unlit', picture, base / 'alpha.jpg' if cut else None, 'centre' if part == 'leaves' else None)
             slot.material = made[name]
 
 
+def unit(v):
+    return v / np.linalg.norm(v, axis=-1, keepdims=True)
+
+
 class Mesh:
-    """Triangles with a colour per vertex, gathered in bulk."""
+    """Triangles with a colour and an outward direction per vertex, gathered in bulk."""
 
     def __init__(self):
-        self.points, self.faces, self.tints, self.count = [], [], [], 0
+        self.points, self.faces, self.tints, self.bulges, self.count = [], [], [], [], 0
 
-    def add(self, points, faces, tint):
+    def add(self, points, faces, tint, bulge=(0, 0, 1)):
         self.points.append(points)
         self.faces.append(np.asarray(faces) + self.count)
-        self.tints.append(np.broadcast_to([*tint, 1], (len(points), 4)))
+        self.tints.append(np.column_stack([np.broadcast_to(tint, (len(points), 3)), np.ones(len(points))]))
+        self.bulges.append(np.broadcast_to(bulge, (len(points), 3)))
         self.count += len(points)
 
     def tube(self, path, radii, tint, sides=8):
         path = np.asarray(path, float)
         rings = []
         for i, p in enumerate(path):
-            along = path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]
-            along /= np.linalg.norm(along)
-            side = np.cross(along, [0.31, 0.95, 0.05])
-            side /= np.linalg.norm(side)
+            along = unit(path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)])
+            side = unit(np.cross(along, [0.31, 0.95, 0.05]))
             up = np.cross(side, along)
             a = np.arange(sides) / sides * math.tau
             rings.append(p + radii[i] * (np.cos(a)[:, None] * side + np.sin(a)[:, None] * up))
@@ -153,13 +153,22 @@ class Mesh:
             for k in range(sides):
                 a, b = i * sides + k, i * sides + (k + 1) % sides
                 faces += [(a, b, a + sides), (b, b + sides, a + sides)]
-        self.add(np.concatenate(rings), faces, tint)
+        points = np.concatenate(rings)
+        self.add(points, faces, np.clip(np.array(tint) * (1 + rng.normal(0, 0.16, (len(points), 1))), 0, 1))
 
-    def blade(self, base, direction, length, width, droop, tint, bends=3):
+    def leaves(self, base, direction, length, width, tint, bulge):
+        """One flat pointed leaf or needle for every row of the arguments."""
+        direction = unit(direction)
+        side = unit(np.cross(direction, rng.normal(0, 1, direction.shape))) * width / 2
+        middle = base + direction * length * 0.45
+        points = np.stack([base, middle - side, base + direction * length, middle + side], 1).reshape(-1, 3)
+        first = np.arange(len(base))[:, None] * 4
+        self.add(points, np.concatenate([first + [0, 1, 2], first + [0, 2, 3]]), tint.repeat(4, 0), bulge.repeat(4, 0))
+
+    def blade(self, base, direction, length, width, droop, tint, bulge, bends=3):
         """A long thin leaf that sags toward its tip."""
-        direction = direction / np.linalg.norm(direction)
-        side = np.cross(direction, rng.normal(0, 1, 3))
-        side *= width / 2 / np.linalg.norm(side)
+        direction = unit(direction)
+        side = unit(np.cross(direction, rng.normal(0, 1, 3))) * width / 2
         points = []
         for i in range(bends + 1):
             t = i / bends
@@ -170,56 +179,92 @@ class Mesh:
         for i in range(bends):
             a = i * 2
             faces += [(a, a + 1, a + 2), (a + 1, a + 3, a + 2)]
-        self.add(np.array(points), faces, tint)
+        self.add(np.array(points), faces, tint, bulge)
 
-    def build(self, name, foliage):
+    def build(self, name, foliage=None):
         mesh = bpy.data.meshes.new(name)
         mesh.from_pydata(np.concatenate(self.points), [], np.concatenate(self.faces).tolist())
         mesh.attributes.new('tint', 'FLOAT_COLOR', 'POINT').data.foreach_set('color', np.concatenate(self.tints).ravel())
+        mesh.attributes.new('bulge', 'FLOAT_VECTOR', 'POINT').data.foreach_set('vector', np.concatenate(self.bulges).ravel())
         mesh.materials.append(material(name, None, foliage=foliage))
         scene.collection.objects.link(bpy.data.objects.new(name, mesh))
 
 
-def shade(tint, amount=0.22):
-    return np.clip(np.array(tint) * (1 + rng.normal(0, amount)), 0, 1)
+def shades(tint, count, amount):
+    """`count` variations of a colour, lighter and darker."""
+    return np.clip(np.array(tint) * (1 + rng.normal(0, amount, (count, 1))), 0, 1)
 
 
-def unit(v):
-    return v / np.linalg.norm(v)
+def live_oak(height, radius, lobes, lopsided):
+    """Southern live oak: a short trunk under a wide, dense dome built up of rounded lobes."""
+    wood, foliage = Mesh(), Mesh()
+    bark = (0.088, 0.076, 0.064)
+    fork = np.array([0.12, -0.08, 0.17 * height])
+    wood.tube([fork * k for k in np.linspace(0, 1, 6)], [0.44, 0.37, 0.34, 0.33, 0.33, 0.36], bark, 12)
+    middle = np.array([0, 0, 0.42 * height])
+    for i in range(lobes):
+        # Lobes cover the dome evenly from its skirt to its top; every sixth one fills the inside.
+        climb = -0.45 + 1.45 * (i + 0.5) / lobes
+        angle = i * 2.39996 + rng.normal(0, 0.25)
+        inside = 0.4 if i % 6 == 0 else 1
+        reach = math.sqrt(1 - climb * climb) * radius * rng.uniform(0.58, 0.88) * inside * (1 + lopsided * math.cos(angle))
+        centre = np.array([reach * math.cos(angle), reach * math.sin(angle), height * (0.5 + 0.35 * climb * rng.uniform(0.82, 1.1))])
+        size = radius * rng.uniform(0.17, 0.34)
+        if i % 5 == 1:
+            # Limbs leave the fork nearly level and turn up toward the light.
+            steps = np.linspace(0, 1, 7)[:, None]
+            limb = fork + (centre - fork) * np.concatenate([steps, steps, steps ** 1.7], 1)
+            wood.tube(limb, np.linspace(0.17, 0.035, 7), bark, 6)
+        twigs, each = int(210 * size * size), 11
+        way = unit(rng.normal(0, 1, (twigs, 3)))
+        flat = np.array([1, 1, 0.74])
+        tips = centre + way * flat * size * (1 - 0.5 * rng.random((twigs, 1)) ** 2)
+        green = shades(shades((0.062, 0.09, 0.034), 1, 0.05)[0], twigs, 0.1)
+        count = twigs * each
+        jitter = rng.normal(0, 0.1, (count, 3))
+        foliage.leaves(
+            tips.repeat(each, 0) + jitter, way.repeat(each, 0) * 0.6 + rng.normal(0, 0.7, (count, 3)),
+            rng.uniform(0.08, 0.13, (count, 1)), 0.055, green.repeat(each, 0) * rng.uniform(0.88, 1.14, (count, 1)),
+            (way * 0.75 + unit(tips - middle) * 0.5).repeat(each, 0))
+    wood.build('oak wood')
+    foliage.build('oak leaves', 'bulge')
 
 
-def pine():
-    """Loblolly pine: a tall bare trunk under an open crown of needle tufts."""
+def pine(height, bare, radius, widest, lopsided):
+    """Loblolly pine: a tall trunk, bare up to a share of its height, under a crown of needle tufts."""
     wood, needles = Mesh(), Mesh()
-    height = 21
     lean = rng.normal(0, 0.5, 2)
     trunk = lambda t: np.array([lean[0] * t * t + 0.12 * math.sin(4 * t), lean[1] * t * t, height * t])
     steps = np.linspace(0, 0.98, 18)
-    wood.tube([trunk(t) for t in steps], [0.27 * (1 - t) ** 0.7 + 0.03 for t in steps], (0.115, 0.075, 0.052), 12)
-    for i in range(62):
-        t = 0.45 + 0.53 * (i / 61) ** 0.85
-        spread = (3.9 * math.sin(math.pi * min(1, (t - 0.36) / 0.66) ** 0.8) + 0.5) * rng.uniform(0.6, 1.1)
-        if t < 0.55 and rng.random() < 0.45:
-            continue
-        angle = i * 2.4 + rng.normal(0, 0.4)
+    wood.tube([trunk(t) for t in steps], [0.26 * (1 - t) ** 0.7 + 0.03 for t in steps], (0.13, 0.108, 0.092), 12)
+    limbs = 74
+    for i in range(limbs):
+        u = (i / (limbs - 1)) ** 0.9
+        t = bare + (0.985 - bare) * u
+        angle = i * 2.39996 + rng.normal(0, 0.4)
+        profile = (u / widest) ** 0.6 if u < widest else ((1 - u) / (1 - widest)) ** 0.65
+        spread = (radius * profile * (1 + lopsided * math.cos(angle)) + 0.45) * rng.uniform(0.72, 1.12)
         out_ = np.array([math.cos(angle), math.sin(angle), 0])
         start = trunk(t)
-        rise = rng.uniform(0.05, 0.5) + 0.7 * max(0, t - 0.7)
-        limb = [start + out_ * spread * k + np.array([0, 0, spread * (rise * k * k - 0.12 * k)]) for k in np.linspace(0, 1, 6)]
-        wood.tube(limb, np.linspace(0.055, 0.014, 6), (0.13, 0.09, 0.065), 5)
-        for _ in range(int(9 + spread * 7)):
-            k = rng.uniform(0.35, 1)
-            j = min(4, int(k * 5))
-            anchor = limb[j] + (limb[j + 1] - limb[j]) * (k * 5 - j)
-            twig = unit(out_ * 0.6 + rng.normal(0, 0.55, 3) + [0, 0, 0.45]) * rng.uniform(0.25, 0.8) * (0.5 + 0.12 * spread)
-            tip = anchor + twig
-            wood.tube([anchor, tip], [0.012, 0.007], (0.14, 0.1, 0.07), 3)
-            green = shade((0.068, 0.105, 0.032), 0.25)
-            for _ in range(58):
-                direction = unit(unit(twig) * 0.75 + rng.normal(0, 0.62, 3))
-                needles.blade(tip - twig * rng.uniform(0, 0.4), direction, rng.uniform(0.2, 0.34), 0.014, 0.25, green, 1)
-    wood.build('pine wood', False)
-    needles.build('pine needles', True)
+        rise = rng.uniform(0.05, 0.45) + 0.7 * max(0, u - 0.6)
+        limb = np.array([start + out_ * spread * k + np.array([0, 0, spread * (rise * k * k - 0.12 * k)]) for k in np.linspace(0, 1, 6)])
+        wood.tube(limb, np.linspace(0.055, 0.014, 6), (0.13, 0.105, 0.085), 5)
+        tufts, each = int(12 + spread * 13), 44
+        k = rng.uniform(0.25, 1, tufts) * 5
+        joint = np.minimum(4, k.astype(int))
+        anchor = limb[joint] + (limb[joint + 1] - limb[joint]) * (k - joint)[:, None]
+        twig = unit(out_ * 0.5 + rng.normal(0, 0.6, (tufts, 3)) + [0, 0, 0.35]) * rng.uniform(0.2, 0.75, (tufts, 1)) * (0.55 + 0.12 * spread)
+        tips = anchor + twig
+        green = shades((0.056, 0.084, 0.034), tufts, 0.11)
+        count = tufts * each
+        way = unit(unit(twig).repeat(each, 0) * 0.7 + rng.normal(0, 0.62, (count, 3)))
+        axis = tips * [0, 0, 1] - [0, 0, 0.9]
+        needles.leaves(
+            tips.repeat(each, 0) - twig.repeat(each, 0) * rng.uniform(0, 0.5, (count, 1)), way,
+            rng.uniform(0.2, 0.36, (count, 1)), 0.026, green.repeat(each, 0) * rng.uniform(0.88, 1.14, (count, 1)),
+            unit(tips - axis).repeat(each, 0) * 0.75 + way * 0.35)
+    wood.build('pine wood')
+    needles.build('pine needles', 'bulge')
 
 
 def palm():
@@ -244,19 +289,30 @@ def palm():
         wood.tube(stem, np.linspace(0.026, 0.013, 5), (0.24, 0.17, 0.09) if dead else (0.16, 0.2, 0.07), 4)
         heading = unit(stem[-1] - stem[-2])
         across = unit(np.cross(heading, [0, 0, 1]) + rng.normal(0, 0.1, 3))
-        green = shade((0.3, 0.215, 0.12) if dead else (0.085, 0.135, 0.045), 0.15)
+        green = shades((0.3, 0.215, 0.12) if dead else (0.085, 0.135, 0.045), 1, 0.15)[0]
         for blade in np.linspace(-2.0, 2.0, 38):
             direction = heading * math.cos(blade) + across * math.sin(blade) + rng.normal(0, 0.04, 3)
-            leaves.blade(stem[-1], direction, rng.uniform(0.75, 0.95) * (1 - 0.14 * abs(blade) / 2), 0.05, 0.35 + 0.3 * age, green, 3)
-    wood.build('palm wood', False)
-    leaves.build('palm leaves', True)
+            leaves.blade(stem[-1], direction, rng.uniform(0.75, 0.95) * (1 - 0.14 * abs(blade) / 2), 0.05, 0.35 + 0.3 * age, green, out_ + [0, 0, 0.35])
+    wood.build('palm wood')
+    leaves.build('palm leaves', 'bulge')
 
 
-folder, only, views = SPECIES[species]
-if folder:
-    load(folder, only)
-else:
-    {'pine': pine, 'palm': palm}[species]()
+# How to make each tree, and how many views of it to take. Must match VIEWS in scripts/pack-trees.py.
+SPECIES = {
+    'oak-a': (live_oak, (9.6, 6.3, 40, 0.0), 2),
+    'oak-b': (live_oak, (10.6, 5.4, 36, 0.12), 2),
+    'oak-c': (live_oak, (8.6, 6.8, 42, 0.2), 2),
+    'small-oak': (load, ('island_tree_01', ''), 6),
+    'myrtle': (load, ('island_tree_02', ''), 4),
+    'shrub-a': (load, ('searsia_lucida', '_a_'), 2),
+    'shrub-b': (load, ('searsia_lucida', '_b_'), 2),
+    'pine-a': (pine, (21, 0.42, 3.5, 0.32, 0.0), 3),
+    'pine-b': (pine, (16, 0.24, 3.0, 0.1, 0.0), 2),
+    'pine-c': (pine, (23, 0.55, 4.3, 0.5, 0.25), 2),
+    'palm': (palm, (), 3),
+}
+grow, details, views = SPECIES[species]
+grow(*details)
 
 bpy.context.view_layer.update()
 meshes = [o for o in scene.objects if o.type == 'MESH']
@@ -297,7 +353,8 @@ scene.render.use_persistent_data = True
 scene.world = bpy.data.worlds.new('dark')
 out.mkdir(parents=True, exist_ok=True)
 for view in range(views):
-    angle = math.tau * view / views
+    # Half a turn is enough: from behind, a tree has the same outline mirrored, and the game mirrors them.
+    angle = math.pi * view / views
     away = Vector((math.cos(angle), math.sin(angle), 0))
     camera.matrix_world = Matrix.LocRotScale(
         centre + away * frame * 2 + Vector((0, 0, low[2] + frame / 2)), away.to_track_quat('Z', 'Y'), None)

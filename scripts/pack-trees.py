@@ -18,7 +18,10 @@ import numpy as np
 SIZE = 512
 COLUMNS = 6
 # Must match SPECIES in src/world/roadsideTrees.js.
-VIEWS = {'oak-a': 6, 'oak-b': 6, 'myrtle': 4, 'shrub-a': 2, 'shrub-b': 2, 'shrub-c': 2, 'pine': 5, 'palm': 3}
+VIEWS = {
+    'oak-a': 2, 'oak-b': 2, 'oak-c': 2, 'small-oak': 6, 'myrtle': 4, 'shrub-a': 2, 'shrub-b': 2,
+    'pine-a': 3, 'pine-b': 2, 'pine-c': 2, 'palm': 3,
+}
 
 pictures = Path(sys.argv[1])
 target = Path(__file__).resolve().parent.parent / 'assets/environment'
