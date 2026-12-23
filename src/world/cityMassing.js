@@ -12,26 +12,32 @@ const SHORTEST_BAY = 0.62;
 
 const lit = (colour, scale) => ({ finish: FINISH.GLOW, wall: colour, scale });
 /** Paint on portals, canopies and the band round a store. */
-const ACCENTS = [[0.4, 0.1, 0.07], [0.1, 0.17, 0.3], [0.13, 0.27, 0.17], [0.45, 0.29, 0.1], [0.5, 0.48, 0.43], [0.12, 0.12, 0.125]];
+const ACCENTS = [[0.4, 0.1, 0.07], [0.045, 0.085, 0.165], [0.06, 0.15, 0.095], [0.45, 0.29, 0.1], [0.5, 0.48, 0.43], [0.12, 0.12, 0.125]];
 const CROWN_LIGHTS = [[0.85, 0.93, 1], [1, 0.78, 0.5], [0.35, 0.55, 1], [1, 1, 1], [0.7, 0.4, 1]];
 
+/** Records every building shares. */
+export const buildingRecords = (add) => ({ trim: add(METAL_TRIM), roof: add(FLAT_ROOF) });
+
 /**
- * Turns one planned building into surfaces. `emit` is { geometry, add } where add(options) files a
- * facade record and returns its number. Returns the highest point, for aviation lights.
+ * Turns one planned building into surfaces. `add(options)` files a facade record and returns its
+ * number; `shared` comes from buildingRecords(). Returns the highest point, for aviation lights.
  *
  * site: { ring, height, look, seed, form, near, front }. `near` buildings stand by the freeway and
  * get relief that is only worth its triangles there; `front` is the plan direction of the road.
  */
-export function raiseBuilding(site, { geometry, add }) {
+export function raiseBuilding(site, { geometry, add, shared }) {
   const random = sceneryRandom(site.seed * 7919 + 17);
   const look = LOOKS[site.look](random);
   const record = { ...look.record, seed: site.seed % 997 };
-  const plain = add(plainRecord(record));
+  let plain;
   const build = {
-    site, random, look, record, geometry, add, plain,
+    site, random, look, record, geometry, add,
+    ...shared,
     facade: add(record),
-    trim: add(METAL_TRIM),
-    roof: add({ ...FLAT_ROOF, seed: record.seed }),
+    // Thousands of distant buildings never need one, and record numbers are limited.
+    get plain() {
+      return (plain ??= add(plainRecord(record)));
+    },
     centre: centroid(site.ring),
   };
   if (look.pitchedRoof) return raiseHouse(build);
@@ -157,6 +163,9 @@ function facesRoad(edge, front) {
   return nx * front[0] + nz * front[1] > 0.7;
 }
 
+/** The back of a building, which nobody on the freeway sees. */
+const facesAway = (edge, front) => facesRoad(edge, front?.map((c) => -c));
+
 /** Edges of the outline that look toward the freeway. */
 const frontEdges = ({ site }) => edges(site.ring).filter((edge) => lengthOf(edge) > 6 && facesRoad(edge, site.front));
 const longestFront = (build) => frontEdges(build).sort((a, b) => lengthOf(b) - lengthOf(a))[0];
@@ -184,18 +193,18 @@ const PIER = { width: 0.7, depth: 0.24, spacing: 9.5 };
 
 /**
  * Keeps a long wall without windows from reading as a blank slab: a darker foot, a painted band
- * under the parapet and, on masonry, piers. Walls that face away from the freeway go without.
+ * under the parapet and, on masonry, piers. Walls that face away from the freeway go without, and
+ * distant buildings are dressed on the front only.
  * `keepClear` is a stretch of the wall, in metres, that holds something else.
  */
-function dressBlindWall(build, edge, top, { band, piers = false, keepClear = [0, 0] }) {
+function dressBlindWall(build, edge, top, { band, footed = true, piers = false, keepClear = [0, 0] }) {
   const { site, geometry, add, record } = build;
   const length = lengthOf(edge);
-  if (!site.near || length < 8 || facesRoad(edge, site.front?.map((c) => -c))) return;
-  const foot = add({ ...plainRecord(record), wall: record.wall.map((c) => c * 0.5) });
+  if (length < 8 || (site.near ? facesAway(edge, site.front) : !facesRoad(edge, site.front))) return;
   const course = (bottom, head, out, face) => geometry.band(alongEdge(edge, -out, out), alongEdge(edge, length + out, out), bottom, head, face);
-  course(GROUND, 0.95, 0.07, foot);
+  if (footed) course(GROUND, 0.95, 0.07, add({ ...plainRecord(record), wall: record.wall.map((c) => c * 0.5) }));
   course(top - 0.95, top - 0.3, 0.1, band);
-  if (!piers) return;
+  if (!piers || !site.near) return;
   const gaps = Math.max(2, Math.round(length / PIER.spacing));
   for (let pier = 1; pier < gaps; pier++) {
     const from = (pier * length) / gaps - PIER.width / 2;
@@ -279,7 +288,7 @@ function balconies(build, base, top) {
   for (const edge of edges(site.ring)) {
     const length = lengthOf(edge);
     const bays = Math.round(length / look.bay);
-    if (length < look.bay * 2 || bays < 2) continue;
+    if (length < look.bay * 2 || bays < 2 || facesAway(edge, site.front)) continue;
     const bay = length / bays;
     for (let column = Math.floor(random.next() * 2); column < bays; column += every) {
       const [from, to] = [column * bay + 0.25, (column + 1) * bay - 0.25];
@@ -308,7 +317,7 @@ function raiseBlock(build) {
     const stripe = add({ ...plainRecord(record), wall: random.pick(ACCENTS) });
     for (const edge of edges(ring)) {
       const length = lengthOf(edge);
-      const loading = site.near && length > 24 && (facesRoad(edge, site.front) || !hasFront);
+      const loading = length > 24 && (facesRoad(edge, site.front) || !hasFront);
       if (!loading) {
         wall(build, edge, GROUND, top, build.facade, { base: 0 });
         dressBlindWall(build, edge, top, { band: stripe });
@@ -320,6 +329,7 @@ function raiseBlock(build) {
       geometry.wall(edge[0], at, GROUND, dock, office, { bays: Math.max(1, Math.round(split / 4)), storeys: 1 });
       geometry.wall(at, edge[1], GROUND, dock, doors, { bays: Math.round((length - split) / 5.2), storeys: 1 });
       geometry.band(...edge, dock, top, build.plain);
+      dressBlindWall(build, edge, top, { band: stripe, footed: false });
     }
   } else {
     const base = top > look.base + look.storey * 1.6 ? look.base : 0;

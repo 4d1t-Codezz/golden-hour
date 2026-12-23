@@ -25,41 +25,30 @@ attribute vec3 facing;
 attribute vec2 cell;
 attribute vec2 cellSize;
 attribute vec2 record;
-uniform highp sampler2D uRecords;
 
 varying vec3 vWorld;
 varying vec2 vCell;
 flat varying vec3 vNormal;
 flat varying vec2 vCellSize;
-flat varying vec4 vWall, vFrame, vGlass, vSpandrel, vOpening, vDepth, vRoom, vMood, vWear;
-
-vec4 field(ivec2 at, int offset) { return texelFetch(uRecords, at + ivec2(offset, 0), 0); }
+flat varying int vRecord;
 
 void main() {
   vWorld = position;
   vNormal = facing;
   vCell = cell;
   vCellSize = cellSize * ${CELL_RANGE.toFixed(1)};
-  int first = int(record.x + 0.5) * ${RECORD_TEXELS};
-  ivec2 at = ivec2(first % ${RECORD_TEXTURE_WIDTH}, first / ${RECORD_TEXTURE_WIDTH});
-  vWall = field(at, 0);
-  vFrame = field(at, 1);
-  vGlass = field(at, 2);
-  vSpandrel = field(at, 3);
-  vOpening = field(at, 4);
-  vDepth = field(at, 5);
-  vRoom = field(at, 6);
-  vMood = field(at, 7);
-  vWear = field(at, 8);
+  vRecord = int(record.x + 0.5);
   gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
 }
 `;
 
 const fragmentShader = /* glsl */ `
 precision highp sampler2DArray;
+precision highp int;
 ${LIGHTING_GLSL}
 ${GROUND_NOISE_GLSL}
 
+uniform highp sampler2D uRecords;
 uniform sampler2DArray uSurfaces;
 uniform sampler2D uSigns;
 uniform sampler2D uCloudMap;
@@ -71,7 +60,26 @@ varying vec3 vWorld;
 varying vec2 vCell;
 flat varying vec3 vNormal;
 flat varying vec2 vCellSize;
-flat varying vec4 vWall, vFrame, vGlass, vSpandrel, vOpening, vDepth, vRoom, vMood, vWear;
+flat varying int vRecord;
+
+// The face's record, field by field as facadeRecords.js lays it out. Read per pixel: handed over by
+// the vertices it would have to be stored for every corner of the city, seen or not.
+vec4 rWall, rFrame, rGlass, rSpandrel, rOpening, rDepth, rRoom, rMood, rWear;
+
+void readRecord() {
+  int first = vRecord * ${RECORD_TEXELS};
+  ivec2 at = ivec2(first % ${RECORD_TEXTURE_WIDTH}, first / ${RECORD_TEXTURE_WIDTH});
+  rWall = texelFetch(uRecords, at, 0);
+  rFrame = texelFetch(uRecords, at + ivec2(1, 0), 0);
+  rRoom = texelFetch(uRecords, at + ivec2(6, 0), 0);
+  rMood = texelFetch(uRecords, at + ivec2(7, 0), 0);
+  rWear = texelFetch(uRecords, at + ivec2(8, 0), 0);
+  if (int(rMood.w + 0.5) != ${FINISH.FACADE}) return;
+  rGlass = texelFetch(uRecords, at + ivec2(2, 0), 0);
+  rSpandrel = texelFetch(uRecords, at + ivec2(3, 0), 0);
+  rOpening = texelFetch(uRecords, at + ivec2(4, 0), 0);
+  rDepth = texelFetch(uRecords, at + ivec2(5, 0), 0);
+}
 
 const float PI = 3.14159265;
 const float SURFACE_METRES[${SURFACE_METRES.length}] = float[](${SURFACE_METRES.map((m) => m.toFixed(2)).join(', ')});
@@ -152,14 +160,14 @@ vec3 mirrored(vec3 from, vec3 dir) {
 // The lit or dark room behind a pane. at: position in cells on the glass; dir: metres across, up
 // and in, for each metre in.
 vec3 roomLight(vec2 at, vec3 dir, float power, vec3 lamp, float footprint) {
-  float bays = vRoom.w;
-  vec3 size = vec3(bays * vCellSize.x, vCellSize.y, vMood.x);
+  float bays = rRoom.w;
+  vec3 size = vec3(bays * vCellSize.x, vCellSize.y, rMood.x);
   vec3 start = vec3(fract(at.x / bays) * size.x, fract(at.y) * size.y, 0.0);
   dir.xy += vec2(lessThan(abs(dir.xy), vec2(1e-4))) * 2e-4;
   vec3 travel = (step(vec3(0.0), dir) * size - start) / dir;
   float reach = min(travel.x, min(travel.y, travel.z));
   vec3 hit = start + dir * reach;
-  vec2 room = vec2(floor(at.x / bays), floor(at.y)) + vRoom.x;
+  vec2 room = vec2(floor(at.x / bays), floor(at.y)) + rRoom.x;
   float tone = hash21(room + 21.0);
   vec3 paint = mix(vec3(0.5, 0.47, 0.42), vec3(0.62, 0.62, 0.6), tone);
   float fixtures = 0.0;
@@ -179,6 +187,16 @@ vec3 roomLight(vec2 at, vec3 dir, float power, vec3 lamp, float footprint) {
     float along = reach == travel.x ? hit.z : hit.x;
     shade = 0.6 + 0.4 * hash21(vec2(floor(along / 1.1) + room.x * 7.0, room.y));
     shade *= mix(0.45, 1.0, smoothstep(0.5, 1.3, hit.y));
+    if (rWear.w > 0.0) {
+      // Behind shop windows: shelves of goods up to head height in some rooms, stone or timber in the rest.
+      vec2 shelf = vec2(along / 0.4, hit.y / 0.4);
+      vec2 item = floor(shelf) + room.x * 13.0;
+      vec3 hues = vec3(hash21(item), hash21(item + 5.0), hash21(item + 9.0));
+      vec3 goods = 0.06 + 0.42 * mix(vec3(hues.x * hues.x), hues, 0.22);
+      float stocked = step(hash21(room + 47.0), rWear.w) * step(hit.y, 2.0) * smoothstep(1.2, 0.4, footprint / 0.4);
+      paint = mix(mix(paint, vec3(0.34, 0.21, 0.12), step(0.6, tone)), goods * (0.5 + 0.5 * step(0.14, fract(shelf.y))), stocked);
+      shade *= mix(1.0, 0.75 + 0.25 * smoothstep(0.0, 3.0, hit.y), 1.0 - stocked);
+    }
   }
   float deep = exp(-hit.z * 0.32);
   vec3 lit = lamp * power * (paint * shade * (0.55 + 0.45 * smoothstep(0.0, 1.5, hit.z)) + fixtures * 3.2);
@@ -188,31 +206,33 @@ vec3 roomLight(vec2 at, vec3 dir, float power, vec3 lamp, float footprint) {
 
 void main() {
   if (uPass == PASS_SHADOW) { gl_FragColor = vec4(1.0); return; }
-  int finish = int(vMood.w + 0.5);
+  readRecord();
+  int finish = int(rMood.w + 0.5);
   vec3 n = normalize(vNormal);
   vec3 toPoint = vWorld - cameraPosition;
   vec3 dir = normalize(toPoint);
   vec2 metres = vCell * vCellSize;
-  vec2 w = max(fwidth(vCell), vec2(1e-5));
+  // A little wider than the pixel: a box of exactly one pixel still lets fins about as fine as that beat into moire.
+  vec2 w = max(fwidth(vCell) * 1.4, vec2(1e-5));
   float footprint = max(length(fwidth(vWorld)), 1e-4);
-  int layer = int(vWall.a + 0.5);
-  vec2 offset = vec2(hash21(vec2(vRoom.x, 3.0)), hash21(vec2(vRoom.x, 8.0)));
+  int layer = int(rWall.a + 0.5);
+  vec2 offset = vec2(hash21(vec2(rRoom.x, 3.0)), hash21(vec2(rRoom.x, 8.0)));
   vec3 photo = texture(uSurfaces, vec3(metres / SURFACE_METRES[layer] + offset, float(layer))).rgb * ${DETAIL_RANGE.toFixed(2)};
   bool upright = abs(n.y) < 0.5;
   // Over a whole wall the photo at full strength reads as damp stains.
   if (upright) photo = mix(vec3(1.0), photo, 0.65);
-  vec3 albedo = vWall.rgb * photo;
+  vec3 albedo = rWall.rgb * photo;
   // Slow drift in tone over tens of metres, so no large face is one flat colour.
-  float drift = valueNoise(vec2(metres.x * 0.11 + vRoom.x, metres.y * 0.07));
+  float drift = valueNoise(vec2(metres.x * 0.11 + rRoom.x, metres.y * 0.07));
   albedo *= 0.86 + 0.28 * drift;
   float foot = upright ? 1.0 - exp(-max(vWorld.y + 0.3, 0.0) * 0.55) : 1.0;
   float occlusion = upright ? 0.62 + 0.36 * foot : 0.95;
   float near = 1.0 - smoothstep(0.05, 0.22, footprint);
-  float soil = vWear.y;
+  float soil = rWear.y;
 
   if (upright && near > 0.0 && soil > 0.0) {
     // Rain carries dirt down the wall in narrow runs.
-    float runs = valueNoise(vec2(metres.x * 2.7 + vRoom.x, metres.y * 0.16));
+    float runs = valueNoise(vec2(metres.x * 2.7 + rRoom.x, metres.y * 0.16));
     albedo *= 1.0 - near * soil * 0.28 * smoothstep(0.45, 0.95, runs);
   }
   albedo *= mix(1.0, 0.62 + 0.38 * foot, soil);
@@ -222,10 +242,10 @@ void main() {
     vec3 tangent = normalize(cross(vec3(0.0, 1.0, 0.0), n));
     float into = max(-dot(dir, n), 0.05);
     vec2 slope = vec2(dot(dir, tangent), dir.y) / into;
-    vec2 lo = vOpening.xz;
-    vec2 hi = vOpening.yw;
+    vec2 lo = rOpening.xz;
+    vec2 hi = rOpening.yw;
     vec2 endless = step(vec2(0.999), hi - lo);
-    float recess = vDepth.x;
+    float recess = rDepth.x;
     vec2 shift = slope * recess / vCellSize;
 
     // g is the same point carried through the reveal on to the glass.
@@ -236,7 +256,7 @@ void main() {
     float cellFade = smoothstep(0.35, 0.8, max(w.x, w.y));
 
     float has = 1.0;
-    if (vRoom.y < 0.999) has = mix(step(hash21(cellId + vRoom.x + 40.0), vRoom.y), vRoom.y, cellFade);
+    if (rRoom.y < 0.999) has = mix(step(hash21(cellId + rRoom.x + 40.0), rRoom.y), rRoom.y, cellFade);
 
     vec2 hole = vec2(pulse(vCell.x, w.x, lo.x, hi.x), pulse(vCell.y, w.y, lo.y, hi.y));
     vec2 seen = vec2(pulse(g.x, w.x, seenLo.x, seenHi.x), pulse(g.y, w.y, seenLo.y, seenHi.y));
@@ -244,17 +264,17 @@ void main() {
     float behind = min(seen.x * seen.y * has, opening);
 
     // Frames: uprights between the panes, rails round the panel below and the glass above it.
-    vec2 rail = vec2(vDepth.z) / vCellSize;
-    float perPane = (hi.x - lo.x) / vDepth.y;
+    vec2 rail = vec2(rDepth.z) / vCellSize;
+    float perPane = (hi.x - lo.x) / rDepth.y;
     float paneX = (g.x - lo.x) / perPane;
     float reach = 0.5 * rail.x / perPane;
     float clearX = pulse(paneX, w.x / perPane, reach, 1.0 - reach);
-    float panelTop = max(vSpandrel.a, lo.y);
+    float panelTop = max(rSpandrel.a, lo.y);
     float glassLo = panelTop + rail.y;
     float glassHi = hi.y - rail.y * (1.0 - endless.y);
     float visionY = pulse(g.y, w.y, max(glassLo, seenLo.y), min(glassHi, seenHi.y));
-    if (vDepth.w > 0.0) {
-      float bar = mix(glassLo, glassHi, vDepth.w);
+    if (rDepth.w > 0.0) {
+      float bar = mix(glassLo, glassHi, rDepth.w);
       visionY -= pulse(g.y, w.y, max(bar - rail.y * 0.5, seenLo.y), min(bar + rail.y * 0.5, seenHi.y));
     }
     float panelY = pulse(g.y, w.y, max(lo.y + rail.y * (1.0 - endless.y), seenLo.y), min(panelTop, seenHi.y));
@@ -279,28 +299,28 @@ void main() {
     float shadow = sunFacing > 0.0 && uPass == PASS_MAIN ? sunShadow(vWorld) : 1.0;
     vec3 sun = uSunColor * max(sunFacing, 0.0) * shadow;
     vec3 ambient = ambientLight(n) * occlusion;
-    vec3 street = streetGlow(0.45 + 0.55 * valueNoise(vec2(metres.x * 0.09, vRoom.x)));
-    vec3 uplight = lampColor(vMood.y) * vWear.z * uNight * exp(-metres.y * 0.09);
+    vec3 street = streetGlow(0.45 + 0.55 * valueNoise(vec2(metres.x * 0.09, rRoom.x)));
+    vec3 uplight = lampColor(rMood.y) * rWear.z * uNight * exp(-metres.y * 0.09);
 
     // The wall itself.
-    float panelTone = hash21(floor(vCell) + vRoom.x + 11.0) - 0.5;
-    albedo *= 1.0 + 0.12 * panelTone * vWear.x * (1.0 - cellFade);
-    if (vWear.x > 0.0) {
+    float bayTone = hash21(floor(vCell) + rRoom.x + 11.0);
+    albedo *= 1.0 + (0.06 + 0.1 * rWear.x) * (bayTone - 0.5) * (1.0 - cellFade);
+    if (rWear.x > 0.0) {
       float joint = max(seam(vCell.x, w.x, vCellSize.x, 0.035), seam(vCell.y, w.y, vCellSize.y, 0.035));
-      albedo *= 1.0 - 0.6 * joint * vWear.x;
+      albedo *= 1.0 - 0.6 * joint * rWear.x;
     }
     if (near > 0.0 && soil > 0.0 && lo.y > 0.02) {
       // Runs start under each sill, where the rain drips off the glass.
       float below = (lo.y - fract(vCell.y)) * vCellSize.y;
       float run = step(0.0, below) * exp(-below * 1.1) * hole.x * valueNoise(vec2(metres.x * 6.0, floor(vCell.y) * 3.0));
-      albedo *= 1.0 - near * soil * 0.55 * run * has;
+      albedo *= 1.0 - near * soil * (0.2 + 0.8 * bayTone) * run * has;
     }
     vec3 wallLight = ambient + sun + street + uplight;
     vec3 wall = albedo * wallLight;
-    if (vFrame.a > 0.0) {
+    if (rFrame.a > 0.0) {
       float grazing = pow(1.0 - into, 5.0);
       vec3 sheen = skyLight(normalize(reflect(dir, n) + vec3(0.0, 0.25, 0.0)));
-      wall += sheen * mix(vec3(1.0), vWall.rgb * 1.6, 0.5) * vFrame.a * (0.12 + 0.6 * grazing);
+      wall += sheen * mix(vec3(1.0), rWall.rgb * 1.6, 0.5) * rFrame.a * (0.12 + 0.6 * grazing);
     }
 
     vec3 result = wall * (1.0 - opening);
@@ -319,31 +339,34 @@ void main() {
     }
 
     vec3 inLight = ambient * 0.85 + sun * sunIn + street + uplight * 0.7;
-    result += frames * vFrame.rgb * inLight;
+    result += frames * rFrame.rgb * inLight;
 
     float power = 0.0;
     vec3 behindGlass = vec3(0.0);
     if (vision > 0.0) {
       // Rooms: whole floors stay lit for the cleaners or go dark, the rest are lit room by room.
-      vec2 room = vec2(floor(cellId.x / vRoom.w), cellId.y);
-      float roomFade = smoothstep(0.35, 0.8, max(w.x / vRoom.w, w.y));
+      vec2 room = vec2(floor(cellId.x / rRoom.w), cellId.y);
+      float roomFade = smoothstep(0.35, 0.8, max(w.x / rRoom.w, w.y));
       float floorFade = smoothstep(0.35, 0.8, w.y);
-      float floorDraw = hash21(vec2(cellId.y, vRoom.x + 5.0));
-      float busy = vRoom.z * (0.45 + 1.1 * hash21(vec2(floor(cellId.y / 3.0), vRoom.x + 9.0)));
+      float floorDraw = hash21(vec2(cellId.y, rRoom.x + 5.0));
+      float busy = rRoom.z * (0.45 + 1.1 * hash21(vec2(floor(cellId.y / 3.0), rRoom.x + 9.0)));
       busy = floorDraw > 0.93 ? 0.96 : floorDraw < 0.16 ? busy * 0.15 : busy;
-      busy = mix(busy, vRoom.z, floorFade);
-      float draw = hash21(room + vRoom.x);
+      busy = mix(busy, rRoom.z, floorFade);
+      // Shops side by side keep their own hours.
+      if (rWear.w > 0.0) busy = rRoom.z;
+      float draw = hash21(room + rRoom.x);
       float on = mix(step(draw, busy), busy, roomFade);
-      float bright = 0.35 + 1.3 * pow(hash21(room + vRoom.x + 60.0), 2.0);
+      float bright = 0.35 + 1.3 * pow(hash21(room + rRoom.x + 60.0), 2.0);
       bright = mix(bright, 0.8, roomFade);
-      float hue = clamp(vMood.y + (hash21(room + vRoom.x + 80.0) - 0.5) * 0.7, 0.0, 1.0);
-      vec3 lamp = lampColor(mix(hue, vMood.y, roomFade));
+      float hue = clamp(rMood.y + (hash21(room + rRoom.x + 80.0) - 0.5) * 0.7, 0.0, 1.0);
+      vec3 lamp = lampColor(mix(hue, rMood.y, roomFade));
       power = on * bright * (0.1 + 0.9 * uNight) * 0.95;
-      // Open parking decks have no glass and far weaker lamps than rooms do.
-      if (vGlass.a == 0.0) power *= 0.3;
+      // Open parking decks have no glass and far weaker lamps than rooms do; shops light their goods, not the window.
+      if (rGlass.a == 0.0) power *= 0.3;
+      else if (rWear.w > 0.0) power *= 0.62;
 
       // Close by, the room is traced; further off it is one tone, matched to the traced average.
-      float traced = uPass == PASS_MAIN ? 1.0 - smoothstep(0.1, 0.3, max(w.x / vRoom.w, w.y)) : 0.0;
+      float traced = uPass == PASS_MAIN ? 1.0 - smoothstep(0.1, 0.3, max(w.x / rRoom.w, w.y)) : 0.0;
       vec3 flatRoom = lamp * power * 0.62 + (uSkyAmbient * 0.1 + uSunColor * 0.008);
       behindGlass = flatRoom;
       if (traced > 0.0) {
@@ -352,58 +375,64 @@ void main() {
       }
 
       // Blinds hang from the head of the window to a height of their own.
-      if (vMood.z > 0.0) {
+      if (rMood.z > 0.0) {
         vec2 pane = vec2(floor(paneX), cellId.y);
         float paneFade = smoothstep(0.3, 0.7, max(w.x / perPane, w.y));
-        float hung = step(hash21(pane + vRoom.x + 130.0), vMood.z);
-        float drop = hung * (0.25 + 0.75 * hash21(pane + vRoom.x + 170.0));
+        float hung = step(hash21(pane + rRoom.x + 130.0), rMood.z);
+        float drop = hung * (0.25 + 0.75 * hash21(pane + rRoom.x + 170.0));
         float edge = mix(glassHi, glassLo, drop);
         float cover = smoothstep(edge - w.y * 0.5, edge + w.y * 0.5, fract(g.y));
-        cover = mix(cover, vMood.z * 0.62, paneFade);
-        vec3 cloth = mix(vec3(0.52, 0.5, 0.45), vec3(0.6, 0.6, 0.58), hash21(vec2(vRoom.x, 71.0)));
-        vec3 clothLight = cloth * (ambient * 0.5 + sun * sunIn * 0.55) + lamp * power * 0.34;
+        cover = mix(cover, rMood.z * 0.62, paneFade);
+        // One kind for the whole building, aged differently, with the odd curtain a tenant brought along.
+        vec3 cloth = mix(vec3(0.5, 0.47, 0.41), vec3(0.6, 0.6, 0.58), hash21(vec2(rRoom.x, 71.0)));
+        float own = hash21(pane + rRoom.x + 210.0);
+        cloth = mix(cloth * (0.72 + 0.4 * own), vec3(0.3, 0.2, 0.15), 0.8 * step(0.9, own) * (1.0 - paneFade));
+        vec3 clothLight = cloth * (ambient * 0.72 + sun * sunIn * 0.6) + lamp * power * 0.34;
         behindGlass = mix(behindGlass, clothLight, cover);
       }
     }
 
-    vec3 panelColor = vSpandrel.rgb * inLight;
-    if (vGlass.a > 0.0) {
+    vec3 panelColor = rSpandrel.rgb * inLight;
+    if (rGlass.a > 0.0) {
       // Panes are never quite in one plane, so each mirrors a slightly different piece of sky.
       vec2 pane = vec2(floor(paneX), floor(g.y * 2.0));
       float paneFade = smoothstep(0.3, 0.8, max(w.x / perPane, w.y));
-      vec2 tilt = (vec2(hash21(pane + vRoom.x), hash21(pane + vRoom.x + 33.0)) - 0.5) * 0.028 * (1.0 - paneFade);
+      vec2 tilt = (vec2(hash21(pane + rRoom.x), hash21(pane + rRoom.x + 33.0)) - 0.5) * 0.028 * (1.0 - paneFade);
       vec2 bow = (vec2(fract(paneX), fract(g.y)) - 0.5) * 0.012 * (1.0 - paneFade);
       vec3 glassNormal = normalize(n + tangent * (tilt.x + bow.x) + vec3(0.0, tilt.y + bow.y, 0.0));
       float facing = clamp(-dot(dir, glassNormal), 0.0, 1.0);
-      float mirrorShare = vGlass.a + (1.0 - vGlass.a) * pow(1.0 - facing, 5.0);
+      float mirrorShare = rGlass.a + (1.0 - rGlass.a) * pow(1.0 - facing, 5.0);
+      // Panes replaced over the years differ a little; a few plain windows stand open.
+      float paneDraw = hash21(pane + rRoom.x + 300.0);
+      mirrorShare *= mix(1.0, rGlass.a < 0.12 && paneDraw > 0.955 ? 0.12 : 0.82 + 0.36 * fract(paneDraw * 17.0), 1.0 - paneFade);
       vec3 bounced = reflect(dir, glassNormal);
       vec3 reflection = (vision + panel) > 0.002 ? mirrored(vWorld, bounced) : uSkyAmbient;
       // Far off a facade's panes blur into one broad glint; close by each pane flashes on its own.
       float spread = mix(2600.0, 420.0, smoothstep(0.02, 0.5, footprint));
       float glint = pow(max(dot(bounced, uSunDir), 0.0), spread) * spread * 0.016;
       reflection += uSunColor * min(glint, 14.0) * mix(sunIn, 1.0, 0.3) * shadow;
-      reflection *= mix(vGlass.rgb, vec3(1.0), pow(1.0 - facing, 5.0));
-      float through = mix(0.86, 0.34, clamp(vGlass.a * 2.6, 0.0, 1.0));
-      behindGlass = behindGlass * through * (1.0 - mirrorShare) * mix(vec3(1.0), vGlass.rgb, 0.45) + reflection * mirrorShare;
+      reflection *= mix(rGlass.rgb, vec3(1.0), pow(1.0 - facing, 5.0));
+      float through = mix(0.86, 0.34, clamp(rGlass.a * 2.6, 0.0, 1.0));
+      behindGlass = behindGlass * through * (1.0 - mirrorShare) * mix(vec3(1.0), rGlass.rgb, 0.45) + reflection * mirrorShare;
       panelColor = panelColor * (1.0 - mirrorShare) + reflection * mirrorShare * 0.8;
     }
     result += vision * behindGlass + panel * panelColor;
     color = result;
   } else if (finish == ${FINISH.GLOW}) {
-    color = vWall.rgb * mix(0.25, 1.0, uNight) * vWear.w;
+    color = rWall.rgb * mix(0.25, 1.0, uNight) * rWear.w;
   } else if (finish == ${FINISH.SIGN}) {
     // Lit from inside at night; the wall shows between loose letters. Cells are texture coordinates.
     vec4 ink = texture2D(uSigns, vCell);
-    vec3 face = mix(vWall.rgb, ink.rgb * 0.62, ink.a);
-    color = shadeDiffuse(face, n, vWorld, 0.95) + ink.rgb * ink.a * uNight * vWear.w;
+    vec3 face = mix(rWall.rgb, ink.rgb * 0.62, ink.a);
+    color = shadeDiffuse(face, n, vWorld, 0.95) + ink.rgb * ink.a * uNight * rWear.w;
   } else {
     if (finish == ${FINISH.LOUVRE}) {
       // Level slats, or upright pickets when the count is negative.
-      float along = vWear.w < 0.0 ? -metres.x * vWear.w : vWorld.y * vWear.w;
+      float along = rWear.w < 0.0 ? -metres.x * rWear.w : vWorld.y * rWear.w;
       albedo *= 0.3 + 0.7 * pulse(along, max(fwidth(along), 1e-4), 0.3, 1.0);
     } else if (finish == ${FINISH.LOT}) {
       // Parking: rows of stalls either side of an aisle, worn paint and oil where the cars stand.
-      float depth = vWear.w;
+      float depth = rWear.w;
       float row = metres.y / depth;
       float stall = metres.x / ${STALL_WIDTH.toFixed(2)};
       vec2 fw = vec2(fwidth(stall), fwidth(row));
@@ -417,14 +446,19 @@ void main() {
     }
     vec3 street = streetGlow(0.35 + 0.65 * pow(0.5 + 0.5 * sin(dot(vWorld.xz, vec2(0.075, 0.1))), 4.0));
     if (finish == ${FINISH.LOT}) {
-      vec2 toLamp = vec2(fract(metres.x / ${LOT_LAMP_SPACING.toFixed(1)}) - 0.5, fract(metres.y / vWear.w + 0.5) - 0.5) * vec2(${LOT_LAMP_SPACING.toFixed(1)}, vWear.w);
+      vec2 toLamp = vec2(fract(metres.x / ${LOT_LAMP_SPACING.toFixed(1)}) - 0.5, fract(metres.y / rWear.w + 0.5) - 0.5) * vec2(${LOT_LAMP_SPACING.toFixed(1)}, rWear.w);
       street = vec3(1.0, 0.8, 0.56) * uNight * (0.15 + 1.9 / pow(1.0 + dot(toLamp, toLamp) / 42.0, 1.5));
     }
     color = shadeDiffuse(albedo, n, vWorld, occlusion) + albedo * street;
-    color += albedo * lampColor(vMood.y) * vWear.z * uNight;
-    if (vFrame.a > 0.0) {
+    color += albedo * lampColor(rMood.y) * rWear.z * uNight;
+    if (rFrame.a > 0.0) {
       vec3 sheen = skyLight(normalize(reflect(dir, n) + vec3(0.0, 0.2, 0.0)));
-      color += sheen * vFrame.a * (0.06 + 0.5 * pow(1.0 - max(-dot(dir, n), 0.0), 5.0));
+      vec3 bounced = reflect(dir, n);
+      color += sheen * rFrame.a * (0.06 + 0.5 * pow(1.0 - max(-dot(dir, n), 0.0), 5.0));
+      // The sun by day and the lamps overhead by night, as a soft glint.
+      float shine = rFrame.a * rFrame.a;
+      color += shine * uSunColor * pow(max(dot(bounced, uSunDir), 0.0), 60.0) * 1.6;
+      color += shine * NEUTRAL * rWear.z * uNight * pow(max(bounced.y, 0.0), 12.0) * 0.5;
     }
   }
   gl_FragColor = finalColor(applyFog(color, vWorld), TAG_WORLD);

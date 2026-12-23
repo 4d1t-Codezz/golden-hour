@@ -61,10 +61,47 @@ const PLOT_WEIGHTS = {
   greenway: { office: 3.4, tower: 2.4, hotel: 1.4, garage: 1.4, apartments: 1.2, lowOffice: 1.4, stripMall: 1.2, diner: 0.8, parking: 0.6, open: 0.6 },
 };
 
+/**
+ * Where high-rises stand close enough to the freeway to fill the windscreen. The surveyed towers are
+ * one to two kilometres off, so without these the skyline stays small from the driver's seat.
+ */
+const SKYLINES = [
+  { from: 12150, peak: 13650, to: 15250, tallest: 238 },
+  { from: 16300, peak: 17500, to: 18900, tallest: 175 },
+];
+/** Distance of each row of high-rises from the centre line, metres, and its height as a share of the tallest. */
+const SKYLINE_ROWS = [[118, 0.58], [196, 0.82], [282, 1], [378, 0.95]];
+const HIGH_RISES = { curtainWall: 5, piers: 2.2, stripWindow: 1.5, punched: 0.9 };
+
+/** The freeway with its verges and frontage, in pieces this long and wide, for the background to keep out of. */
+const CORRIDOR_STEP = 40;
+const CORRIDOR_WIDTH = 124;
+/**
+ * What stands behind the frontage where the survey has nothing, so no open field shows between the
+ * plots. Seen only over and between them, so it is kept plain. Ranges are metres.
+ */
+const BACKGROUND_ROWS = [128, 172, 222, 278, 340, 410, 490];
+const BACKGROUND = {
+  house: { width: [12, 19], depth: [9, 13], height: [4.6, 8.2], gap: [7, 16] },
+  apartments: { width: [38, 62], depth: [16, 20], height: [9.5, 14], gap: [14, 34] },
+  lowOffice: { width: [24, 44], depth: [18, 26], height: [5, 12], gap: [16, 44] },
+  warehouse: { width: [40, 76], depth: [26, 36], height: [7, 10.5], gap: [16, 48] },
+  retail: { width: [24, 50], depth: [16, 26], height: [5, 7], gap: [16, 44] },
+};
+const BACKGROUND_WEIGHTS = {
+  uptown: { house: 3, apartments: 3, lowOffice: 2, retail: 1 },
+  suburb: { house: 14, apartments: 1.6, retail: 1, lowOffice: 0.6 },
+  industrial: { warehouse: 5, lowOffice: 1.4, retail: 0.8, house: 2 },
+  innerCity: { house: 9, apartments: 1.6, warehouse: 1, retail: 0.8, lowOffice: 0.8 },
+  downtown: { apartments: 2, lowOffice: 2, warehouse: 1.4, retail: 1 },
+  midtown: { house: 5, apartments: 2.4, lowOffice: 1.2, retail: 1 },
+  greenway: { house: 6, apartments: 2.4, lowOffice: 1.6, retail: 0.8 },
+};
+
 /** The look of a surveyed building, from the size and place the survey gives. */
 function lookFor({ height, area, slender }, district, random) {
   if (height >= 62) {
-    return random.weighted({ curtainWall: 5, piers: 2.2, stripWindow: 1.6, punched: 0.8, apartments: slender && height < 170 ? 1.6 : 0 });
+    return random.weighted({ ...HIGH_RISES, apartments: slender && height < 170 ? 1.6 : 0 });
   }
   if (height >= 21) {
     const garage = area > 1500 && height < 32 ? 1.2 : 0;
@@ -180,6 +217,11 @@ export function planCity(track, { footprints, crossings, ramps }) {
   const built = occupancy();
   for (const { ring } of sites) built.add(ring);
   const lots = [];
+  const offTheRoad = (ring) => ring.every(([x, z]) => {
+    const at = track.project(x, z);
+    return at.distance > kerbAt(at.s, Math.sign(at.lateral)) + 0.4;
+  });
+  const isOpen = (ring) => offTheRoad(ring) && built.isFree(ring) && !nearAny(ramps, ring, RAMP_CLEARANCE);
 
   for (const side of [-1, 1]) {
     const random = sceneryRandom(side < 0 ? 9001 : 4243);
@@ -211,11 +253,7 @@ export function planCity(track, { footprints, crossings, ramps }) {
           return rectangle([at.x, at.z], along, wide, far - near);
         };
         const whole = area(kerb, kerb + set + Math.max(depth, 0.1), width + 2);
-        const clear = whole.every(([x, z]) => {
-          const at = track.project(x, z);
-          return at.distance > kerbAt(at.s, Math.sign(at.lateral)) + 0.4;
-        });
-        if (!clear || !built.isFree(whole) || nearAny(ramps, whole, RAMP_CLEARANCE)) return false;
+        if (!isOpen(whole)) return false;
         built.add(whole);
         const seed = Math.round(middle * 7) + (side > 0 ? 3 : 1);
         if (depth) {
@@ -235,6 +273,64 @@ export function planCity(track, { footprints, crossings, ramps }) {
           billboard: (kind === 'parking' || kind === 'warehouse') && random.chance(0.5),
         });
         return true;
+      }
+    }
+  }
+
+  for (const { from, peak, to, tallest } of SKYLINES) {
+    for (const side of [-1, 1]) {
+      const random = sceneryRandom(from + side);
+      for (const [lateral, share] of SKYLINE_ROWS) {
+        for (let s = from + random.between(0, 40); s < to; s += random.between(30, 60)) {
+          const [width, depth] = [random.between(32, 50), random.between(30, 44)];
+          const offset = side * (lateral + random.between(-14, 14));
+          const streetNearby = crossings.some((station) => Math.abs(station - s) < width / 2 + streetClearance(lateral + depth));
+          if (streetNearby || random.chance(0.12)) continue;
+          const pose = track.lanePose(s, offset);
+          const along = [Math.sin(pose.heading), Math.cos(pose.heading)];
+          const plaza = rectangle([pose.x, pose.z], along, width + 14, depth + 14);
+          if (!isOpen(plaza)) continue;
+          built.add(plaza);
+          // Heights fall away from the middle of the cluster toward both ends.
+          const reach = s < peak ? (peak - s) / (peak - from) : (s - peak) / (to - peak);
+          sites.push({
+            ring: rectangle([pose.x, pose.z], along, width, depth),
+            height: Math.max(58, tallest * share * (1 - 0.6 * reach * reach) * random.between(0.5, 1)),
+            look: random.weighted(HIGH_RISES),
+            seed: Math.round(s * 11 + lateral) + (side > 0 ? 5 : 2),
+            near: lateral - depth < NEAR_DISTANCE,
+            front: [along[1] * side, -along[0] * side],
+            yard: plaza,
+          });
+        }
+      }
+    }
+  }
+
+  // Thousands of plots are tried here, and looking up the corridor is far cheaper than projecting each on to the track.
+  const corridor = occupancy();
+  for (let s = 0; s < track.length; s += CORRIDOR_STEP) {
+    const { x, z, heading } = track.lanePose(s, 0);
+    corridor.add(rectangle([x, z], [Math.sin(heading), Math.cos(heading)], CORRIDOR_STEP * 1.2, CORRIDOR_WIDTH));
+  }
+  for (const side of [-1, 1]) {
+    const random = sceneryRandom(side < 0 ? 611 : 1733);
+    for (const row of BACKGROUND_ROWS) {
+      for (let s = random.between(0, 40); s < track.length;) {
+        const look = random.weighted(BACKGROUND_WEIGHTS[districtAt(s)]);
+        const { width: widths, depth: depths, height, gap } = BACKGROUND[look];
+        const [width, depth] = [random.between(...widths), random.between(...depths)];
+        const middle = s + width / 2;
+        s += width + random.between(...gap);
+        const lateral = row + random.between(-7, 7);
+        if (crossings.some((station) => Math.abs(station - middle) < width / 2 + streetClearance(lateral + depth))) continue;
+        const pose = track.lanePose(middle, side * lateral);
+        const turned = pose.heading + random.between(-0.12, 0.12);
+        const along = [Math.sin(turned), Math.cos(turned)];
+        const ring = rectangle([pose.x, pose.z], along, width, depth);
+        if (!corridor.isFree(ring) || !built.isFree(ring) || nearAny(ramps, ring, RAMP_CLEARANCE)) continue;
+        built.add(ring);
+        sites.push({ ring, height: random.between(...height), look, seed: Math.round(middle * 3 + row) + (side > 0 ? 1 : 0), near: false, front: [along[1] * side, -along[0] * side] });
       }
     }
   }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { LAYER, withShared } from '../render/sharedLighting.js';
 import { layLot, lotRecords } from './cityLots.js';
-import { raiseBuilding } from './cityMassing.js';
+import { buildingRecords, raiseBuilding } from './cityMassing.js';
 import { createSignTexture } from './citySigns.js';
 import { ASPHALT_YARD } from './facadeLooks.js';
 import { FacadeGeometry } from './facadeGeometry.js';
@@ -10,9 +10,16 @@ import { FacadeRecords } from './facadeRecords.js';
 import { loadFacadeSurfaces } from './facadeSurfaces.js';
 import { surfaceTexture } from './surfaceTexture.js';
 
-/** Buildings are merged into square tiles, small enough to cull and few enough to draw. Metres; far ones hold little. */
-const NEAR_TILE = 500;
-const FAR_TILE = 1200;
+/**
+ * The city is merged into square tiles, small enough to cull and few enough to draw. Metres; far
+ * ones hold little. Lots lie behind the barriers, out of sight of the wet road, the car's paint and
+ * the shadow map, so theirs are only drawn for the eye.
+ */
+const TILES = {
+  near: { size: 500, capacity: 4096, layers: [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER] },
+  far: { size: 1200, capacity: 1024, layers: [LAYER.MIRROR, LAYER.PROBE] },
+  lots: { size: 500, capacity: 4096, layers: [] },
+};
 /** Red lights stand on everything taller than this. */
 const BEACON_HEIGHT = 62;
 const YARD_Y = -0.02;
@@ -26,19 +33,20 @@ export async function createHoustonBuildings(track, { sites, lots }, clouds) {
   const records = new FacadeRecords();
   const add = (options) => records.add(options);
   const tiles = new Map();
-  function tileAt(x, z, near) {
-    const size = near ? NEAR_TILE : FAR_TILE;
-    const key = `${Math.floor(x / size)}/${Math.floor(z / size)}/${near ? 'near' : 'far'}`;
-    if (!tiles.has(key)) tiles.set(key, { near, geometry: new FacadeGeometry(near ? 4096 : 1024) });
+  function tileAt(x, z, kind) {
+    const { size, capacity, layers } = TILES[kind];
+    const key = `${kind}/${Math.floor(x / size)}/${Math.floor(z / size)}`;
+    if (!tiles.has(key)) tiles.set(key, { layers, geometry: new FacadeGeometry(capacity) });
     return tiles.get(key).geometry;
   }
 
   const yard = add({ ...ASPHALT_YARD });
+  const buildings = buildingRecords(add);
   const beacons = [];
   for (const site of sites) {
     const [x, z] = site.ring[0];
-    const geometry = tileAt(x, z, site.near);
-    const top = raiseBuilding(site, { geometry, add });
+    const geometry = tileAt(x, z, site.near ? 'near' : 'far');
+    const top = raiseBuilding(site, { geometry, add, shared: buildings });
     // Yards of neighbours overlap, so each lies a hair higher or lower than the next.
     if (site.yard) geometry.cap(site.yard, YARD_Y - (site.seed % 7) * 0.012, yard);
     if (top > BEACON_HEIGHT) beacons.push(...beaconsOn(site, top));
@@ -46,7 +54,7 @@ export async function createHoustonBuildings(track, { sites, lots }, clouds) {
   const shared = lotRecords(add);
   for (const lot of lots) {
     const { x, z } = track.lanePose(lot.station, lot.side * lot.kerb);
-    layLot(lot, track, { geometry: tileAt(x, z, true), add }, shared);
+    layLot(lot, track, { geometry: tileAt(x, z, 'lots'), signs: tileAt(x, z, 'near'), add }, shared);
   }
 
   const material = createFacadeMaterial({
@@ -57,11 +65,9 @@ export async function createHoustonBuildings(track, { sites, lots }, clouds) {
     sunset: surfaceTexture('belfast-sunset.jpg'),
   });
   const group = new THREE.Group();
-  for (const { near, geometry } of tiles.values()) {
+  for (const { layers, geometry } of tiles.values()) {
     const mesh = new THREE.Mesh(geometry.build(), material);
-    mesh.layers.enable(LAYER.MIRROR);
-    mesh.layers.enable(LAYER.PROBE);
-    if (near) mesh.layers.enable(LAYER.SHADOW_CASTER);
+    for (const layer of layers) mesh.layers.enable(layer);
     group.add(mesh);
   }
   group.add(aviationLights(beacons));

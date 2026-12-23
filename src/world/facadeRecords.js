@@ -3,9 +3,10 @@ import * as THREE from 'three';
 /** How a face is drawn. Everything with windows is a FACADE; the rest are simpler finishes. */
 export const FINISH = Object.freeze({ FACADE: 0, PLAIN: 1, LOUVRE: 2, SIGN: 3, GLOW: 4, LOT: 5 });
 
-/** Texels per record. Must match the fetches in facadeMaterial.js. */
+/** Texels per record. Must match readRecord() in facadeMaterial.js. */
 export const RECORD_TEXELS = 9;
 const RECORDS_PER_ROW = 128;
+const MOST_RECORDS = 65536;
 export const RECORD_TEXTURE_WIDTH = RECORDS_PER_ROW * RECORD_TEXELS;
 
 const DEFAULTS = Object.freeze({
@@ -49,7 +50,10 @@ const DEFAULTS = Object.freeze({
   soil: 0.5,
   /** Floodlighting from the foot of the wall upward. */
   glow: 0,
-  /** Slats per metre for LOUVRE (negative: upright pickets), brightness for GLOW, stall depth for LOT. */
+  /**
+   * Slats per metre for LOUVRE (negative: upright pickets), brightness for GLOW, stall depth for LOT.
+   * For a FACADE: the share of rooms that are stocked shops (0: ordinary rooms).
+   */
   scale: 0,
 });
 
@@ -66,6 +70,7 @@ export class FacadeRecords {
   add(options) {
     const r = { ...DEFAULTS, ...options };
     const id = this.count;
+    if (id >= MOST_RECORDS) throw new RangeError('Too many facade records for a 16-bit number');
     this.values.push(
       ...r.wall, r.surface,
       ...r.frame, r.gloss,

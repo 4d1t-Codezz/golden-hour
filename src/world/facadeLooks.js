@@ -64,7 +64,7 @@ export const LOOKS = {
         spandrelTop: random.between(0.2, 0.36),
         roomBays: 4,
         roomDepth: 9,
-        lit: random.between(0.22, 0.5),
+        lit: random.between(0.3, 0.58),
         warmth: random.between(0.1, 0.45),
         blinds: 0.22,
         soil: 0,
@@ -88,7 +88,7 @@ export const LOOKS = {
         panes: 2,
         roomBays: 2,
         roomDepth: 8,
-        lit: random.between(0.2, 0.45),
+        lit: random.between(0.28, 0.52),
         warmth: random.between(0.15, 0.5),
         blinds: 0.45,
       },
@@ -134,7 +134,7 @@ export const LOOKS = {
         spandrelTop: random.between(0.25, 0.4),
         roomBays: 2,
         roomDepth: 8,
-        lit: random.between(0.25, 0.45),
+        lit: random.between(0.3, 0.52),
         warmth: random.between(0.2, 0.5),
         blinds: 0.35,
       },
@@ -312,10 +312,11 @@ export function lobbyRecord(random, record) {
     transom: 0.66,
     roomBays: 3,
     roomDepth: 9,
-    lit: 0.95,
-    warmth: random.between(0.4, 0.75),
-    blinds: 0,
+    lit: 0.68,
+    warmth: random.between(0.35, 0.75),
+    blinds: 0.12,
     soil: 0.3,
+    scale: 0.35,
   };
 }
 
@@ -329,8 +330,10 @@ export function shopFrontRecord(random, record) {
     transom: 0.74,
     roomBays: 2,
     roomDepth: 11,
-    lit: 0.8,
+    lit: 0.74,
     warmth: random.between(0.15, 0.6),
+    blinds: 0.2,
+    scale: 0.9,
   };
 }
 
@@ -339,7 +342,7 @@ export function dockRecord(random, record) {
   return {
     ...record,
     opening: [0.16, 0.84, 0.1, 0.86],
-    spandrel: random.pick([[0.55, 0.55, 0.52], [0.4, 0.41, 0.42], [0.1, 0.17, 0.27]]),
+    spandrel: random.pick([[0.55, 0.55, 0.52], [0.4, 0.41, 0.42], [0.05, 0.085, 0.15]]),
     spandrelTop: 0.86,
     reflectance: 0,
     presence: 0.85,
