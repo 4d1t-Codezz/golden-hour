@@ -58,17 +58,17 @@ The 18.5-mile loop follows mapped sections of I-610 West Loop, I-10 Katy Freeway
 
 The city meshes use over 5,500 georeferenced [Houston-area LiDAR footprints](https://geohwp.houstontx.gov/arcgis/rest/services/02_BaseData_Boundaries/Other/MapServer/4), [building height records](https://services6.arcgis.com/2yF1BNcZtu43QAOt/ArcGIS/rest/services/BldgDept3D_ExportFeatu_Merge_v2/FeatureServer/0) and [published landmark locations and heights](https://en.wikipedia.org/wiki/List_of_tallest_buildings_in_Houston). The mesh shapes follow the available survey outlines, and the main carriageway follows the mapped Houston alignment. Façades are approximated: each building gets a type that suits its size and place, from glass towers and brick offices to apartment blocks with balconies, parking garages and shops with car parks. Overpasses, trees, signs, the buildings that fill gaps along the freeway and some extra high-rises are placed for the game.
 
-Open **Freeway setup** from the title or pause menu and choose **Apply changes**. Your browser remembers your choices.
+Open **Time, weather, traffic** from the title or pause menu. Every change shows at once behind the menu, and your browser remembers your choices.
 
 | Setting | Options |
 | --- | --- |
-| Lighting | Sunset at 18:30, Dusk at 19:00 (default), Night at 22:00 |
-| Time of day | Any half hour from 00:00 to 23:30 |
+| Light | Day at 13:00, Sunset at 18:30, Dusk at 19:00 (default), Night at 22:00 |
+| Time | Any half hour from 00:00 to 23:30 |
 | Weather | Clear, Haze, After rain or Rain |
-| Traffic density | 0–100%. Set it to zero for an empty road. |
+| Traffic amount | 0–100%. Set it to zero for an empty road. |
 | Traffic speed | 60–140% of each lane's normal pace |
 
-Pass close to a slower car to score. Make another pass within six seconds to increase the multiplier up to 10×. Any contact ends the run: the score goes back to zero, and a summary shows points, best combo, average speed, distance and time. The five best runs are saved on your device and listed under Houston freeway in the menu. Changing density or pace starts a fresh scoring run. Changing the time or weather preserves the score. A near miss earns extra points. For a weave bonus, move at least 1.8 metres across the road and pass on the opposite side within 2.5 seconds. Listen for the passing car on your left or right.
+Pass close to a slower car to score. Make another pass within six seconds to increase the multiplier up to 10×. Any contact ends the run: the score goes back to zero, and a summary shows points, best combo, average speed, distance and time. The five best runs are saved on your device and listed under **Time, weather, traffic**. Changing density or pace starts a fresh scoring run. Changing the time or weather preserves the score. A near miss earns extra points. For a weave bonus, move at least 1.8 metres across the road and pass on the opposite side within 2.5 seconds. Listen for the passing car on your left or right.
 
 Solo traffic brakes for slower vehicles and signals during lane changes. Room traffic keeps a fixed lane and follows a shared clock. Oncoming traffic travels beyond the median. New players start with 70% traffic density.
 
@@ -84,9 +84,13 @@ Rooms support six drivers including the host. The host chooses the weather and t
 
 ## Cars and handling
 
-The garage offers the GT3 RS, BMW M4 Competition, Aventador SVJ, 720S, AMG Project ONE, Corvette C8 and Ferrari 488 GTB. They share one simulation of drivetrain, tyres and suspension. Each has its own weight, engine, gearing, tyres, aerodynamics and sound, set in `src/game/carSpecs.js` and `src/audio/engineLayouts.js`. `node scripts/roadTest.mjs` compares them with published figures. Each starts in its own factory paint, and the garage saves a livery per car. Choose a car from the garage list. Car selection saves automatically. Use **Save** for paint changes. The chase camera follows the car's heading with limited lateral movement. The 3D game includes synthesised engine audio and collision damage reports.
+The garage offers the GT3 RS, BMW M4 Competition, Aventador SVJ, 720S, AMG Project ONE, Corvette C8 and Ferrari 488 GTB. They share one simulation of drivetrain, tyres and suspension. Each has its own weight, engine, gearing, tyres, aerodynamics and sound, set in `src/game/carSpecs.js` and `src/audio/engineLayouts.js`. `node scripts/roadTest.mjs` compares them with published figures. Each starts in its own factory paint, and the garage saves a livery per car. Choose a car from the garage list. The car and its paint save by themselves; **Undo** brings back the paint the car had when you opened the garage. The chase camera follows the car's heading with limited lateral movement. The 3D game includes synthesised engine audio and collision damage reports.
 
-The first launch of each version opens **What’s new**. The same notes are available from the title menu. Update the version and notes in `src/ui/release.js` for each release.
+The first launch after an update opens **What’s new**. The same notes are under **Help**. Update the version and notes in `src/ui/release.js` for each release.
+
+## Menus
+
+The title and the pause menu are the same list in the same place, and every screen has Back in its top left corner. Esc or B always goes back one level. A line at the bottom right names the keys of the device you used last. The menus have quiet switch sounds, synthesised in `src/audio/menuSounds.js`; set **Settings → Menu sounds** to Off to silence them.
 
 ## Run locally
 
@@ -117,7 +121,9 @@ To publish installers, set the same version in `package.json` and `src/ui/releas
 | Change camera | C | Y |
 | Pause / resume | Esc | Start |
 | Damage report | Tab | View / Select |
-| Menu navigation | Arrows, Enter, Esc | D-pad, A, B |
+| Menus: move, select, back | Arrows or Tab, Enter, Esc | D-pad or left stick, A, B |
+| Menus: drive or resume | | Start |
+| Garage: turn the car | Drag with the mouse | Right stick |
 | Toggle driving HUD | H | |
 | Music: play or pause | M | D-pad up |
 | Music: next / previous song | N / B | D-pad right / left |

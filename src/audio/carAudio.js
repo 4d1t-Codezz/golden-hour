@@ -6,6 +6,7 @@
 // updates never click.
 
 import { createEngineControl } from './engineControl.js';
+import { createMenuSoundPlayer } from './menuSounds.js';
 import {
   rollingNoise,
   windNoise,
@@ -58,7 +59,12 @@ const ECHO_IDLE_SECONDS = 3;
 // the engine. It glides, so starting a song never sounds like a cut.
 const MUSIC_DUCK_GAIN = 10 ** (-4 / 20);
 const MUSIC_DUCK_TAU = 0.35;
+// menuSounds.js keeps its sounds far below full scale; this sets them against the mix.
+const MENU_LEVEL = 10 ** (16.5 / 20);
 const NOISE_SECONDS = 3;
+// With the game paused only the menus sound. After this long without one the audio stops
+// altogether: a running context costs power and keeps the computer from sleeping.
+const MENU_IDLE_MS = 10000;
 
 function createNoiseBuffer(context, seconds, seed) {
   const length = Math.floor(context.sampleRate * seconds);
@@ -150,14 +156,20 @@ function buildGraph(context, engineNode) {
   meter.fftSize = 2048;
   musicDuck.connect(meter);
 
+  // Everything but the menus: silent until driving starts, and again while the game is paused.
+  const world = g(0);
+  world.connect(master);
+  const menuBus = g(MENU_LEVEL);
+  menuBus.connect(master);
+
   const engineBus = g(1);
   const effectsBus = g(1);
   const engineVolume = g(1);
   const effectsVolume = g(1);
   // The direct sound of the engine, which a roof overhead reinforces.
   const engineDirect = g(1);
-  engineBus.connect(engineVolume).connect(engineDirect).connect(master);
-  effectsBus.connect(effectsVolume).connect(master);
+  engineBus.connect(engineVolume).connect(engineDirect).connect(world);
+  effectsBus.connect(effectsVolume).connect(world);
 
   // ---- What comes back off the walls: the first reflections and, in a tunnel, the long echo. The
   // walls hear one source, wherever it is panned, and answer from both sides. ----
@@ -174,12 +186,12 @@ function buildGraph(context, engineNode) {
   drift.start();
   reflected.connect(wallDistance);
   const earlySend = g(0);
-  wallDistance.connect(earlySend).connect(createReflector(context, generateEarlyReflections(context))).connect(master);
+  wallDistance.connect(earlySend).connect(createReflector(context, generateEarlyReflections(context))).connect(world);
   const tailSend = g(0);
   wallDistance.connect(tailSend);
   const tunnelTail = createReflector(context, generateTunnelTail(context));
   // Concrete swallows the lowest notes; without this the echo would turn to mud.
-  tunnelTail.connect(filter('highpass', 90)).connect(master);
+  tunnelTail.connect(filter('highpass', 90)).connect(world);
 
   // ---- Engine: the worklet models the pipes and balances exhaust and bay for the camera; here
   // the two are only summed ----
@@ -240,6 +252,8 @@ function buildGraph(context, engineNode) {
 
   return {
     master,
+    world,
+    menuBus,
     musicDuck,
     meter,
     engineVolume,
@@ -292,7 +306,9 @@ export function createCarAudio(road) {
   let nodes = null;
   let starting = null;
   let userSuspended = false;
-  const volume = { master: 0.8, engine: 1, effects: 0.85 };
+  const volume = { master: 0.8, engine: 1, effects: 0.85, menu: 0.7 };
+  let menuSounds = null;
+  let stopTimer = 0;
   let musicPlaying = false;
 
   const engineControl = createEngineControl();
@@ -312,8 +328,8 @@ export function createCarAudio(road) {
 
   function applyVolume() {
     if (!nodes) return;
-    if (isSilenced()) set(nodes.master.gain, 0, FADE_OUT_TAU);
-    else set(nodes.master.gain, (volume.master * MIX_LEVEL) / LIMITER_MAKEUP, 0.15);
+    set(nodes.master.gain, (volume.master * MIX_LEVEL) / LIMITER_MAKEUP, 0.15);
+    set(nodes.world.gain, isSilenced() ? 0 : 1, FADE_OUT_TAU);
     set(nodes.engineVolume.gain, volume.engine, 0.05);
     set(nodes.effectsVolume.gain, volume.effects, 0.05);
   }
@@ -322,19 +338,17 @@ export function createCarAudio(road) {
     if (nodes) set(nodes.musicDuck.gain, musicPlaying ? MUSIC_DUCK_GAIN : 1, MUSIC_DUCK_TAU);
   }
 
-  /** In menus, and in background tabs, where the render loop stops and a held note would drone on. */
-  const isSilenced = () => userSuspended || (typeof document !== 'undefined' && document.hidden);
+  /** In a background tab the render loop stops, and a held engine note would drone on forever. */
+  const isHidden = () => typeof document !== 'undefined' && document.hidden;
+  const isSilenced = () => userSuspended || isHidden();
 
   /** Starts or stops the sound to match; what has been built so far keeps its state either way. */
   async function applySilence() {
+    clearTimeout(stopTimer);
     if (!context) return;
     applyVolume();
-    if (!isSilenced()) await context.resume();
-    else {
-      await new Promise((resolve) => setTimeout(resolve, FADE_OUT_SECONDS * 1000));
-      // Unless driving went on in the meantime.
-      if (isSilenced()) await context.suspend();
-    }
+    if (isSilenced()) stopTimer = setTimeout(() => context.suspend(), isHidden() ? FADE_OUT_SECONDS * 1000 : MENU_IDLE_MS);
+    if (!isHidden()) await context.resume();
   }
 
   async function start() {
@@ -352,7 +366,8 @@ export function createCarAudio(road) {
         outputChannelCount: [2],
       });
       nodes = buildGraph(context, engineNode);
-      applyVolume();
+      menuSounds = createMenuSoundPlayer(context, nodes.menuBus);
+      applySilence().catch(() => {}); // Before the first click a browser may refuse to start.
       applyMusicDuck();
       if (typeof document !== 'undefined') document.addEventListener('visibilitychange', applySilence);
       return true;
@@ -625,11 +640,12 @@ export function createCarAudio(road) {
     start,
     update,
     passBy,
-    setVolume({ master, engine, effects } = {}) {
+    setVolume({ master, engine, effects, menu } = {}) {
       const clamp = (x, fallback) => (typeof x === 'number' && Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : fallback);
       volume.master = clamp(master, volume.master);
       volume.engine = clamp(engine, volume.engine);
       volume.effects = clamp(effects, volume.effects);
+      volume.menu = clamp(menu, volume.menu);
       applyVolume();
     },
     /** Call when a music player starts or stops: the game's own sound steps back a little for it. */
@@ -637,6 +653,7 @@ export function createCarAudio(road) {
       musicPlaying = Boolean(playing);
       applyMusicDuck();
     },
+    /** The game is paused: it falls silent, and only the menus can still be heard. */
     suspend() {
       userSuspended = true;
       return applySilence();
@@ -644,6 +661,11 @@ export function createCarAudio(road) {
     resume() {
       userSuspended = false;
       return applySilence();
+    },
+    /** One of MENU_SOUNDS. */
+    menuSound(name) {
+      applySilence().catch(() => {});
+      menuSounds?.play(name, volume.menu);
     },
     get isRunning() {
       return context?.state === 'running' && nodes !== null;

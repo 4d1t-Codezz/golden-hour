@@ -87,17 +87,35 @@ test('the long echo rings on after the tunnel and is then switched off to save i
 
 const wait = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
 
-test('pausing fades out before the sound stops, so that it cannot click', async () => {
+test('going to another tab fades the sound out before it stops, so that it cannot click', async () => {
   const { audio, engine } = await drive();
   const playing = gainToSpeakers(engine);
-  audio.suspend();
-  assert.equal(gainToSpeakers(engine), 0, 'fading');
-  assert.equal(audio.isRunning, true, 'while it can still be heard');
-  await wait(0.2);
-  assert.equal(audio.isRunning, false);
+  globalThis.document = { hidden: true };
+  try {
+    audio.resume();
+    assert.equal(gainToSpeakers(engine), 0, 'fading');
+    assert.equal(audio.isRunning, true, 'while it can still be heard');
+    await wait(0.2);
+    assert.equal(audio.isRunning, false);
+  } finally {
+    delete globalThis.document;
+  }
   await audio.resume();
   assert.equal(audio.isRunning, true);
   assert.equal(gainToSpeakers(engine), playing);
+});
+
+test('pausing silences the drive at once, echoes included, and leaves the menus their voice', async () => {
+  const { audio, engine } = await drive(undefined, { tunnels: [{ start: 1000, end: 1500 }] });
+  audio.update({ ...DRIVING, along: 1250 }, FRAME);
+  const { nodes } = FakeAudioContext.latest;
+  audio.suspend();
+  assert.equal(gainToSpeakers(engine), 0);
+  for (const echo of nodes.filter((node) => node.kind === 'Convolver')) assert.equal(gainToSpeakers(echo), 0);
+  audio.menuSound('confirm');
+  assert.ok(gainToSpeakers(nodes.filter((node) => node.kind === 'BufferSource').at(-1)) > 0);
+  assert.equal(audio.isRunning, true);
+  await audio.resume();
 });
 
 test('a menu that is closed again at once does not stop the sound', async () => {
