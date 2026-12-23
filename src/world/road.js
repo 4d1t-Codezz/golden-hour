@@ -18,6 +18,8 @@ const roadVertexShader = /* glsl */ `
 attribute vec2 travel;
 // 1 where the road is concrete, 1 where it is a bridge deck, and the width of a ramp beside it.
 attribute vec3 build;
+// See roadBend().
+attribute vec2 bend;
 // See nearestSymbol().
 attribute vec2 symbol;
 varying vec2 vSymbol;
@@ -25,9 +27,11 @@ varying vec3 vWorldPos;
 varying vec2 vUv;
 varying vec2 vTravel;
 varying vec3 vBuild;
+varying vec2 vBend;
 
 void main() {
   vTravel = travel;
+  vBend = bend;
   vBuild = build;
   vSymbol = symbol;
   vec4 worldPos = modelMatrix * vec4(position, 1.0);
@@ -47,6 +51,7 @@ ${STREET_LIGHT_GLSL}
 varying vec2 vTravel;
 varying vec2 vSymbol;
 varying vec3 vBuild;
+varying vec2 vBend;
 uniform sampler2D uMirrorMap;
 uniform mat4 uMirrorMatrix;
 uniform float uMirrorEnabled;
@@ -112,6 +117,7 @@ vec3 lampStreaks(vec3 row, bool tunnelStrips, vec3 n, vec3 viewDir, float along,
   vec2 right = vec2(-vTravel.y, vTravel.x);
   float heading = dot(viewDir.xz, vTravel) > 0.0 ? -1.0 : 1.0;
   float toNext = row.x - mod(along * heading, row.x);
+  float bend = 0.5 * (heading > 0.0 ? vBend.x : vBend.y);
   float a2 = roughness * roughness * roughness * roughness;
   float ndv = max(dot(n, viewDir), 0.02);
   float sum = 0.0;
@@ -120,7 +126,7 @@ vec3 lampStreaks(vec3 row, bool tunnelStrips, vec3 n, vec3 viewDir, float along,
     float reach = heading * (toNext + row.x * float(k));
     vec3 lampColor = tunnelStrips ? uTunnelLampColor * .55 : streetLampColor(along + reach);
     for (float side = -1.0; side <= 1.0; side += 2.0) {
-      vec2 flatOffset = vTravel * reach + right * (side * row.y - across);
+      vec2 flatOffset = vTravel * reach + right * (side * row.y - across + bend * reach * reach);
       vec3 toLamp = vec3(flatOffset.x, row.z, flatOffset.y);
       float distanceSquared = dot(toLamp, toLamp);
       vec3 l = toLamp / sqrt(distanceSquared);
@@ -212,18 +218,19 @@ void main() {
   // close without aliasing far away.
   float puddleEdge = max(0.025, fwidth(puddleField));
   float puddle = smoothstep(0.29 - puddleEdge, 0.29 + puddleEdge, puddleField);
-  puddle = mix(puddle * 0.08, smoothstep(0.18, 0.55, puddleField) * (0.6 + 0.22 * uRain), uWetness);
+  puddle = mix(puddle * 0.08, smoothstep(0.18 - 0.12 * uRain, 0.55 - 0.13 * uRain, puddleField) * (0.6 + 0.22 * uRain), uWetness);
   // Soaked rim: the asphalt around standing water stays darkest longest.
   float soaked = smoothstep(0.12, 0.38, puddleField);
   float dryness = smoothstep(-0.25, 0.3, wide + 0.4 * p.cloud - 0.2 * p.tracks);
   // A freeway drains and dries evenly under traffic: only faint damp patches remain when dry.
   float damp = clamp(0.03 + mix(0.12, 1.0, uWetness) * (0.26 * (1.0 - dryness) + 0.25 * soaked) + 0.38 * uWetness + 0.5 * uRain * openSky, 0.0, 1.0);
   albedo *= soakedTone(concrete, paint, damp);
-  albedo *= mix(1.0, 0.7, puddle);
+  albedo *= mix(1.0, 0.7, max(puddle, 0.8 * uRain * openSky));
 
   // A water film fills the texture only partly (the aggregate still pokes through), so a damp road
-  // stays fairly rough and blurs what it reflects. Only standing water is a mirror.
-  float roughness = mix(p.roughness - 0.25 * p.stone, 0.3 - 0.1 * p.stone, damp);
+  // stays fairly rough and blurs what it reflects. Rain keeps the film topped up, so it covers more of
+  // the stones; only standing water is a mirror.
+  float roughness = mix(p.roughness - 0.25 * p.stone, mix(0.3, 0.2, uRain * openSky) - 0.1 * p.stone, damp);
   // Falling rain keeps standing water moving, so it smears the lights it reflects a little.
   roughness = clamp(mix(roughness, 0.015 + 0.03 * uRain, puddle), 0.015, 1.0);
 
@@ -243,7 +250,7 @@ void main() {
   float NdotV = max(dot(n, viewDir), 1e-3);
   // Water's F0 is 0.02, asphalt binder's about 0.04.
   float f0 = mix(0.04, 0.02, max(puddle, damp * 0.5));
-  float reflectWeight = envBRDF(f0, roughness, NdotV) * mix(0.62, 0.85, puddle);
+  float reflectWeight = envBRDF(f0, roughness, NdotV) * mix(mix(0.62, 0.95, uRain * openSky), 0.95, puddle);
 
   vec3 reflected = reflect(-viewDir, n);
   vec3 reflection = analyticSkyReflection(reflected) * openSky;
@@ -301,12 +308,30 @@ void main() {
     // The markers throw the dipped beams straight back.
     color += vec3(.84,.89,.96)*studs*beam*2.2*uNight;
     color += albedo*light + light*.021*(.12 + .88*(1.-roughness))*(.25 + .75*puddle);
-    if (uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), false, n, viewDir, along, across, streakRoughness, f0) * uNight * openSky * (1. + 1.5 * uRain);
+    if (uPass == PASS_MAIN) color += lampStreaks(vec3(LAMP_SPACING, LAMP_LATERAL, LAMP_HEIGHT), false, n, viewDir, along, across, streakRoughness, f0) * uNight * openSky * (1. + 3. * uRain);
   }
   color = applyFog(color, vWorldPos);
   gl_FragColor = finalColor(color, TAG_WORLD);
 }
 `;
+
+/** The lamps whose reflections stand out most are about this far beyond the asphalt that mirrors them. */
+const BEND_REACH = 130;
+
+/**
+ * Mean curvature of the centreline over the stretch ahead of sample `i` and over the one behind it,
+ * positive to the right of travel: at a distance d the road has moved sideways by half of it times d^2.
+ */
+export function roadBend({ count, samplesXZ, tangentsXZ, spacing }, i) {
+  const steps = Math.round(BEND_REACH / spacing);
+  const [tx, tz] = [tangentsXZ[i * 2], tangentsXZ[i * 2 + 1]];
+  return [steps, -steps].map((offset) => {
+    const j = (i + offset + count) % count;
+    const dx = samplesXZ[j * 2] - samplesXZ[i * 2];
+    const dz = samplesXZ[j * 2 + 1] - samplesXZ[i * 2 + 1];
+    return (2 * (dz * tx - dx * tz)) / (offset * spacing) ** 2;
+  });
+}
 
 /**
  * Ribbon along the centreline, following the track's elevation and banking. uv.x runs -1 (left
@@ -323,6 +348,7 @@ function buildRibbonGeometry(track, symbols, start, stop) {
   const travel = new Float32Array(rings * columns * 2);
   const build = new Float32Array(rings * columns * 3);
   const symbol = new Float32Array(rings * columns * 2);
+  const bend = new Float32Array(rings * columns * 2);
   const step = length / count;
 
   for (let r = 0; r < rings; r++) {
@@ -343,6 +369,7 @@ function buildRibbonGeometry(track, symbols, start, stop) {
     nz *= inv;
     const station = i * step;
     const nearest = nearestSymbol(symbols, station, length);
+    const bends = roadBend(track, i);
     for (let c = 0; c < columns; c++) {
       const u = (c / CROSS_SEGMENTS) * 2 - 1;
       // + to the right of travel, which is (-tz, tx); banking lowers the right side.
@@ -360,6 +387,7 @@ function buildRibbonGeometry(track, symbols, start, stop) {
       build[k * 3 + 1] = Number(heights[i] > DECK_HEIGHT);
       build[k * 3 + 2] = exitWidthAt(station);
       symbol.set(nearest, k * 2);
+      bend.set(bends, k * 2);
       uvs[k * 2] = u;
       uvs[k * 2 + 1] = (start + r) * step;
     }
@@ -389,6 +417,7 @@ function buildRibbonGeometry(track, symbols, start, stop) {
   geometry.setAttribute('travel', new THREE.BufferAttribute(travel, 2));
   geometry.setAttribute('build', new THREE.BufferAttribute(build, 3));
   geometry.setAttribute('symbol', new THREE.BufferAttribute(symbol, 2));
+  geometry.setAttribute('bend', new THREE.BufferAttribute(bend, 2));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeBoundingSphere();
