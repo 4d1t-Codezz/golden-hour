@@ -3,10 +3,8 @@ import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { HOUSTON_EXITS, exitWidthAt } from './houstonExits.js';
 import { FREEWAY_TUNNELS, tunnelNear } from './freewayTunnels.js';
 import { buildGantry } from './freewayStructures.js';
+import { WHITE, arrow, face, shield, text } from './signPainting.js';
 
-const GREEN = '#00583a';
-const WHITE = '#eef1ea';
-const FONT = '"Overpass", "Interstate", "Helvetica Neue", Arial, sans-serif';
 /** Picture detail: about one texel per screen pixel when a sign is 15 m away. */
 const TEXELS_PER_METRE = 72;
 const ATLAS_WIDTH = 2048;
@@ -20,6 +18,12 @@ const STREETS = [
   'Memorial Dr', 'Woodway Dr', 'Post Oak Blvd', 'Westheimer Rd', 'Richmond Ave', 'Durham Dr', 'Shepherd Dr', 'Heights Blvd',
   'Yale St', 'Studemont St', 'Houston Ave', 'Montrose Blvd', 'Kirby Dr', 'Buffalo Speedway', 'Weslayan St', 'Chimney Rock Rd', 'Hillcroft Ave',
 ];
+const MESSAGES = [
+  ['TRAVEL TIME TO', 'DOWNTOWN  9 MIN', 'AIRPORT  24 MIN'],
+  ['STOPPED VEHICLE?', 'MOVE OVER', 'OR SLOW DOWN'],
+  ['BUCKLE UP', 'EVERY SEAT', 'EVERY TRIP'],
+  ['HIGH WATER', 'ON THE ROAD?', 'TURN AROUND'],
+];
 /** For each route: where it leads, as the pull-through signs name it. */
 const ROUTES = {
   610: [['NORTH', 'West Loop'], ['NORTH', 'Dallas']],
@@ -28,64 +32,6 @@ const ROUTES = {
 };
 
 /** What to draw and how large each sign is, in metres; pictures are drawn with metres as units. */
-const text = (g, words, x, y, size, { align = 'left', max, weight = 600 } = {}) => {
-  g.font = `${weight} ${size}px ${FONT}`;
-  g.textAlign = align;
-  g.textBaseline = 'alphabetic';
-  g.fillText(words, x, y, max);
-};
-
-function face(g, x, y, w, h, fill = GREEN, line = WHITE) {
-  g.fillStyle = line;
-  g.beginPath();
-  g.roundRect(x, y, w, h, 0.24);
-  g.fill();
-  g.fillStyle = fill;
-  g.beginPath();
-  g.roundRect(x + 0.055, y + 0.055, w - 0.11, h - 0.11, 0.19);
-  g.fill();
-  g.fillStyle = WHITE;
-}
-
-function shield(g, route, x, y, size) {
-  const outline = (inset) => {
-    const w = size / 2 - inset;
-    const top = y + inset;
-    g.beginPath();
-    g.moveTo(x - w * 0.78, top);
-    g.quadraticCurveTo(x - w * 0.4, top + size * 0.1, x, top + size * 0.02);
-    g.quadraticCurveTo(x + w * 0.4, top + size * 0.1, x + w * 0.78, top);
-    g.bezierCurveTo(x + w * 1.12, top + size * 0.34, x + w * 1.05, top + size * 0.72, x, y + size - inset);
-    g.bezierCurveTo(x - w * 1.05, top + size * 0.72, x - w * 1.12, top + size * 0.34, x - w * 0.78, top);
-    g.closePath();
-  };
-  g.fillStyle = WHITE;
-  outline(0);
-  g.fill();
-  g.save();
-  outline(0.03);
-  g.clip();
-  g.fillStyle = '#143f87';
-  g.fillRect(x - size, y, size * 2, size);
-  g.fillStyle = '#a5202a';
-  g.fillRect(x - size, y, size * 2, size * 0.27);
-  g.restore();
-  g.fillStyle = WHITE;
-  text(g, 'INTERSTATE', x, y + size * 0.215, size * 0.115, { align: 'center' });
-  text(g, route, x, y + size * 0.72, size * (route.length > 2 ? 0.4 : 0.5), { align: 'center' });
-}
-
-/** Arrow with its tip at (x, y), pointing along `angle` (0 is up). */
-function arrow(g, x, y, size, angle) {
-  g.save();
-  g.translate(x, y);
-  g.rotate(angle);
-  g.beginPath();
-  for (const [px, py] of [[0, 0], [0.42, 0.46], [0.2, 0.42], [0.13, 1], [-0.13, 1], [-0.2, 0.42], [-0.42, 0.46]]) g.lineTo(px * size, py * size);
-  g.fill();
-  g.restore();
-}
-
 const pullThrough = (route, direction, city) => ({
   size: [6.4, 2.75],
   draw(g) {
@@ -125,6 +71,18 @@ const tunnelNotice = {
     text(g, 'Turn on headlights', 2.8, 1.22, 0.42, { align: 'center' });
   },
 };
+
+/** Overhead board of lamps with a message in amber letters. */
+const messageBoard = (lines) => ({
+  size: [8.6, 2.35],
+  glows: true,
+  draw(g) {
+    g.fillStyle = '#050505';
+    g.fillRect(0, 0, 8.6, 2.35);
+    g.fillStyle = '#ffae1a';
+    lines.forEach((line, i) => text(g, line, 4.3, 0.72 + i * 0.68, 0.6, { align: 'center', max: 8, weight: 700 }));
+  },
+});
 
 const speedLimit = (value) => ({
   size: [1.22, 1.52],
@@ -199,11 +157,16 @@ export function planSigns(track, crossings) {
     const split = start + 230;
     signs.push({ key: `split ${name}`, sign: exitSign(name), s: split, lateral: 12.3 + exitWidthAt(split), y: 2.1, posts: 2 });
   }
-  // Fill the long gaps, so a sign bridge comes past about every kilometre.
+  // Fill the long gaps, so a sign bridge comes past about every kilometre; every other one of these
+  // carries a message board.
+  let boards = 0;
   for (let s = 400; s < track.length; s += 1050) {
     if ([...gantries.keys()].some((other) => Math.abs(other - s) < 520)) continue;
     const station = gantryAt(s);
-    if (station !== null) addPullThrough(station, -1.9);
+    if (station === null) continue;
+    if (boards % 2) addPullThrough(station, -1.9);
+    else overhead(station, `board ${boards}`, messageBoard(MESSAGES[(boards / 2) % MESSAGES.length]), 0);
+    boards++;
   }
   for (const { start } of FREEWAY_TUNNELS) signs.push({ key: 'tunnel', sign: tunnelNotice, s: start - 1.7, lateral: 0, y: 8.6 });
   for (let s = 620; s < track.length; s += 2350) {
@@ -250,10 +213,14 @@ function paintAtlas(signs) {
 }
 
 const vertexShader = /* glsl */ `
+// 1 where the picture is made of lamps rather than reflective sheeting.
+attribute float glow;
 varying vec2 vUv;
+varying float vGlow;
 varying vec3 vWorld, vNormal;
 void main() {
   vUv = uv;
+  vGlow = glow;
   vWorld = position;
   vNormal = normal;
   gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
@@ -263,6 +230,7 @@ const fragmentShader = /* glsl */ `
 ${LIGHTING_GLSL}
 uniform sampler2D uSigns;
 varying vec2 vUv;
+varying float vGlow;
 varying vec3 vWorld, vNormal;
 void main() {
   vec4 texel = texture2D(uSigns, vUv);
@@ -272,7 +240,8 @@ void main() {
   vec3 color = shadeDiffuse(albedo, normalize(vNormal), vWorld, 1.0);
   // Prismatic sheeting returns the headlights to the driver from far beyond their pool on the road.
   float away = distance(cameraPosition, vWorld);
-  color += albedo * uNight * (0.16 + 0.5 * exp(-away / 130.0));
+  color += albedo * uNight * (0.16 + 0.5 * exp(-away / 130.0)) * (1.0 - vGlow);
+  color += albedo * vGlow * mix(2.4, 1.1, uNight);
   gl_FragColor = finalColor(applyFog(color, vWorld), TAG_WORLD);
 }`;
 
@@ -308,6 +277,7 @@ export function buildSigns(track, kit, crossings, bridgeSigns) {
   const positions = [];
   const normals = [];
   const uvs = [];
+  const glows = [];
   for (const { key, sign, pose } of placed) {
     const [w, h] = sign.size;
     const forward = [Math.sin(pose.heading), Math.cos(pose.heading)];
@@ -318,6 +288,7 @@ export function buildSigns(track, kit, crossings, bridgeSigns) {
       const x = (u - 0.5) * w;
       positions.push(pose.x + right[0] * x, pose.y + (0.5 - v) * h, pose.z + right[1] * x);
       normals.push(-forward[0], 0, -forward[1]);
+      glows.push(sign.glows ? 1 : 0);
       uvs.push((slot.x + u * w * TEXELS_PER_METRE) / canvas.width, 1 - (slot.y + v * h * TEXELS_PER_METRE) / canvas.height);
     };
     for (const [u, v] of [[0, 1], [1, 1], [1, 0], [0, 1], [1, 0], [0, 0]]) corner(u, v);
@@ -327,6 +298,7 @@ export function buildSigns(track, kit, crossings, bridgeSigns) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setAttribute('glow', new THREE.Float32BufferAttribute(glows, 1));
   const texture = new THREE.CanvasTexture(canvas);
   texture.anisotropy = 8;
   const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
