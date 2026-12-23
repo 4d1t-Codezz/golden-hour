@@ -10,7 +10,8 @@ import { sharedUniforms } from './render/sharedLighting.js';
 import { jitterSequence } from './core/halton.js';
 import { CPU_FALLBACK_TARGET_MS, QUALITY_TIERS, budgetScale, DynamicScale, frameCostSample } from './core/quality.js';
 import { upcomingBend } from './game/bends.js';
-import { createVehicle, resetVehicle, stepVehicle, RECOVERY_SPEED } from './game/vehicle.js';
+import { createVehicle, resetVehicle, setVehicleSpec, stepVehicle, RECOVERY_SPEED } from './game/vehicle.js';
+import { carSpec } from './game/carSpecs.js';
 import { createInput } from './game/input.js';
 import { createChaseCamera } from './game/chaseCamera.js';
 import { createCollision } from './game/collision.js';
@@ -161,7 +162,7 @@ async function main() {
     onSettingsChange: (settings) => applySettings(settings),
     onModel: async model => {
       try {
-        await carModel.setModel(model);
+        await selectCar(model);
         invalidated = true;
       } catch (error) {
         console.warn('Could not load the selected car', error);
@@ -253,6 +254,12 @@ async function main() {
   const startS = HOUSTON_START;
   const start = track.lanePose(startS);
   const car = createVehicle(start.x, start.z, start.heading);
+  /** Shows a garage car and gives the simulation, and through it the sound and HUD, its machinery. */
+  async function selectCar(model) {
+    await carModel.setModel(model);
+    // Another car may have been picked while this one loaded.
+    if (ui.model === model) setVehicleSpec(car, carSpec(model));
+  }
   let traffic=createTraffic(track,startS,true,session);
   const fleet = await createFleet(probe.texture);
   const exhaust = createExhaust();
@@ -954,7 +961,7 @@ async function main() {
 
   ui.setLoadingProgress(0.75, 'Loading car');
   await carModel.ready;
-  await carModel.setModel(ui.model).catch(error => console.warn("Could not load saved car", error));
+  await selectCar(ui.model).catch(error => console.warn("Could not load saved car", error));
   ui.setLoadingProgress(1, 'Ready');
   // ?debug skips the menus so scripted checks and screenshots start on the road.
   ui.finishLoading(debugMode ? null : 'title');
