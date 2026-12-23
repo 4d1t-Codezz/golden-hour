@@ -5,10 +5,13 @@ import { BORE, ONCOMING_BORE, every } from './tunnelProfile.js';
 import { NAME_PATCHES, PLATE_PATCHES } from './tunnelSigns.js';
 import { sceneryRandom } from './random.js';
 
-/** The headwall spans both bores; the lid behind it carries planting. */
+/** The headwall spans both bores; the lid behind it is planted. */
 const HEADWALL = Object.freeze({ left: -34.4, right: 15.2, foot: -2, top: 10.4, face: 1.3, back: -0.5 });
 const FRAME = Object.freeze({ width: 0.8, proud: 0.25 });
 const LID = 9.6;
+/** Top of the low wall along the lid's edge, and heights of the rails over it. */
+const PARAPET = 11.05;
+const RAILS = [11.3, 11.55];
 /** Street level beside the freeway lies this far below the road at most. */
 const STREET = -1.1;
 /** Stepped retaining walls beside the approach, from the headwall outward. */
@@ -20,7 +23,7 @@ const BANK_FOOT = Object.freeze({ right: 20.8, left: -36.4 });
  * @param {number} mouth metres along the tunnel of this end
  * @param {number} out +1 when leaving the tunnel here leads along the road, -1 when against it
  */
-function buildHeadwall(tunnel, mouth, out, name, random) {
+function buildHeadwall(tunnel, mouth, out, name) {
   const at = (...outside) => outside.map((d) => mouth + out * d).sort((a, b) => a - b);
   const { left, right, foot, top, face, back } = HEADWALL;
   const block = (lateral, height, finish = LINING.PORTAL, depth = [back, face]) => tunnel.box(at(...depth), lateral, height, finish);
@@ -36,13 +39,15 @@ function buildHeadwall(tunnel, mouth, out, name, random) {
     block([outer[0], bore.left], [foot, bore.ceiling], LINING.COPING, depth);
     block([bore.right, outer[1]], [foot, bore.ceiling], LINING.COPING, depth);
   }
-  // Cornice with a strip of light under it, then a planter and its railing.
+  // Cornice with a strip of light under it, then the parapet and its railing.
   block([left - 0.4, right + 0.4], [top, top + 0.42], LINING.COPING, [back - 0.4, face + 0.45]);
   block([left + 0.3, right - 0.3], [top - 0.07, top], LINING.GUIDE, [face + 0.3, face + 0.38]);
-  block([left, right], [top + 0.42, top + 0.95], LINING.PORTAL, [back - 0.4, face - 0.5]);
-  block([left + 0.1, right - 0.1], [top + 0.9, top + 1.25], LINING.PLANTING, [back - 0.3, face - 0.6]);
-  for (let lateral = left + 0.7; lateral < right - 0.6; lateral += random.between(0.7, 1.4)) {
-    plantShrub(tunnel, [mouth + out * random.between(-0.4, 0.4), lateral, top + 0.95], random.between(0.55, 0.95), random.between(0.6, 1.1));
+  block([left, right], [top + 0.42, PARAPET], LINING.PORTAL, [face - 0.55, face - 0.2]);
+  for (const height of RAILS) block([left, right], [height - 0.03, height + 0.03], LINING.TRAY, [face - 0.41, face - 0.35]);
+  const posts = Math.round((right - left) / 2.4);
+  for (let i = 0; i <= posts; i++) {
+    const lateral = left + 0.05 + ((right - left - 0.1) * i) / posts;
+    block([lateral - 0.03, lateral + 0.03], [PARAPET, RAILS.at(-1)], LINING.TRAY, [face - 0.41, face - 0.35]);
   }
 
   const facing = out < 0 ? FACING.BACK : FACING.AHEAD;
@@ -103,7 +108,7 @@ function buildWings(tunnel, mouth, out, random) {
 export function buildPortals(tunnel, length, index) {
   const random = sceneryRandom(7100 + index);
   for (const [mouth, out] of [[0, -1], [length, 1]]) {
-    buildHeadwall(tunnel, mouth, out, NAME_PATCHES[index], random);
+    buildHeadwall(tunnel, mouth, out, NAME_PATCHES[index]);
     buildWings(tunnel, mouth, out, random);
   }
   const { left, right, foot } = HEADWALL;

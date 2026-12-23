@@ -84,7 +84,7 @@ export function createTunnelSignTexture(spacing) {
     for (const [i, name] of TUNNEL_NAMES.entries()) {
       const { x, y, width, height } = cellOf(NAME, i);
       g.letterSpacing = '5px';
-      write(name, x + width / 2, y + height / 2 + 2, width - 16, 44, '#1b1a18', '600');
+      write(name, x + width / 2, y + height / 2 + 2, width - 40, 38, '#f4f1e8', '600');
       g.letterSpacing = '0px';
     }
     for (const [i, [text, board, ink]] of PLATES.entries()) {

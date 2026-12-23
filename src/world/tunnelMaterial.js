@@ -27,7 +27,7 @@ const FINISHES = {
   GRILLE: { colour: [0.2, 0.2, 0.2], gloss: 0.2, surface: SURFACE.METAL, soot: 0.6 },
   PORTAL: { colour: [0.44, 0.42, 0.37], gloss: 0, surface: SURFACE.AGED, soot: 0 },
   COPING: { colour: [0.5, 0.48, 0.43], gloss: 0, surface: SURFACE.FORMED, soot: 0 },
-  LETTERS: { colour: [0.44, 0.42, 0.37], gloss: 0, surface: SURFACE.AGED, soot: 0 },
+  LETTERS: { colour: [0.085, 0.09, 0.09], gloss: 0.2, surface: SURFACE.GRANITE, soot: 0 },
   PLANTING: { colour: [0.05, 0.075, 0.022], gloss: 0, surface: SURFACE.LAWN, soot: 0 },
   // Painted signs, signs lit from inside, small guide lights and the glass of the lamps.
   PLATE: { colour: [1, 1, 1], gloss: 0.3, surface: SURFACE.PLASTER, soot: 0.25 },
@@ -90,6 +90,7 @@ const float TILE = 0.15;
 // What the glass sends straight at a surface that mirrors it; far more than a picture can show directly.
 const float LAMP_RADIANCE = 46.0;
 const vec3 SOOT = vec3(0.034, 0.03, 0.026);
+const vec3 SEEPAGE = vec3(0.1, 0.082, 0.06);
 
 // Side walls, ceiling and lamp height of the bore that a point belongs to, right of its own centre.
 vec4 bore;
@@ -146,6 +147,20 @@ vec3 mirroredMouth(vec3 p, vec3 r, float blur) {
 
 struct Surface { vec3 albedo; vec3 normal; float gloss; float blur; float soot; };
 
+// Dirty water that seeps out under a ledge, below metres down: in a few loose groups under joints and
+// lamps, each run of its own length and fading as it goes.
+float drips(float along, float below, float seed) {
+  const float STEP = ${float(BAY / 2)};
+  float group = floor(along / STEP + 0.5);
+  vec3 draw = vec3(hash21(vec2(group, seed)), hash21(vec2(group, seed + 13.0)), hash21(vec2(group, seed + 29.0)));
+  float strength = step(0.52, draw.x) * (0.35 + 0.65 * draw.y);
+  float away = (along - (group + 0.35 * (draw.z - 0.5)) * STEP) / (0.18 + 0.75 * draw.z * draw.z);
+  float wander = along + 0.05 * valueNoise(vec2(below * 1.7, group));
+  float run = 0.6 * valueNoise(vec2(wander * 5.3, seed)) + 0.4 * valueNoise(vec2(wander * 13.0, seed + 7.0));
+  float reach = 0.25 + 2.2 * pow(valueNoise(vec2(wander * 3.7, seed + 19.0)), 2.0);
+  return strength * smoothstep(0.24, 0.62, run) * exp(-away * away) * exp(-max(below, 0.0) / reach);
+}
+
 // Glazed tiles: 15 cm square, a panel to every half bay, some replaced, some cracked, a few gone.
 void tile(inout Surface s, vec2 at, vec2 w) {
   vec2 t = at / TILE;
@@ -178,7 +193,7 @@ void tile(inout Surface s, vec2 at, vec2 w) {
   float grout = max(seam(t.x, tw.x, TILE, 0.009), seam(t.y, tw.y, TILE, 0.009));
   float joint = seam(at.x / ${float(BAY / 2)}, w.x / ${float(BAY / 2)}, ${float(BAY / 2)}, 0.035);
   s.albedo = mix(glaze, vec3(0.2, 0.185, 0.16), grout * 0.8);
-  s.albedo = mix(s.albedo, vec3(0.05, 0.045, 0.04), max(joint * 0.9, crack * 0.7));
+  s.albedo = mix(s.albedo, vec3(0.05, 0.045, 0.04), max(joint * 0.65, crack * 0.7));
   // Where a tile has come off, its bed of mortar shows.
   s.albedo = mix(s.albedo, vec3(0.17, 0.155, 0.13), gone);
   s.gloss *= 1.0 - max(max(grout, joint), gone);
@@ -190,17 +205,16 @@ void tile(inout Surface s, vec2 at, vec2 w) {
   // Soot settles above the traffic, thickest under the capping, and runs down from it and from the joints.
   float height = at.y;
   float cloud = valueNoise(vec2(at.x * 0.31 + seed, height * 0.9));
-  float runs = valueNoise(vec2(at.x * 4.3, height * 0.22 + seed)) * (0.45 + 0.75 * valueNoise(vec2(at.x * 0.37, seed)));
   float soot = smoothstep(2.3, 4.5, height + 0.9 * (cloud - 0.5)) * (0.32 + 0.34 * cloud);
-  soot += 0.55 * smoothstep(0.4, 0.95, runs) * exp(-(${float(TILE_TOP)} - height) * 0.75);
-  float fromJoint = abs(fract(at.x / ${float(BAY / 2)} + 0.5) - 0.5) * ${float(BAY / 2)};
-  soot += 0.28 * exp(-fromJoint * 7.0) * valueNoise(vec2(at.x * 9.0, height * 0.6)) * smoothstep(1.2, 3.0, height);
   // The washing lorry's brush reaches the middle of the wall and leaves a wavering edge.
   float washed = within(height, 1.55 + 0.1 * cloud, 2.75 + 0.25 * valueNoise(vec2(at.x * 0.8, seed)), 0.22);
   soot += 0.2 * (1.0 - washed) + 0.06 * valueNoise(vec2(at.x * 0.7, height * 7.0)) * washed;
   // Spray from the road dries on the foot.
   soot += 0.4 * (1.0 - smoothstep(1.0, 1.7, height)) * (0.5 + 0.5 * cloud);
   s.soot = clamp(soot, 0.0, 0.92);
+  float seep = 0.85 * drips(at.x, ${float(TILE_TOP)} - height, seed);
+  s.albedo = mix(s.albedo, SEEPAGE, seep);
+  s.gloss *= 1.0 - seep;
 }
 
 // Concrete cast against boards, with water marks, lime and the soot of the traffic.
@@ -227,11 +241,11 @@ void soffit(inout Surface s, vec2 at, vec2 w, vec3 n) {
 // Painted concrete over the tiles.
 void upperWall(inout Surface s, vec2 at) {
   float spring = bore.z - 0.7;
-  float runs = valueNoise(vec2(at.x * 3.1, at.y * 0.3));
   // Lime runs from the joint under the haunch.
   float lime = smoothstep(0.72, 0.9, valueNoise(vec2(at.x * 2.1, 4.0))) * exp(-(spring - at.y) * 1.6);
   s.albedo = mix(s.albedo, vec3(0.62, 0.6, 0.54), 0.7 * lime * valueNoise(vec2(at.x * 14.0, at.y * 1.2)));
-  s.soot = 0.3 + 0.35 * smoothstep(0.35, 0.95, runs) * valueNoise(vec2(at.x * 0.31, 2.0)) + 0.2 * valueNoise(at * 0.8);
+  s.albedo = mix(s.albedo, SEEPAGE, 0.6 * drips(at.x, spring - at.y, vTube.y > 0.0 ? 5.0 : 71.0));
+  s.soot = 0.32 + 0.3 * valueNoise(at * vec2(0.4, 0.8));
 }
 
 // Cast panels with tie holes, darkened by rain from the cornice down and by the traffic round the mouth.
@@ -300,7 +314,7 @@ void main() {
   if (finish == ${LINING.TILE}) tile(s, at, w);
   else if (finish == ${LINING.SOFFIT}) soffit(s, at, w, n);
   else if (finish == ${LINING.WALL}) upperWall(s, at);
-  else if (${is('PORTAL', 'LETTERS')}) portal(s, at, w, n);
+  else if (finish == ${LINING.PORTAL}) portal(s, at, w, n);
   else if (finish == ${LINING.PLANTING}) leaves(s, at, footprint);
   else if (finish == ${LINING.GRILLE}) grille(s);
   else if (finish == ${LINING.CABLES}) {
@@ -313,6 +327,8 @@ void main() {
 
   if (${is('PLATE', 'SIGN', 'LETTERS')}) {
     vec4 ink = texture2D(uSigns, vSurface.xy, texelBias());
+    // Letters of cast metal throw a short shadow on the stone behind them.
+    if (finish == ${LINING.LETTERS}) s.albedo *= 1.0 - 0.6 * texture2D(uSigns, vSurface.xy + vec2(-0.0025, 0.005), texelBias()).a;
     s.albedo = mix(s.albedo, ink.rgb * 0.62, ink.a);
     if (finish == ${LINING.SIGN}) {
       emission = ink.rgb * mix(1.1, 0.75, uNight);
