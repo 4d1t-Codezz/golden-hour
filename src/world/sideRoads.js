@@ -49,8 +49,8 @@ varying vec2 vRoad;
 varying vec2 vTravel;
 varying vec3 vBuild;
 
-float dashes(float along, float footprint) {
-  return stripe(fract(along / 12.19) * 12.19, 1.53, 1.53, footprint);
+vec2 dashes(float along, float footprint) {
+  return markStripe(fract(along / 12.19) * 12.19, 1.53, 1.53, footprint);
 }
 
 void main() {
@@ -59,32 +59,35 @@ void main() {
   vec2 pixel = max(vec2(fwidth(across), abs(dot(dFdx(world), vTravel)) + abs(dot(dFdy(world), vTravel))), vec2(1e-4));
   int kind = int(vBuild.y + 0.5);
   bool concrete = vBuild.z > 0.5;
-  float white, yellow = 0.0;
+  vec2 white, yellow = vec2(0.0);
   // Distance from the middle of the lane nearest the reference edge, for the wear under traffic.
   float fromFirstLane;
   if (kind == ${KIND.RAMP}) {
     float fromRight = width - across;
     fromFirstLane = fromRight - 2.1;
-    white = stripe(fromRight, 0.25, 0.07, pixel.x);
-    white = max(white, stripe(fromRight, 3.95, 0.07, pixel.x) * step(5.0, width) * dashes(along, pixel.y));
+    white = markStripe(fromRight, 0.25, 0.07, pixel.x);
+    if (width > 5.0) white = joinMarks(white, crossMarks(markStripe(fromRight, 3.95, 0.07, pixel.x), dashes(along, pixel.y)));
     // Chevrons fill the gore between the ramp and the through lanes.
-    float gore = step(6.6, width) * step(0.4, across) * step(across, width - 4.2);
-    white = max(white, gore * stripe(fract((along - across * 2.0) / 6.0) * 6.0, 3.0, 0.42, pixel.y + pixel.x));
+    if (width > 6.6 && across > 0.4 && across < width - 4.2) {
+      vec2 chevron = markStripe(fract((along - across * 2.0) / 6.0) * 6.0, 3.0, 0.42, pixel.y + pixel.x);
+      // Measured along the road, which these stripes cross at a slant.
+      white = joinMarks(white, vec2(chevron.x, chevron.y * 0.447));
+    }
   } else if (kind == ${KIND.ONCOMING}) {
     fromFirstLane = across - 3.5;
-    white = max(stripe(across, 1.65, 0.07, pixel.x), max(stripe(across, 5.35, 0.07, pixel.x), stripe(across, 9.05, 0.07, pixel.x)) * dashes(along, pixel.y));
-    yellow = stripe(across, 12.75, 0.07, pixel.x);
+    vec2 lanes = joinMarks(markStripe(across, 5.35, 0.07, pixel.x), markStripe(across, 9.05, 0.07, pixel.x));
+    white = joinMarks(markStripe(across, 1.65, 0.07, pixel.x), crossMarks(lanes, dashes(along, pixel.y)));
+    yellow = markStripe(across, 12.75, 0.07, pixel.x);
   } else {
     fromFirstLane = across - 2.4;
-    white = max(stripe(width - across, 0.3, 0.06, pixel.x), stripe(across, width * 0.5, 0.06, pixel.x) * dashes(along, pixel.y));
-    yellow = stripe(across, 0.3, 0.06, pixel.x);
+    white = joinMarks(markStripe(width - across, 0.3, 0.06, pixel.x), crossMarks(markStripe(across, width * 0.5, 0.06, pixel.x), dashes(along, pixel.y)));
+    yellow = markStripe(across, 0.3, 0.06, pixel.x);
   }
   float edge = min(across, width - across);
   Pavement p = layPavement(world, vec2(fromFirstLane, along), pixel, concrete, smoothstep(0.2, 1.4, edge), 0.0);
   addDebris(p, 1.0 - smoothstep(0.0, 1.1, edge));
-  paintMarking(p, WHITE_PAINT, white);
-  paintMarking(p, YELLOW_PAINT, yellow);
-  vec3 albedo = p.albedo * soakedTone(concrete, max(white, yellow), uWetness);
+  float paint = paintMarking(p, yellow.x > white.x ? YELLOW_PAINT : WHITE_PAINT, joinMarks(white, yellow), vRoad, pixel);
+  vec3 albedo = p.albedo * soakedTone(concrete, paint, uWetness);
   vec3 n = normalize(vec3(-p.slope.x * 0.42, 1.0, -p.slope.y * 0.42));
   vec3 color = shadeDiffuse(albedo, n, vWorldPos, 0.93);
   // There is no planar mirror out here, so a wet road shows the plain sky.
