@@ -1,7 +1,7 @@
 import { FINISH } from './facadeRecords.js';
 import { FLAT_ROOF, LOOKS, LOUVRE_WALL, METAL_TRIM, PICKETS, dockRecord, lobbyRecord, plainRecord, shopFrontRecord } from './facadeLooks.js';
 import { SURFACE } from './facadeSurfaces.js';
-import { HOTEL_SIGNS, SHOP_SIGNS } from './citySigns.js';
+import { HOTEL_SIGNS, SHOP_SIGNS, STORE_SIGNS } from './citySigns.js';
 import { boundingRectangle, centroid, cutCorners, oriented, rectangle, scaled } from './planShapes.js';
 import { sceneryRandom } from './random.js';
 
@@ -11,6 +11,8 @@ const PARAPET = 0.95;
 const SHORTEST_BAY = 0.62;
 
 const lit = (colour, scale) => ({ finish: FINISH.GLOW, wall: colour, scale });
+/** Paint on portals, canopies and the band round a store. */
+const ACCENTS = [[0.4, 0.1, 0.07], [0.1, 0.17, 0.3], [0.13, 0.27, 0.17], [0.45, 0.29, 0.1], [0.5, 0.48, 0.43], [0.12, 0.12, 0.125]];
 const CROWN_LIGHTS = [[0.85, 0.93, 1], [1, 0.78, 0.5], [0.35, 0.55, 1], [1, 1, 1], [0.7, 0.4, 1]];
 
 /**
@@ -177,17 +179,45 @@ function wallSign(build, edge, middle, width, y, sign, record) {
 }
 const lift = ([x, z], y) => [x, y, z];
 
+const PIER = { width: 0.7, depth: 0.24, spacing: 9.5 };
+
+/**
+ * Keeps a long wall without windows from reading as a blank slab: a darker foot, a painted band
+ * under the parapet and, on masonry, piers. Walls that face away from the freeway go without.
+ * `keepClear` is a stretch of the wall, in metres, that holds something else.
+ */
+function dressBlindWall(build, edge, top, { band, piers = false, keepClear = [0, 0] }) {
+  const { site, geometry, add, record } = build;
+  const length = lengthOf(edge);
+  if (!site.near || length < 8 || facesRoad(edge, site.front?.map((c) => -c))) return;
+  const foot = add({ ...plainRecord(record), wall: record.wall.map((c) => c * 0.5) });
+  const course = (bottom, head, out, face) => geometry.band(alongEdge(edge, -out, out), alongEdge(edge, length + out, out), bottom, head, face);
+  course(GROUND, 0.95, 0.07, foot);
+  course(top - 0.95, top - 0.3, 0.1, band);
+  if (!piers) return;
+  const gaps = Math.max(2, Math.round(length / PIER.spacing));
+  for (let pier = 1; pier < gaps; pier++) {
+    const from = (pier * length) / gaps - PIER.width / 2;
+    const to = from + PIER.width;
+    if (to > keepClear[0] && from < keepClear[1]) continue;
+    const corners = [alongEdge(edge, from), alongEdge(edge, from, PIER.depth), alongEdge(edge, to, PIER.depth), alongEdge(edge, to)];
+    for (let side = 0; side < 3; side++) geometry.band(corners[side], corners[side + 1], GROUND, top - 0.3, build.plain);
+  }
+}
+
 function shopFronts(build, top) {
   const { random, add, geometry, record, site } = build;
   const glass = add(shopFrontRecord(random, record));
   const board = add({ finish: FINISH.SIGN, wall: record.wall, scale: random.between(1.5, 2.6) });
-  const accent = add({ ...plainRecord(record), wall: random.pick([[0.4, 0.1, 0.07], [0.1, 0.17, 0.3], [0.13, 0.27, 0.17], [0.45, 0.29, 0.1], record.wall]) });
+  const accentColour = random.pick(ACCENTS);
+  const accent = add({ ...plainRecord(record), wall: accentColour });
   const underside = add(lit([1, 0.86, 0.66], 0.5));
   const wide = site.ring.length < 9 && top > 7;
   for (const edge of edges(site.ring)) {
     const length = lengthOf(edge);
     if (length < 8 || !facesRoad(edge, site.front)) {
       wall(build, edge, GROUND, top, build.facade, { base: 0 });
+      dressBlindWall(build, edge, top, { band: accent, piers: true });
       continue;
     }
     const sill = Math.min(3.6, top * 0.55);
@@ -196,13 +226,14 @@ function shopFronts(build, top) {
       const door = Math.min(16, length * 0.34);
       const middle = length * random.between(0.35, 0.65);
       wall(build, edge, GROUND, top, build.facade, { base: 0 });
+      dressBlindWall(build, edge, top, { band: accent, piers: true, keepClear: [middle - door / 2, middle + door / 2] });
       const portal = rectangle(alongEdge(edge, middle, 1.1), directionOf(edge), door, 2.6);
       plainShell(build, portal, sill + 0.5, top + 1.7, accent);
       geometry.cap(portal, sill + 0.5, underside, false);
       geometry.cap(portal, top + 1.7, build.roof);
       const [a, b] = [-1, 1].map((end) => alongEdge(edge, middle + end * (door / 2 - 0.4), 0.25));
       geometry.wall(a, b, 0, sill + 0.5, glass, { bays: Math.max(2, Math.round(door / 4)), storeys: 1 });
-      wallSign(build, edges(portal).find((side) => facesRoad(side, outward(edge))), door / 2, door * 0.84, sill + 1.1, random.pick(SHOP_SIGNS), board);
+      wallSign(build, edges(portal).find((side) => facesRoad(side, outward(edge))), door / 2, door * 0.84, sill + 1.1, random.pick(STORE_SIGNS), add({ finish: FINISH.SIGN, wall: accentColour, scale: 2 }));
       continue;
     }
     // A row of small shops under one canopy.
@@ -273,11 +304,13 @@ function raiseBlock(build) {
     const office = add(shopFrontRecord(random, record));
     const dock = Math.min(5.2, top * 0.7);
     const hasFront = frontEdges(build).length > 0;
+    const stripe = add({ ...plainRecord(record), wall: random.pick(ACCENTS) });
     for (const edge of edges(ring)) {
       const length = lengthOf(edge);
       const loading = site.near && length > 24 && (facesRoad(edge, site.front) || !hasFront);
       if (!loading) {
         wall(build, edge, GROUND, top, build.facade, { base: 0 });
+        dressBlindWall(build, edge, top, { band: stripe });
         continue;
       }
       // Offices at one end of the loading side, roll-up doors along the rest.

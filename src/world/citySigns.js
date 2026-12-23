@@ -59,7 +59,10 @@ const patches = (layout, list) => Object.freeze(list.map((_, index) => texturePa
 export const FASCIA_SIGNS = patches(FASCIA, FASCIAS);
 export const PYLON_SIGNS = patches(PYLON, PYLONS);
 export const BILLBOARD_SIGNS = patches(BILLBOARD, BILLBOARDS);
-export const HOTEL_SIGNS = Object.freeze(['HOTEL', 'SUITES'].map((word) => FASCIA_SIGNS[FASCIAS.findIndex(([text]) => text === word)]));
+const fasciasFor = (words) => Object.freeze(words.map((word) => FASCIA_SIGNS[FASCIAS.findIndex(([text]) => text === word)]));
+export const HOTEL_SIGNS = fasciasFor(['HOTEL', 'SUITES']);
+/** Trades that fill a whole big store. */
+export const STORE_SIGNS = fasciasFor(['FURNITURE', 'GROCERY', 'MATTRESSES', 'TILE & STONE', 'LIGHTING & FANS', 'PARTY SUPPLY', 'CARPETS', 'SELF STORAGE']);
 export const SHOP_SIGNS = Object.freeze(FASCIA_SIGNS.filter((sign) => !HOTEL_SIGNS.includes(sign)));
 export const SIGN_WORDS = Object.freeze([...FASCIAS.map(([text]) => text), ...PYLONS.flatMap(([lines]) => lines), ...BILLBOARDS.flatMap(([a, b]) => [a, b])]);
 
