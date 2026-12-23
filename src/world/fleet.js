@@ -172,14 +172,26 @@ varying vec3 paint, world, normalWorld, local, nextLamp;
 varying vec2 travel;
 
 // The two pairs of street lamps the vehicle is between. A pair fades out before the vehicle has
-// passed the next one, so none ever switches on or off.
+// passed the next one, so none ever switches on or off. Under a bridge its own lamps take over: the
+// deck hides the row, and there is no post where it would stand in the way.
 vec3 streetLamps(VehicleSurface s, vec3 N, vec3 V) {
   vec3 sum=vec3(0.);
+  float open=1.;
+  for(int i=0;i<uBridgeLamps.length();i++) {
+    vec4 lamp=uBridgeLamps[i];
+    if(lamp.w<=0.) continue;
+    vec3 toLamp=lamp.xyz-world;
+    sum+=lampLight(s,N,V,toLamp,lamp.w);
+    // Along the road, unless the bridge is somewhere off to the side of it.
+    float away=max(abs(dot(toLamp.xz,travel)),length(toLamp.xz)-16.);
+    open=min(open,smoothstep(6.,14.,away));
+  }
+  if(open<=0.) return sum;
   vec2 left=vec2(travel.y,-travel.x)*2.*LAMP_LATERAL;
   float ahead=dot(nextLamp.xz-(world.xz-travel*local.z),travel);
   for(int pair=0;pair<2;pair++) {
     float back=float(pair)*LAMP_SPACING;
-    float weight=1.-smoothstep(.6*LAMP_SPACING,LAMP_SPACING,abs(ahead-back));
+    float weight=open*(1.-smoothstep(.6*LAMP_SPACING,LAMP_SPACING,abs(ahead-back)));
     if(weight<=0.) continue;
     vec3 toLamp=nextLamp-world;
     toLamp.xz-=travel*back;
@@ -286,6 +298,9 @@ function roadPosition(car, track) {
   const { s, lateral } = track.project(car.x, car.z);
   return { s, lateral, dir: Math.cos(car.heading - track.lanePose(s, 0).heading) < 0 ? -1 : 1 };
 }
+
+/** Metres from the player within which other vehicles are drawn. */
+export const TRAFFIC_RANGE = 320;
 
 /** `track` places cars that do not come from the traffic simulation (other players) on the road. */
 export async function createFleet(probe, track) {
@@ -479,7 +494,7 @@ export async function createFleet(probe, track) {
     let markerCount = 0;
     for (const sprite of markers) sprite.visible = false;
     for (const car of cars) {
-      if (Math.abs(car.distance) > 320 || (camera && outOfView(car, camera))) continue;
+      if (Math.abs(car.distance) > TRAFFIC_RANGE || (camera && outOfView(car, camera))) continue;
       if (car.friend && car.distance < 110 && markerCount < markers.length) {
         const sprite = markers[markerCount++];
         sprite.visible = true;

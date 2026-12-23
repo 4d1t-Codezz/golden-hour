@@ -45,6 +45,16 @@ test('the sun reddens and dims as it sinks', () => {
   assert.ok(luminance(at(18).sunColor) < luminance(at(15).sunColor));
 });
 
+test('at night the moon stands well above the horizon and is fainter than the glow of the city', () => {
+  // On the horizon it would shine along the road and flash off every wall and truck side seen edge-on.
+  for (const hour of [21, 22, 24]) {
+    const night = at(hour);
+    assert.ok(night.sunHeight > 0.35, `moon at ${night.sunHeight.toFixed(2)} at ${hour}`);
+    assert.ok(luminance(night.sunOnGround) < luminance(night.sky) * 0.5);
+  }
+  assert.ok(at(19).sunHeight < 0.1, 'the setting sun still sits on the horizon');
+});
+
 test('light changes smoothly through the day', () => {
   const step = 0.05;
   let previous = null;
