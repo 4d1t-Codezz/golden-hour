@@ -127,9 +127,10 @@ export const TONE_CURVE = Object.freeze({
 
 // y = x (x + a) / (c x^2 + d x + e), after the usual rational fit of the ACES grey response. The
 // fit's own toe (a = 0.025, and a small black offset, dropped here) is made for a dark cinema: it
-// buried dark paint, tyres and asphalt in black on a desktop screen. A larger `a` lifts them and
-// leaves the mid-tones and the shoulder where they were.
-const CURVE = Object.freeze({ a: 0.07, c: 0.983729, d: 0.432951, e: 0.238081 });
+// buried dark paint, tyres and asphalt in black on a desktop screen: a larger `a` lifts them. Its
+// shoulder left silver and white paint in the sun a few levels apart: a larger `d` (0.43 in the fit)
+// spreads the highlights out.
+const CURVE = Object.freeze({ a: 0.08, c: 0.983729, d: 0.6, e: 0.238081 });
 
 /** The scalar tone curve: scene value (after exposure) to display-linear, in [0, 1]. */
 export function toneCurve(x) {
