@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { PASS, LAYER, sharedUniforms } from './sharedLighting.js';
 import { TravelTrigger } from '../core/schedule.js';
 
-const TILE_SIZE = 1024;
+// 9 cm of ground per texel at noon: a lamp post's shadow is only about twice as wide.
+export const TILE_SIZE = 2048;
 const ATLAS_WIDTH = TILE_SIZE * 2;
 const ATLAS_HEIGHT = TILE_SIZE;
 
@@ -12,8 +13,8 @@ const RERENDER_DISTANCE = 25;
 const FADE_SECONDS = 0.5;
 
 // The camera sits this far up the sun ray from the focus. Near/far bracket hills and tall trees
-// on either side of the focus; the range is kept tight because LIGHTING_GLSL uses a fixed depth
-// bias in [0,1] units, so a 560 m range means ~0.67 m of world-space bias.
+// on either side of the focus; the range is kept tight because the depth bias in LIGHTING_GLSL is
+// in [0,1] units, so a 560 m range means ~0.34 m of world-space bias.
 const CAMERA_DISTANCE = 300;
 const CAMERA_NEAR = 20;
 const CAMERA_FAR = 580;
@@ -109,7 +110,7 @@ export class ShadowTileRotation {
 }
 
 /**
- * Amortised sun shadows: one 2048x1024 depth atlas holding two 1024 tiles. A tile is only
+ * Amortised sun shadows: one 4096x2048 depth atlas holding two 2048 tiles. A tile is only
  * re-rendered after the focus travels RERENDER_DISTANCE metres; the fresh tile is cross-faded in
  * over the old one so the update is invisible.
  */

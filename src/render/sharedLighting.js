@@ -80,7 +80,7 @@ export const sharedUniforms = {
   uShadowMatrix: { value: [new THREE.Matrix4(), new THREE.Matrix4()] },
   uShadowTile: { value: new THREE.Vector2(0, 1) },
   uShadowFade: { value: 1 },
-  uShadowTexel: { value: 1 / 1024 },
+  uShadowTexel: { value: 1 / 2048 },
   uCarMatrixInv: { value: new THREE.Matrix4() },
   // Shade the land casts on itself and everything on it, beyond the reach of the shadow atlas:
   // per terrain grid node, the height above which the sun is visible and the penumbra width
@@ -264,12 +264,14 @@ float shadowTile(int slot, vec3 worldPos) {
   vec2 f = texelPos - texelBase;
   vec4 weightX = vec4(1.0 - f.x, 1.0, 1.0, f.x);
   vec4 weightY = vec4(1.0 - f.y, 1.0, 1.0, f.y);
+  // On a slope the filter's outer texels lie deeper or higher, by more the larger a texel is.
+  float bias = 1.23 * uShadowTexel;
   float lit = 0.0;
   for (int y = 0; y < 4; y++) {
     for (int x = 0; x < 4; x++) {
       vec2 local = (texelBase + vec2(float(x - 1), float(y - 1)) + 0.5) * uShadowTexel;
       vec2 uv = vec2((clamp(local.x, 0.0, 1.0) + tile) * 0.5, local.y);
-      lit += weightX[x] * weightY[y] * step(c.z - 0.0012, texture(uShadowMap, uv).r);
+      lit += weightX[x] * weightY[y] * step(c.z - bias, texture(uShadowMap, uv).r);
     }
   }
   lit /= 9.0;
