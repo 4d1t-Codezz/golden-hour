@@ -1,0 +1,73 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DUSK_PHOTO, houstonLight } from '../src/render/weather.js';
+import { sharedUniforms as light } from '../src/render/sharedLighting.js';
+
+const luminance = ({ r, g, b }) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+const at = (hour, sky = 'clear') => {
+  houstonLight({ hour, sky });
+  const sunOnGround = light.uSunColor.value.clone().multiplyScalar(light.uSunDir.value.y);
+  return {
+    sunColor: light.uSunColor.value.clone(),
+    sunHeight: light.uSunDir.value.y,
+    sunOnGround,
+    sky: light.uSkyAmbient.value.clone(),
+    ground: light.uGroundAmbient.value.clone(),
+    night: light.uNight.value,
+  };
+};
+
+test('midday: a warm sun over a cool sky, bright enough against it for clear shadows', () => {
+  const noon = at(13);
+  assert.ok(noon.sunColor.r > noon.sunColor.b * 1.2, 'the sun is warm');
+  assert.ok(noon.sky.b > noon.sky.r * 1.4, 'the sky is blue');
+  const contrast = luminance(noon.sunOnGround) / luminance(noon.sky);
+  assert.ok(contrast > 4 && contrast < 9, `sunlit ground is ${contrast.toFixed(1)}x its shade`);
+  // Not straight overhead, so walls and the sides of cars get direct sun too.
+  assert.ok(noon.sunHeight < 0.88);
+  // Together they light a horizontal surface close to neutral white.
+  const total = noon.sunOnGround.clone().add(noon.sky);
+  assert.ok(Math.max(total.r, total.g, total.b) / Math.min(total.r, total.g, total.b) < 1.25);
+});
+
+test('at dusk the ground gets as much light as the sky on screen gives off', () => {
+  const dusk = at(19);
+  for (const [channel, i] of [['r', 0], ['g', 1], ['b', 2]]) {
+    const shown = DUSK_PHOTO.meanRadiance[i] * light.uDuskTint.value[channel];
+    assert.ok(Math.abs(dusk.sky[channel] / shown - 1) < 0.35, `${channel}: ${dusk.sky[channel]} against ${shown}`);
+  }
+});
+
+test('the sun reddens and dims as it sinks', () => {
+  const warmth = (hour) => at(hour).sunColor.r / at(hour).sunColor.b;
+  assert.ok(warmth(16) > warmth(13));
+  assert.ok(warmth(18) > warmth(16));
+  assert.ok(luminance(at(18).sunColor) < luminance(at(15).sunColor));
+});
+
+test('light changes smoothly through the day', () => {
+  const step = 0.05;
+  let previous = null;
+  for (let hour = 6; hour <= 24; hour += step) {
+    const now = at(hour);
+    const total = luminance(now.sunOnGround) + luminance(now.sky);
+    if (previous !== null) {
+      const stops = Math.abs(Math.log2(total / previous));
+      assert.ok(stops < 0.35, `${stops.toFixed(2)} stops in 3 minutes at ${hour.toFixed(2)}`);
+    }
+    previous = total;
+  }
+});
+
+test('night keeps some skylight, cool above and warm from the lamp-lit ground below', () => {
+  const night = at(22);
+  assert.equal(night.night, 1);
+  assert.ok(luminance(night.sky) > 0.02 && luminance(night.sky) < 0.06);
+  assert.ok(night.sky.b > night.sky.r && night.ground.r > night.ground.b);
+});
+
+test('cloud turns the sky light grey instead of leaving the clear-sky blue', () => {
+  const clear = at(13).sky;
+  const rain = at(13, 'rain').sky;
+  assert.ok(rain.b / rain.r < clear.b / clear.r);
+});
