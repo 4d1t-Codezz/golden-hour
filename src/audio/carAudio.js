@@ -60,8 +60,9 @@ const ECHO_IDLE_SECONDS = 3;
 const MUSIC_DUCK_GAIN = 10 ** (-4 / 20);
 const MUSIC_DUCK_TAU = 0.35;
 // menuSounds.js keeps its sounds far below full scale; this sets them against the mix.
-// Measured against the idling engine, because that is what the player sets the volume by.
-const MENU_LEVEL = 10 ** (6.5 / 20);
+// Players set the volume by the engine, about 24 LU above these at idle; much lower and the
+// softest ticks would be lost on laptop speakers.
+const MENU_LEVEL = 10 ** (11.5 / 20);
 const NOISE_SECONDS = 3;
 // With the game paused only the menus sound. After this long without one the audio stops
 // altogether: a running context costs power and keeps the computer from sleeping.
