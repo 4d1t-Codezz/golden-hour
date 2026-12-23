@@ -83,7 +83,7 @@ export const alongEdge = ([a, b], metres, out = 0) => {
   return [a[0] + ((b[0] - a[0]) * metres) / length + nx * out, a[1] + ((b[1] - a[1]) * metres) / length + nz * out];
 };
 
-/** One of `signs` just off a wall of the colour `behind`, centred at `middle` metres along the edge. `glow` is its brightness at night. */
+/** One of `signs` just off a wall of the colour `behind`, centred at `middle` metres along the edge. `glow` is its brightness at night. Returns the sign. */
 export function wallSign(build, edge, middle, width, y, signs, behind, glow) {
   const { sign, board } = signOn(behind, signs, build.random);
   const record = build.add({ finish: FINISH.SIGN, wall: board, scale: glow });
@@ -95,6 +95,7 @@ export function wallSign(build, edge, middle, width, y, signs, behind, glow) {
     [[...lift(a, y), sign.left, sign.bottom], [...lift(b, y), sign.right, sign.bottom], [...lift(a, y + height), sign.left, sign.top], [...lift(b, y + height), sign.right, sign.top]],
     [nx, 0, nz], 1, 1, record,
   );
+  return sign;
 }
 export const lift = ([x, z], y) => [x, y, z];
 

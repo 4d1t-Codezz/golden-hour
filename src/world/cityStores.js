@@ -123,6 +123,8 @@ function smallShops(build, edge, stretches, top, parapet, { sill, glass, accent,
   const length = lengthOf(edge);
   const style = stretches.length > 1 && sectionStyle(build, top, parapet);
   const frontage = random.between(9, 13);
+  // Every trade once, as far as they go round.
+  let trades = SHOP_SIGNS;
   for (const part of stretches) {
     const isFlush = part.kind === 'flush';
     const face = isFlush ? [alongEdge(edge, part.from), alongEdge(edge, part.to)] : forwardPanels(build, edge, part, sill, style);
@@ -131,7 +133,8 @@ function smallShops(build, edge, stretches, top, parapet, { sill, glass, accent,
     if (isFlush) wall(build, face, sill, top, build.facade);
     const shops = Math.max(1, Math.round(width / frontage));
     for (let shop = 0; shop < shops; shop++) {
-      wallSign(build, face, ((shop + 0.5) * width) / shops, Math.min(7.5, (width / shops) * 0.72), sill + 0.55, SHOP_SIGNS, isFlush ? record.wall : style.cladding.wall, glow);
+      const taken = wallSign(build, face, ((shop + 0.5) * width) / shops, Math.min(7.5, (width / shops) * 0.72), sill + 0.55, trades, isFlush ? record.wall : style.cladding.wall, glow);
+      trades = trades.length > 1 ? trades.filter((sign) => sign !== taken) : SHOP_SIGNS;
     }
   }
   slab(build.small, oriented([edge[0], edge[1], alongEdge(edge, length, 2.3), alongEdge(edge, 0, 2.3)]), sill, sill + 0.35, accent);

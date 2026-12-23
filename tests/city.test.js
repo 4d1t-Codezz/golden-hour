@@ -320,6 +320,14 @@ test('a wall of any colour can carry a sign, and pale and dark walls have a choi
   }
 });
 
+test('no trade has two shops in one row', () => {
+  for (const site of blocks({ looks: ['retail'], width: 100, height: 6 })) {
+    const trades = faces(raised(site)).filter(({ finish }) => finish === FINISH.SIGN).map(({ uv }) => uv[2].join());
+    assert.ok(trades.length > 5);
+    assert.equal(new Set(trades).size, trades.length, `seed ${site.seed}`);
+  }
+});
+
 test('no window or sill is left behind a sign', () => {
   for (const site of blocks()) {
     const all = faces(raised(site));
