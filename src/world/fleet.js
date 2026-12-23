@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { CAR_HALF_LENGTH, TRAFFIC_TYPES, trafficSeed } from '../game/trafficTypes.js';
 import { COMMERCIAL_LAMPS, createTruckGeometry, createVanGeometry } from './commercialVehicles.js';
+import { createTyre } from './tyre.js';
 import { STREET_LAMPS, streetLampFrame } from '../render/nightLights.js';
 import { LAYER, LIGHTING_GLSL, sharedUniforms, withShared } from '../render/sharedLighting.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
@@ -19,10 +20,11 @@ const m4Role = (material) =>
   : 2;
 // `lamps`: glow positions in model space, tail lamps [x, y, z] and then headlamps [x, y, z].
 // `cabin`: how much narrower and shorter the body is above its waist, for the shadow it casts.
+// `tyres`: rim radius and width of new tyres, for a model whose own are torn to shreds.
 const CAR_CABIN = [0.76, 0.5];
 const MODELS = [
   { name: 'suv', cabin: [0.84, 0.72], lamps: [0.72, 1.12, -2.27, 0.71, 0.94, 2.29] },
-  { name: 'electric', cabin: CAR_CABIN, lamps: [0.66, 0.88, -2.31, 0.69, 0.72, 2.23] },
+  { name: 'electric', cabin: CAR_CABIN, tyres: { rim: 0.275, width: 0.23 }, lamps: [0.66, 0.88, -2.31, 0.69, 0.72, 2.23] },
   {
     name: 'm4-coupe',
     url: '../../assets/car/bmw_m4.glb',
@@ -71,7 +73,23 @@ function floating(attr) {
   return new T.BufferAttribute(result, attr.itemSize);
 }
 
-async function loadGeometry({ name, url = '../../assets/traffic/' + name + '.glb', length, role: roleOf = partFor, skip }) {
+/** Whole tyres in place of the rubber of a model: one round the middle of what is at each corner. */
+function wholeTyres(rubber, { rim, width }) {
+  const corners = [0, 1, 2, 3].map(() => new T.Box3());
+  const pos = rubber.attributes.position;
+  const point = new T.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    point.fromBufferAttribute(pos, i);
+    corners[(point.x > 0 ? 2 : 0) + (point.z > 0 ? 1 : 0)].expandByPoint(point);
+  }
+  const tyres = corners.map((box) => {
+    const { x, y, z } = box.getCenter(point);
+    return createTyre((box.max.y - box.min.y) / 2, rim, width).translate(x, y, z).toNonIndexed().deleteAttribute('uv');
+  });
+  return mergeGeometries(tyres);
+}
+
+async function loadGeometry({ name, url = '../../assets/traffic/' + name + '.glb', length, role: roleOf = partFor, skip, tyres }) {
   const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(new URL(url, import.meta.url).href);
   scene.updateMatrixWorld(true);
   const box = new T.Box3().setFromObject(scene, true);
@@ -94,8 +112,9 @@ async function loadGeometry({ name, url = '../../assets/traffic/' + name + '.glb
     let full = g.index ? g.toNonIndexed() : g;
     const transform = basis.clone().multiply(mesh.matrixWorld);
     full.applyMatrix4(transform);
-    const count = full.attributes.position.count;
     const role = roleOf(mesh.material.name);
+    if (tyres && role === 3) full = wholeTyres(full, tyres);
+    const count = full.attributes.position.count;
     const wheel = wheelNode(mesh);
     // The kit models name each wheel's hub pivot. Body vertices carry a zero wheel flag.
     const pivot = wheel ? wheel.getWorldPosition(new T.Vector3()).applyMatrix4(basis) : new T.Vector3();
