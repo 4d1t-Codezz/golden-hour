@@ -1,5 +1,6 @@
 import { FINISH } from './facadeRecords.js';
 import { SURFACE } from './facadeSurfaces.js';
+import { contrast } from './contrast.js';
 
 /**
  * What the city is built of. Each look draws the colours and proportions of one building from a
@@ -7,15 +8,20 @@ import { SURFACE } from './facadeSurfaces.js';
  */
 const PRECAST = [[0.46, 0.42, 0.35], [0.53, 0.51, 0.47], [0.37, 0.34, 0.3], [0.3, 0.235, 0.19], [0.44, 0.36, 0.3], [0.4, 0.39, 0.38]];
 const STONE = [[0.2, 0.105, 0.085], [0.13, 0.13, 0.135], [0.34, 0.26, 0.225], [0.33, 0.33, 0.33], [0.45, 0.4, 0.34], [0.24, 0.2, 0.18]];
-const BRICKS = [[0.26, 0.13, 0.09], [0.2, 0.1, 0.075], [0.33, 0.21, 0.15], [0.41, 0.31, 0.225], [0.16, 0.093, 0.075], [0.29, 0.165, 0.12]];
+const BRICKS = [[0.32, 0.17, 0.12], [0.28, 0.15, 0.11], [0.37, 0.24, 0.17], [0.44, 0.34, 0.25], [0.26, 0.165, 0.13], [0.34, 0.2, 0.145]];
 const RENDER = [[0.56, 0.5, 0.4], [0.6, 0.57, 0.52], [0.5, 0.39, 0.27], [0.42, 0.24, 0.15], [0.36, 0.38, 0.33], [0.6, 0.6, 0.58], [0.47, 0.44, 0.4], [0.3, 0.33, 0.36]];
 const LIMESTONES = [[0.54, 0.47, 0.35], [0.5, 0.45, 0.37]];
 const PANELS = [[0.5, 0.51, 0.52], [0.14, 0.16, 0.19], [0.56, 0.55, 0.51], [0.27, 0.13, 0.08], [0.33, 0.35, 0.36], [0.2, 0.24, 0.27]];
 const BOARDS = [[0.6, 0.59, 0.55], [0.38, 0.42, 0.45], [0.5, 0.45, 0.35], [0.36, 0.38, 0.3], [0.52, 0.5, 0.47], [0.3, 0.22, 0.17]];
+/** Render on a stair tower, and stone at the foot of a building. */
+const CORE_TONES = [[0.085, 0.087, 0.092], [0.05, 0.075, 0.125], [0.2, 0.075, 0.05], [0.56, 0.54, 0.5], [0.33, 0.18, 0.09], [0.5, 0.42, 0.31]];
+const FOOT_TONES = [...STONE, [0.5, 0.47, 0.42]];
 const DARK_METAL = [0.075, 0.078, 0.082];
 const BRONZE = [0.09, 0.065, 0.045];
 const ALUMINIUM = [0.42, 0.43, 0.44];
 const WHITE_PAINT = [0.6, 0.6, 0.58];
+/** What glass fronts are framed in. */
+const METALWORK = [DARK_METAL, BRONZE, ALUMINIUM, WHITE_PAINT];
 
 /** Coated glass: colour of the reflection, share reflected square on, colour of the panel between floors. */
 const COATED = [
@@ -28,6 +34,9 @@ const COATED = [
 ];
 const CLEAR = { glass: [0.88, 0.96, 1], reflectance: 0.085 };
 
+/** A tone that nobody takes for a stained patch of `wall`. */
+const unlike = (wall, tones, random) => random.pick(tones.filter((tone) => contrast(tone, wall) > 1.6));
+
 function masonry(random) {
   return random.pick([
     { wall: random.pick(PRECAST), surface: SURFACE.FORMED, joints: 1 },
@@ -38,12 +47,33 @@ function masonry(random) {
   ]);
 }
 
+/** How plainly the panels of a wall without windows show: bricks are laid, sheet metal is lapped, the rest is cast and stood up. */
+const panelJoints = (surface) => ({ [SURFACE.BRICK]: 0.4, [SURFACE.RED_BRICK]: 0.4, [SURFACE.METAL]: 0.6 })[surface] ?? 2;
+
+/** A wall like that of `record` without windows, in the cladding given if any. */
+export function blankRecord(record, cladding = {}) {
+  const walls = { ...record, ...cladding };
+  return { ...walls, presence: 0, joints: panelJoints(walls.surface) };
+}
+
+/** Another cladding for the parts of a building that stand forward, near enough in tone to belong to it. */
+export function secondCladding(random, { wall }) {
+  if (METALWORK.includes(wall)) return { wall: random.pick(METALWORK.filter((metal) => contrast(metal, wall) > 1.3)) };
+  const claddings = [
+    ...BRICKS.map((tone) => ({ wall: tone, surface: SURFACE.BRICK })),
+    ...RENDER.map((tone) => ({ wall: tone, surface: SURFACE.STUCCO })),
+    ...PRECAST.map((tone) => ({ wall: tone, surface: SURFACE.PLASTER, joints: 1 })),
+  ];
+  return { joints: 0, ...random.pick(claddings.filter((cladding) => { const step = contrast(cladding.wall, wall); return step > 1.3 && step < 3.2; })) };
+}
+
 const render = (random) => ({ wall: random.pick(RENDER), surface: random.pick([SURFACE.STUCCO, SURFACE.PLASTER]) });
 const tinted = (random) => (random.chance(0.6) ? random.pick(COATED) : { ...CLEAR, frame: DARK_METAL });
 
 /**
  * Each look returns { bay, storey, base, record }: target bay width and storey height in metres
  * (stretched to fit the wall exactly), the height of the ground floor, and the record options.
+ * `core` and `foot` are other walls for the stair tower and the ground floor, where a look has them.
  */
 export const LOOKS = {
   curtainWall(random) {
@@ -164,14 +194,17 @@ export const LOOKS = {
     };
   },
   hotel(random) {
+    const walls = render(random);
     return {
       bay: random.between(3.6, 4.1),
       storey: random.between(2.9, 3.1),
       base: random.between(4.4, 5.4),
       hotelSign: true,
+      core: { wall: unlike(walls.wall, CORE_TONES, random), surface: SURFACE.STUCCO },
+      foot: { wall: unlike(walls.wall, FOOT_TONES, random), surface: SURFACE.GRANITE },
       record: {
         ...CLEAR,
-        ...render(random),
+        ...walls,
         frame: DARK_METAL,
         opening: [0.26, 0.74, 0.14, 0.78],
         recess: 0.18,
@@ -223,12 +256,13 @@ export const LOOKS = {
         ...CLEAR,
         ...(metal
           ? { wall: random.pick(PANELS), surface: SURFACE.METAL, gloss: 0.25 }
-          : { wall: random.pick([...PRECAST, ...RENDER]), surface: SURFACE.FORMED, joints: 1 }),
+          : { wall: random.pick([...PRECAST, ...RENDER]), surface: SURFACE.FORMED }),
+        joints: metal ? 0.6 : 2,
         frame: DARK_METAL,
         opening: [0.3, 0.7, 0.72, 0.84],
         recess: 0.1,
         panes: 3,
-        presence: random.pick([0, 0, 0.5]),
+        presence: random.pick([0, 0, 1]),
         roomBays: 3,
         roomDepth: 14,
         lit: 0.5,
@@ -244,7 +278,7 @@ export const LOOKS = {
       storey: 40,
       base: 0,
       shops: true,
-      record: { ...CLEAR, ...walls, joints: 0.6, frame: DARK_METAL, presence: 0, soil: 0.5 },
+      record: blankRecord({ ...CLEAR, ...walls, frame: DARK_METAL, soil: 0.5 }),
     };
   },
   lowOffice(random) {
@@ -366,5 +400,5 @@ export const PICKETS = Object.freeze({ finish: FINISH.LOUVRE, wall: [0.16, 0.165
 export const FLAT_ROOF = Object.freeze({ finish: FINISH.PLAIN, wall: [0.3, 0.29, 0.27], surface: SURFACE.GRAVEL, soil: 0 });
 export const ASPHALT_LOT = Object.freeze({ finish: FINISH.LOT, wall: [0.085, 0.084, 0.085], surface: SURFACE.ASPHALT, soil: 0 });
 export const LAWN = Object.freeze({ finish: FINISH.PLAIN, wall: [0.07, 0.085, 0.035], surface: SURFACE.LAWN, soil: 0 });
-export const ASPHALT_YARD = Object.freeze({ finish: FINISH.PLAIN, wall: [0.105, 0.103, 0.1], surface: SURFACE.ASPHALT, soil: 0 });
+export const HEDGE = Object.freeze({ finish: FINISH.PLAIN, wall: [0.042, 0.06, 0.022], surface: SURFACE.LAWN, soil: 0 });
 export const CONCRETE_APRON = Object.freeze({ finish: FINISH.PLAIN, wall: [0.3, 0.285, 0.26], surface: SURFACE.PAVING, soil: 0 });

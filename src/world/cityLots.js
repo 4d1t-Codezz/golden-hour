@@ -3,7 +3,7 @@ import { ASPHALT_LOT, CONCRETE_APRON, LAWN, METAL_TRIM, STEEL } from './facadeLo
 import { CAR_PART, CAR_PART_SPAN, FINISH } from './facadeRecords.js';
 import { LOT_LAMP_SPACING, STALL_WIDTH } from './facadeMaterial.js';
 import { SURFACE } from './facadeSurfaces.js';
-import { oriented, rectangle } from './planShapes.js';
+import { contains, oriented, rectangle, widened } from './planShapes.js';
 import { sceneryRandom } from './random.js';
 
 /** Two rows of stalls and the aisle between them. */
@@ -87,6 +87,63 @@ export function layLot(lot, track, { geometry, signs, add }, shared) {
   for (let u = LOT_LAMP_SPACING / 2; u < width; u += LOT_LAMP_SPACING) raiseLotLamp(geometry, at(u - half, lampRow), along, shared);
   if (lot.pylon) raisePylon(signs, at((random.chance(0.5) ? -1 : 1) * (half - 5), 4), along, random, shared);
   if (lot.billboard) raiseBillboard(signs, at(random.between(-0.3, 0.3) * width, 6), along, side, random, shared);
+}
+
+/** The pavement along a surveyed building's walls, and the outer edge of the planting beside it, metres from the wall. */
+const YARD_WALK = 1.7;
+const YARD_PLANTING = 3.7;
+/** A yard needs this margin, all told, to hold a row of stalls outside the planting. */
+const YARD_WITH_STALLS = 18;
+const YARD_CARS = 4;
+
+/**
+ * The ground round a surveyed building: a pavement along its walls, planting, and marked stalls with
+ * a few cars on the side toward the freeway where there is room. `isFree` is planCity()'s.
+ */
+export function layYard({ ring, seed, front, yard, height }, { geometry, add, isFree }, shared) {
+  const { centre, along, width, depth, margin } = yard;
+  // Yards of neighbours overlap, so each lies a hair lower than the next.
+  const y = LOT_Y - 0.012 * (1 + (seed % 6));
+  const outline = rectangle(centre, along, width, depth);
+  if (height > 48) {
+    // The plaza of a tower.
+    geometry.cap(outline, y, shared.walk);
+    return;
+  }
+  const hasStalls = margin >= YARD_WITH_STALLS;
+  if (hasStalls) parkOn(outline);
+  else geometry.cap(outline, y, shared.lawn);
+  if (hasStalls) geometry.cap(widened(ring, YARD_PLANTING), y + 0.045, shared.lawn);
+  geometry.cap(widened(ring, Math.min(YARD_WALK, margin * 0.3)), y + 0.07, shared.walk);
+
+  function parkOn([a, b, c, d]) {
+    const random = sceneryRandom(seed * 17 + 3);
+    const across = [-along[1], along[0]];
+    // Metres along and across the yard from one corner, on which the shader draws its stalls.
+    const local = ([x, z]) => [along, across].map(([ax, az], i) => (x - centre[0]) * ax + (z - centre[1]) * az + [width, depth][i] / 2);
+    const modules = Math.max(1, Math.round(depth / PARKING_MODULE));
+    const module = depth / modules;
+    const age = random.between(0.85, 1.6);
+    const asphalt = add({ ...ASPHALT_LOT, scale: module, seed: seed % 997, wall: ASPHALT_LOT.wall.map((share) => share * age) });
+    geometry.quad([a, b, d, c].map((corner) => [corner[0], y, corner[1], ...local(corner)]), [0, 1, 0], 1, 1, asphalt);
+
+    const kept = widened(ring, YARD_PLANTING + 2.4);
+    const stalls = [];
+    for (let row = 0; row < modules * 2; row++) {
+      const v = Math.floor(row / 2) * module + (row % 2 ? module * 0.845 : module * 0.155) - depth / 2;
+      for (let stall = 1; stall < Math.floor(width / STALL_WIDTH) - 1; stall++) {
+        const u = (stall + 0.5) * STALL_WIDTH - width / 2;
+        const spot = [centre[0] + along[0] * u + across[0] * v, centre[1] + along[1] * u + across[1] * v];
+        const isInFront = (spot[0] - centre[0]) * front[0] + (spot[1] - centre[1]) * front[1] > 0;
+        // Room for the longest car and some air round it.
+        if (isInFront && !contains(kept, ...spot) && isFree(rectangle(spot, across, 6.6, 2.7))) stalls.push(spot);
+      }
+    }
+    for (let car = 0; car < YARD_CARS && stalls.length; car++) {
+      const [spot] = stalls.splice(Math.floor(random.next() * stalls.length), 1);
+      parkCar(geometry, spot, random.chance(0.5) ? across : across.map((share) => -share), random, shared);
+    }
+  }
 }
 
 /** Side views, metres: where the cabin starts and ends (share of the length, nose at .5) at its foot and its roof. */

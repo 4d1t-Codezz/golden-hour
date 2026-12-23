@@ -49,7 +49,7 @@ const DEFAULTS = Object.freeze({
   warmth: 0.4,
   /** Share of windows with a blind or curtain drawn. */
   blinds: 0.4,
-  /** Panel joints along the bays and storeys, 0 or 1. */
+  /** Panel joints along the bays and storeys: 0 none, 1 hairlines, 2 the wide gaps and differing tones of walls cast in panels. */
   joints: 0,
   /** Dirt and rain streaks. */
   soil: 0.5,
