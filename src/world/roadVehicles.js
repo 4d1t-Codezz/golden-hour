@@ -1,4 +1,4 @@
-import { CUT, ROLE, cabin, coachBuilder, curve, doorMirrors, lowerBody, pane, plates, rounded, sweptLamps } from './coachwork.js';
+import { CUT, ROLE, cabin, coachBuilder, curve, doorMirrors, ease, lowerBody, pane, plates, rounded, sweptLamps } from './coachwork.js';
 import { TRAFFIC_TYPES } from '../game/trafficTypes.js';
 
 /**
@@ -10,10 +10,16 @@ import { TRAFFIC_TYPES } from '../game/trafficTypes.js';
 const BIG_WAIST = [[0.35, -0.045], [0.62, -0.012], [0.86, 0], [1.05, -0.006], [1.4, -0.045]];
 const bigNose = (halfZ) => (u, v) => halfZ - 0.09 - 0.17 * u ** 4 - 0.06 * v * v;
 
-/** A luggage box on two bars across a roof at height `y`. */
+/** A luggage box, flatter toward its nose, on two footed bars across a roof at height `y`. */
 function roofBox(car, y, z) {
-  for (const bar of [z - 0.5, z + 0.5]) car.box(ROLE.TRIM, [1.24, 0.035, 0.06], [0, y + 0.05, bar]);
-  car.pad(ROLE.TRIM, [0.82, 0.3, 1.9], [0, y + 0.22, z], 0.07);
+  for (const bar of [z - 0.45, z + 0.35]) {
+    car.box(ROLE.TRIM, [1.16, 0.03, 0.06], [0, y + 0.055, bar]);
+    car.pair(ROLE.TRIM, [0.07, 0.1, 0.09], [0.55, y + 0.01, bar]);
+  }
+  car.shell(ROLE.TRIM, {
+    nose: (across) => z + 0.92 - 0.16 * across ** 2, tail: () => z - 0.88, top: (at) => y + 0.31 - 0.13 * ease(z + 0.1, z + 0.95, at), bottom: () => y + 0.07,
+    half: () => 0.38, radius: 0.05, rows: 2,
+  });
 }
 
 /** `posts` are [x, z, y of the foot]; the rails run at height `top`. */
@@ -30,7 +36,7 @@ export function createSuvGeometry(model) {
   const car = coachBuilder();
   car.adopt(model);
   model.computeBoundingBox();
-  car.option(1, () => roofBox(car, model.boundingBox.max.y - 0.05, -0.35));
+  car.option(1, () => roofBox(car, model.boundingBox.max.y - 0.09, -0.35));
   return car.merge();
 }
 

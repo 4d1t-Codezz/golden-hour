@@ -6,7 +6,7 @@ import {
   createHatchbackGeometry, createLargeSuvGeometry, createMinivanGeometry, createPickupGeometry, createSedanGeometry, createTaxiGeometry,
 } from '../src/world/roadVehicles.js';
 import { TRAFFIC_TYPES } from '../src/game/trafficTypes.js';
-import { coarsen, withoutOptions } from '../src/world/vehicleDetail.js';
+import { coarsen, detailLevels, withoutOptions } from '../src/world/vehicleDetail.js';
 
 const KINDS = {
   sedan: createSedanGeometry, taxi: createTaxiGeometry, hatchback: createHatchbackGeometry, pickup: createPickupGeometry,
@@ -100,6 +100,24 @@ test('a shape laid over a curved body stays close to it and leaves no gap in it'
       assert.ok(Math.abs(hit.point.z - (2 - 0.4 * (Math.abs(x) / 0.9) ** 3)) < 0.08, `${hit.point.z} at ${x}`);
       const isInside = Math.abs(x) < 0.69 && y > 0.51 && y < 0.89;
       if (isInside) assert.equal(role.getX(hit.face.a), ROLE.GLASS);
+    }
+  }
+});
+
+test('a shut line stays whole in the copy that is drawn close by', () => {
+  const builder = coachBuilder();
+  const body = builder.shell(ROLE.PAINT, {
+    nose: () => 2, tail: () => -2, top: () => 1.2, bottom: () => 0.3, half: (y) => 0.9 - 0.25 * (y - 0.7) ** 2, radius: 0.06,
+  });
+  const path = [[0.31, 0.4], [0.37, 0.7], [0.33, 1.05]];
+  builder.line(ROLE.TRIM, body, 'side', path);
+  const [near] = detailLevels(builder.merge());
+  const mesh = new THREE.Mesh(near, new THREE.MeshBasicMaterial());
+  for (let i = 1; i < path.length; i++) {
+    for (let t = 0.02; t < 1; t += 0.02) {
+      const [z, y] = [0, 1].map((axis) => THREE.MathUtils.lerp(path[i - 1][axis], path[i][axis], t));
+      const [hit] = new THREE.Raycaster(new THREE.Vector3(5, y, z), new THREE.Vector3(-1, 0, 0)).intersectObject(mesh);
+      assert.equal(near.attributes.role.getX(hit.face.a), ROLE.TRIM, `paint shows through at ${z.toFixed(3)}, ${y.toFixed(3)}`);
     }
   }
 });

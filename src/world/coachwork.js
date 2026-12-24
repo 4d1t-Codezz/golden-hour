@@ -455,13 +455,16 @@ export function coachBuilder() {
     if (position.length) add(g, role);
   }
 
-  /** A line of constant width laid over a shell through the points of `path`. */
+  /**
+   * A line of constant width laid over a shell through the points of `path`. It stands off by more than
+   * simplifying (vehicleDetail.js) may move the panel, or the paint would show through in places.
+   */
   function line(role, surface, view, path, width = 0.009, options) {
     for (let i = 1; i < path.length; i++) {
       const [[a0, b0], [a1, b1]] = [path[i - 1], path[i]];
       const length = Math.hypot(a1 - a0, b1 - b0);
       const [da, db] = [((b1 - b0) / length) * width / 2, ((a0 - a1) / length) * width / 2];
-      drape(role, surface, view, [[a0 + da, b0 + db], [a1 + da, b1 + db], [a1 - da, b1 - db], [a0 - da, b0 - db]], { lift: 0.002, ...options });
+      drape(role, surface, view, [[a0 + da, b0 + db], [a1 + da, b1 + db], [a1 - da, b1 - db], [a0 - da, b0 - db]], { lift: 0.005, ...options });
     }
   }
 
@@ -591,13 +594,13 @@ export const CUT = { cut: true };
 export function pane(car, cabin, view, outline, options = {}) {
   const EDGE = 0.03;
   const [a, b] = [0, 1].map((axis) => outline.reduce((sum, point) => sum + point[axis], 0) / outline.length);
-  const larger = outline.map(([p, q]) => {
+  const grown = (by) => rounded(outline.map(([p, q]) => {
     const away = Math.hypot(p - a, q - b);
-    return [p + ((p - a) / away) * EDGE, q + ((q - b) / away) * EDGE];
-  });
-  const glass = rounded(outline, 0.05);
-  car.drape(ROLE.TRIM, cabin, view, rounded(larger, 0.05), { hole: glass, cut: true, lift: 0.007, ...options });
-  car.drape(ROLE.GLASS, cabin, view, glass, { lift: 0.006, ...options });
+    return [p + ((p - a) / away) * by, q + ((q - b) / away) * by];
+  }), 0.05);
+  car.drape(ROLE.TRIM, cabin, view, grown(EDGE), { hole: rounded(outline, 0.05), cut: true, lift: 0.009, ...options });
+  // The glass reaches under its surround, so that no seam opens between them.
+  car.drape(ROLE.GLASS, cabin, view, grown(EDGE / 3), { lift: 0.005, ...options });
 }
 
 /** The body below the windows. `waist` [y, metres] curves its sides, `taper` narrows its nose. */
@@ -646,7 +649,10 @@ export function doorMirrors(car, x, y, z, [w, h] = [0.18, 0.13], role = ROLE.TRI
   car.pair(ROLE.MIRROR, [w - 0.04, h - 0.04, 0.006], [x, y, z - 0.061]);
 }
 
-/** Number plates at the [y, z, x] of the nose and of the tail. */
+/** Number plates in dark frames at the [y, z, x] of the nose and of the tail. */
 export function plates(car, front, rear) {
-  for (const [y, z, x = 0] of [front, rear]) car.box(ROLE.PLATE, [0.305, 0.152, 0.012], [x, y, z]);
+  for (const [y, z, x = 0] of [front, rear]) {
+    car.box(ROLE.PLATE, [0.305, 0.152, 0.012], [x, y, z]);
+    car.box(ROLE.TRIM, [0.335, 0.182, 0.012], [x, y, z - Math.sign(z) * 0.005]);
+  }
 }
