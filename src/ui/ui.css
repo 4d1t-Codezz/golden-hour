@@ -1549,6 +1549,11 @@ body {
   width: 19px;
   height: 19px;
 }
+/* Four names share this row; each gets the room it needs. */
+.ui-music .ui-segment {
+  font-size: 12px !important;
+  letter-spacing: -0.02em;
+}
 .ui-music-place .ui-slider-value:first-child {
   text-align: left;
 }
