@@ -113,11 +113,13 @@ export function generateJointSound(sampleRate) {
  * tailpipes, so the exhaust leads; the onboard views sit ahead of the engine, which reaches them
  * through the cabin as a darker exhaust, a louder intake and engine bay, and the cabin's low boom;
  * the bumper view is furthest from the engine and closest to the tyres. Gains are linear, cutoffs
- * the low-pass corners (Hz) of each engine path, boomDb the cabin resonance near 110 Hz.
+ * the low-pass corners (Hz) of each engine path, boomDb the cabin resonance near 110 Hz. In
+ * the driver's seat the glass and the carpets keep out most of the wind and the tyres.
  */
 const PERSPECTIVES = Object.freeze({
   chase: Object.freeze({ exhaust: 1, exhaustCutoff: 16000, bay: 0.45, bayCutoff: 16000, boomDb: 0, road: 1, wind: 1 }),
   far: Object.freeze({ exhaust: 0.78, exhaustCutoff: 10000, bay: 0.3, bayCutoff: 9000, boomDb: 0, road: 0.75, wind: 0.85 }),
+  cockpit: Object.freeze({ exhaust: 0.62, exhaustCutoff: 2100, bay: 0.95, bayCutoff: 4200, boomDb: 6, road: 0.8, wind: 0.6 }),
   hood: Object.freeze({ exhaust: 0.6, exhaustCutoff: 2400, bay: 0.85, bayCutoff: 5500, boomDb: 5, road: 1.25, wind: 1.3 }),
   bumper: Object.freeze({ exhaust: 0.42, exhaustCutoff: 2000, bay: 0.5, bayCutoff: 4500, boomDb: 2, road: 1.5, wind: 1.4 }),
 });
@@ -125,6 +127,7 @@ const PERSPECTIVES = Object.freeze({
 // With the engine in the nose, the onboard cameras sit on top of it and a whole car ahead of the
 // tailpipes.
 const FRONT_ENGINE_PERSPECTIVES = Object.freeze({
+  cockpit: Object.freeze({ ...PERSPECTIVES.cockpit, exhaust: 0.5, exhaustCutoff: 1700, bay: 1, bayCutoff: 3800 }),
   hood: Object.freeze({ ...PERSPECTIVES.hood, exhaust: 0.45, exhaustCutoff: 1800, bay: 1.1, bayCutoff: 6500 }),
   bumper: Object.freeze({ ...PERSPECTIVES.bumper, exhaust: 0.32, exhaustCutoff: 1500, bay: 0.95, bayCutoff: 6000 }),
 });

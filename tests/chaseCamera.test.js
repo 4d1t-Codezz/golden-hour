@@ -26,11 +26,12 @@ const vehicleAt = (speed, extra = {}) => ({
   ...extra,
 });
 
-test('camera modes cycle through chase, far, hood and bumper', () => {
+test('camera modes cycle through chase, far, cockpit, hood and bumper', () => {
   const { chase } = rig();
-  assert.deepEqual(CAMERA_MODES.map((m) => m.name), ['chase', 'far', 'hood', 'bumper']);
+  assert.deepEqual(CAMERA_MODES.map((m) => m.name), ['chase', 'far', 'cockpit', 'hood', 'bumper']);
   assert.equal(chase.modeName(), 'chase');
   assert.equal(chase.cycleMode(), 'far');
+  assert.equal(chase.cycleMode(), 'cockpit');
   chase.cycleMode();
   chase.cycleMode();
   assert.equal(chase.cycleMode(), 'chase');
@@ -214,4 +215,49 @@ test('a narrow window widens the vertical FOV so the view keeps a usable horizon
   const chase = createChaseCamera(camera, flat);
   chase.update({ x: 0, y: 0, z: 0, heading: 0, matrix: identity, vehicle: vehicleAt(0) }, 0);
   assert.ok(Math.abs(camera.fov - portrait) < 1e-9, 'the camera uses the aspect it is given');
+});
+
+/** A chase camera switched to the driver's seat, and a pose of a car standing at the origin. */
+function cockpitRig(extra = {}) {
+  const { camera, chase } = rig();
+  chase.cycleMode();
+  chase.cycleMode();
+  const pose = { x: 0, y: 0, z: 0, heading: 0, matrix: identity, eye: [0.37, 1.1, -0.2], vehicle: vehicleAt(0), ...extra };
+  return { camera, chase, pose };
+}
+
+test('the cockpit view sits at the driver\'s eyes and looks along the car, a little down', () => {
+  const turn = new THREE.Matrix4().makeRotationY(0.8).setPosition(5000, 20, -3000);
+  const { camera, chase, pose } = cockpitRig({ x: 5000, y: 20, z: -3000, heading: 0.8, matrix: turn });
+  chase.update(pose, 0);
+  assert.ok(camera.position.distanceTo(new THREE.Vector3(...pose.eye).applyMatrix4(turn)) < 1e-6);
+  const looking = camera.getWorldDirection(new THREE.Vector3());
+  assert.ok(Math.abs(Math.atan2(looking.x, looking.z) - 0.8) < 1e-6);
+  assert.ok(looking.y < -0.05 && looking.y > -0.15);
+});
+
+test('the driver\'s seat takes less of the boost and of a crash than the bumper does', () => {
+  const [cockpit, bumper] = ['cockpit', 'bumper'].map((name) => CAMERA_MODES.find((mode) => mode.name === name));
+  const widening = (mode) => fovFor(42, mode, 60, 0, 16 / 9, true) - fovFor(42, mode, 60, 0, 16 / 9, false);
+  assert.ok(widening(cockpit) < widening(bumper) / 2);
+  assert.ok(fovFor(75, cockpit, 85, 1, 16 / 9, true) < 62, 'never a fish-eye');
+
+  const { camera, chase, pose } = cockpitRig();
+  chase.update(pose, 0);
+  const still = camera.quaternion.clone();
+  chase.jolt(1);
+  let swing = 0;
+  for (let i = 0; i < 30; i++) {
+    chase.update(pose, 1 / 60);
+    swing = Math.max(swing, still.angleTo(camera.quaternion));
+  }
+  assert.ok(swing > 0 && swing < 0.01);
+});
+
+test('the parked cockpit view is perfectly still', () => {
+  const { camera, chase, pose } = cockpitRig();
+  for (let i = 0; i < 200; i++) chase.update(pose, 1 / 60);
+  const [position, quaternion] = [camera.position.clone(), camera.quaternion.clone()];
+  chase.update(pose, 1 / 60);
+  assert.ok(position.equals(camera.position) && quaternion.equals(camera.quaternion));
 });

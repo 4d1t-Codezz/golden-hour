@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createDriverHead, dialRpmFor, driverFov, instrumentReading, steeringWheelAngle } from '../src/game/driverView.js';
+
+const FRAME = 1 / 60;
+const sameView = (a, b) => Object.keys(b).every((key) => a[key] === b[key]);
+const settle = (head, vehicle, pitch = 0, roll = 0) => {
+  let view;
+  for (let i = 0; i < 300; i++) view = head.update(vehicle, pitch, roll, FRAME);
+  return { ...view };
+};
+
+test('the view at the wheel follows the setting but never gets cramped or fish-eyed', () => {
+  assert.equal(driverFov(42), 53);
+  assert.ok(driverFov(50) > driverFov(42));
+  assert.equal(driverFov(35) >= 50, true);
+  assert.equal(driverFov(75), 56);
+});
+
+test('the driver looks into the bend and the head sways out of it', () => {
+  const right = settle(createDriverHead(), { yawRate: 0.3, latG: 1 });
+  assert.ok(right.yaw < -0.03, 'yaw is to the left, so a right-hand bend turns it negative');
+  assert.ok(right.x > 0.005 && right.x <= 0.03, 'the head goes left');
+  const left = settle(createDriverHead(), { yawRate: -0.3, latG: -1 });
+  assert.equal(left.yaw, -right.yaw);
+  assert.ok(Math.abs(settle(createDriverHead(), { yawRate: 9 }).yaw) < 0.12, 'a spin does not turn the head right round');
+});
+
+test('braking carries the head forward, acceleration presses it back', () => {
+  assert.ok(settle(createDriverHead(), { longG: -1 }).z > 0.01);
+  assert.ok(settle(createDriverHead(), { longG: 0.6 }).z < -0.005);
+});
+
+test('the neck damps a jolt of the body and follows it when it lasts', () => {
+  const head = createDriverHead();
+  const level = head.update({}, 0, 0, FRAME).pitch;
+  const jolted = head.update({}, 0.04, 0.04, FRAME);
+  assert.ok(jolted.pitch - level < 0.04 * 0.25);
+  const lasting = settle(head, {}, 0.04, 0.04);
+  assert.ok(Math.abs(lasting.pitch - level - 0.04) < 1e-9);
+  assert.ok(lasting.roll > 0 && lasting.roll < 0.04, 'part of the roll shows as the cabin tilting');
+});
+
+test('at rest the view stands perfectly still, and after a reset it starts there', () => {
+  const head = createDriverHead();
+  settle(head, { yawRate: 0.3, latG: 1 });
+  const rest = settle(head, {});
+  assert.ok(sameView(head.update({}, 0, 0, FRAME), rest));
+  settle(head, { yawRate: 0.3, latG: 1 });
+  head.reset();
+  assert.ok(sameView(head.update({}, 0, 0, FRAME), rest));
+});
+
+test('the steering wheel turns with the front wheels, up to its lock', () => {
+  assert.equal(steeringWheelAngle(0), 0);
+  assert.ok(steeringWheelAngle(0.1) > 1);
+  assert.equal(steeringWheelAngle(-0.1), -steeringWheelAngle(0.1));
+  assert.ok(steeringWheelAngle(5) < 8);
+});
+
+test('the instruments read whole mph, the gear and the revs', () => {
+  assert.deepEqual(instrumentReading({ speed: 44.704, gear: 4, rpm: 4500 }, 9000), { speed: '100', gear: '4', revs: 0.5 });
+  assert.equal(instrumentReading({ speed: -2, gear: -1, rpm: 900 }, 9000).gear, 'R');
+  assert.equal(instrumentReading({ speed: 0, gear: 0, rpm: 99999 }, 9000).gear, 'N');
+  assert.equal(instrumentReading({ speed: 0, gear: 0, rpm: 99999 }, 9000).revs, 1);
+});
+
+test('the rev counter ends on a whole thousand past the redline', () => {
+  for (const redline of [6600, 7200, 8000, 8700, 9000, 11000]) {
+    assert.equal(dialRpmFor(redline) % 1000, 0);
+    assert.ok(dialRpmFor(redline) > redline && dialRpmFor(redline) < redline + 1700);
+  }
+});

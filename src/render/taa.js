@@ -15,11 +15,11 @@ uniform sampler2D tDepth;
 uniform sampler2D tPrevDepth;
 uniform vec2 uRenderSize;
 uniform vec2 uDisplaySize;
-uniform mat4 uInvViewProjJittered;
-uniform mat4 uViewProj;
-uniform mat4 uPrevViewProj;
-uniform mat4 uCarMatrixInv;
-uniform mat4 uPrevCarMatrix;
+// From this frame's jittered clip space straight to clip space without the jitter, and to last
+// frame's for what stands in the world and what rides on the car; see reprojection().
+uniform mat4 uUnjitter;
+uniform mat4 uWorldMotion;
+uniform mat4 uCarMotion;
 uniform float uNear;
 uniform float uFar;
 uniform float uHistoryWeight;
@@ -132,11 +132,9 @@ void main() {
   bool trafficPixel = closestTag >= 0.25 && closestTag < 0.75;
 
   vec2 closestUv = (vec2(closestTexel) + 0.5) / uRenderSize;
-  vec4 worldH = uInvViewProjJittered * vec4(closestUv * 2.0 - 1.0, closestDepth * 2.0 - 1.0, 1.0);
-  vec3 world = worldH.xyz / worldH.w;
-  vec3 prevWorld = closestIsCar ? (uPrevCarMatrix * (uCarMatrixInv * vec4(world, 1.0))).xyz : world;
-  vec4 currClip = uViewProj * vec4(world, 1.0);
-  vec4 prevClip = uPrevViewProj * vec4(prevWorld, 1.0);
+  vec4 clip = vec4(closestUv * 2.0 - 1.0, closestDepth * 2.0 - 1.0, 1.0);
+  vec4 currClip = uUnjitter * clip;
+  vec4 prevClip = (closestIsCar ? uCarMotion : uWorldMotion) * clip;
   // Both projections are unjittered, so the difference is pure motion and the jitter cancels.
   vec2 motion = (prevClip.xy / prevClip.w - currClip.xy / currClip.w) * 0.5;
   vec2 historyUv = vUv + motion;
@@ -148,7 +146,8 @@ void main() {
     // Disocclusion test: this surface's depth as seen last frame must match what last frame's
     // depth buffer recorded there. The 2x2 bilinear footprint tolerates the sub-pixel jitter
     // difference between frames, which would otherwise reject every edge.
-    float expectedDepth = prevClip.w;
+    // clip is the surface's clip position divided by its depth, so that is multiplied back in.
+    float expectedDepth = prevClip.w * linearDepth(closestDepth);
     vec2 prevTexelPos = historyUv * uRenderSize - 0.5;
     ivec2 baseTexel = ivec2(floor(prevTexelPos));
     float minDepth = 1e20;
@@ -217,6 +216,17 @@ function createHistoryTarget() {
   });
 }
 
+/**
+ * Writes the shader's three clip-space matrices. They are multiplied out here, in 64 bits: going
+ * through world positions in the shader's 32 would, some kilometres from the origin, round the
+ * dashboard at the driver's hands to a pixel or two, and its history would smear.
+ */
+export function reprojection({ invViewProjJittered, viewProjUnjittered, prevViewProjUnjittered, carMatrixInv, prevCarMatrix }, unjitter, worldMotion, carMotion) {
+  unjitter.multiplyMatrices(viewProjUnjittered, invViewProjJittered);
+  worldMotion.multiplyMatrices(prevViewProjUnjittered, invViewProjJittered);
+  carMotion.multiplyMatrices(prevViewProjUnjittered, prevCarMatrix).multiply(carMatrixInv).multiply(invViewProjJittered);
+}
+
 export function createTAA(renderer, fullscreen) {
   const historyTargets = [createHistoryTarget(), createHistoryTarget()];
   let writeIndex = 0;
@@ -229,11 +239,9 @@ export function createTAA(renderer, fullscreen) {
     tPrevDepth: { value: null },
     uRenderSize: { value: new THREE.Vector2(1, 1) },
     uDisplaySize: { value: new THREE.Vector2(1, 1) },
-    uInvViewProjJittered: { value: new THREE.Matrix4() },
-    uViewProj: { value: new THREE.Matrix4() },
-    uPrevViewProj: { value: new THREE.Matrix4() },
-    uCarMatrixInv: { value: new THREE.Matrix4() },
-    uPrevCarMatrix: { value: new THREE.Matrix4() },
+    uUnjitter: { value: new THREE.Matrix4() },
+    uWorldMotion: { value: new THREE.Matrix4() },
+    uCarMotion: { value: new THREE.Matrix4() },
     uNear: { value: 0.25 },
     uFar: { value: 8000 },
     uHistoryWeight: { value: 0.9 },
@@ -266,11 +274,7 @@ export function createTAA(renderer, fullscreen) {
     uniforms.tDepth.value = params.depthTexture;
     uniforms.tPrevDepth.value = params.prevDepthTexture;
     uniforms.uRenderSize.value.set(params.renderWidth, params.renderHeight);
-    uniforms.uInvViewProjJittered.value.copy(params.invViewProjJittered);
-    uniforms.uViewProj.value.copy(params.viewProjUnjittered);
-    uniforms.uPrevViewProj.value.copy(params.prevViewProjUnjittered);
-    uniforms.uCarMatrixInv.value.copy(params.carMatrixInv);
-    uniforms.uPrevCarMatrix.value.copy(params.prevCarMatrix);
+    reprojection(params, uniforms.uUnjitter.value, uniforms.uWorldMotion.value, uniforms.uCarMotion.value);
     uniforms.uNear.value = params.near;
     uniforms.uFar.value = params.far;
     uniforms.uHistoryWeight.value = params.historyWeight;
