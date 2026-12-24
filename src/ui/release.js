@@ -1,14 +1,12 @@
 export const release = {
-  version: '1.18.0',
-  title: 'Liquid Glass',
+  version: '1.19.0',
+  title: 'Driver’s Seat',
   notes: [
-    'Every menu and the driving display are liquid glass that bends the road behind it.',
-    'A cockpit camera. Every car has its own interior, with navigation and your music on the dashboard and the maker’s sign on the wheel. Press C.',
-    'New in the garage: the Bugatti Chiron and the Pagani Huayra Roadster, and champagne with burgundy carbon for the GT3 RS.',
-    'Hard crashes tear the car apart, and the brakes bite harder.',
-    'Fourteen kinds of traffic, from taxis to semis, and real exits with frontage roads.',
-    'A darker night: light falls in pools, and lamps and headlights visibly glow.',
-    'Nitro flames and speed lines at the edges of the screen.',
-    'The car is louder than the music. The camera can lean into bends (Settings).',
+    'Six new cars: Max Verstappen’s Red Bull RB22, Ford Mustang Shelby GT500, Tesla Roadster, Nissan GT-R, Toyota Supra Turbo and Audi R8.',
+    'The M4, Chiron, Huayra and Corvette C8 have their real interiors. Press C for the cockpit.',
+    'Your hands hold the wheel, turn it and pull the paddles.',
+    'Rain runs over the windscreen and the wipers clear it. The door mirrors show the road behind.',
+    'Street lamps light the cabin as you pass, and your head moves with the road.',
+    'Clearer liquid glass menus, and a garage shelf with a picture of every car.',
   ],
 };
