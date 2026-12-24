@@ -1083,7 +1083,8 @@ async function main() {
 
   ui.setLoadingProgress(0.75, 'Loading car');
   await carModel.ready;
-  carModel.group.getObjectByName('carBody').add(cockpit.group, carModel.lamps);
+  carModel.group.getObjectByName('carBody').add(cockpit.group);
+  bodyPivot.add(carModel.lamps);
   await selectCar(ui.model).catch(error => console.warn("Could not load saved car", error));
   wreck.prepare();
   // Prepare every shader now. One that first came into view while driving would freeze that frame:

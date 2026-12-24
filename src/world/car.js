@@ -241,7 +241,7 @@ export function lampPlaces(geometries) {
   }
   const places = {};
   for (const [end, { min, max }] of Object.entries(boxes)) {
-    if (min.x < max.x) places[end] = [THREE.MathUtils.lerp(min.x, max.x, 0.6), (min.y + max.y) / 2, end === 'front' ? max.z : min.z];
+    if (min.x < max.x) places[end] = [THREE.MathUtils.lerp(min.x, max.x, 0.75), (min.y + max.y) / 2, end === 'front' ? max.z : min.z];
   }
   return places;
 }
@@ -1353,13 +1353,20 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
 
   // Glare and beams of the lamps, and where the shown car has them.
   const lamps = createVehicleLamps(4);
+  lamps.group.position.copy(body.position);
   let lampsAt = {};
+  let lampsWhole;
+  /** How much of the { front, rear } lamps survived a crash, each [left, right] and 0..1. */
+  function setLampsWhole({ front = [1, 1], rear = [1, 1] } = {}) {
+    lampsWhole = { front, rear };
+  }
+  setLampsWhole();
   function applyLamps() {
     const { x: stopping, z: headlights } = partUniforms.uLights.value;
     const { x: front, y: rear } = partUniforms.uLampHealth.value;
     lamps.clear();
-    if (lampsAt.front) lamps.add(IN_PLACE, 'led', lampsAt.front, { level: headlights * front });
-    if (lampsAt.rear) lamps.add(IN_PLACE, 'tail', lampsAt.rear, { level: rear, stopping });
+    if (lampsAt.front) lamps.add(IN_PLACE, 'led', lampsAt.front, { levels: lampsWhole.front.map((whole) => whole * headlights * front) });
+    if (lampsAt.rear) lamps.add(IN_PLACE, 'tail', lampsAt.rear, { levels: lampsWhole.rear.map((whole) => whole * rear), stopping });
     lamps.finish();
   }
 
@@ -1706,7 +1713,8 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     setBodyPose,
     setInside,
     setLights,
-    /** Glare and beams of its lamps, to be hung on 'carBody'. */
+    setLampsWhole,
+    /** Glare and beams of its lamps, to be hung on 'carBodyPivot': beside the body, whose meshes can be dented. */
     lamps: lamps.group,
     setLivery,
     setModel: name => setModel(name),

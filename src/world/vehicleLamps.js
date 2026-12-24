@@ -9,15 +9,19 @@ import { LAYER, withShared } from '../render/sharedLighting.js';
  * Half of the cars have LED headlamps, the others halogen.
  */
 export const VEHICLE_LAMPS = {
-  led: { candela: 800, beam: 6000, color: new T.Color(0.92, 1, 1.24) },
-  halogen: { candela: 800, beam: 5000, color: new T.Color(1.3, 0.95, 0.62) },
-  tail: { candela: 12, beam: 0, color: new T.Color(4.4, 0.09, 0.03) },
+  led: { candela: 400, beam: 6000, color: new T.Color(0.94, 1, 1.12) },
+  halogen: { candela: 400, beam: 5000, color: new T.Color(1.3, 0.95, 0.62) },
+  tail: { candela: 6, beam: 0, color: new T.Color(4.4, 0.09, 0.03) },
 };
 /** A tail lamp while its car brakes. */
-const STOP_CANDELA = 100;
+const STOP_CANDELA = 40;
+
+const WHOLE = [1, 1];
 
 /** Radiance at which glare is lost against the road. */
 const FAINT = 0.012;
+/** Metres that glare reaches at most: about as far as the road below, which would cut it off in a line. */
+const WIDEST = 0.75;
 
 const glareVertex = /* glsl */ `
 // Candela toward the eye, candela of the beam.
@@ -37,9 +41,10 @@ void main() {
   glare.x = strength * ${(LENS_GLARE * RADIANCE_PER_NIT).toExponential(3)};
   // Distant lamps stay a visible point: the stream of red and white is what shows traffic ahead.
   glare.z = 0.12 * max(1.0, -p.z / 70.0);
-  glare.y = max(3.0 * glare.z, sqrt(glare.x / ${FAINT}));
-  // Every lamp outshines the scene by far: compressed, so that braking still shows.
-  glare.w = 0.1 * sqrt(strength);
+  glare.y = max(3.0 * glare.z, min(sqrt(glare.x / ${FAINT}), ${WIDEST}));
+  // Every lamp outshines the scene by far: compressed, so that braking still shows. From close by the
+  // lens itself shows, in its own shape.
+  glare.w = 0.12 * sqrt(strength) * smoothstep(8.0, 25.0, -p.z);
   lampColor = instanceColor * uNight * (1.0 - smoothstep(230.0, 315.0, -p.z));
   offset = position.xy * 2.0 * glare.y;
   p.xy += offset;
@@ -111,6 +116,7 @@ export function createVehicleLamps(capacity) {
   // The same lamps.
   beams.instanceMatrix = glare.instanceMatrix;
   beams.instanceColor = glare.instanceColor;
+  glare.count = beams.count = 0;
   const group = new T.Group();
   group.add(glare, beams);
 
@@ -123,19 +129,21 @@ export function createVehicleLamps(capacity) {
     },
     /**
      * A pair of lamps of a VEHICLE_LAMPS kind, at [x, y, z] and [-x, y, z] on the vehicle that `body`
-     * places. `level`: how much of their light is left; `stopping`: 1 for tail lamps with the brakes on.
+     * places. `levels`: how much of the light of the left and of the right one is left; `stopping`: 1 for
+     * tail lamps with the brakes on.
      */
-    add(body, kind, [x, y, z], { level = 1, stopping = 0 } = {}) {
+    add(body, kind, [x, y, z], { levels = WHOLE, stopping = 0 } = {}) {
       if (glare.count + 2 > capacity) return;
       const { candela: toEye, beam, color } = VEHICLE_LAMPS[kind];
-      for (const side of [-1, 1]) {
+      levels.forEach((level, i) => {
+        const side = i ? -1 : 1;
         matrix.copy(body).setPosition(position.set(side * x, y, z).applyMatrix4(body));
         // Lamps shine along their z axis: at the tail that is backward.
         if (z < 0) matrix.scale(position.set(-1, 1, -1));
         glare.setMatrixAt(glare.count, matrix);
         glare.setColorAt(glare.count, color);
         candela.setXY(glare.count++, level * T.MathUtils.lerp(toEye, STOP_CANDELA, stopping), level * beam);
-      }
+      });
     },
     finish() {
       beams.count = glare.count;

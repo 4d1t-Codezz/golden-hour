@@ -8,7 +8,7 @@ import { POOL_STRENGTH } from './streetLightGlsl.js';
 /** Candela that a street lamp sends straight down, from the light it throws on the road. */
 const CANDELA = (POOL_STRENGTH * Math.PI) / RADIANCE_PER_NIT;
 /** A camera's lens is cleaner than the headlights' glare assumes: these lamps are always in the picture. */
-const CLEAN_LENS = 0.03;
+const CLEAN_LENS = 0.07;
 /** Radiance at which glare is lost against the night. */
 const FAINT = 0.02;
 /** Half the lens in metres, across the road and along it: from afar it is seen almost edge on. */
@@ -41,7 +41,7 @@ void main() {
   vSource = max(vec2(${LENS.across}, ${LENS.along} * max(down, 0.0) + ${LENS.edge}), 0.9 * pixel);
   float radiance = candela * reached * ${(RADIANCE_PER_NIT / Math.PI).toFixed(4)} / (vSource.x * vSource.y);
   // From close by the lens itself shows, with its rows of LEDs.
-  vGlare.y = 5.0 * radiance / (radiance + 5.0) * smoothstep(0.02, 0.06, pixel);
+  vGlare.y = 9.0 * radiance / (radiance + 9.0) * smoothstep(0.02, 0.06, pixel);
   vGlare.z = max(3.0 * vSource.x, min(sqrt(vGlare.x / ${FAINT}), 12.0));
   vColor = tint * uNight * step(1e-4, candela);
   vOffset = position.xy * 2.0 * vGlare.z;
