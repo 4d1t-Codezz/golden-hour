@@ -136,7 +136,6 @@ export function createUI(options = {}) {
 
   const root = el('div', { class: 'ui', 'data-mode': 'loading', 'data-device': 'keys' });
 
-  root.append(el('div',{class:'ui-boost-lines','aria-hidden':'true'}));
   const glass = createGlass();
 
   // ---- Loading -------------------------------------------------------------------------------
@@ -861,7 +860,6 @@ export function createUI(options = {}) {
       if (stack.top === 'room') keepFocus();
     },
     hideMenus,
-    setBoost(active) { root.classList.toggle('is-boosting', active); },
     back,
     toast,
     setBestRuns(runs) {

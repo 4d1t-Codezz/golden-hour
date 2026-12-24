@@ -23,7 +23,7 @@ function fromShader(glsl, name, args, helpers = {}) {
 const POOL_STRENGTH = Number(STREET_LIGHT_GLSL.match(/POOL_STRENGTH = ([\d.]+)/)[1]);
 const lanternBeam = fromShader(STREET_LIGHT_GLSL, 'lanternBeam', ['down']);
 const lanternLight = fromShader(STREET_LIGHT_GLSL, 'lanternLight', ['toLamp', 'n'], { lanternBeam, POOL_STRENGTH });
-const headlightBeam = fromShader(LIGHTING_GLSL, 'headlightBeam', ['local']);
+const dippedBeam = fromShader(LIGHTING_GLSL, 'dippedBeam', ['local']);
 
 const UP = { x: 0, y: 1, z: 0 };
 const { spacing, lateral: ROW, height } = STREET_LAMPS;
@@ -55,7 +55,7 @@ test('the lamps just before and just after a place are all that light it', () =>
 });
 
 test("the player's dipped beams light the car's own lane, most of all close by, and end 70 m ahead", () => {
-  const at = (x, z) => headlightBeam({ x, y: 0, z });
+  const at = (x, z) => dippedBeam({ x, y: 0, z });
   assert.ok(at(0, 10) > 2 * at(0, 30) && at(0, 30) > 3 * at(0, 50), 'fades with distance');
   assert.ok(at(0, 45) > 0.04, 'still reads the road 45 m ahead');
   assert.equal(at(0, 71), 0);

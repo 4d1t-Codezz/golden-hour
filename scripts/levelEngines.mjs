@@ -36,10 +36,12 @@ export function targetLoudness(revs, load) {
   return load < 0.25 ? mix(closed, cruising, load / 0.25) : mix(cruising, open, (load - 0.25) / 0.75);
 }
 
-/** Loudness (LUFS) of a car's engine, as the chase camera hears it, held at these revs and load. */
-export function engineLoudness(spec, layout, revs, load) {
+/** Loudness (LUFS) of a car's engine, as one of the cameras hears it, held at these revs and load. */
+export function engineLoudness(spec, layout, revs, load, view = 'chase') {
   const synth = new EngineSynth(RATE, layout, 7);
   const voicing = new EngineVoicing(RATE);
+  voicing.setFrontEngine(layout.frontEngine);
+  voicing.setPerspective(view);
   const blocks = Math.ceil((SECONDS * RATE) / BLOCK);
   const out = new Float32Array(blocks * BLOCK);
   const exhaust = new Float32Array(BLOCK);

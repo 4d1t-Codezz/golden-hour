@@ -29,6 +29,13 @@ const WHEEL_REACH = 0.75;
 const REPORT_MIN_SEVERITY = 0.01;
 const IMPACT_EVENT_MIN_SPEED = 0.5;
 const MISFIRE_SEVERITY = 0.35;
+// A car whose bodywork is crushed this far on any side, or whose engine took this much, is a wreck: it
+// limps, until it is repaired. Beyond the second engine figure it does not run at all.
+const WRECKED_BODY = 0.75;
+const WRECKED_ENGINE = 0.6;
+const DEAD_ENGINE = 0.85;
+// What a wreck has left of its power, top speed and brakes, and how much harder it pulls to a side.
+const WRECK = { power: 0.3, maxSpeed: 0.4, brake: 0.7, pull: 1.6 };
 
 const COOLANT_NORMAL = 90;
 const COOLANT_LEAK_RISE = 70;
@@ -55,6 +62,7 @@ const KIND_PHRASES = {
   tree: 'a tree',
   lamp: 'a lamp post',
   car: 'a parked car',
+  traffic: 'another car',
 };
 
 // Shown right below the repair button of the damage report. R repairs too, but it gives up the
@@ -105,12 +113,14 @@ function localNormal(impact) {
 export function createDamage() {
   const zones = new Map();
   let coolantTemp = COOLANT_NORMAL;
+  let wrecked = false;
   const events = [];
 
   function reset() {
     zones.clear();
     for (const spec of ZONES) zones.set(spec.zone, { severity: 0, worstGain: 0, worstMph: 0, worstKind: null, label: null });
     coolantTemp = COOLANT_NORMAL;
+    wrecked = false;
   }
   reset();
 
@@ -158,11 +168,12 @@ export function createDamage() {
       0.06 * (s('suspensionRR') - s('suspensionRL')) +
       0.08 * (s('tyreFR') - s('tyreFL')) +
       0.03 * (s('tyreRR') - s('tyreRL'));
-    return Math.max(-0.25, Math.min(0.25, pull));
+    const strength = wrecked ? WRECK.pull : 1;
+    return Math.max(-0.25, Math.min(0.25, pull * strength));
   }
 
   function modifiers() {
-    const misfire = severity('engine') >= MISFIRE_SEVERITY;
+    const misfire = severity('engine') >= MISFIRE_SEVERITY || wrecked;
     const power = (1 - radiatorDerate() - overheatDerate()) * (1 - engineLoss()) * (1 - exhaustLoss());
     const worstTyre = Math.max(...CORNERS.map((corner) => severity(`tyre${corner.key}`)));
     const maxSpeed =
@@ -177,14 +188,23 @@ export function createDamage() {
       0.18 * Math.max(severity('suspensionFL'), severity('suspensionFR')) -
       0.08 * Math.max(severity('suspensionRL'), severity('suspensionRR')) -
       0.1 * worstTyre;
+    const left = wrecked ? WRECK : { power: 1, maxSpeed: 1, brake: 1 };
+    const engineDead = isEngineDead();
     return {
-      powerScale: Math.max(0.3, Math.min(1, power)),
+      powerScale: engineDead ? 0 : Math.max(0.3, Math.min(1, power)) * left.power,
       gripScale: CORNERS.map(cornerGrip),
       steerPull: steerPull(),
-      maxSpeedScale: Math.max(0.6, maxSpeed),
-      brakeScale: Math.max(0.6, brake),
+      maxSpeedScale: Math.max(0.6, maxSpeed) * left.maxSpeed,
+      brakeScale: Math.max(0.6, brake) * left.brake,
       misfire,
+      engineDead,
     };
+  }
+
+  const isEngineDead = () => severity('engine') >= DEAD_ENGINE;
+
+  function isWreck() {
+    return severity('engine') >= WRECKED_ENGINE || ['front', 'rear', 'bodyLeft', 'bodyRight'].some((zone) => severity(zone) >= WRECKED_BODY);
   }
 
   // ---- Impacts --------------------------------------------------------------------------------
@@ -223,6 +243,10 @@ export function createDamage() {
       state.label = label;
       const entry = describe(zone);
       events.push({ type: 'damage', id: zone, zone, severity: state.severity, label, title: entry.title });
+    }
+    if (!wrecked && isWreck()) {
+      wrecked = true;
+      events.push({ type: 'wrecked' });
     }
   }
 
@@ -366,6 +390,9 @@ export function createDamage() {
       Critical: 'Engine badly damaged',
     };
     const symptom = misfire ? 'ignition damage makes it misfire' : 'the engine runs rough';
+    if (isEngineDead()) {
+      return { title: 'Engine dead', detail: `The ${mph} mph impact with ${what} finished the engine: it will not start again.`, fix: FIX_MECHANICAL };
+    }
     return {
       title: titles[band],
       detail: `The ${mph} mph impact with ${what} jolted the engine: ${symptom}; power -${power}%.`,
@@ -405,7 +432,19 @@ export function createDamage() {
       return totalSeverity();
     },
     get misfire() {
-      return severity('engine') >= MISFIRE_SEVERITY;
+      return modifiers().misfire;
+    },
+    severity,
+    /** True from a crash that finished the car until it is repaired. */
+    get wrecked() {
+      return wrecked;
+    },
+    get engineDead() {
+      return isEngineDead();
+    },
+    /** How fast the radiators leak, 0..1. */
+    get coolantLeak() {
+      return coolantLeak();
     },
     get coolantTemp() {
       return coolantTemp;

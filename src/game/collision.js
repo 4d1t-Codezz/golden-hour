@@ -431,12 +431,14 @@ export function createCollision({
         car.lateralSpeed-=lateral;
         car.vx-=other.vx;
         car.vz-=other.vz;
+        const known=impacts.length;
         resolve(car,contact,impacts);
+        // Traffic carries the shove itself, see traffic.knock().
+        for (const impact of impacts.slice(known)) impact.other=other;
         car.speed+=forward;
         car.lateralSpeed+=lateral;
         car.vx+=other.vx;
         car.vz+=other.vz;
-        other.speed*=.75;
       }
       if (track) barrierContacts(car, impacts);
       obstacleContacts(car, impacts);

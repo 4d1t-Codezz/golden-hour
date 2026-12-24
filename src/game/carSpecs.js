@@ -79,7 +79,7 @@ function specify({ mass, wheelbase, rearWeight, track, wheelRadius, tyres, torqu
     // Rear brakes that ask for more than the unloaded rear tyres can give cost the car its stability.
     brakeFrontBias: 0.62,
     // Share of a tyre's grip the ABS and the traction control get out of it.
-    absEfficiency: 0.88,
+    absEfficiency: 0.94,
     tractionEfficiency: 0.9,
     ...rest,
     mass,
@@ -185,7 +185,7 @@ export const CAR_SPECS = Object.freeze({
     brakeFrontBias: 0.8,
     dragArea: 0.72,
     drivetrainEfficiency: 0.83,
-    absEfficiency: 0.96,
+    absEfficiency: 0.985,
     tractionEfficiency: 0.94,
     downforce: 0.08,
     frontRollShare: 0.53,
@@ -465,7 +465,7 @@ export const CAR_SPECS = Object.freeze({
     brakeFrontBias: 0.76,
     dragArea: 0.9,
     drivetrainEfficiency: 0.88,
-    absEfficiency: 0.95,
+    absEfficiency: 0.985,
     tractionEfficiency: 0.99,
     // 180 kg at 290 km/h.
     downforce: 0.27,
