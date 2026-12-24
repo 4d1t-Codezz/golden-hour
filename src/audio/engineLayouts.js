@@ -384,6 +384,32 @@ export const ENGINE_LAYOUTS = Object.freeze({
     frontEngine: true,
     levels: ENGINE_LEVELS.inlineSixIron,
   },
+
+  // Ferrari F154 of the SF90: the flat-plane V8 of the 488 with more boost, a filter that takes the edge off
+  // the exhaust, and three electric motors that sing along.
+  flatPlaneV8Hybrid: {
+    ...FLAT_SIX,
+    idleRpm: 900,
+    banks: 'LRLRLRLR',
+    intervals: [90],
+    offsets: [0, 1.5, -1, 1.5, 0.5, -1.5, 1, -0.5],
+    balance: [1, 0.96, 1.04, 0.97, 1.04, 0.97, 1.02, 0.99],
+    bankLevel: [1, 0.66],
+    pipes: { leftHeader: 0.44, rightHeader: 0.5, collector: 1.2, intakeRunner: 0.26 },
+    muffler: { closed: 1200, opening: 4400, body: 118 },
+    softness: 1.35,
+    turbulence: 0.7,
+    rasp: { frequency: 2500, amount: 0.85 },
+    airbox: 480,
+    roughness: 0.9,
+    mechanical: 0.85,
+    overrun: 1.1,
+    crack: { from: 4800, full: 7800 },
+    gearWhine: { order: 25, level: 1 },
+    turbo: { whistle: [3200, 9000], level: 0.018, blowOff: 0.5 },
+    motors: { hzPerSpeed: 38, level: 0.018 },
+    levels: ENGINE_LEVELS.flatPlaneV8Hybrid,
+  },
 });
 
 export const DEFAULT_LAYOUT = ENGINE_LAYOUTS.flatSix;

@@ -219,6 +219,7 @@ def shelby_tail_lamp(p, low, high):
 #   backing    dark panels behind open grilles, for a body that is empty inside, mirrored to both
 #              sides: innermost and outermost x, lowest and highest z, y
 #   patches    pieces the body lacks, mirrored to both sides: the corners of each, seen from outside on the left
+#   thin       {role: triangles}, the most that each object of a role brings, for a source of millions
 #   without    roles to leave out
 CARS = {
     'mercedes-amg-one': {
@@ -774,6 +775,48 @@ def shelby_wheel(p, low, high):
 #             'PICTURE' keeps the textures, and 'LED' makes shift lights, which come on from left to right
 #   pictures  as for a cabin
 #   budget    as for a car, for a source that is fine enough not to need rounding off
+CARS['ferrari-sf90'] = {
+    'wheelbase': 2.65,
+    'heading': 180,
+    'lathe': True,
+    'roles': [
+        # Pictures without their picture, the maker's animation helpers, and small things nobody can see.
+        (r'^(front decal|logo plants|wheel ani|wheel 2 ani|vavle|brake lining|engine texture|dialer for air|press|buckle)', None),
+        (r'^(passenger air vents\.001|logo imprint|center console detor|foots|steering/|buttons|logo pod|middle holster|tripod|wheel steering)', None),
+        # The red covers would hide the light behind them.
+        (r'^(tail lights cover|tail light perpex cover glassy/)', None),
+        (r'^new wheels', 'TYRE'),
+        (r'^wheel rim', 'RIM'),
+        (r'^(wheel nuts|main board)', 'RIM_CENTRE'),
+        (r'^disls', 'DISC'),
+        (r'^calliper', 'CALIPER'),
+        (r'^conceal(\.\d+)?/', 'BRAKE_SHIELD'),
+        (r'/car_paint$', 'paint'),
+        (r'^(top roof|top winglet|light foundation|tail lights base/|glas engine cover)', 'GLOSS_BLACK'),
+        (r'^(blocker|bumper rails|air intake fittings)', 'CARBON'),
+        (r'^(guide wraer|net mesh)', 'MESH'),
+        (r'^(glass panels|glass/)', 'glass'),
+        (r'^light covers', 'lens'),
+        (r'^main illumaiting', 'DRL'),
+        (r'^main luminating', 'HEADLIGHT_HOUSING'),
+        (r'^tail lights base emmiters', 'TAIL_LIGHT'),
+        (r'^tail light perpex cover glassy\.002', 'BRAKE_LIGHT'),
+        (r'^tail lights middle', 'THIRD_BRAKE_LIGHT'),
+        (r'^reflector', 'REFLECTOR_RED'),
+        (r'^(stallion/|ferrari decals|side ferrari logo)', 'BADGE'),
+        (r'^side mirror', 'MIRROR_GLASS'),
+        (r'^exhaust pipes', 'EXHAUST'),
+        (r'^(side lat rests|bottom padding|bottom  padding|bottom frame|stallion seats)', 'SEAT'),
+        (r'^(main body panels|concealer|floors|main engine|wiper|cow panel|inner black)', 'SATIN_BLACK'),
+        (r'', 'INTERIOR'),
+    ],
+    'tyre': .345,
+    'thin': {'TYRE': 5000, 'RIM': 9000, 'CALIPER': 3000, 'SEAT': 6000, 'INTERIOR': 6000, 'EXHAUST': 4000, 'SATIN_BLACK': 12000},
+    'budget': {'paint': 64000, 'GLOSS_BLACK': 14000, 'SATIN_BLACK': 12000, 'CARBON': 12000, 'MESH': 3000, 'RIM': 22000, 'RIM_CENTRE': 3000,
+               'DISC': 3000, 'CALIPER': 6000, 'glass': 5000, 'lens': 3000, 'DRL': 4000, 'HEADLIGHT_HOUSING': 2000, 'TAIL_LIGHT': 4000,
+               'BADGE': 5000, 'EXHAUST': 3000, 'SEAT': 11000, 'INTERIOR': 16000, 'MIRROR_GLASS': 600},
+}
+
 WHEELS = {
     'bmw-m4-wheel': {
         'node': 'Steering Wheel', 'right': (1, 0, 0), 'up': (0, 1, 0), 'toward': (0, 0, 1), 'diameter': .37,
@@ -884,6 +927,19 @@ WHEELS = {
             (r'^object_11$', 'LEATHER'),
             (r'', None),
         ],
+    },
+    # Leans 15 degrees. The pod in its middle is where the sign goes.
+    'ferrari-sf90-wheel': {
+        'around': ((-.61, .58, -.27), (-.2, .96, -.08)),
+        'right': (1, 0, 0), 'up': (0, .9659, -.2588), 'toward': (0, .2588, .9659), 'diameter': .37,
+        'roles': [
+            (r'^wheel steering sleeves', 'LEATHER'),
+            (r'^middle holster', 'CARBON'),
+            (r'^(tripod holder|logo pod)', 'GLOSS'),
+            (r'^buttons', 'SOFT'),
+            (r'', None),
+        ],
+        'budget': {'LEATHER': 6500, 'CARBON': 3500, 'GLOSS': 3000, 'SOFT': 3000},
     },
 }
 
@@ -1035,6 +1091,32 @@ CABINS = {
         ],
         'pictures': {'Image_13': 512},
     },
+    'ferrari-sf90-cabin': {
+        'wheelbase': 2.65, 'heading': 180, 'tyre': r'/new wheels.*tyres', 'eye': (.395, .98, .1),
+        'roles': [
+            (r'^(wheel steering|tripod holder|logo pod|middle holster|buttons)', 'WHEEL'),
+            (r'^glass panels', 'GLASS'),
+            (r'^speedo screen', 'SCREEN:cluster'),
+            (r'^screen/', 'SCREEN:strip'),
+            (r'^rear view.*/mirrors$', 'SCREEN:mirror'),
+            # What the car's own body shows, and the maker's animation helpers.
+            (r'^(main body|top roof|top winglet|wip|cow panel|blocker/|bumper|air intake|concealer|floors|exhaust|main engine|glas engine|glass/)', None),
+            (r'^(wheel|new wheels|disls|calliper|conceal|main board|vavle|brake lining|logo plants|tail|light|main illum|main lumin|reflector)', None),
+            (r'^(ferrari decals|side ferrari|side mirror|stallion/|front decal|guide wraer|net mesh|engine texture|back starter|dialer)', None),
+            (r'/(accents|int_decor2)$', 'ACCENT'),
+            (r'/(warning_button|seat_belt_buton)$', 'RED'),
+            (r'/net_mesh$', 'GRILLE'),
+            (r'/carbon_fiber$', 'CARBON'),
+            (r'/(decor|lights_interor|window_riser|selectors)', 'METAL'),
+            (r'/(center_cocnsole_cover|dash_screen_cover)$', 'GLOSS'),
+            (r'^(inner holster|inner rubbers|sun shields)', 'SUEDE'),
+            (r'/(dash_flats|dash_flats_2|leather|car_seats|side_armers_plastic)$', 'LEATHER'),
+            (r'/(vent_plastics|wiper_plastics|matte_blacks|drawer_componets|seat_plasric_back|car_back|belts)$', 'SOFT'),
+            (r'', None),
+        ],
+        'thin': {'LEATHER': 22000, 'METAL': 20000, 'SOFT': 8000, 'CARBON': 9000, 'GLOSS': 12000, 'SUEDE': 9000},
+        'budget': {'LEATHER': 42000, 'SOFT': 26000, 'METAL': 16000, 'CARBON': 8000, 'ACCENT': 10000, 'SUEDE': 9000, 'GLOSS': 9000, 'RED': 800, 'GRILLE': 1200},
+    },
 }
 
 
@@ -1126,7 +1208,7 @@ def load(source, car):
         material = obj.active_material.name if obj.active_material else ''
         role = role_of(f'{obj.parent.name if obj.parent else ""}/{obj.name}/{material}'.lower(), car['roles'])
         if role is not None and role not in car.get('without', ()):
-            found.append((role, bake(obj, turn @ obj.matrix_world)))
+            found.append((role, thinned(bake(obj, turn @ obj.matrix_world), car.get('thin', {}).get(role))))
     for obj in list(bpy.context.scene.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
     place = to_car_space([v.co for role, mesh in found if not callable(role) and is_tyre(role) for v in mesh.vertices], car['wheelbase'])
@@ -1136,6 +1218,26 @@ def load(source, car):
         for role, piece in split(mesh, role) if callable(role) else [(role, mesh)]:
             meshes.setdefault(role, []).append(piece)
     return {role: join(pieces, role) for role, pieces in meshes.items()}
+
+
+def thinned(mesh, most):
+    """The mesh with at most that many triangles: roughly but fast, before the slow steps that go face by face."""
+    count = triangles(mesh)
+    if not most or count <= most:
+        return mesh
+    obj = bpy.data.objects.new('thinned', mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    if 'custom_normal' in mesh.attributes:
+        mesh.attributes.remove(mesh.attributes['custom_normal'])
+    weld(mesh)
+    obj.modifiers.new('fewer', 'DECIMATE').ratio = most / count
+    select([obj])
+    bpy.ops.object.modifier_apply(modifier='fewer')
+    mesh = obj.data
+    bpy.data.objects.remove(obj, do_unlink=True)
+    mesh.shade_smooth()
+    mesh.set_sharp_from_angle(angle=math.radians(35))
+    return mesh
 
 
 def split(mesh, role_at, keep_rest=False):
@@ -1919,7 +2021,8 @@ def load_cabin(source, cabin):
         mesh = bake(obj, turn @ obj.matrix_world)
         if re.search(cabin['tyre'], key):
             tyres += [v.co for v in mesh.vertices]
-        found.append((role_of(key, cabin['roles']), mesh, material))
+        role = role_of(key, cabin['roles'])
+        found.append((role, thinned(mesh, cabin.get('thin', {}).get(role)), material))
     place = to_car_space(tyres, cabin['wheelbase'])
     for obj in list(bpy.context.scene.objects):
         bpy.data.objects.remove(obj, do_unlink=True)

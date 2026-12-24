@@ -4,6 +4,7 @@ import bmwM4 from './bmwM4.js';
 import bugattiChiron from './bugattiChiron.js';
 import corvetteC8 from './corvetteC8.js';
 import ferrari488 from './ferrari488.js';
+import ferrariSf90 from './ferrariSf90.js';
 import mclaren720s from './mclaren720s.js';
 import nissanGtr from './nissanGtr.js';
 import paganiHuayra from './paganiHuayra.js';
@@ -31,7 +32,8 @@ import toyotaSupra from './toyotaSupra.js';
  *   centre    the picture with the navigation and the music: { width, height } in metres as its face has
  *             them. The rest may be left out:
  *             navigation({ width, height }): the place of the navigation without a song, [x, y, width, height]
- *             from the upper left in units of centreUnits(); otherwise it has the whole screen
+ *             from the upper left in units of centreUnits(); otherwise it has the whole screen. On a face of its
+ *             own (apart) it keeps that place with a song too
  *             draw(ctx, { width, height }, car): the car's own page without a song, in the same units
  *             hidden: metres at its left that lie behind the wheel and stay free
  *             apart: for screens too small for both, the metres at the top of the picture that belong to the
@@ -59,4 +61,5 @@ export const COCKPITS = Object.freeze({
   roadster: teslaRoadster,
   gtr: nissanGtr,
   supra: toyotaSupra,
+  sf90: ferrariSf90,
 });

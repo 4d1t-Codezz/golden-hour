@@ -261,6 +261,7 @@ export const EMBLEMS = {
   rb22: redBull,
   gt500: shelby,
   supra: toyota,
+  sf90: ferrari,
 };
 
 /** Paints the sign of a garage car, filling a transparent square canvas of `size` pixels. */

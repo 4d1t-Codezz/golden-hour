@@ -926,6 +926,62 @@ export const CAR_SPECS = Object.freeze({
     body: { pitchPerG: 0.029, rollPerG: 0.056, rollHz: 1.5, rollDamping: 0.58, pitchHz: 1.4, pitchDamping: 0.5 },
     published: { hp: 326, zeroToSixty: 4.6, zeroTo100: 5.1, quarterMile: 13.1, trapMph: 109, topMph: 155, lateralG: 0.95 },
   }),
+
+  // A V8 with a motor on its gearbox behind, two more motors that pull the front wheels: nothing to wait for.
+  sf90: specify({
+    name: 'Ferrari SF90 Stradale',
+    engine: 'flatPlaneV8Hybrid',
+    mass: 1745,
+    yawInertia: 2450,
+    wheelbase: 2.65,
+    track: 1.665,
+    rearWeight: 0.55,
+    cgHeight: 0.43,
+    // 255/35 R20 and 315/30 R20.
+    wheelRadius: 0.345,
+    brakeFrontBias: 0.7,
+    absEfficiency: 0.95,
+    dragArea: 0.84,
+    drivetrainEfficiency: 0.75,
+    tractionEfficiency: 0.92,
+    // 390 kg at 250 km/h.
+    downforce: 0.79,
+    downforceFrontShare: 0.4,
+    tyres: {
+      front: { B: 17, C: 1.5, mu: 1.36, cornering: -0.05 },
+      rear: { B: 26, C: 1.36, mu: 1.48, cornering: -0.05 },
+    },
+    // 780 PS at 7500 rpm and 800 Nm at 6000 rpm; at low revs with the motor on the gearbox.
+    displacement: 4,
+    torque: [
+      [0, 380],
+      [1000, 500],
+      [2000, 700],
+      [3000, 785],
+      [6000, 800],
+      [7000, 775],
+      [7500, 731],
+      [8000, 670],
+      [8200, 350],
+    ],
+    turbo: { offBoost: 0.8, lag: 0.15 },
+    // The battery gives 220 PS, all of it here.
+    frontMotors: { power: 162000, force: 3400 },
+    idleRpm: 900,
+    redline: 8000,
+    maxRpm: 8200,
+    launchRpm: 4000,
+    // Not published: spaced for 340 km/h just short of the redline in eighth.
+    ratios: [3.2, 2.2, 1.65, 1.32, 1.11, 0.95, 0.82, 0.7],
+    reverseRatio: 3.2,
+    finalDrive: 4.3,
+    shift: { upMargin: 200, upTimeFull: 0.07, kick: 1 },
+    steerResponse: 28,
+    topSpeed: 94.4,
+    body: { pitchPerG: 0.015, rollPerG: 0.026, rollHz: 2.2, rollDamping: 0.72, pitchHz: 2, pitchDamping: 0.63 },
+    // It stops from 100 km/h in 29.5 m, which is 27.5 m from 60 mph.
+    published: { hp: 986, zeroTo100: 2.5, zeroTo200: 6.7, topMph: 211, brakingMetres: 27.5 },
+  }),
 });
 
 export const DEFAULT_SPEC = CAR_SPECS.gt3;

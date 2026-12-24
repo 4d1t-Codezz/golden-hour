@@ -22,7 +22,7 @@ export function shareOut(centre, hasSong) {
   if (centre.apart) {
     const top = centre.apart * UNITS_PER_METRE;
     const rest = [0, top, width, height - top];
-    return { navigation: [0, 0, width, top], page: hasSong ? null : rest, song: hasSong ? rest : null };
+    return { navigation: centre.navigation?.({ width, height: top }) ?? [0, 0, width, top], page: hasSong ? null : rest, song: hasSong ? rest : null };
   }
   const whole = [0, 0, width, height];
   if (!hasSong) return { navigation: centre.navigation?.({ width, height }) ?? whole, page: whole, song: null };

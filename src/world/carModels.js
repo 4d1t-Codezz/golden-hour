@@ -293,6 +293,20 @@ export const CAR_MODELS = Object.freeze({
       changes: 'New materials, wheel rig and cabin, rounded body.',
     },
   },
+  sf90: {
+    label: 'SF90 Stradale',
+    file: 'ferrari-sf90.glb',
+    exhaust: [0.26, 0.6, -2.19],
+    plate: { size: [0.45, 0.102], at: [0.42, -2.2] },
+    mirror: [0.95, 0.76, 0.4, 0.85],
+    credit: {
+      title: 'Detailed SF90 Stradale with accurate interior',
+      author: 'emmanuelgtaa',
+      url: 'https://sketchfab.com/3d-models/detailed-sf90-stradale-with-accurate-interior-78854fdeb93146c4953b0bc095f8330c',
+      licence: CC_BY,
+      changes: 'New materials, wheel rig and cabin, simplified.',
+    },
+  },
 });
 
 export const DEFAULT_CAR = 'gt3';

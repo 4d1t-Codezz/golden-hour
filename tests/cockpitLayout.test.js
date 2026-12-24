@@ -31,6 +31,16 @@ test('without a song the navigation stays, beside the page of the car', () => {
   }
 });
 
+test('navigation on a screen of its own can keep clear of the hand on the wheel, with a song or without', () => {
+  const centre = { width: 0.1, height: 0.16, apart: 0.08, navigation: ({ width, height }) => [40, 0, width - 40, height] };
+  const { width, height } = centreUnits(centre);
+  for (const hasSong of [true, false]) {
+    const { navigation, song, page } = shareOut(centre, hasSong);
+    assert.deepEqual(navigation, [40, 0, width - 40, height / 2]);
+    assert.deepEqual(song ?? page, [0, height / 2, width, height / 2]);
+  }
+});
+
 test('words, map and the name of the road have places of their own, large enough to read', () => {
   for (const [name, { centre }] of cars) {
     for (const hasSong of [true, false]) {
