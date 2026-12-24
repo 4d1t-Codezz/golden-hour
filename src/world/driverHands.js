@@ -157,6 +157,7 @@ export function createDriverHands({ makeMesh, loadModel }) {
   let grip = new THREE.Matrix4();
   const wrist = vector(0, 0, 0);
   const [right, up, back] = [vector(0, 0, 0), vector(0, 0, 0), vector(0, 0, 0)];
+  const turn = new THREE.Matrix4();
   const turned = new THREE.Matrix4();
   const mirrored = new THREE.Matrix4().makeScale(-1, 1, 1);
 
@@ -208,10 +209,11 @@ export function createDriverHands({ makeMesh, loadModel }) {
     update(vehicle, wheelAngle, dt) {
       if (!shapes) return;
       const pulled = fingers.update(vehicle, dt);
+      turn.makeRotationZ(-handAngle(wheelAngle));
       for (const entry of sides) {
         const { name, side, hand, arm, elbow } = entry;
         pull(entry, pulled[name]);
-        turned.multiplyMatrices(atRest, new THREE.Matrix4().makeRotationZ(-handAngle(wheelAngle)));
+        turned.multiplyMatrices(atRest, turn);
         if (side < 0) turned.multiply(mirrored);
         turned.multiply(grip);
         place(hand, turned);
