@@ -11,7 +11,7 @@ import { disc, oval, plate, rectangle, sweep } from '../cockpitShapes.js';
 // four round knobs runs down between the seats, edged by the line of light that comes over the roof: together
 // the C of the car's flank. Dark leather above, cognac below.
 
-const DIAL = Object.freeze({ radius: 0.0615, at: [0.753, 0.5], share: 0.5, sweep: [(Math.PI * 5) / 4, -Math.PI / 4] });
+const DIAL = Object.freeze({ radius: 0.056, at: [0.753, 0.5], share: 0.5, sweep: [(Math.PI * 5) / 4, -Math.PI / 4] });
 const LAST_MPH = 310;
 const SCREEN = Object.freeze({ width: 0.09, height: 0.084 });
 // The left screen's part of the picture has the screen's own proportions.
@@ -19,12 +19,12 @@ const LEFT_WIDTH = (SCREEN.width / SCREEN.height) * FACE.height;
 /** The part of the left screen that shows the navigation, metres high. */
 const GUIDE_HEIGHT = 0.056;
 const PICTURE_HEIGHT = SCREEN.height + GUIDE_HEIGHT;
-const REV_BAR = Object.freeze([0.03, 0.82, LEFT_WIDTH / FACE.width - 0.06, 0.1]);
+const REV_BAR = Object.freeze([0.055, 0.82, LEFT_WIDTH / FACE.width - 0.085, 0.1]);
 const BLUE = '#5aa9ea';
 
 function instrumentPlaces(fit) {
   const middle = clusterPlace(fit);
-  const beside = (side) => turned(moved(middle, side * 0.114, -0.001, 0.004), -side * 0.14);
+  const beside = (side) => turned(moved(middle, side * 0.1075, -0.001, 0.004), -side * 0.14);
   return { dial: moved(middle, 0, 0, 0.018), left: beside(-1), right: beside(1) };
 }
 
@@ -119,7 +119,7 @@ function drawTrip(ctx, { width, height }) {
   [['Range', '214 mi'], ['Fuel', '¾'], ['Tyres', '39 psi']].forEach(([label, value], i) => {
     const y = height * (0.36 + 0.21 * i);
     write(ctx, label, 24, y, 21, DIM, { align: 'left' });
-    write(ctx, value, width - 24, y, 24, WHITE, { weight: 600, align: 'right' });
+    write(ctx, value, width - 32, y, 24, WHITE, { weight: 600, align: 'right' });
   });
 }
 

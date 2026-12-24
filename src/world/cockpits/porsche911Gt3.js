@@ -121,8 +121,9 @@ function drawModes(ctx) {
 /** The middle screen without a song: the menu, beside the navigation. */
 function drawMenu(ctx, { width, height }) {
   background(ctx, { width, height });
-  ['Map', 'Media', 'Phone', 'Car', 'Trip'].forEach((label, i) => {
-    write(ctx, label, 26, height * (0.14 + 0.18 * i), 24, i === 0 ? WHITE : DIM, { weight: 600, align: 'left' });
+  // The wheel hides what lies further down.
+  ['Map', 'Media', 'Phone'].forEach((label, i) => {
+    write(ctx, label, 44, height * (0.14 + 0.18 * i), 24, i === 0 ? WHITE : DIM, { weight: 600, align: 'left' });
   });
 }
 
