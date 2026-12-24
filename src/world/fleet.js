@@ -10,8 +10,8 @@ import {
   createSedanGeometry, createSuvGeometry, createTaxiGeometry,
 } from './roadVehicles.js';
 import { trafficLook } from './trafficLooks.js';
+import { VEHICLE_LAMPS, createVehicleLamps } from './vehicleLamps.js';
 import { detailLevels, levelAt, withoutOptions } from './vehicleDetail.js';
-import { LENS_GLARE, RADIANCE_PER_NIT } from '../render/glare.js';
 import { STREET_LAMPS, streetLampFrame } from '../render/nightLights.js';
 import { LAYER, LIGHTING_GLSL, MOONLIT, sharedUniforms, withShared } from '../render/sharedLighting.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
@@ -326,17 +326,6 @@ function roadPosition(car, track) {
 /** Metres from the player within which other vehicles are drawn. */
 export const TRAFFIC_RANGE = 320;
 
-/**
- * Luminous intensity of one lamp toward a driver on the road, in candela, and its colour at a
- * luminance of 1 as the camera that LAMP_COLORS (nightLights.js) stands for records it. Half of the
- * cars have LED headlamps, the others halogen.
- */
-const VEHICLE_LAMPS = {
-  led: { candela: 800, color: [0.92, 1, 1.24] },
-  halogen: { candela: 800, color: [1.3, 0.95, 0.62] },
-  tail: { candela: 8, color: [4.4, 0.09, 0.03] },
-  stop: { candela: 100, color: [4.4, 0.09, 0.03] },
-};
 /** `track` places cars that do not come from the traffic simulation (other players) on the road. */
 export async function createFleet(probe, track) {
   const group = new T.Group();
@@ -392,67 +381,8 @@ export async function createFleet(probe, track) {
   // The level each vehicle was last drawn with, by id. Friends count from 0 like the traffic does.
   const lastLevel = new Map();
 
-  // One instanced draw for the glare of headlights and tail lights.
-  const glowGeometry = new T.PlaneGeometry(1, 1);
-  const candela = new T.InstancedBufferAttribute(new Float32Array(CAPACITY * 2), 1).setUsage(T.DynamicDrawUsage);
-  glowGeometry.setAttribute('candela', candela);
-  const glowMaterial = new T.ShaderMaterial({
-    uniforms: withShared(),
-    transparent: true,
-    depthWrite: false,
-    blending: T.CustomBlending,
-    blendSrc: T.OneFactor,
-    blendDst: T.OneFactor,
-    blendSrcAlpha: T.ZeroFactor,
-    blendDstAlpha: T.OneFactor,
-    vertexShader: `
-      attribute float candela;
-      uniform float uNight, uRain;
-      varying vec2 offset;
-      varying vec3 lampColor;
-      // Glare 1 m from the lamp, metres to the sprite's edge, radius and brightness of the lamp itself.
-      flat varying vec4 glare;
-      void main() {
-        vec4 p = viewMatrix * instanceMatrix[3];
-        // Lamps shine along the road: beside a car little of their light is left.
-        vec3 toEye = normalize(cameraPosition - instanceMatrix[3].xyz);
-        float along = pow(abs(dot(toEye, normalize(instanceMatrix[2].xyz))), 12.);
-        float strength = candela * mix(.06, 1., along) * (1. + .5 * uRain);
-        glare.x = strength * ${(LENS_GLARE * RADIANCE_PER_NIT).toExponential(3)};
-        // Distant lamps stay a visible point: the stream of red and white is what shows traffic ahead.
-        glare.z = .12 * max(1., -p.z / 70.);
-        glare.y = max(3. * glare.z, sqrt(glare.x / FAINT));
-        // Every lamp outshines the scene by far: compressed, so that braking still shows.
-        glare.w = .1 * sqrt(strength);
-        lampColor = instanceColor * uNight * (1. - smoothstep(230., 315., -p.z));
-        offset = position.xy * 2. * glare.y;
-        p.xy += offset;
-        // Glare arises in the lens, so the car's own nose must not cut into it: moved toward the eye
-        // along the line of sight, which leaves the picture as it is.
-        p.xyz *= 1. - 1.5 / max(-p.z, 3.);
-        gl_Position = projectionMatrix * p;
-      }`,
-    fragmentShader: `
-      varying vec2 offset;
-      varying vec3 lampColor;
-      flat varying vec4 glare;
-      void main() {
-        float r2 = dot(offset, offset);
-        float edge = max(0., 1. - r2 / (glare.y * glare.y));
-        float lamp = glare.w * exp(-r2 / (glare.z * glare.z));
-        gl_FragColor = vec4(lampColor * (glare.x / (r2 + glare.z * glare.z) * edge * edge + lamp), 0.);
-      }`,
-    // Radiance at which glare is lost against the road.
-    defines: { FAINT: '.012' },
-  });
-  const glows = new T.InstancedMesh(glowGeometry, glowMaterial, CAPACITY * 2);
-  glows.frustumCulled = false;
-  glows.layers.enable(LAYER.MIRROR);
-  const glowColors = Object.fromEntries(Object.entries(VEHICLE_LAMPS).map(([kind, { color }]) => [kind, new T.Color(...color)]));
-  const lampPosition = new T.Vector3();
-  const lampMatrix = new T.Matrix4();
-  glows.setColorAt(0, glowColors.led);
-  group.add(glows);
+  const lamps = createVehicleLamps(CAPACITY * 4);
+  group.add(lamps.group);
 
   const shadowGeometry = new T.PlaneGeometry(4.8, 16).rotateX(-Math.PI / 2);
   const braking = new T.InstancedBufferAttribute(new Float32Array(CAPACITY), 1);
@@ -522,7 +452,7 @@ export async function createFleet(probe, track) {
     CAPACITY,
   );
   sunShadows.frustumCulled = false;
-  // Under the contact shadows, lamps and glows.
+  // Under the contact shadows and the lamps.
   sunShadows.renderOrder = -1;
   group.add(sunShadows);
 
@@ -561,7 +491,7 @@ export async function createFleet(probe, track) {
     for (const mesh of vehicleMeshes) mesh.count = 0;
     contacts.count = 0;
     sunShadows.count = 0;
-    glows.count = 0;
+    lamps.clear();
     dippedBeams.begin();
     const sunny = sharedUniforms.uNight.value < MOONLIT;
     let markerCount = 0;
@@ -575,7 +505,7 @@ export async function createFleet(probe, track) {
       const place = roadPosition(car, track);
       const headlamp = seed % 2 ? 'led' : 'halogen';
       // Even a car behind the camera lights road that is in view.
-      dippedBeams.add(car, place, halfZ - CAR_HALF_LENGTH, glowColors[headlamp]);
+      dippedBeams.add(car, place, halfZ - CAR_HALF_LENGTH, VEHICLE_LAMPS[headlamp].color);
       if (camera && outOfView(car, camera)) continue;
       if (car.friend && car.distance < 110 && markerCount < markers.length) {
         const sprite = markers[markerCount++];
@@ -605,19 +535,9 @@ export async function createFleet(probe, track) {
         mesh.geometry.attributes.lanterns.setXYZW(i, next, behind, ...rows);
         mesh.geometry.attributes.look.setXYZ(i, option, flake, wheel);
       }
-      if (car.distance > 0 && car.distance < 315 && glows.count < CAPACITY * 2) {
-        const front = car.dir < 0;
-        const k = front ? 3 : 0;
-        const kind = front ? headlamp : car.braking ? 'stop' : 'tail';
-        const offsets = MODELS[index].lamps;
-        for (const side of [-1, 1]) {
-          lampPosition.set(side * offsets[k], offsets[k + 1], offsets[k + 2]).applyMatrix4(dummy.matrix);
-          lampMatrix.copy(dummy.matrix).setPosition(lampPosition);
-          glows.setColorAt(glows.count, glowColors[kind]);
-          candela.setX(glows.count, VEHICLE_LAMPS[kind].candela);
-          glows.setMatrixAt(glows.count++, lampMatrix);
-        }
-      }
+      const [tailX, tailY, tailZ, headX, headY, headZ] = MODELS[index].lamps;
+      lamps.add(dummy.matrix, 'tail', [tailX, tailY, tailZ], { stopping: Number(Boolean(car.braking)) });
+      lamps.add(dummy.matrix, headlamp, [headX, headY, headZ]);
       if (sunny && Math.abs(car.distance) < SUN_SHADOW_RANGE && sunShadows.count < CAPACITY) {
         const shadow = sunShadows.count++;
         castSize.setXYZ(shadow, halfX, height, halfZ);
@@ -635,9 +555,7 @@ export async function createFleet(probe, track) {
       }
     }
     dippedBeams.finish();
-    glows.instanceColor.needsUpdate = true;
-    glows.instanceMatrix.needsUpdate = true;
-    candela.needsUpdate = true;
+    lamps.finish();
     braking.needsUpdate = true;
     contacts.instanceMatrix.needsUpdate = true;
     sunShadows.instanceMatrix.needsUpdate = true;

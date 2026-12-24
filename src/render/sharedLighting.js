@@ -6,7 +6,7 @@ import { TUNNEL_GLSL, tunnelUniforms } from './tunnelGlsl.js';
 export const PASS = { MAIN: 0, MIRROR: 1, SHADOW: 2, PROBE: 3 };
 
 /** Object layers. Layer 0 is the main view; an object joins the others to appear in those passes. */
-export const LAYER = { MAIN: 0, MIRROR: 1, SHADOW_CASTER: 2, PROBE: 3 };
+export const LAYER = { MAIN: 0, MIRROR: 1, SHADOW_CASTER: 2, PROBE: 3, AIR: 4 };
 
 /** Alpha channel tag written by every material. TAA reprojects TAG_CAR pixels with the car's own motion. */
 export const TAG = { CAR: 0, WORLD: 1 };

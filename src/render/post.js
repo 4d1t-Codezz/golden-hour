@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { createFullscreenMaterial } from './fullscreen.js';
-import { sharedUniforms } from './sharedLighting.js';
-import { VOLUMETRIC, VOLUMETRIC_UPSAMPLE_GLSL, createVolumetricLight } from './volumetrics.js';
+import { VOLUMETRIC } from './scattering.js';
+import { MOONLIT, sharedUniforms } from './sharedLighting.js';
+import { VOLUMETRIC_UPSAMPLE_GLSL, createVolumetricLight } from './volumetrics.js';
 import { OCCLUSION, OCCLUSION_UPSAMPLE_GLSL, createAmbientOcclusion } from './ambientOcclusion.js';
 import { createAutoExposure } from './autoExposure.js';
 import { createExposureMeter } from './exposureMeter.js';
@@ -380,10 +381,12 @@ void main() {
   }
 
   vec3 glow = decodeBloom(texture(tGlow, vUv).rgb);
-  // Sunlight scattered by the air between the camera and the surface: the beams through the
-  // canopy. Added before bloom so the brightest beams glow a little.
-  if (uVolumetricColor.r > 0.0) {
-    float pixelDistance = depth >= 0.99999 ? ${(VOLUMETRIC.maxDistance * 4).toFixed(1)} : viewDistance(depth);
+  // Light scattered by the air between the camera and the surface: the sun's beams through the
+  // canopy, the cones of the lamps. Added before bloom so the brightest beams glow a little.
+  if (uVolumetricGain > 0.0) {
+    // No farther than the distances kept with the light.
+    const float FARTHEST = ${(VOLUMETRIC.maxDistance * 4).toFixed(1)};
+    float pixelDistance = depth >= 0.99999 ? FARTHEST : min(viewDistance(depth), FARTHEST);
     linearColor += volumetricLight(vUv, pixelDistance);
   }
 
@@ -499,12 +502,14 @@ export function createPost(renderer, fullscreen) {
     uNight: sharedUniforms.uNight,
     tVolumetric: { value: null },
     uVolumetricTexel: { value: new THREE.Vector2(1, 1) },
-    uVolumetricColor: { value: new THREE.Color() },
+    uVolumetricGain: { value: 0 },
+    uCoarseVolumetric: { value: false },
     tOcclusion: { value: null },
     uOcclusion: { value: OCCLUSION.strength },
     uPlanes: { value: new THREE.Vector2() },
   };
   const volumetrics = createVolumetricLight(renderer, fullscreen);
+  const beamLight = new THREE.Color();
   const occlusion = createAmbientOcclusion(renderer, fullscreen);
 
   const autoExposure = createAutoExposure();
@@ -531,7 +536,7 @@ export function createPost(renderer, fullscreen) {
     developUniforms.uVolumetricTexel.value.set(1 / volume.width, 1 / volume.height);
   }
 
-  /** Runs the five passes; the last one draws to the canvas (render target null). */
+  /** Runs the passes; the last one draws to the canvas (render target null). */
   function render(params) {
     brightMaterial.uniforms.tColor.value = params.colorTexture;
     brightMaterial.uniforms.tDepth.value = params.depthTexture;
@@ -541,14 +546,18 @@ export function createPost(renderer, fullscreen) {
     fullscreen.render(renderer, glowMaterial, glow);
     exposureMeter.measure(params.colorTexture, params.meterSync, params.fromSeat ? WINDSCREEN : undefined);
 
-    // Moonlight is too faint to draw visible beams, so night skips the march.
-    const beams = sharedUniforms.uNight.value < 0.99 ? sharedUniforms.uSunBeams.value : 0;
-    if (beams > 0) developUniforms.tVolumetric.value = volumetrics.render(params);
-    // The march returns light as a fraction of the sun's colour, scene-linear: bring it to the
-    // same exposure the materials use before adding it to display-referred colour.
-    developUniforms.uVolumetricColor.value
-      .copy(sharedUniforms.uSunColor.value)
-      .multiplyScalar(beams * sharedUniforms.uExposure.value * VOLUMETRIC_STRENGTH);
+    // Moonlight is too faint to draw visible beams, so at night only the lamps light the air.
+    const night = sharedUniforms.uNight.value;
+    const beams = night < MOONLIT ? sharedUniforms.uSunBeams.value : 0;
+    const lamps = night > 0;
+    if (beams > 0 || lamps) {
+      beamLight.copy(sharedUniforms.uSunColor.value).multiplyScalar(beams);
+      developUniforms.tVolumetric.value = volumetrics.render({ ...params, sun: beamLight, lamps });
+    }
+    // Scene-linear light: brought to the same exposure the materials use before it is added to
+    // display-referred colour.
+    developUniforms.uVolumetricGain.value = beams > 0 || lamps ? sharedUniforms.uExposure.value * VOLUMETRIC_STRENGTH : 0;
+    developUniforms.uCoarseVolumetric.value = Boolean(params.low) && beams === 0;
 
     if (developUniforms.uOcclusion.value > 0) {
       developUniforms.tOcclusion.value = occlusion.render(params.depthTexture, params.camera);

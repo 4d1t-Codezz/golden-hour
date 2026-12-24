@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { LENS_GLARE, RADIANCE_PER_NIT } from '../render/glare.js';
+import { airBox, createAirMaterial, showInAir } from '../render/lampAir.js';
 import { LANTERN_BEAM_GLSL } from '../render/nightLights.js';
 import { LAYER, withShared } from '../render/sharedLighting.js';
 import { POOL_STRENGTH } from './streetLightGlsl.js';
@@ -23,8 +24,6 @@ varying vec3 vColor;
 flat varying vec3 vGlare;
 // Half the width and height of the source.
 flat varying vec2 vSource;
-// Light that the air scatters 1 m from the lamp.
-flat varying float vAir;
 ${LANTERN_BEAM_GLSL}
 void main() {
   vec3 toEye = cameraPosition - lamp;
@@ -43,9 +42,7 @@ void main() {
   float radiance = candela * reached * ${(RADIANCE_PER_NIT / Math.PI).toFixed(4)} / (vSource.x * vSource.y);
   // From close by the lens itself shows, with its rows of LEDs.
   vGlare.y = 5.0 * radiance / (radiance + 5.0) * smoothstep(0.02, 0.06, pixel);
-  // Mist and rain light up below the lamp, where its beam is.
-  vAir = ${((CANDELA * RADIANCE_PER_NIT) / 4).toFixed(1)} * max(uFogDensity - 0.0006, 0.0) * reached;
-  vGlare.z = max(3.0 * vSource.x, min(sqrt(vGlare.x / ${FAINT}) + vAir / ${FAINT}, 12.0));
+  vGlare.z = max(3.0 * vSource.x, min(sqrt(vGlare.x / ${FAINT}), 12.0));
   vColor = tint * uNight * step(1e-4, candela);
   vOffset = position.xy * 2.0 * vGlare.z;
   vec4 centre = viewMatrix * vec4(lamp, 1.0);
@@ -62,32 +59,51 @@ varying vec2 vOffset;
 varying vec3 vColor;
 flat varying vec3 vGlare;
 flat varying vec2 vSource;
-flat varying float vAir;
-${LANTERN_BEAM_GLSL}
 void main() {
   float r2 = dot(vOffset, vOffset);
   vec2 inSource = vOffset / vSource;
-  float r = sqrt(r2);
   float edge = max(0.0, 1.0 - r2 / (vGlare.z * vGlare.z));
-  float air = vAir > 0.0 ? vAir / (r + 0.4) * (0.15 + lanternBeam(max(-vOffset.y, 0.0) / max(r, 1e-3))) : 0.0;
-  float light = (vGlare.x / (r2 + vSource.x * vSource.x) + air) * edge * edge + vGlare.y * exp(-dot(inSource, inSource));
+  float light = vGlare.x / (r2 + vSource.x * vSource.x) * edge * edge + vGlare.y * exp(-dot(inSource, inSource));
   gl_FragColor = vec4(vColor * light, 0.0);
 }`;
 
+/** What each lamp does to the air: a cone down to the road, brightest under the lantern. */
+const airMaterial = () =>
+  createAirMaterial({
+    place: /* glsl */ `
+attribute vec3 lamp, tint;
+void placeLamp(out vec3 at, out vec3 axis, out vec3 up, out vec3 light) {
+  at = lamp;
+  axis = vec3(0.0, -1.0, 0.0);
+  up = vec3(1.0, 0.0, 0.0);
+  light = tint * ${(CANDELA * RADIANCE_PER_NIT).toFixed(1)};
+}`,
+    beam: `${LANTERN_BEAM_GLSL}
+float beam(float c) { return lanternBeam(c); }`,
+    // Where lanternBeam() ends.
+    edge: 0.2,
+    flatness: 1,
+    // A little more than the lamps hang over the road.
+    reach: 14,
+  });
+
 /**
  * What the camera sees of the lamps besides their lenses: the bright point, the glare around it and
- * the lit air, all from the light each lamp sends toward the eye. One draw for all of `lamps`, a
- * lampList(). Depth testing hides lamps behind bridges.
+ * the lit air, all from the light each lamp sends. Two draws for all of `lamps`, a lampList(). Depth
+ * hides lamps behind bridges.
  */
 export function createLampGlare({ positions, colors, bowls }) {
-  const geometry = new THREE.InstancedBufferGeometry();
-  const quad = new THREE.PlaneGeometry(1, 1);
-  geometry.setIndex(quad.index);
-  geometry.setAttribute('position', quad.attributes.position);
-  for (const [name, values, size] of [['lamp', positions, 3], ['tint', colors, 3], ['bowl', bowls, 1]]) {
-    geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(values), size));
+  const lamp = new THREE.InstancedBufferAttribute(new Float32Array(positions), 3);
+  const tint = new THREE.InstancedBufferAttribute(new Float32Array(colors), 3);
+  function perLamp(shape) {
+    const geometry = new THREE.InstancedBufferGeometry();
+    geometry.setIndex(shape.index);
+    geometry.setAttribute('position', shape.attributes.position);
+    geometry.setAttribute('lamp', lamp);
+    geometry.setAttribute('tint', tint);
+    geometry.instanceCount = bowls.length;
+    return geometry;
   }
-  geometry.instanceCount = bowls.length;
   const material = new THREE.ShaderMaterial({
     uniforms: withShared(),
     vertexShader,
@@ -100,9 +116,14 @@ export function createLampGlare({ positions, colors, bowls }) {
     blendSrcAlpha: THREE.ZeroFactor,
     blendDstAlpha: THREE.OneFactor,
   });
-  const glare = new THREE.Mesh(geometry, material);
+  const glare = new THREE.Mesh(perLamp(new THREE.PlaneGeometry(1, 1)), material);
+  glare.geometry.setAttribute('bowl', new THREE.InstancedBufferAttribute(new Float32Array(bowls), 1));
   glare.name = 'street lamp glare';
   glare.frustumCulled = false;
   glare.layers.enable(LAYER.MIRROR);
-  return glare;
+  const cones = showInAir(new THREE.Mesh(perLamp(airBox()), airMaterial()));
+  cones.name = 'street lamp cones';
+  const group = new THREE.Group();
+  group.add(glare, cones);
+  return group;
 }

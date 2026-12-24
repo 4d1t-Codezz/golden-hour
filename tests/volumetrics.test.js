@@ -1,11 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {
-  VOLUMETRIC,
-  cameraPositionFromInverseViewProjection,
-  henyeyGreenstein,
-} from '../src/render/volumetrics.js';
+import { VOLUMETRIC, henyeyGreenstein } from '../src/render/scattering.js';
+import { cameraPositionFromInverseViewProjection } from '../src/render/volumetrics.js';
 import { CAR_FOOTPRINT, CAR_SHADOW_SLICES } from '../src/render/sharedLighting.js';
 
 function integrateOverSphere(phase) {

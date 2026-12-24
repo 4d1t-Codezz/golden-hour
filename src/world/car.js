@@ -7,6 +7,7 @@ import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../rend
 import { DEFAULT_LIVERY, finishParams, roundelColor, sanitizeLivery } from '../game/livery.js';
 import { CAR_MODELS, carModelOrDefault } from './carModels.js';
 import { COCKPIT_FITS, aheadOfCabin } from './cockpitFits.js';
+import { createVehicleLamps } from './vehicleLamps.js';
 
 // Car space: origin on the ground midway between the axles, +y up, +z forward, +x is the car's
 // LEFT side (so the right-hand side is -x, matching vehicle.js where positive steer turns right).
@@ -126,6 +127,8 @@ const keyOf = (mesh) => `${mesh.parent?.parent?.name ?? ''}/${(mesh.parent?.name
 
 const matchRule = (rules, key) => rules.find(([pattern]) => pattern.test(key));
 
+const IN_PLACE = new THREE.Matrix4();
+
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const finiteOr = (value, fallback) => (typeof value === 'number' && Number.isFinite(value) ? value : fallback);
 const unit = (value) => clamp(finiteOr(value, 0), 0, 1);
@@ -214,6 +217,29 @@ function asCarGeometry(geometry, part) {
   const plain = geometry.index ? geometry : geometry.setIndex(Array.from({ length: geometry.attributes.position.count }, (_, i) => i));
   for (const name of Object.keys(plain.attributes)) if (!['position', 'normal', 'uv'].includes(name)) plain.deleteAttribute(name);
   return setPart(plain, part);
+}
+
+/**
+ * Where the lamps of a car's trim shine from, on its left: { front, rear }, each [x, y, z] or missing
+ * if the model has none. Lamps are wide, and brightest toward the car's corners.
+ */
+export function lampPlaces(geometries) {
+  const boxes = { front: new THREE.Box3(), rear: new THREE.Box3() };
+  const point = new THREE.Vector3();
+  for (const { attributes } of geometries) {
+    for (let i = 0; i < attributes.position.count; i++) {
+      const part = attributes.aPart.getX(i);
+      point.fromBufferAttribute(attributes.position, i);
+      if (point.x <= 0) continue;
+      if (part === PART.DRL && point.z > 0) boxes.front.expandByPoint(point);
+      if ((part === PART.TAIL_LIGHT || part === PART.BRAKE_LIGHT) && point.z < 0) boxes.rear.expandByPoint(point);
+    }
+  }
+  const places = {};
+  for (const [end, { min, max }] of Object.entries(boxes)) {
+    if (min.x < max.x) places[end] = [THREE.MathUtils.lerp(min.x, max.x, 0.6), (min.y + max.y) / 2, end === 'front' ? max.z : min.z];
+  }
+  return places;
 }
 
 const TYRE_SEGMENTS = 72;
@@ -1224,6 +1250,18 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     applyWheels();
   }
 
+  // Glare and beams of the lamps, and where the shown car has them.
+  const lamps = createVehicleLamps(4);
+  let lampsAt = {};
+  function applyLamps() {
+    const { x: stopping, z: headlights } = partUniforms.uLights.value;
+    const { x: front, y: rear } = partUniforms.uLampHealth.value;
+    lamps.clear();
+    if (lampsAt.front) lamps.add(IN_PLACE, 'led', lampsAt.front, { level: headlights * front });
+    if (lampsAt.rear) lamps.add(IN_PLACE, 'tail', lampsAt.rear, { level: rear, stopping });
+    lamps.finish();
+  }
+
   let inside = false;
   let applyInside = () => {};
   let setModel = () => {};
@@ -1307,6 +1345,8 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     }
 
     const stock = [...body.children];
+    const lampsOf = new Map([['gt3', lampPlaces(bodyParts.get('trim').geometries)]]);
+    lampsAt = lampsOf.get('gt3');
     const variants = new Map();
     const loading = new Map();
     let selectedModel;
@@ -1347,6 +1387,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
         }
       });
       if (tyres.size !== 4) throw new Error(`${entry.label}: expected 4 tyres, found ${tyres.size}`);
+      lampsOf.set(name, lampPlaces(looks.trim));
 
       const shell = new THREE.Group();
       shell.name = `car_${name}`;
@@ -1388,6 +1429,8 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       const selected = importedWheels.get(name) ?? stockWheels;
       for (const set of [stockWheels, ...importedWheels.values()]) for (const wheel of set) wheel.pivot.visible = set === selected;
       wheels.splice(0, wheels.length, ...selected);
+      lampsAt = lampsOf.get(name);
+      applyLamps();
       applyInside();
       applyDamage();
     };
@@ -1479,6 +1522,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
   /** Lamp levels 0..1: brake lights (incl. the third one), reversing lights, headlights. */
   function setLights({ brake = 0, reverse = 0, headlights = 0 } = {}) {
     partUniforms.uLights.value.set(unit(brake), unit(reverse), unit(headlights));
+    applyLamps();
   }
 
   /** Applies a livery (any shape; it is sanitized). Returns the livery actually applied. */
@@ -1507,6 +1551,8 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     setBodyPose,
     setInside,
     setLights,
+    /** Glare and beams of its lamps, to be hung on 'carBody'. */
+    lamps: lamps.group,
     setLivery,
     setModel: name => setModel(name),
     getLivery: () => ({ ...livery }),
