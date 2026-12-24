@@ -5,6 +5,7 @@ import bugattiChiron from './bugattiChiron.js';
 import corvetteC8 from './corvetteC8.js';
 import ferrari488 from './ferrari488.js';
 import mclaren720s from './mclaren720s.js';
+import paganiHuayra from './paganiHuayra.js';
 import porsche911Gt3 from './porsche911Gt3.js';
 
 /**
@@ -20,6 +21,7 @@ import porsche911Gt3 from './porsche911Gt3.js';
  *             needle: { at: [x, y], radius (share of the height), sweep: [angle at 0, angle at the end],
  *                       from, to (its ends, shares of the radius), width (share of the height), color,
  *                       hasBand (fills up behind it), shows: 'revs' or 'mph', end (mph at the end) }
+ *             or a list of two such needles,
  *             bar: [x, y, width, height], which fills with the revs
  *   centre    the screen that also shows the music: { width, height } in metres as its face has them, and
  *             draw(ctx, { width, height }, car) for its page without a song, in units of centreUnits();
@@ -34,5 +36,6 @@ export const COCKPITS = Object.freeze({
   '720s': mclaren720s,
   amgone: amgOne,
   chiron: bugattiChiron,
+  huayra: paganiHuayra,
   c8: corvetteC8,
 });

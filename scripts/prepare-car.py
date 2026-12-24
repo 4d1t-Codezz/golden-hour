@@ -86,6 +86,25 @@ def koenigsegg_lamps(p, low, high):
     return 'DRL' if high.y < -1.6 else 'TAIL_LIGHT' if low.y > 1.6 else 'INTERIOR'
 
 
+# Of the Huayra's "exhaust" metal only what lies in the tail belongs to it; the rest are fittings of the cabin.
+def huayra_metal(p, low, high):
+    if p.y < 1.2:
+        return 'DARK_CHROME:cabin'
+    if abs(p.x) > .67 or high.z - low.z < .1 and abs(p.x) > .2:
+        return 'DARK_CHROME:lamps'
+    return 'EXHAUST' if abs(p.x) < .16 and p.y > 1.9 else 'DARK_CHROME:pipes'
+
+
+# The flaps set into the big panels, whose thin edges fray when they share the panels' budget.
+def huayra_paint(p, low, high):
+    return 'paint:flaps' if high.x - low.x < .5 and .3 < high.y - low.y < 1 else 'paint'
+
+
+def huayra_carbon(p, low, high):
+    is_grille = low.y > 1.8 and abs(p.x) < .74 and high.x - low.x < .7 and high.z < .82
+    return 'SATIN_BLACK:grille' if is_grille else 'CARBON'
+
+
 def koenigsegg_brakes(p, low, high):
     is_disc = high.z - low.z > .3
     return 'CALIPER' if not is_disc and low.z + high.z > .72 else 'DISC'
@@ -99,6 +118,7 @@ def koenigsegg_brakes(p, low, high):
 #              'CLOSED_GAP' for those to fill with paint. A name after a colon gives some of a role's meshes a budget of their own:
 #              grille wires hardly simplify, so next to them everything else would be torn apart.
 #   budget     most triangles a role may keep; a role that is not listed keeps them all
+#   flat       {role: degrees}: first merge faces that bend less than this, which thins out wires without tearing them
 #   lathe      rebuild the tyres from their outline: modelled tread costs more triangles than the
 #              rest of the car and does not show in dark rubber
 #   cabin      for a model without an interior: where to build a simple one, in car-space metres
@@ -359,6 +379,47 @@ CARS = {
             (r'', 'SATIN_BLACK'),
         ],
         'budget': {'RIM': 28000, 'DISC': 9000, 'CALIPER': 8000},
+    },
+    'pagani-huayra': {
+        'wheelbase': 2.795,
+        'lathe': True,
+        'roles': [
+            # The maker's badges and signature.
+            (r'/(logo(_2)?|horacio_pagani|pagani_brand.*|indicator)$', None),
+            # The indicators inside the headlights, and the net on the floor.
+            (r'/(glass_orange|fabric_blue)$', lambda p, low, high: 'SEAT' if high.z > .3 and p.y > -.6 else None),
+            (r'/tread$', 'TYRE'),
+            (r'wheel.*/material$', 'RIM'),
+            (r'wheel.*/rim_blac_shade$', 'RIM_CENTRE'),
+            (r'/caliper_2k$', 'DISC'),
+            (r'/brake_caliper$', 'CALIPER'),
+            (r'/carbon_fuber_blue$', huayra_paint),
+            (r'/side_mirror_carbon$', 'paint'),
+            (r'/side_mirror$', 'MIRROR_GLASS'),
+            (r'/carbon_fiber$', huayra_carbon),
+            (r'/carbon_fiber_interipr\.00[23]$', 'CARBON:tail'),
+            (r'/carbon_fiber_interipr$', 'SATIN_BLACK:tub'),
+            (r'/carbon_black$', 'SATIN_BLACK:grille'),
+            (r'/exhaust$', huayra_metal),
+            (r'/interior_metal_shade$', front_or_rear('DARK_CHROME:lamps', 'DARK_CHROME:cabin', -1.5)),
+            (r'/eng9ne_logo$', 'DARK_CHROME:engine'),
+            (r'/glass$', lambda p, low, high: 'glass' if -1.45 < p.y < 1.45 else 'lens'),
+            (r'/glass_emission$', 'DRL'),
+            (r'/(reflector|carbon_white)$', 'HEADLIGHT_HOUSING'),
+            (r'/glass_red$', 'TAIL_LIGHT'),
+            (r'/tail_light_red$', 'BRAKE_LIGHT'),
+            (r'/rearreflector$', 'REFLECTOR_RED'),
+            (r'/black_shade_glass$', 'GLOSS_BLACK'),
+            (r'/(fence|rim_blac_shade|carbon_fiber\.001)$', 'SATIN_BLACK'),
+            (r'', 'INTERIOR'),
+        ],
+        'flat': {'SATIN_BLACK:grille': 50, 'SEAT': 30},
+        # Behind the four pipes, or bare metal of the engine bay shines through them.
+        'backing': [(.012, .1, .63, .82, 1.95)],
+        'budget': {'paint': 80000, 'CARBON': 12000, 'CARBON:tail': 4500, 'SATIN_BLACK:tub': 4000, 'SATIN_BLACK': 1500, 'GLOSS_BLACK': 2500,
+                   'RIM': 13500, 'RIM_CENTRE': 1600, 'DISC': 3000, 'EXHAUST': 2000, 'DARK_CHROME:pipes': 4500, 'DARK_CHROME:engine': 2000,
+                   'DARK_CHROME:lamps': 1500, 'DARK_CHROME:cabin': 2000, 'HEADLIGHT_HOUSING': 1500, 'INTERIOR': 7000, 'SEAT': 4000,
+                   'glass': 3000, 'lens': 2000},
     },
 }
 # The M4 again, for traffic, where it is drawn many times over (src/world/fleet.js). Its windows are opaque.
@@ -1078,21 +1139,31 @@ def weld(mesh, distance=4e-5):
     bm.free()
 
 
-def simplify(obj, budget):
-    count = triangles(obj.data)
-    if not budget or count <= budget:
-        return
+def simplify(obj, reduce):
     original = obj.data.copy()
     if 'custom_normal' in obj.data.attributes:
         obj.data.attributes.remove(obj.data.attributes['custom_normal'])
     # glTF splits vertices at every hard edge; unwelded, each panel would tear along them.
     weld(obj.data)
     modifier = obj.modifiers.new('fewer', 'DECIMATE')
-    modifier.ratio = budget / count
+    reduce(modifier)
     select([obj])
     bpy.ops.object.modifier_apply(modifier=modifier.name)
     copy_normals(original, obj.data)
     bpy.data.meshes.remove(original)
+
+
+def keep_within(obj, budget):
+    count = triangles(obj.data)
+    if budget and count > budget:
+        simplify(obj, lambda modifier: setattr(modifier, 'ratio', budget / count))
+
+
+def merge_flat(obj, degrees):
+    def reduce(modifier):
+        modifier.decimate_type = 'DISSOLVE'
+        modifier.angle_limit = math.radians(degrees)
+    simplify(obj, reduce)
 
 
 def copy_normals(source, mesh, reach=.012):
@@ -1145,7 +1216,9 @@ def main():
     if car.get('curved'):
         curve_edges([obj for role, obj in parts.items() if role not in {'TYRE', 'INTERIOR', 'SEAT', 'BADGE'}])
     for role, obj in parts.items():
-        simplify(obj, car['budget'].get(role))
+        if role in car.get('flat', {}):
+            merge_flat(obj, car['flat'][role])
+        keep_within(obj, car['budget'].get(role))
     for name in [name for name in parts if ':' in name]:
         rename(parts, name, name.split(':')[0])
     if 'EXHAUST' in parts:
@@ -1158,7 +1231,7 @@ def main():
             merge(parts, 'SATIN_BLACK', panel)
     if 'cabin' in car:
         add_cabin(parts, **car['cabin'])
-        simplify(parts['INTERIOR'], car['budget'].get('INTERIOR'))
+        keep_within(parts['INTERIOR'], car['budget'].get('INTERIOR'))
         trim_lining(parts)
     if car.get('seams'):
         add_seams(parts, 'paint', car['seams'])

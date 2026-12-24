@@ -112,6 +112,7 @@ const FACTORY_LIVERIES = Object.freeze({
   amgone: paintJob('#989b9f', { flake: 0.85, caliperColor: '#0f9e8e', wheelColor: '#4a4c50' }),
   488: paintJob('#b80f0a', { finish: 'gloss', flake: 0, caliperColor: '#e8b100', wheelColor: '#3a3b3f' }),
   chiron: paintJob('#1f57b8', { accent: '#0b1428', flake: 0.4, caliperColor: '#1f57b8', wheelColor: '#4b4e53' }),
+  huayra: paintJob('#12376f', { flake: 0.5, caliperColor: '#c9a227', wheelColor: '#8b8e93' }),
   c8: paintJob('#e8b400', { flake: 0.3, caliperColor: '#b3141c' }),
   one1: paintJob('#d8dadb', { finish: 'gloss', flake: 0, caliperColor: '#e0600c' }),
 });

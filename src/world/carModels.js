@@ -153,6 +153,21 @@ export const CAR_MODELS = Object.freeze({
       changes: 'New materials and wheel rig, rounded body.',
     },
   },
+  huayra: {
+    label: 'Pagani Huayra',
+    file: 'pagani-huayra.glb',
+    // Four pipes in a square above the tail.
+    exhaust: [0.047, 0.72, -2.16],
+    plate: { size: US_PLATE, at: [0.515, -2.172], lean: 0.05, depth: 0.03 },
+    mirror: [0.86, 0.9, 1.1, 1.45],
+    credit: {
+      title: 'Pagani Huayra Roadster 2017',
+      author: 'chrisaelus',
+      url: 'https://sketchfab.com/3d-models/pagani-huayra-roadster-2017-29b7b5e907bc41faa8d216e0e779d1fc',
+      licence: CC_BY,
+      changes: 'New materials and wheel rig, badges removed, simplified.',
+    },
+  },
   c8: {
     label: 'Corvette C8',
     file: 'corvette-c8.glb',

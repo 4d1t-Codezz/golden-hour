@@ -607,6 +607,58 @@ export const CAR_SPECS = Object.freeze({
     body: { pitchPerG: 0.017, rollPerG: 0.03, rollHz: 1.9, rollDamping: 0.75, pitchHz: 1.8, pitchDamping: 0.65 },
     published: { hp: 1479, zeroTo100: 2.4, zeroTo200: 6.1, zeroTo300: 13.1, topMph: 261, brakingMetres: 29.2 },
   }),
+
+  // As light as a hot hatchback, with a thousand newton metres for the rear wheels alone: traction, not power, sets its times.
+  huayra: specify({
+    name: 'Pagani Huayra Roadster',
+    engine: 'v12Turbo',
+    // 1280 kg dry.
+    mass: 1420,
+    yawInertia: 2300,
+    wheelbase: 2.795,
+    track: 1.7,
+    rearWeight: 0.56,
+    cgHeight: 0.43,
+    // 255/30 R20 and 355/25 R21.
+    wheelRadius: 0.345,
+    brakeFrontBias: 0.7,
+    absEfficiency: 0.9,
+    dragArea: 0.74,
+    drivetrainEfficiency: 0.84,
+    downforce: 0.7,
+    downforceFrontShare: 0.4,
+    tyres: {
+      front: { B: 16, C: 1.5, mu: 1.27, cornering: 0 },
+      rear: { B: 27, C: 1.35, mu: 1.53, cornering: 0 },
+    },
+    // Mercedes-AMG M158, 6.0 l V12: 764 PS at 6200 rpm, 1000 Nm at 2400 rpm.
+    displacement: 6,
+    torque: [
+      [0, 250],
+      [1000, 480],
+      [1700, 800],
+      [2400, 1000],
+      [4300, 1000],
+      [5500, 955],
+      [6200, 865],
+      [6500, 800],
+      [6800, 400],
+    ],
+    turbo: { offBoost: 0.4, lag: 0.45 },
+    idleRpm: 750,
+    redline: 6500,
+    maxRpm: 6800,
+    launchRpm: 2600,
+    // Not published: spaced for 360 km/h just short of the redline in seventh.
+    ratios: [3.07, 2.22, 1.69, 1.34, 1.1, 0.93, 0.785],
+    reverseRatio: 2.8,
+    finalDrive: 2.9,
+    // One clutch, not two: each shift is a push in the back.
+    shift: { upLight: 2400, downLight: 1350, upTimeFull: 0.12, kick: 1.2 },
+    topSpeed: 100,
+    body: { pitchPerG: 0.016, rollPerG: 0.027, rollHz: 2, rollDamping: 0.72, pitchHz: 1.9, pitchDamping: 0.62 },
+    published: { hp: 754, zeroTo100: 3, topMph: 224 },
+  }),
 });
 
 export const DEFAULT_SPEC = CAR_SPECS.gt3;

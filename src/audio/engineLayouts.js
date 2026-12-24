@@ -209,6 +209,32 @@ export const ENGINE_LAYOUTS = Object.freeze({
     levels: ENGINE_LEVELS.w16QuadTurbo,
   },
 
+  // Pagani's Mercedes-AMG M158, a 6.0 l V12: 1-12-5-8-3-10-6-7-2-11-4-9, a pulse every 60 degrees. The rhythm
+  // of Lamborghini's V12, but two turbochargers swallow the howl: a deep, even roar under the hiss of
+  // their intakes behind the driver's head, and a loud gasp when the throttle closes.
+  v12Turbo: {
+    ...FLAT_SIX,
+    idleRpm: 750,
+    banks: 'LRLRLRLRLRLR',
+    intervals: [60],
+    offsets: [0, 1, -1, 1.5, -0.5, 0.5, -1.5, 1, 0, -1, 0.5, -0.5],
+    balance: [1, 0.97, 1.03, 0.98, 1.04, 0.96, 1.01, 1.04, 0.97, 1.02, 0.96, 1.02],
+    bankLevel: [1, 0.7],
+    pipes: { leftHeader: 0.5, rightHeader: 0.57, collector: 1.35, intakeRunner: 0.3 },
+    muffler: { closed: 900, opening: 2400, body: 82 },
+    softness: 1.6,
+    turbulence: 0.4,
+    rasp: { frequency: 2100, amount: 0.75 },
+    airbox: 340,
+    roughness: 0.85,
+    mechanical: 0.75,
+    overrun: 1.4,
+    crack: { from: 3800, full: 6300 },
+    gearWhine: { order: 24, level: 1 },
+    turbo: { whistle: [2200, 7000], level: 0.026, blowOff: 1.1 },
+    levels: ENGINE_LEVELS.v12Turbo,
+  },
+
   // Mercedes-AMG's Formula 1 derived 1.6 l V6: 90 degrees between the banks but three crank throws, so
   // it fires 90 and 150 degrees apart, a buzz at order 1.5 under order 3, up to 11,000 rpm.
   v6Hybrid: {

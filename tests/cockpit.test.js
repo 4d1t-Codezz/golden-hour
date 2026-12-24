@@ -192,6 +192,23 @@ test('the light of each screen starts at the screen and shines at the driver', (
   }
 });
 
+test('a car with two dials has a needle for the speed and one for the revs, and leaves none behind', () => {
+  const cockpit = createCockpit({ bodyMatrix: new THREE.Matrix4() });
+  const { uNeedle, uDial } = cockpit.group.getObjectByName('cockpitDisplays').material.uniforms;
+  const drive = (speed, rpm) => cockpit.update({ steerAngle: 0, speed, gear: 3, rpm }, new THREE.Vector3(), 0, 1);
+  cockpit.setCar('huayra', { label: 'Pagani Huayra', redline: carSpec('huayra').redline });
+  assert.ok(uDial.value.every(({ z }) => z > 0));
+  drive(0, 4000);
+  const [standing, revs] = uNeedle.value;
+  assert.equal(standing, 0);
+  assert.ok(revs > 0.3 && revs < 0.7, `half way up the scale: ${revs}`);
+  drive(50, 4000);
+  assert.ok(uNeedle.value[0] > 0.3);
+  assert.equal(uNeedle.value[1], revs);
+  cockpit.setCar('chiron', { label: 'Bugatti Chiron', redline: carSpec('chiron').redline });
+  assert.deepEqual(uDial.value.map(({ z }) => z > 0), [true, false]);
+});
+
 test('the cockpit starts hidden, draws in three calls and turns its wheel with the steering', () => {
   const cockpit = createCockpit({ bodyMatrix: new THREE.Matrix4() });
   assert.equal(cockpit.group.visible, false);
