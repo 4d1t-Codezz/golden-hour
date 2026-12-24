@@ -556,6 +556,57 @@ export const CAR_SPECS = Object.freeze({
     body: { pitchPerG: 0.015, rollPerG: 0.026, rollHz: 2.1, rollDamping: 0.72, pitchHz: 2, pitchDamping: 0.62 },
     published: { hp: 1341, zeroTo100: 2.8, zeroTo300: 11.9, topMph: 273, brakingMetres: 26.1 },
   }),
+
+  // Two tonnes that every wheel pushes: hardly any wheelspin, then the same shove at 100 and at 300 km/h.
+  chiron: specify({
+    name: 'Bugatti Chiron',
+    engine: 'w16QuadTurbo',
+    mass: 1995,
+    yawInertia: 3150,
+    wheelbase: 2.711,
+    track: 1.7,
+    rearWeight: 0.57,
+    cgHeight: 0.44,
+    // 285/30 R20 and 355/25 R21.
+    wheelRadius: 0.348,
+    brakeFrontBias: 0.7,
+    absEfficiency: 0.94,
+    // 0.38 in its normal mode on some 2.07 square metres.
+    dragArea: 0.79,
+    drivetrainEfficiency: 0.78,
+    // Lift coefficients of -0.09 in front and -0.26 behind.
+    downforce: 0.72,
+    downforceFrontShare: 0.26,
+    tyres: {
+      front: { B: 16, C: 1.5, mu: 1.3, cornering: 0 },
+      rear: { B: 27, C: 1.35, mu: 1.42, cornering: 0 },
+    },
+    // 8.0 l W16: 1500 PS at 6700 rpm, 1600 Nm from 2000 to 6000 rpm.
+    displacement: 8,
+    torque: [
+      [0, 350],
+      [1000, 700],
+      [2000, 1600],
+      [6000, 1600],
+      [6700, 1572],
+      [6900, 1450],
+      [7200, 700],
+    ],
+    frontDrive: 0.38,
+    turbo: { offBoost: 0.35, lag: 0.4 },
+    idleRpm: 750,
+    redline: 6900,
+    maxRpm: 7200,
+    launchRpm: 3000,
+    // Not published: spaced for 420 km/h just short of the redline in seventh.
+    ratios: [3.18, 2.26, 1.68, 1.3, 1.06, 0.88, 0.745],
+    reverseRatio: 2.8,
+    finalDrive: 2.75,
+    shift: { upLight: 2500, downLight: 1400, upTimeFull: 0.1 },
+    topSpeed: 116.7,
+    body: { pitchPerG: 0.017, rollPerG: 0.03, rollHz: 1.9, rollDamping: 0.75, pitchHz: 1.8, pitchDamping: 0.65 },
+    published: { hp: 1479, zeroTo100: 2.4, zeroTo200: 6.1, zeroTo300: 13.1, topMph: 261, brakingMetres: 29.2 },
+  }),
 });
 
 export const DEFAULT_SPEC = CAR_SPECS.gt3;

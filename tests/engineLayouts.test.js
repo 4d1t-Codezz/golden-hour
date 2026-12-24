@@ -112,6 +112,15 @@ test('a cross-plane V8 burbles where a flat-plane one blares', () => {
   assert.ok(bankNote(CAR_SPECS['720s']) > bankNote(CAR_SPECS.c8) + 8);
 });
 
+test('the W16 hums an octave above a V8, over the uneven beat of its banks', () => {
+  const layout = engineLayout(CAR_SPECS.chiron.engine);
+  assert.equal(layout.banks.length, 16);
+  assert.ok(orderLevel(CAR_SPECS.chiron, 8) > orderLevel(CAR_SPECS.chiron, 4), 'a pulse every 45 degrees');
+  // Each bank fires 45, 90 and 135 degrees apart, which its half orders carry above the noise.
+  const beat = Math.max(...[1.5, 2.5, 3.5, 4.5].map((order) => orderLevel(CAR_SPECS.chiron, order)));
+  assert.ok(beat > orderLevel(CAR_SPECS.chiron, 7.75) + 6, 'the banks beat underneath');
+});
+
 test('in the same driving, every engine is as loud as the others', () => {
   // Idling, and then revs and loads between the ones the levels were measured at.
   const states = [[0, 0]];
