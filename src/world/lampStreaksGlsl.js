@@ -50,7 +50,7 @@ vec3 lampStreaks(LampRows rows, vec2 travel, vec2 bend, vec3 n, vec3 viewDir, ve
     float reach = heading * (toNext + rows.spacing * float(k));
     for (int side = 0; side < 2; side++) {
       int row = rows.row[side];
-      if (row == ${NO_LAMPS}) continue;
+      if (row == ${NO_LAMPS} || (row != TUNNEL_STRIP && !lampHangs(at.y + reach, row))) continue;
       vec2 flatOffset = travel * reach + right * (float(2 * side - 1) * rows.lateral - at.x + swerve * reach * reach);
       vec3 toLamp = vec3(flatOffset.x, rows.height, flatOffset.y);
       float distanceSquared = dot(toLamp, toLamp);

@@ -443,15 +443,16 @@ vec3 applyFog(vec3 color, vec3 worldPos) {
 }
 
 // What a pair of dipped beams throws on the road at their brightest, as irradiance over pi.
-const vec3 DIPPED_BEAM = vec3(1.6, 1.72, 1.86);
+const vec3 DIPPED_BEAM = vec3(1.3, 1.4, 1.51);
 
-// A car's dipped beams, 0..1, at a point in the car's own frame. The near field stays dim so
-// the pavement in front of the bumper does not wash out.
+// A car's dipped beams, 0..1, at a point in the car's own frame: on its own lane, spilling onto the ones
+// beside it, up to the cut-off 70 m ahead. The near field stays dim so the pavement in front of the
+// bumper does not wash out.
 float headlightBeam(vec3 local) {
-  if (local.z < 1.0 || local.z > 110.0) return 0.0;
-  float reach = smoothstep(1.0, 9.0, local.z) * (1.0 - smoothstep(48.0, 110.0, local.z));
-  float spread = (abs(local.x) - 0.72) / (1.1 + 0.115 * local.z);
-  return exp(-spread * spread) * reach / (1.0 + 0.0011 * local.z * local.z);
+  if (local.z < 1.0 || local.z > 70.0) return 0.0;
+  float reach = smoothstep(1.0, 9.0, local.z) * (1.0 - smoothstep(24.0, 70.0, local.z));
+  float spread = (abs(local.x) - 0.72) / (1.1 + 0.07 * local.z);
+  return exp(-spread * spread) * reach / (1.0 + 0.0018 * local.z * local.z);
 }
 
 ${LAMP_COLOR_GLSL}

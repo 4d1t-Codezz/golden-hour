@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { oncomingHeightAt } from '../game/traffic.js';
-import { LAMP_ROW, MEDIAN_POSTS, ONCOMING_LAMPS, STREET_LAMPS, lampList, streetLamp, streetLampKind } from '../render/nightLights.js';
+import { LAMP_ROW, MEDIAN_POSTS, ONCOMING_LAMPS, STREET_LAMPS, lampHangs, lampList, streetLamp, streetLampKind } from '../render/nightLights.js';
 import { exitWidthAt } from './houstonExits.js';
 import { WALL_HEIGHT } from './freewayGround.js';
 import { tunnelNear } from './freewayTunnels.js';
@@ -88,17 +88,19 @@ export function buildFreewaySides(track, kit, crossings) {
   for (let s = 0; s < track.length - STREET_LAMPS.spacing / 2; s += STREET_LAMPS.spacing) {
     if (tunnelNear(s, 4)) continue;
     for (const side of [-1, 1]) {
+      const row = side < 0 ? LAMP_ROW.LEFT : LAMP_ROW.RIGHT;
+      if (!lampHangs(s, row)) continue;
       const shoulder = side > 0 ? exitWidthAt(s) : 0;
       // A pole here would pass through the bridge; its own lamps light the road.
       if (near(crossings, s, 10)) continue;
       const kind = streetLampKind(s);
-      const hang = (list, lateral, row) => {
+      const hang = (list, lateral, lampRow) => {
         const { x, y, z } = track.lanePose(s, lateral);
         list.positions.push(x, y + STREET_LAMPS.height, z);
-        list.colors.push(...streetLamp(s, row));
+        list.colors.push(...streetLamp(s, lampRow));
         list.bowls.push(Number(kind === 'sodium'));
       };
-      hang(lamps, side * STREET_LAMPS.lateral + shoulder, side < 0 ? LAMP_ROW.LEFT : LAMP_ROW.RIGHT);
+      hang(lamps, side * STREET_LAMPS.lateral + shoulder, row);
       if (side < 0) hang(oncomingLamps, ONCOMING_LAMPS, LAMP_ROW.ONCOMING);
       const lateral = -side * MEDIAN_POSTS;
       const foot = track.lanePose(s, lateral + shoulder);
