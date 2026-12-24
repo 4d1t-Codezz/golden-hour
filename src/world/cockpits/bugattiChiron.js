@@ -133,7 +133,7 @@ export default Object.freeze({
     dash: { y: 0.9, z: 0.6, hood: 0.195 },
     wheel: { at: [0.813, 0.415], radius: 0.18, lean: 0.4 },
     trim: 'SECOND',
-    colors: { leather: '#19181a', second: '#8a4b26', stitching: '#c98a55', accent: '#3f8fd6', light: '#5f86b8' },
+    colors: { leather: '#38383b', second: '#8a4b26', stitching: '#c98a55', accent: '#3f8fd6', light: '#5f86b8' },
   },
   interior,
   wheel: 'bugatti-chiron-wheel.glb',

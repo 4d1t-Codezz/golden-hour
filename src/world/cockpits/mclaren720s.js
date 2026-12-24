@@ -113,7 +113,7 @@ export default Object.freeze({
     dash: { y: 0.86, z: 0.59, hood: 0 },
     wheel: { at: [0.755, 0.36], radius: 0.18, lean: 0.38 },
     trim: 'METAL',
-    colors: { leather: '#17181a', stitching: '#e0701c', accent: ORANGE, light: '#a8a39a' },
+    colors: { leather: '#38383b', stitching: '#e0701c', accent: ORANGE, light: '#a8a39a' },
   },
   interior,
   wheel: 'mclaren-wheel.glb',

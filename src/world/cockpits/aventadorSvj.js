@@ -136,7 +136,7 @@ export default Object.freeze({
     dash: { y: 0.785, z: 0.66 },
     wheel: { at: [0.694, 0.47], radius: 0.18, lean: 0.45 },
     trim: 'CARBON',
-    colors: { leather: '#141416', stitching: '#d8d8d4', accent: AMBER, sign: '#d8a53a' },
+    colors: { leather: '#38383b', stitching: '#d8d8d4', accent: AMBER, sign: '#d8a53a' },
   },
   interior,
   wheel: 'lamborghini-wheel.glb',
