@@ -23,6 +23,7 @@
 //   crack      rpm from which an upshift under power cracks, and where it is loudest
 //   gearWhine  gearbox mesh order and loudness
 //   turbo      whistle (Hz, slow to fast), its loudness and that of the blow-off; null without
+//   supercharger  whine of a compressor geared to the crankshaft: its order and loudness; null without
 //   motors     electric motor whine: Hz per m/s of road speed, and loudness; null without
 //   frontEngine  whether it sits ahead of the driver, for the onboard cameras
 //   levels     output gains (dB) over load and revs that make every engine as loud as the others
@@ -55,6 +56,7 @@ const FLAT_SIX = {
   crack: { from: 5500, full: 9000 },
   gearWhine: { order: 27, level: 1 },
   turbo: null,
+  supercharger: null,
   motors: null,
   frontEngine: false,
   levels: ENGINE_LEVELS.flatSix,
@@ -283,6 +285,34 @@ export const ENGINE_LAYOUTS = Object.freeze({
     turbo: { whistle: [5000, 11000], level: 0.014, blowOff: 0.15 },
     motors: { hzPerSpeed: 48, level: 0.012 },
     levels: ENGINE_LEVELS.v6Formula,
+  },
+
+  // Ford's 5.2 l Predator: 1-5-4-8-6-3-7-2 on a cross-plane crank, the uneven banks of the Corvette's V8 but
+  // through valves in the exhaust that open wide. A 2.65 l compressor of four-lobed rotors sits in the V, geared
+  // 2.6 to 1, and howls over it all as soon as the throttle opens.
+  crossPlaneV8Supercharged: {
+    ...FLAT_SIX,
+    idleRpm: 750,
+    banks: 'LRLRRLRL',
+    intervals: [90],
+    offsets: [0, 1.5, -2, 1.5, -1, 1.5, 1, -1],
+    balance: [1, 0.93, 1.06, 0.95, 1.05, 0.94, 1.04, 0.96],
+    bankLevel: [1, 0.72],
+    primaries: [0, 0.1, 0.04, 0.17, 0.03, 0.14, 0.08, 0.19],
+    pipes: { leftHeader: 0.56, rightHeader: 0.7, collector: 1.4, intakeRunner: 0.2 },
+    muffler: { closed: 1250, opening: 3900, body: 78 },
+    softness: 1.05,
+    turbulence: 0.95,
+    rasp: { frequency: 2000, amount: 0.95 },
+    airbox: 360,
+    roughness: 1.4,
+    mechanical: 0.85,
+    overrun: 1.5,
+    crack: { from: 4000, full: 7000 },
+    gearWhine: { order: 23, level: 0.4 },
+    supercharger: { order: 10.4, level: 0.045 },
+    frontEngine: true,
+    levels: ENGINE_LEVELS.crossPlaneV8Supercharged,
   },
 });
 

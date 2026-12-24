@@ -216,6 +216,16 @@ test('turbochargers whistle with their speed and vent when the throttle closes',
   assert.ok(venting(lift(1)) > venting(lift(0)) + 3, 'boost vents on a lift');
 });
 
+test('a supercharger whines with the crankshaft, once the throttle opens', () => {
+  const layout = ENGINE_LAYOUTS.crossPlaneV8Supercharged;
+  const rpm = 5000;
+  const pitch = (rpm / 60) * layout.supercharger.order;
+  const pull = { ...PULL, rpm, maxRpm: 7650 };
+  const loaded = render(layout, 0.6, pull);
+  assert.ok(levelAt(loaded, pitch) > levelAt(render(layout, 0.6, { ...pull, load: 0, throttle: 0 }), pitch) + 10);
+  assert.ok(levelAt(loaded, pitch) > levelAt(render({ ...layout, supercharger: null }, 0.6, pull), pitch) + 10);
+});
+
 test('electric drive motors whine with the road speed, not the engine', () => {
   const layout = ENGINE_LAYOUTS.v6Hybrid;
   const rolling = (speed) => render(layout, 0.6, { ...IDLE, rpm: 1200, maxRpm: 11500, load: 0.4, throttle: 0.4, speed });

@@ -210,6 +210,20 @@ function redBull(ctx) {
   ctx.fillText('RB22', 12, 12.2, 20);
 }
 
+/** Shelby's snake in polished metal on the black cap of the hub. */
+function shelby(ctx) {
+  disc(ctx, 11.9, metal(ctx));
+  disc(ctx, 11.3, '#121315');
+  ctx.translate(3.2, 2.6);
+  ctx.scale(0.76, 0.78);
+  fill(ctx, shape('cobra'), metal(ctx, '#ffffff', '#8a9199'));
+  // The hood behind the head, the belly and the upper coil.
+  ctx.strokeStyle = '#33373c';
+  ctx.lineWidth = 0.55;
+  ctx.lineJoin = 'round';
+  ctx.stroke(new Path2D('M10 .8 10.2 3.4 9.4 6.8M5.6 3.2 9.2 2.6 8.6 6 7.9 6.4M10.2 3.6 11.6 6.4 11 10.6 9.1 16 8.2 20.4M11.8 19.4 12.5 22.4 18.6 21'));
+}
+
 /** The painter of each garage car's sign. */
 export const EMBLEMS = {
   gt3: porsche,
@@ -222,6 +236,7 @@ export const EMBLEMS = {
   488: ferrari,
   huayra: pagani,
   rb22: redBull,
+  gt500: shelby,
 };
 
 /** Paints the sign of a garage car, filling a transparent square canvas of `size` pixels. */
