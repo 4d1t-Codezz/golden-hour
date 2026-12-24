@@ -58,9 +58,9 @@ uniform vec3 uEye;
 uniform vec4 uPanes[${PANE_COUNT * PLANES_PER_PANE}];
 // Middle of the instruments and of the middle screen, the way each shines, and the light it throws into the cabin.
 uniform vec3 uGlowAt[2], uGlowDir[2], uGlowColor;
-// The light that some cars have under the trim of doors and dashboard, and the height it shines down from.
-uniform vec3 uAmbient;
-uniform float uAmbientFrom;
+// The light that some cars have under the trim of doors and dashboard; the height it shines down from, and
+// the metres over which it sets in and fades.
+uniform vec3 uAmbient, uAmbientSpan;
 varying float vPart;
 varying vec2 vUv;
 varying vec3 vCabinPos;
@@ -153,8 +153,8 @@ vec3 cabinLight(VehicleSurface s, vec3 n) {
     color += directLight(s, n, v, toGlow, 0.2) * glow * max(dot(uGlowDir[i], -toGlow), 0.0);
     color += s.diffuse * glow * SPILL * exp(-away / SPILL_REACH) * uNight * (0.65 + 0.35 * dot(n, toGlow));
   }
-  float below = uAmbientFrom - vCabinPos.y;
-  color += s.diffuse * uAmbient * uNight * smoothstep(-0.004, 0.012, below) * exp(-max(below, 0.0) / 0.07);
+  float below = uAmbientSpan.x - vCabinPos.y;
+  color += s.diffuse * uAmbient * uNight * smoothstep(-0.004, uAmbientSpan.y, below) * exp(-max(below, 0.0) / uAmbientSpan.z);
   return color;
 }
 `;
@@ -528,7 +528,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     uGlowDir: { value: [new THREE.Vector3(), new THREE.Vector3()] },
     uGlowColor: { value: new THREE.Color() },
     uAmbient: { value: new THREE.Color() },
-    uAmbientFrom: { value: 0 },
+    uAmbientSpan: { value: new THREE.Vector3() },
     uAccent: { value: new THREE.Color() },
     uBrightness: { value: DAY_BRIGHTNESS },
   };
@@ -666,7 +666,9 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
         shared.uGlowDir.value[i].copy(toward);
       });
       ambient.set(light);
-      shared.uAmbientFrom.value = fit.dash.y - 0.15;
+      // A built cabin has its trim at one height; in a modelled one the footwells glow, without an edge.
+      const [setsIn, fades] = cabins.has(name) ? [0.16, 0.16] : [0.012, 0.07];
+      shared.uAmbientSpan.value.set(fit.dash.y - 0.15, setsIn, fades);
       dialRpm = car.dialRpm ?? dialRpmFor(redline);
       displayUniforms.uRedline.value = redline / dialRpm;
       fitCentre();

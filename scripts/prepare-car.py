@@ -641,9 +641,9 @@ def in_cabin(role, half_width, front):
     return lambda p, low, high: settle(role, p, low, high) if abs(p.x) < half_width and -p.y < front else None
 
 
-def seats_apart(role):
-    """Gives what lies behind the dashboard, where the driver hardly looks, a budget of its own."""
-    return lambda p, low, high: f'{role}:seats' if -p.y < .4 else role
+def behind_huayra_glass(role):
+    """Up to where the game shows the body's own parts, by `fit.screen` of the car: twice the same surface flickers."""
+    return lambda p, low, high: role if abs(p.x) < (.67 if p.z > .64 else .95) and -p.y < 1.38 - .36 * min(abs(p.x) / .62, 1.05) ** 2.3 else None
 
 
 # The Huayra's steering wheel is spread over the materials of the whole cabin.
@@ -674,7 +674,9 @@ CABINS = {
             (r'#850|/sunvisors_', 'SUEDE'),
             (r'#849', 'SECOND'),
             (r'#698', 'CARBON'),
-            (r'#(847|848|1001|1082|1824|1860|1046|1069)_', 'PICTURE'),
+            # The cover of the lamp in the roof, which is off.
+            (r'#1860_', 'LINING'),
+            (r'#(847|848|1001|1082|1824|1046|1069)_', 'PICTURE'),
             (r'#(700|695)_', 'METAL'),
             (r'/(dashboard|driver_door|passenger_door|seats)_.*#706', 'LEATHER'),
             (r'/(dashboard|driver_door|passenger_door|seats|interioralcntr|interior_mirror|object002|plds|box003)_', 'SOFT'),
@@ -705,15 +707,17 @@ CABINS = {
         'roles': [
             (r'glass', 'GLASS'),
             (r'/side_mirror|/wheel$|pagani_brand', beside_huayra_wheel(None)),
-            (r'/leather_dark', beside_huayra_wheel(seats_apart('LEATHER'))),
-            (r'/(leather_light|fabric_blue)', beside_huayra_wheel(seats_apart('SECOND'))),
-            (r'/carbon_fib(er|re)', beside_huayra_wheel(in_cabin('CARBON', .67, 1.45))),
+            (r'/leather_dark', beside_huayra_wheel('LEATHER')),
+            (r'/(leather_light|fabric_blue)', beside_huayra_wheel('SECOND')),
+            # The inside of the doors shows the body's own carbon.
+            (r'/carbon_fuber_blue', behind_huayra_glass('CARBON')),
+            (r'/carbon_fib(er|re)', beside_huayra_wheel(behind_huayra_glass('CARBON'))),
             (r'/(interior_metal_shade|exhaust|material$)', beside_huayra_wheel(in_cabin('METAL', .67, 1.2))),
             (r'/hazard|/red_button', beside_huayra_wheel(in_cabin('RED', .67, 1.2))),
             (r'/(buttons_black|dark_interiro)', beside_huayra_wheel(in_cabin('SOFT', .67, 1.2))),
             (r'', None),
         ],
-        'budget': {'METAL': 28000, 'SECOND:seats': 12000, 'LEATHER:seats': 7000, 'CARBON': 16000, 'RED': 700},
+        'budget': {'METAL': 26000, 'RED': 700},
     },
     'corvette-c8-cabin': {
         'wheelbase': 2.722, 'heading': 180, 'tyre': r'tire_treads', 'eye': (.355, .962, 0),
@@ -724,8 +728,8 @@ CABINS = {
             (r'digitals_interior display', 'SCREEN:centre'),
             (r'^main chassis/.*/mirror', 'SCREEN:mirror'),
             (r'body color|/mirror$|wiper|frunk|invisible|decals', None),
-            (r'stitches', 'STITCHING'),
             (r'interior aluminium|^(left|right) door/.*/aluminium', 'METAL'),
+            (r'stitches', 'STITCHING'),
             (r'speakers', 'GRILLE'),
             (r'carpet', 'SUEDE'),
             (r'interior trim', 'LEATHER'),
@@ -1611,9 +1615,9 @@ def print_place(role, mesh):
           f'lean {math.asin(normal.z):.4f}, yaw {math.atan2(-normal.x, normal.y):.4f}')
 
 
-# How far the driver's head moves about, and how far to the side it looks.
+# How far the driver's head moves about, and how far to the side the widest screen shows, with the look into a bend.
 HEAD = [Vector(p) for p in ((0, 0, 0), (.07, 0, 0), (-.07, 0, 0), (0, -.06, .03), (0, .06, -.03))]
-WIDEST_LOOK = math.radians(115)
+WIDEST_LOOK = math.radians(75)
 
 
 def seen_from_seat(mesh, tree, eye):
