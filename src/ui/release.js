@@ -1,12 +1,12 @@
 export const release = {
-  version: '1.19.0',
-  title: 'Driver’s Seat',
+  version: '1.20.0',
+  title: 'Eyes on the Road',
   notes: [
-    'Seven new cars: Max Verstappen’s Red Bull RB22, Ferrari SF90 Stradale, Ford Mustang Shelby GT500, Tesla Roadster, Nissan GT-R, Toyota Supra Turbo and Audi R8.',
-    'The M4, Chiron, Huayra, Corvette C8 and SF90 have their real interiors. Press C for the cockpit.',
-    'Your hands hold the wheel, turn it and pull the paddles.',
-    'Rain runs over the windscreen and the wipers clear it. The door mirrors show the road behind.',
-    'Street lamps light the cabin as you pass, and your head moves with the road.',
-    'Clearer liquid glass menus, and a garage shelf with a picture of every car.',
+    'The cockpit looks more like a photo: what is close to your eyes is softly out of focus, and the road is sharp.',
+    'Your hands wear leather gloves and turn the wheel smoothly. It no longer snaps back.',
+    'Steering with the keys returns gently to the middle.',
+    'The whole picture is a little darker.',
+    'The buildings along the highway have more detail: wall lamps, weathering, stores, and equipment on the roofs.',
+    'The Drive button in the garage works every time.',
   ],
 };
