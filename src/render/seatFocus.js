@@ -21,7 +21,7 @@ export function focusRadius(metres, isScreen = false) {
 }
 
 const glsl = (value) => value.toFixed(6);
-const TAPS = 16;
+const TAPS = 12;
 
 const SEAT_FOCUS_GLSL = /* glsl */ `
 uniform sampler2D tColor;
@@ -46,8 +46,8 @@ void main() {
   float own = radiusAt(vUv, middle.a);
   // What is out of focus spreads over the sharp road beside it, so the widest blur around counts.
   float widest = own;
-  for (int i = 0; i < 6; i++) {
-    float angle = float(i) * 1.0471976;
+  for (int i = 0; i < 4; i++) {
+    float angle = 0.7 + float(i) * 1.5707963;
     vec2 uv = vUv + vec2(cos(angle), sin(angle)) * perHeight * ${glsl(SEAT_FOCUS.widest * 0.75)};
     widest = max(widest, radiusAt(uv, texture(tColor, uv).a));
   }
