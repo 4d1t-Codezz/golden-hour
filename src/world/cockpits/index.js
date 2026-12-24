@@ -11,6 +11,7 @@ import porsche911Gt3 from './porsche911Gt3.js';
 import redBullRb22 from './redBullRb22.js';
 import shelbyGt500 from './shelbyGt500.js';
 import teslaRoadster from './teslaRoadster.js';
+import toyotaSupra from './toyotaSupra.js';
 
 /**
  * The inside of every garage car, by its key in carModels.js. Each module exports
@@ -57,4 +58,5 @@ export const COCKPITS = Object.freeze({
   gt500: shelbyGt500,
   roadster: teslaRoadster,
   gtr: nissanGtr,
+  supra: toyotaSupra,
 });

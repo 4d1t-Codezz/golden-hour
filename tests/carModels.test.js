@@ -120,8 +120,9 @@ test('every downloaded car stands on its own four wheels, lit and glazed', async
     assert.ok(!car.group.getObjectByName('wheelFrontLeft').visible, `${id} hides the 911's wheels`);
     for (const look of racing ? ['carPrint', 'carTrim'] : ['carPaint', 'carTrim', 'carGlass']) assert.ok(materialOf(look), `${id} ${look}`);
     const parts = new Set(materialOf('carTrim').geometry.attributes.aPart.array);
-    // PART.TAIL_LIGHT and PART.DRL; the SVJ has no separate PART.BRAKE_LIGHT.
-    for (const lamp of racing ? [9] : model.roles ? [8, 10] : [8, 9, 10]) assert.ok(parts.has(lamp), `${id} lacks lamp ${lamp}`);
+    // PART.TAIL_LIGHT and PART.DRL; the SVJ has no separate PART.BRAKE_LIGHT, and the Supra's round lamps are both in one.
+    const rear = parts.has(25) ? [25] : model.roles ? [8] : [8, 9];
+    for (const lamp of racing ? [9] : [...rear, 10]) assert.ok(parts.has(lamp), `${id} lacks lamp ${lamp}`);
   }
 });
 

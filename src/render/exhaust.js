@@ -85,7 +85,7 @@ export function createExhaust() {
   return {
     group,
     update(active, age, model) {
-      const { exhaust } = CAR_MODELS[model];
+      const { exhaust, onePipe = false } = CAR_MODELS[model];
       if (!exhaust) active = false;
       if (!active) firedAt = -1;
       else if (firedAt < 0) firedAt = age;
@@ -99,6 +99,7 @@ export function createExhaust() {
       if (!active) return;
       const [x, y, z] = exhaust;
       for (const mesh of group.children) {
+        mesh.visible = !onePipe || mesh.userData.side > 0;
         mesh.position.set(mesh.userData.side * x, y, z);
         mesh.scale.z = 1.25 + .3*Math.sin(age*23+mesh.userData.side) + 1.1*burst;
         mesh.scale.x = 1.2 + .5*burst;

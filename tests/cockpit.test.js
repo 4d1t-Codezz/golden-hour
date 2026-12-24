@@ -299,7 +299,7 @@ test('the light of each screen starts at the screen and shines at the driver', (
 });
 
 test('a modelled wheel is as large as the real one and faces the driver', () => {
-  const diameters = { m4: 0.37, chiron: 0.36, huayra: 0.35, c8: 0.36, gt3: 0.36, svj: 0.36, '720s': 0.36, rb22: 0.268, gt500: 0.37, roadster: 0.39 };
+  const diameters = { m4: 0.37, chiron: 0.36, huayra: 0.35, c8: 0.36, gt3: 0.36, svj: 0.36, '720s': 0.36, rb22: 0.268, gt500: 0.37, roadster: 0.39, supra: 0.37 };
   assert.deepEqual(Object.keys(modelled).sort(), Object.keys(diameters).sort());
   for (const [name, { wheel, badge, picture, print }] of Object.entries(modelled)) {
     wheel.computeBoundingBox();

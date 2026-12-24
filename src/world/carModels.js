@@ -3,6 +3,7 @@
 //   label    name in the garage and the credits
 //   file     GLB in assets/car, loaded when the car is first picked (the 911 is always loaded)
 //   exhaust  boost flame position in car space, metres: the tips sit at -x and +x; null for an electric car
+//   onePipe  true if there is only the tip at +x
 //   plate    rear number plate, if it has one, metres and radians: its size [width, height], the middle of its face
 //            at [y, z], its lean (positive tips the top forward) and how deep its mount is
 //   mirror   what a side blow takes off: everything farther out than x, higher than y and between two z;
@@ -274,6 +275,22 @@ export const CAR_MODELS = Object.freeze({
       url: 'https://sketchfab.com/3d-models/nissan-gtr-r35-51c912a8310c4e00a82ad7673d84228a',
       licence: CC_BY,
       changes: 'New materials, wheel rig and cabin, simplified.',
+    },
+  },
+  supra: {
+    label: 'Supra Turbo',
+    file: 'toyota-supra.glb',
+    exhaust: [0.507, 0.266, -2.24],
+    onePipe: true,
+    plate: { size: US_PLATE, at: [0.576, -2.218], depth: 0.03 },
+    mirror: [0.78, 0.76, 0.1, 0.5],
+    wing: [0.99, -1.6],
+    credit: {
+      title: 'TOON Japan : Toyota Supra MK4',
+      author: 'LePoint_BAT',
+      url: 'https://sketchfab.com/3d-models/toon-japan-toyota-supra-mk4-0efd9e771bcc4b78b4065a46c54acb2a',
+      licence: CC_BY,
+      changes: 'New materials, wheel rig and cabin, rounded body.',
     },
   },
 });

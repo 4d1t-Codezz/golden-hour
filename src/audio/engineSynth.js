@@ -73,11 +73,13 @@ const BLOW_OFF_SPOOL = 0.35;
 const BLOW_OFF_SECONDS = 0.11;
 // The vented air chuffs back through the slowing compressor.
 const BLOW_OFF_FLUTTER_HZ = 27;
+// Without a valve all of it has to go back that way: separate chuffs, for this much longer.
+const SURGE_LENGTH = 1.6;
 
 // An engine without a turbocharger or motors has silent ones. Every layout then takes the same path
 // through render(): branches that only some engines reach made V8 discard its compiled code again
 // at every block, at five times the cost.
-const NO_TURBO = { whistle: [0, 0], level: 0, blowOff: 0 };
+const NO_TURBO = { whistle: [0, 0], level: 0, blowOff: 0, surge: 0 };
 const NO_MOTORS = { hzPerSpeed: 0, level: 0 };
 
 /** An oscillator phase that has advanced by less than one turn, back in 0..1. */
@@ -219,7 +221,7 @@ class PulseBank {
 
 export class EngineSynth {
   constructor(sampleRate, layout = DEFAULT_LAYOUT, seed = 0x5eed) {
-    this.layout = { ...layout, turbo: layout.turbo ?? NO_TURBO, motors: layout.motors ?? NO_MOTORS };
+    this.layout = { ...layout, turbo: { ...NO_TURBO, ...layout.turbo }, motors: layout.motors ?? NO_MOTORS };
     this.slots = layout.banks.length;
     this.sampleRate = sampleRate;
     this.dt = 1 / sampleRate;
@@ -313,7 +315,7 @@ export class EngineSynth {
     this.whistlePhase = 0;
     this.motorPhase = 0;
     this.blowOff = 0;
-    this.blowOffDecay = Math.exp(-1 / (BLOW_OFF_SECONDS * sampleRate));
+    this.blowOffDecay = Math.exp(-1 / (BLOW_OFF_SECONDS * (1 + SURGE_LENGTH * this.layout.turbo.surge) * sampleRate));
     this.blowOffPhase = 0;
     this.blowOffBand = new Biquad();
     this.blowOffBand.bandpass(2300, 0.8, sampleRate);
@@ -450,7 +452,7 @@ export class EngineSynth {
     let sample = this.whistle.level * roughSine(this.whistlePhase);
     if (this.blowOff > ENVELOPE_FLOOR) {
       this.blowOffPhase = wrapPhase(this.blowOffPhase + BLOW_OFF_FLUTTER_HZ * this.dt);
-      const flutter = 1 - 1.4 * Math.abs(this.blowOffPhase - 0.5);
+      const flutter = 1 - (1.4 + 0.6 * this.layout.turbo.surge) * Math.abs(this.blowOffPhase - 0.5);
       sample += this.blowOffBand.process((this.random() * 2 - 1) * this.blowOff * flutter) * BLOW_OFF_LEVEL * this.layout.turbo.blowOff;
       this.blowOff *= this.blowOffDecay;
     }

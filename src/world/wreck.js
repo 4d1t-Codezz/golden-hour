@@ -33,7 +33,7 @@ const SHATTERS = new Set(['glass', 'lens']);
 // What a car with both headlamps smashed still throws ahead, or the player could not drive on at night.
 const MIN_BEAM = 0.2;
 const HEADLAMPS = new Set([PART.LAMP, PART.HEADLIGHT_HOUSING, PART.DRL]);
-const TAIL_LAMPS = new Set([PART.TAIL_LIGHT, PART.BRAKE_LIGHT]);
+const TAIL_LAMPS = new Set([PART.TAIL_LIGHT, PART.BRAKE_LIGHT, PART.TAIL_BRAKE_LIGHT]);
 // How long a part drags along before it falls off, and the speed below which it holds on.
 const HANG_SECONDS = 5;
 const HANG_SPEED = 9;
