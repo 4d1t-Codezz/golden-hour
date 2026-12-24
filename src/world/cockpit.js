@@ -5,7 +5,7 @@ import { dialRpmFor, instrumentReading, steeringWheelAngle } from '../game/drive
 import { WEAVE_GLSL } from './car.js';
 import { CLUSTER_LAYOUT, createCockpitDisplays } from './cockpitDisplays.js';
 import { COCKPIT_FITS } from './cockpitFits.js';
-import { COCKPIT_PART as PART, DISPLAY, buildCockpit, wheelPlace } from './cockpitGeometry.js';
+import { CENTRE_SCREENS, COCKPIT_PART as PART, DISPLAY, buildCockpit, wheelPlace } from './cockpitGeometry.js';
 
 const PANE_COUNT = 3;
 const PLANES_PER_PANE = 5;
@@ -70,7 +70,7 @@ float opening(vec3 from, vec3 along, float softness) {
 }
 
 // Light bounced about inside, as a share of what falls on the roof.
-const float BOUNCE = 0.05;
+const float BOUNCE = 0.08;
 
 vec3 cabinLight(VehicleSurface s, vec3 n) {
   mat3 toWorld = mat3(uBody);
@@ -184,6 +184,10 @@ void main() {
     albedo = vec3(0.03, 0.03, 0.032) * (0.85 + 0.3 * nap) * (1.0 + 2.0 * tips);
     roughness = 0.95;
     sheen = 0.15;
+  } else if (part == ${PART.LINING}) {
+    albedo = vec3(0.2, 0.196, 0.19);
+    roughness = 0.95;
+    sheen = 0.1;
   } else if (part == ${PART.CARBON}) {
     albedo = vec3(0.012);
     roughness = 0.6;
@@ -394,7 +398,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null }) {
       displayUniforms.uIsDial.value = fit.cluster === 'dial' ? 1 : 0;
       displayUniforms.uReadoutArea.value.set(...CLUSTER_LAYOUT[fit.cluster].readout);
       displayUniforms.uRedline.value = redline / dialRpm;
-      displays.setCar({ label, redline, dialRpm, cluster: fit.cluster, accent });
+      displays.setCar({ label, redline, dialRpm, cluster: fit.cluster, accent, centre: CENTRE_SCREENS[fit.screen2] });
     },
     /** vehicle: the vehicle.js state; eye: the camera's place in car space; night: 0..1; exposure: uExposure. */
     update(vehicle, eye, night, exposure) {

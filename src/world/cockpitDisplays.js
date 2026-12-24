@@ -5,7 +5,7 @@ import * as THREE from 'three';
 // shader (cockpit.js), so they cost no upload at all.
 
 const FACE = Object.freeze({ width: 1024, height: 416 });
-const CENTRE = Object.freeze({ width: 512, height: 512 });
+const CENTRE = Object.freeze({ width: 640, height: 512 });
 const READOUT = Object.freeze({ width: 320, height: 256 });
 const FONT = '"Helvetica Neue", Arial, sans-serif';
 const WHITE = '#f2f5f8';
@@ -50,8 +50,12 @@ function background(ctx, { width, height }) {
   ctx.fillRect(0, 0, width, height);
 }
 
-function gauge(ctx, x, label, value, share, color) {
-  const [top, height] = [FACE.height * 0.36, 130];
+// Upper end of the small gauges, clear of the figures of the rev counter.
+const DIAL_GAUGES = 150;
+const BAR_GAUGES = 206;
+
+function gauge(ctx, x, top, label, value, share, color) {
+  const height = 130;
   ctx.lineWidth = 9;
   ctx.lineCap = 'round';
   for (const [from, stroke] of [[1, '#1d242c'], [share, color]]) {
@@ -92,10 +96,10 @@ function drawDial(ctx, { redline, dialRpm, accent }) {
     if (major) write(ctx, String(rpm / 1000), x + cos * (radius - 52), y + sin * (radius - 52), 32, rpm >= redline ? RED : WHITE, { weight: 600 });
   }
   write(ctx, 'rpm ×1000', x, y + radius * 0.8, 20, DIM);
-  gauge(ctx, FACE.width * 0.09, 'FUEL', '¾', 0.75, accent);
-  gauge(ctx, FACE.width * 0.18, 'OIL', '98°', 0.55, accent);
-  gauge(ctx, FACE.width * 0.82, 'WATER', '90°', 0.5, accent);
-  gauge(ctx, FACE.width * 0.91, 'BAR', '5.2', 0.65, accent);
+  gauge(ctx, FACE.width * 0.09, DIAL_GAUGES, 'FUEL', '¾', 0.75, accent);
+  gauge(ctx, FACE.width * 0.18, DIAL_GAUGES, 'OIL', '98°', 0.55, accent);
+  gauge(ctx, FACE.width * 0.82, DIAL_GAUGES, 'WATER', '90°', 0.5, accent);
+  gauge(ctx, FACE.width * 0.91, DIAL_GAUGES, 'BAR', '5.2', 0.65, accent);
 }
 
 function drawBar(ctx, { redline, dialRpm, accent }) {
@@ -111,21 +115,25 @@ function drawBar(ctx, { redline, dialRpm, accent }) {
     ctx.fillRect(at - 1.5, y + h + 5, 3, 10);
     write(ctx, String(rpm / 1000), at, y + h + 32, 26, rpm >= redline ? RED : WHITE, { weight: 600 });
   }
-  gauge(ctx, FACE.width * 0.1, 'FUEL', '¾', 0.75, accent);
-  gauge(ctx, FACE.width * 0.21, 'OIL', '98°', 0.55, accent);
-  gauge(ctx, FACE.width * 0.79, 'WATER', '90°', 0.5, accent);
-  gauge(ctx, FACE.width * 0.9, 'BAR', '5.2', 0.65, accent);
+  gauge(ctx, FACE.width * 0.1, BAR_GAUGES, 'FUEL', '¾', 0.75, accent);
+  gauge(ctx, FACE.width * 0.21, BAR_GAUGES, 'OIL', '98°', 0.55, accent);
+  gauge(ctx, FACE.width * 0.79, BAR_GAUGES, 'WATER', '90°', 0.5, accent);
+  gauge(ctx, FACE.width * 0.9, BAR_GAUGES, 'BAR', '5.2', 0.65, accent);
 }
 
-/** The middle screen: the car from above with its tyre pressures. */
-function drawCentre(ctx, { label, accent }) {
-  const { width, height } = CENTRE;
-  background(ctx, CENTRE);
-  write(ctx, label, 32, 44, 32, WHITE, { weight: 600, align: 'left' });
-  write(ctx, 'TYRES  psi', width - 32, 44, 24, DIM, { align: 'right' });
+/** The middle screen: the car from above with its tyre pressures. centre: the screen's size in metres. */
+function drawCentre(ctx, { label, accent, centre }) {
+  // Laid out in the screen's own proportions, whatever the picture's.
+  const width = centre.width > centre.height ? 640 : 400;
+  const height = (width * centre.height) / centre.width;
+  ctx.setTransform(CENTRE.width / width, 0, 0, CENTRE.height / height, 0, 0);
+  background(ctx, { width, height });
+  write(ctx, label, 24, 34, 28, WHITE, { weight: 600, align: 'left' });
+  write(ctx, 'psi', width - 24, 34, 22, DIM, { align: 'right' });
   ctx.fillStyle = accent;
-  ctx.fillRect(32, 74, width - 64, 3);
-  const [x, y] = [width / 2, height / 2 + 34];
+  ctx.fillRect(24, 58, width - 48, 3);
+  const size = Math.min((height - 90) / 372, 1);
+  const [x, y] = [width / 2, (height + 62) / 2];
   const outline = (scale) => {
     ctx.beginPath();
     ctx.moveTo(x - 46 * scale, y - 168 * scale);
@@ -139,18 +147,19 @@ function drawCentre(ctx, { label, accent }) {
   };
   ctx.lineWidth = 3;
   ctx.strokeStyle = '#aab4bf';
-  outline(1);
+  outline(size);
   ctx.fillStyle = '#141a21';
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#06080a';
   ctx.beginPath();
-  ctx.ellipse(x, y + 14, 48, 86, 0, 0, Math.PI * 2);
+  ctx.ellipse(x, y + 14 * size, 48 * size, 86 * size, 0, 0, Math.PI * 2);
   ctx.fill();
   for (const [side, end, pressure] of [[-1, -1, 32], [1, -1, 32], [-1, 1, 34], [1, 1, 34]]) {
     ctx.fillStyle = accent;
-    ctx.fillRect(x + side * 84 - 7, y + end * 104 - 28, 14, 56);
-    write(ctx, String(pressure), x + side * 152, y + end * 104, 48, WHITE, { weight: 600 });
+    const [tyreX, tyreY] = [x + side * 84 * size, y + end * 104 * size];
+    ctx.fillRect(tyreX - 7 * size, tyreY - 28 * size, 14 * size, 56 * size);
+    write(ctx, String(pressure), tyreX + side * 56, tyreY, 44, WHITE, { weight: 600 });
   }
 }
 
@@ -161,14 +170,15 @@ function drawReadout(ctx, cluster, { speed, gear }) {
   // The gear leads in a dial, the speed on a flat screen.
   const [large, small] = cluster === 'dial' ? [gear, speed] : [speed, gear];
   write(ctx, large, width / 2, height * 0.36, 156, WHITE, { weight: 600 });
-  write(ctx, small, width / 2, height * 0.78, 64, WHITE);
-  write(ctx, cluster === 'dial' ? 'mph' : 'gear', width / 2 + 62, height * 0.8, 26, DIM, { align: 'left' });
+  write(ctx, small, width / 2, height * 0.8, 72, WHITE, { weight: 600 });
+  write(ctx, cluster === 'dial' ? 'mph' : 'gear', width / 2 + 68, height * 0.82, 26, DIM, { align: 'left' });
 }
 
 /**
  * The screens of one cockpit. `textures` holds the faces and the readout (null where there is no
- * canvas, as in tests); setCar() draws a car's faces; show() takes what instrumentReading() returns
- * and tells whether the readout had to be drawn again.
+ * canvas, as in tests); setCar() draws a car's faces (centre: size of its middle screen, if it has
+ * one); show() takes what instrumentReading() returns and tells whether the readout had to be drawn
+ * again.
  */
 export function createCockpitDisplays() {
   const face = drawing(FACE);
@@ -184,8 +194,9 @@ export function createCockpitDisplays() {
       if (!face) return;
       background(face.ctx, FACE);
       (cluster === 'dial' ? drawDial : drawBar)(face.ctx, car);
-      drawCentre(centre.ctx, car);
       face.texture.needsUpdate = true;
+      if (!car.centre) return;
+      drawCentre(centre.ctx, car);
       centre.texture.needsUpdate = true;
     },
     show(reading) {

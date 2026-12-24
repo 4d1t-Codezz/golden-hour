@@ -141,7 +141,11 @@ export function plate(outline, { depth, bevel, crown = 0, reach, hole = null }, 
   if (hole === null) for (const t of [0.25, 0.5, 0.75, 1]) loops.push([bevel + (reach - bevel) * t, crown * (1 - (1 - t) ** 2)]);
   else loops.push([hole - bevel, 0], [hole - bevel * 0.3, -bevel * 0.3], [hole, -bevel], [hole, -depth]);
   const rows = loops.map(([inset, z]) => outline(inset).map(([x, y]) => [x, y, z]));
-  return sheet(rows, part, { closed: true, viewer: new THREE.Vector3(0, 0, 10) }).applyMatrix4(place);
+  const geometry = sheet(rows, part, { closed: true, viewer: new THREE.Vector3(0, 0, 10) });
+  // Grain and weave run straight across the face instead of around it.
+  const { position, uv } = geometry.attributes;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, position.getX(i), position.getY(i));
+  return geometry.applyMatrix4(place);
 }
 
 /** A line of stitches along `path`, lying on a surface that faces `up`. */

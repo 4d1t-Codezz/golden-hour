@@ -115,7 +115,10 @@ export function aheadOfCabin({ screen, belt, dash }) {
   return (x, y, z) => {
     if (z > screenBaseAt(screen, x)[1] - 0.02) return true;
     const out = Math.abs(x) - belt[0];
-    // Close to the window only low down, where a mirror's arm meets the door: above is the window's frame.
-    return z > dash.z - 0.45 && y > belt[1] - 0.2 && (out > 0.03 || (out > -0.02 && y < belt[1]));
+    if (z < dash.z - 0.45 || y < belt[1] - 0.2) return false;
+    // The mirror stands clear of the door; the window's frame, which must go, closes in on it forward.
+    const isMirror = out > 0.01 + 2 * Math.max(z - dash.z - 0.2, 0) && z < dash.z + 0.3;
+    const isShoulder = out > -0.02 && y < belt[1] - 0.03;
+    return isMirror || isShoulder;
   };
 }

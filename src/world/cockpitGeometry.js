@@ -17,10 +17,18 @@ export const COCKPIT_PART = Object.freeze({
   STITCHING: 6,
   HOLLOW: 7, // openings that let no light back out
   ACCENT: 8,
+  LINING: 9, // grey cloth of the roof and the pillars
 });
 const PART = COCKPIT_PART;
 /** What each face of the displays shows. */
 export const DISPLAY = Object.freeze({ CLUSTER: 0, CENTRE: 1, MIRROR: 2 });
+
+/** Size of the screen in the middle of the dashboard, metres, by its kind (cockpitFits.js). */
+export const CENTRE_SCREENS = Object.freeze({
+  tablet: { width: 0.235, height: 0.118 },
+  flush: { width: 0.225, height: 0.098 },
+  portrait: { width: 0.142, height: 0.205 },
+});
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 const vector = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -167,12 +175,16 @@ function vents(fit, shape) {
 
 /** The screen in the middle of the dashboard, or null. */
 function centreScreen(fit, shape) {
+  const size = CENTRE_SCREENS[fit.screen2];
+  if (!size) return null;
   const { y } = fit.dash;
   const z = shape.edge(0);
-  if (fit.screen2 === 'tablet') return { width: 0.235, height: 0.118, place: facing([0.005, y + 0.012, z - 0.028], 0.12, 0.16) };
-  if (fit.screen2 === 'flush') return { width: 0.225, height: 0.098, place: facing([0, y - 0.1, z + 0.002], 0.05, 0.06) };
-  if (fit.screen2 === 'portrait') return { width: 0.142, height: 0.205, place: facing([0, y - 0.105, z - 0.032], 0.2, 0.12) };
-  return null;
+  const place = {
+    tablet: () => facing([0.005, y + 0.012, z - 0.028], 0.12, 0.16),
+    flush: () => facing([0, y - 0.1, z + 0.002], 0.05, 0.06),
+    portrait: () => facing([0, y - 0.105, z - 0.032], 0.2, 0.12),
+  }[fit.screen2]();
+  return { ...size, place };
 }
 
 function centreStack(fit, shape, viewer) {
@@ -245,10 +257,10 @@ function pillarsAndRoof(fit, viewer) {
       const foot = 1 - smoothstep(t, 0.08, 0.3);
       return roundedSection(0.021 + 0.004 * foot, 0.034 + 0.012 * foot);
     };
-    parts.push(sweep(line.getPoints(44), section, PART.SUEDE, (point) => inside.clone().sub(point)));
+    parts.push(sweep(line.getPoints(44), section, PART.LINING, (point) => inside.clone().sub(point)));
 
     const visor = roofEdge(fit.screen, side * topSide[0] * 0.55);
-    parts.push(plate(rectangle(topSide[0] * 0.72, 0.125, 0.018), { depth: 0.012, bevel: 0.005, crown: 0.001, reach: 0.0625 }, PART.SUEDE,
+    parts.push(plate(rectangle(topSide[0] * 0.72, 0.125, 0.018), { depth: 0.012, bevel: 0.005, crown: 0.001, reach: 0.0625 }, PART.LINING,
       facing([visor.x, visor.y - 0.004, visor.z - 0.085]).multiply(tipped(Math.PI / 2 - 0.22))));
   }
   const across = range(25, (t) => roofEdge(fit.screen, lerp(topSide[0], -topSide[0], t) * 1.01));
@@ -257,9 +269,9 @@ function pillarsAndRoof(fit, viewer) {
     sweep(across, (t) => {
       const size = 0.7 + 0.3 * smoothstep(Math.min(t, 1 - t), 0, 0.1);
       return roundedSection(0.016 * size, 0.03 * size);
-    }, PART.SUEDE, vector(0, -1, -0.45)),
+    }, PART.LINING, vector(0, -1, -0.45)),
     sheet(across.map(({ x, y, z }) => range(9, (t) =>
-      [x * 1.04, y + 0.004 + 0.04 * smoothstep(t, 0, 0.5) * (1 - 0.5 * (x / topSide[0]) ** 2), lerp(z - 0.01, topSide[2] - 0.8, t)])), PART.SUEDE, { viewer }),
+      [x * 1.04, y + 0.004 + 0.04 * smoothstep(t, 0, 0.5) * (1 - 0.5 * (x / topSide[0]) ** 2), lerp(z - 0.01, topSide[2] - 0.8, t)])), PART.LINING, { viewer }),
   );
   return parts;
 }
@@ -408,14 +420,15 @@ export const wheelPlace = ({ eye, wheel }) => facing([eye[0], wheel.at[0], wheel
 
 function column(fit) {
   const place = wheelPlace(fit);
-  const start = vector(0, -0.005, -0.045).applyMatrix4(place);
-  const end = vector(fit.eye[0], fit.dash.y - 0.17, fit.dash.z + 0.12);
+  const start = vector(0, -0.018, -0.045).applyMatrix4(place);
+  // Low enough to leave the instruments in view.
+  const end = vector(fit.eye[0], fit.dash.y - 0.215, fit.dash.z + 0.12);
   const line = (from, to) => range(10, (t) => from.clone().lerp(to, t));
   const stalk = (side) => sweep(line(vector(side * 0.035, 0, -0.075).applyMatrix4(place), vector(side * 0.155, 0.012, -0.06).applyMatrix4(place)), (t) => {
     const knob = smoothstep(t, 0.55, 0.75);
     return oval(0.0045 + 0.0035 * knob, 0.004 + 0.0025 * knob, 10);
   }, PART.SOFT, vector(0, 1, 0));
-  return [sweep(line(start, end), (t) => roundedSection(0.036 + 0.014 * t, 0.046 + 0.02 * t), PART.SOFT, vector(0, 1, 0)), stalk(-1), stalk(1)];
+  return [sweep(line(start, end), (t) => roundedSection(0.034 + 0.012 * t, 0.036 + 0.014 * t), PART.SOFT, vector(0, 1, 0)), stalk(-1), stalk(1)];
 }
 
 // ---------------------------------------------------------------------------------------------
