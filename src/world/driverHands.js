@@ -24,7 +24,7 @@ const CURL = Object.freeze({
 // The thumb lies along the front of the rim: turns of its three joints about x, y and z.
 const THUMB = [[3, -14, -2], [-2, -11, 0], [-2, -6, 0]];
 
-// The hands hold the wheel a little above its middle: how far round from the horizontal (radians).
+// The hands hold a round wheel a little above its middle: how far round from the horizontal (radians).
 const HELD_AT = 0.3;
 // Half as thick as the rims of the wheels are, in metres.
 export const RIM = 0.0165;

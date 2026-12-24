@@ -110,7 +110,29 @@ function localNormal(impact) {
   return [-impact.normalX * cos + impact.normalZ * sin, impact.normalX * sin + impact.normalZ * cos];
 }
 
-export function createDamage() {
+// What the "engine" zone and the coolant are called in the report, and what goes wrong with them.
+const ENGINE_WORDS = {
+  run: 'the engine runs',
+  overheating: 'the engine is overheating',
+  willOverheat: 'the engine will overheat',
+  jolted: 'the engine',
+  dead: 'Engine dead',
+  titles: { mounts: 'Engine mounts shaken', parts: 'Engine ancillaries damaged', faulty: 'Engine misfiring', bad: 'Engine badly damaged' },
+  fault: 'ignition damage makes it misfire',
+};
+const MOTOR_WORDS = {
+  run: 'the motors run',
+  overheating: 'the motors are overheating',
+  willOverheat: 'the motors will overheat',
+  jolted: 'the motors',
+  dead: 'Motors dead',
+  titles: { mounts: 'Motor mounts shaken', parts: 'Power electronics damaged', faulty: 'Motors cutting out', bad: 'Motors badly damaged' },
+  fault: 'a damaged inverter makes them cut out',
+};
+
+/** isElectric(): whether the car being driven has motors in place of an engine and its exhaust. */
+export function createDamage({ isElectric = () => false } = {}) {
+  const words = () => (isElectric() ? MOTOR_WORDS : ENGINE_WORDS);
   const zones = new Map();
   let coolantTemp = COOLANT_NORMAL;
   let wrecked = false;
@@ -140,7 +162,7 @@ export function createDamage() {
     return 0.08 * ramp(severity('rear'), 0.25, 1);
   }
   function exhaustLoss() {
-    return 0.08 * ramp(severity('rear'), 0.5, 1);
+    return isElectric() ? 0 : 0.08 * ramp(severity('rear'), 0.5, 1);
   }
   function engineLoss() {
     return 0.35 * severity('engine');
@@ -288,15 +310,15 @@ export function createDamage() {
     if (coolantLeak() === 0) {
       return {
         title: 'Front bumper cracked, radiators dented',
-        detail: `Hit ${what} at ${mph} mph: less air reaches the front radiators, so the engine runs hot; power -${power}%.`,
+        detail: `Hit ${what} at ${mph} mph: less air reaches the front radiators, so ${words().run} hot; power -${power}%.`,
         fix: FIX_MECHANICAL,
       };
     }
     const temp = Math.round(coolantTemp);
     const heat =
       coolantTemp >= COOLANT_OVERHEAT
-        ? `the engine is overheating (${temp} °C) and losing more power the longer you drive`
-        : `coolant at ${temp} °C and rising: the engine will overheat if you keep pushing`;
+        ? `${words().overheating} (${temp} °C) and losing more power the longer you drive`
+        : `coolant at ${temp} °C and rising: ${words().willOverheat} if you keep pushing`;
     return {
       title: band === 'Critical' ? 'Radiators destroyed' : 'Radiator punctured',
       detail: `Coolant leaking after a ${mph} mph impact with ${what}; power -${power}%, ${heat}.`,
@@ -383,19 +405,20 @@ export function createDamage() {
   function describeEngine(sev, band, mph, what) {
     const power = percent(engineLoss());
     const misfire = sev >= MISFIRE_SEVERITY;
+    const { titles: names, fault, run, jolted, dead } = words();
     const titles = {
-      Minor: 'Engine mounts shaken',
-      Moderate: misfire ? 'Engine misfiring' : 'Engine ancillaries damaged',
-      Severe: 'Engine misfiring',
-      Critical: 'Engine badly damaged',
+      Minor: names.mounts,
+      Moderate: misfire ? names.faulty : names.parts,
+      Severe: names.faulty,
+      Critical: names.bad,
     };
-    const symptom = misfire ? 'ignition damage makes it misfire' : 'the engine runs rough';
+    const symptom = misfire ? fault : `${run} rough`;
     if (isEngineDead()) {
-      return { title: 'Engine dead', detail: `The ${mph} mph impact with ${what} finished the engine: it will not start again.`, fix: FIX_MECHANICAL };
+      return { title: dead, detail: `The ${mph} mph impact with ${what} finished ${jolted}: the car will not start again.`, fix: FIX_MECHANICAL };
     }
     return {
       title: titles[band],
-      detail: `The ${mph} mph impact with ${what} jolted the engine: ${symptom}; power -${power}%.`,
+      detail: `The ${mph} mph impact with ${what} jolted ${jolted}: ${symptom}; power -${power}%.`,
       fix: FIX_MECHANICAL,
     };
   }

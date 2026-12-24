@@ -25,6 +25,10 @@
 //   turbo      whistle (Hz, slow to fast), its loudness and that of the blow-off; null without
 //   supercharger  whine of a compressor geared to the crankshaft: its order and loudness; null without
 //   motors     electric motor whine: Hz per m/s of road speed, and loudness; null without
+//   isElectric whether there is no engine at all; electricSynth.js then plays the motors: { hzPerSpeed (turns
+//              of the shaft per m/s), polePairs, orders ([order of the shaft, loudness] of each tone), rush
+//              (loudness of the noise around them), inverter { hz, level }, level }. It needs nothing else
+//              from this list but idleRpm, crack and frontEngine
 //   frontEngine  whether it sits ahead of the driver, for the onboard cameras
 //   levels     output gains (dB) over load and revs that make every engine as loud as the others
 //              in the same driving, measured by scripts/levelEngines.mjs
@@ -260,6 +264,47 @@ export const ENGINE_LAYOUTS = Object.freeze({
     turbo: { whistle: [4000, 9500], level: 0.012, blowOff: 0.2 },
     motors: { hzPerSpeed: 42, level: 0.02 },
     levels: ENGINE_LEVELS.v6Hybrid,
+  },
+
+  // Tesla's three permanent-magnet motors, 6.3 turns to one of the wheels: a growl that leaps off the line and
+  // climbs into a howl. Poles at 3 and 6, the second gear's teeth at 8.6, slots at 18, the first gear's at 25.
+  electric: {
+    isElectric: true,
+    idleRpm: 0,
+    crack: { from: Infinity, full: Infinity },
+    motors: {
+      hzPerSpeed: 3,
+      polePairs: 3,
+      orders: [[1, 0.35], [2, 0.3], [3, 0.6], [6, 1], [8.6, 0.55], [12, 0.4], [18, 0.5], [25, 0.22], [36, 0.12]],
+      rush: 0.35,
+      inverter: { hz: 4200, level: 0.5 },
+      level: 0.074,
+    },
+    frontEngine: false,
+  },
+
+  // Nissan VR38DETT, a 3.8 l V6 of 60 degrees with a turbocharger on each bank: 1-2-3-4-5-6, a pulse every 120
+  // degrees from alternate banks. A hard, hollow growl through titanium pipes, with whistle and blow-off.
+  v6Turbo: {
+    ...FLAT_SIX,
+    idleRpm: 750,
+    offsets: [0, 1.5, -1, 1, -1.5, 0.5],
+    balance: [1, 0.96, 1.04, 0.97, 1.03, 0.98],
+    bankLevel: [1, 0.8],
+    pipes: { leftHeader: 0.36, rightHeader: 0.42, collector: 1.6, intakeRunner: 0.28 },
+    muffler: { closed: 1050, opening: 2900, body: 92 },
+    softness: 1.5,
+    turbulence: 0.85,
+    rasp: { frequency: 1850, amount: 0.85 },
+    airbox: 330,
+    roughness: 0.95,
+    mechanical: 1,
+    overrun: 1.1,
+    crack: { from: 4200, full: 6800 },
+    gearWhine: { order: 21, level: 1.1 },
+    turbo: { whistle: [2900, 8200], level: 0.018, blowOff: 0.7 },
+    frontEngine: true,
+    levels: ENGINE_LEVELS.v6Turbo,
   },
 
   // The same kind of engine without a road car's silencers: one open pipe, straight-cut gears that howl

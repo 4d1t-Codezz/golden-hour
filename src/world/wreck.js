@@ -213,7 +213,7 @@ export function createWreck({ carModel, sparks, groundAt, random = Math.random }
     // A mirror goes with anything that reaches it: a blow to its flank, or a hard one to that corner.
     const flank = Math.sign(atX) || 1;
     const nearMirror = side === 'side' ? Math.abs(atZ) < 2.4 : speed > TORN_OFF_SPEED && Math.abs(atX) > 0.3;
-    if (speed > MIRROR_SPEED && nearMirror) {
+    if (entry.mirror && speed > MIRROR_SPEED && nearMirror) {
       const [out, bottom, back, front] = entry.mirror;
       breakOff(`mirror${flank}`, (x, y, z) => Math.min(x * flank - out, y - bottom, z - back, front - z), 'off', car, strike, { whole: true });
     }

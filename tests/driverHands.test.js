@@ -47,6 +47,16 @@ test('each hand holds the rim on its own side: all round, and not through it', a
   }
 });
 
+test('a yoke is held by its grips, not above them where a round wheel has its rim', async () => {
+  const { meshes, fit } = await hands('roadster');
+  for (const [name, side] of [['leftHand', -1], ['rightHand', 1]]) {
+    const points = onWheel(meshes[name], fit);
+    assert.ok(points.every(({ x }) => x * side > 0), name);
+    // The upper edge of the yoke, assets/cockpit/tesla-roadster-wheel.glb.
+    assert.ok(Math.max(...points.map(({ y }) => y)) < 0.044, `${name} reaches over the yoke`);
+  }
+});
+
 test('the hands go round with the wheel, and the rim slips through them when it turns far', () => {
   assert.equal(handAngle(0.8), 0.8);
   assert.equal(handAngle(-0.8), -0.8);

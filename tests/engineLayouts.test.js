@@ -2,7 +2,7 @@
 // turbochargers and motors should sound like.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EngineSynth } from '../src/audio/engineSynth.js';
+import { createSynth } from '../src/audio/createSynth.js';
 import { EngineVoicing } from '../src/audio/engineVoicing.js';
 import { createEngineControl } from '../src/audio/engineControl.js';
 import { createAudioStateTracker } from '../src/audio/audioState.js';
@@ -16,10 +16,12 @@ const BLOCK = 128;
 const FRAME = 1 / 60;
 const IDLE = { load: 0, throttle: 0, cut: 0, limiter: 0, overrun: 0, spool: 0, speed: 0 };
 const PULL = { ...IDLE, load: 1, throttle: 1 };
+// Only what burns fuel has cylinders, a firing order and an idle; the electric car has tests of its own.
+const COMBUSTION_CARS = Object.entries(CAR_SPECS).filter(([, spec]) => !spec.electric);
 
 /** The mix heard from the chase camera; params may be a function of the time in seconds. */
 function render(layout, seconds, params, onBlock = () => {}) {
-  const synth = new EngineSynth(RATE, layout, 7);
+  const synth = createSynth(RATE, layout, 7);
   const voicing = new EngineVoicing(RATE);
   const blocks = Math.ceil((seconds * RATE) / BLOCK);
   const out = new Float32Array(blocks * BLOCK);
@@ -74,7 +76,7 @@ test('every car has an engine layout, and unknown names sound like the flat-six'
 });
 
 test('layouts describe every cylinder and fill the four-stroke cycle', () => {
-  for (const [name, { banks, intervals, offsets, balance, primaries }] of Object.entries(ENGINE_LAYOUTS)) {
+  for (const [name, { banks, intervals, offsets, balance, primaries }] of Object.entries(ENGINE_LAYOUTS).filter(([, layout]) => !layout.isElectric)) {
     const degrees = [...banks].reduce((sum, _, slot) => sum + intervals[slot % intervals.length], 0);
     assert.equal(degrees, 720, name);
     for (const perCylinder of [offsets, balance, primaries]) assert.ok(!perCylinder || perCylinder.length === banks.length, name);
@@ -82,14 +84,14 @@ test('layouts describe every cylinder and fill the four-stroke cycle', () => {
 });
 
 test('the note of each engine is its firing order', () => {
-  for (const [id, spec] of Object.entries(CAR_SPECS)) {
+  for (const [id, spec] of COMBUSTION_CARS) {
     const firing = engineLayout(spec.engine).banks.length / 2;
     assert.ok(orderLevel(spec, firing) > orderLevel(spec, firing - 0.25) + 12, `${id}: order ${firing}`);
   }
 });
 
 test('flat out, the engine is a stack of clear harmonics well up the scale, not a tone over hiss', () => {
-  for (const [id, spec] of Object.entries(CAR_SPECS)) {
+  for (const [id, spec] of COMBUSTION_CARS) {
     const layout = engineLayout(spec.engine);
     const rpm = spec.redline * 0.8;
     const firing = (rpm / 120) * layout.banks.length;
@@ -134,7 +136,7 @@ test('in the same driving, every engine is as loud as the others', () => {
   for (const revs of [0.17, 0.42, 0.78]) for (const load of [0, 0.35, 1]) states.push([revs, load]);
   const wrong = [];
   for (const [revs, load] of states) {
-    const errors = Object.values(CAR_SPECS).map((spec) => engineLoudness(spec, engineLayout(spec.engine), revs, load) - targetLoudness(revs, load));
+    const errors = COMBUSTION_CARS.map(([, spec]) => engineLoudness(spec, engineLayout(spec.engine), revs, load) - targetLoudness(revs, load));
     const spread = Math.max(...errors) - Math.min(...errors);
     const mean = errors.reduce((a, b) => a + b) / errors.length;
     if (spread > 2 || Math.abs(mean) > 1) wrong.push(`at ${revs} of the revs, load ${load}: ${spread.toFixed(1)} LU apart, ${mean.toFixed(1)} off`);
@@ -192,7 +194,7 @@ test('afterfires are bangs from a pipe, not crackle from a loudspeaker', () => {
 });
 
 test('a cruising engine keeps its harmonics instead of humming one note', () => {
-  for (const [id, spec] of Object.entries(CAR_SPECS)) {
+  for (const [id, spec] of COMBUSTION_CARS) {
     const layout = engineLayout(spec.engine);
     const rpm = spec.redline / 3;
     const cruise = render(layout, 1.2, { ...IDLE, rpm, maxRpm: spec.maxRpm, load: 0.25, throttle: 0.25 });
@@ -232,4 +234,28 @@ test('electric drive motors whine with the road speed, not the engine', () => {
   const whine = 20 * layout.motors.hzPerSpeed;
   assert.ok(levelAt(rolling(20), whine) > levelAt(rolling(30), whine) + 10);
   assert.ok(levelAt(rolling(20), whine) > levelAt(rolling(0), whine) + 10);
+});
+
+const ELECTRIC = engineLayout(CAR_SPECS.roadster.engine);
+
+test('an electric car is silent at a standstill, even with the pedal down', () => {
+  assert.equal(peak(render(ELECTRIC, 0.3, IDLE)), 0);
+  assert.ok(peak(render(ELECTRIC, 0.3, PULL)) < 1e-6);
+});
+
+test('its motors climb with the road speed, sing under load and only whisper when it coasts', () => {
+  const at = (speed, params = PULL) => render(ELECTRIC, 0.8, { ...params, speed });
+  const { hzPerSpeed } = ELECTRIC.motors;
+  const [order] = ELECTRIC.motors.orders.reduce((loudest, tone) => (tone[1] > loudest[1] ? tone : loudest));
+  const tone = 20 * hzPerSpeed * order;
+  assert.ok(levelAt(at(20), tone) > levelAt(at(30), tone) + 10);
+  assert.ok(rmsDb(at(30)) > rmsDb(at(30, IDLE)) + 9);
+  assert.ok(rmsDb(at(30, IDLE)) > -60, 'but it never falls silent on the move');
+});
+
+test('the electric car is heard, and stays behind the engines of the others', () => {
+  for (const [revs, load] of [[0.2, 1], [0.5, 1], [0.9, 1], [0.5, 0.35]]) {
+    const behind = targetLoudness(revs, load) - engineLoudness(CAR_SPECS.roadster, ELECTRIC, revs, load);
+    assert.ok(behind > 0 && behind < 7, `at ${revs} of the speed, load ${load}: ${behind.toFixed(1)} LU behind`);
+  }
 });

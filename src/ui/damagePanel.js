@@ -21,7 +21,7 @@ const ZONE_SHAPES = {
 const ZONE_NAMES = {
   front: 'Front',
   rear: 'Rear',
-  engine: 'Engine',
+  engine: 'Powertrain',
   bodyLeft: 'Left side',
   bodyRight: 'Right side',
   wheelFL: 'Front-left wheel',

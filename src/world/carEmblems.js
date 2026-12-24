@@ -201,6 +201,16 @@ function pagani(ctx) {
   ctx.fillText('PAGANI', 12, 12.2, 17);
 }
 
+function tesla(ctx) {
+  fill(ctx, shape('tesla'), metal(ctx, '#ffffff', '#a4abb3'));
+}
+
+/** The wheel of the GT-R wears the car's own sign, not Nissan's. */
+function gtr(ctx) {
+  fill(ctx, shape('gtrRed'), '#c4121f');
+  fill(ctx, shape('gtrMetal'), metal(ctx));
+}
+
 /** The car's name, as a racing car carries no badge. */
 function redBull(ctx) {
   ctx.textAlign = 'center';
@@ -235,6 +245,8 @@ export const EMBLEMS = {
   c8: corvette,
   488: ferrari,
   huayra: pagani,
+  roadster: tesla,
+  gtr,
   rb22: redBull,
   gt500: shelby,
 };

@@ -2,6 +2,7 @@ import { QUALITY_TIERS } from '../core/quality.js';
 import { el } from './widgets.js';
 import { createSilhouette } from './damagePanel.js';
 import { icon } from './icons.js';
+import { gearLabel } from '../game/driverView.js';
 import { formatLapTime, runSummary, revFraction, sectionLabel, shiftLightLevel, speedInUnits, unitLabel } from './format.js';
 
 // Lap clock text refresh interval: hundredths flicker unreadably at 60 Hz anyway.
@@ -104,8 +105,7 @@ export function createHud(container, { glass, onTierChange }) {
     setSpeed(String(Math.round(speedInUnits(state.speed, unitSetting))));
     setUnitsText(unitLabel(unitSetting));
 
-    const gearText = state.gear === -1 ? 'R' : state.gear === 0 ? 'N' : String(state.gear);
-    setGear(gearText);
+    setGear(gearLabel(state.gear, state.gears));
     if (state.shiftEvent !== lastShiftEvent) {
       // The first value is the baseline, not a shift.
       if (lastShiftEvent !== null && gear.animate) {
@@ -120,14 +120,17 @@ export function createHud(container, { glass, onTierChange }) {
       lastShiftEvent = state.shiftEvent;
     }
 
-    const fraction = revFraction(state.rpm, state.idleRpm, state.maxRpm);
+    // An electric car shows its power here, which has no red end and never asks for a shift.
+    const isElectric = state.power !== null;
+    lights.hidden = isElectric;
+    const fraction = isElectric ? state.power : revFraction(state.rpm, state.idleRpm, state.maxRpm);
     revFill.style.transform = `scaleX(${fraction.toFixed(4)})`;
-    const red = revFraction(state.redline, state.idleRpm, state.maxRpm);
+    const red = isElectric ? 1 : revFraction(state.redline, state.idleRpm, state.maxRpm);
     if (red !== redlineFraction) {
       redlineFraction = red;
       revRed.style.left = `${(red * 100).toFixed(2)}%`;
     }
-    const level = shiftLightLevel(state.rpm, state.redline);
+    const level = isElectric ? 0 : shiftLightLevel(state.rpm, state.redline);
     if (level !== lastLightLevel) {
       lastLightLevel = level;
       cluster.dataset.shift = String(level);

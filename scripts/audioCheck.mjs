@@ -525,6 +525,8 @@ console.log(JSON.stringify(report, null, 1));
 const garage = {};
 for (const [id, spec] of Object.entries(CAR_SPECS)) {
   const layout = ENGINE_LAYOUTS[spec.engine];
+  // No cylinders, no firing order.
+  if (layout.isElectric) continue;
   const steadyAt = (rpm, load, seconds = 1.5) =>
     render(seconds, () => ({ rpm, maxRpm: spec.maxRpm, throttle: load, load, shifting: false, engine: spec.engine, spool: spec.turbo ? load : 0, speed: load ? 50 : 0 }), 7, 'chase', layout).out;
   const pull = steadyAt(spec.redline * 0.9, 1);

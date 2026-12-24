@@ -169,6 +169,9 @@ def shelby_tail_lamp(p, low, high):
 #   tyre       real tyre radius in metres, for a source whose wheels are too big: they shrink and
 #              the body comes down with their hubs
 #   turned     degrees the source's front wheels are steered to the car's right, to straighten them
+#   seated     the source's wheels stand a little to one side or above the ground: centre each axle
+#              under the body and put it down
+#   lined      the source's own cabin shows the panels' painted insides: make them trim
 #   curved     the source is coarse: bend its edges into the curves its shading suggests
 #   dark_glass drop what lies behind the windows: the game draws them opaque
 #   seams      close the joints between the panels with ribbons of this role: 'gap' draws them as lines,
@@ -459,6 +462,81 @@ CARS = {
                    'DARK_CHROME:lamps': 1500, 'DARK_CHROME:cabin': 2000, 'HEADLIGHT_HOUSING': 1500, 'INTERIOR': 7000, 'SEAT': 4000,
                    'glass': 3000, 'lens': 2000},
     },
+    'tesla-roadster': {
+        # Tesla has not published it; this is the source's own size, 4.63 m long.
+        'wheelbase': 2.92,
+        'lathe': True,
+        'seated': True,
+        'lined': True,
+        'roles': [
+            # Lamps inside the side markers, and the numbers' two small lights: the game draws its own.
+            (r'/(indicator_(left|right)|licence_plate_light)$', None),
+            (r'/(thread|sidewall)$', 'TYRE'),
+            (r'/rims$', 'RIM'),
+            (r'^tr\.def-wheel\.', 'RIM_CENTRE'),
+            (r'/brake_disc$', 'DISC'),
+            (r'/calipers$', 'CALIPER'),
+            # The glass panel of the roof lies over a painted one.
+            (r'roadster\.05[67]_|roadster\.082_', 'GLOSS_BLACK:roof'),
+            (r'/car_main_paint$', 'paint'),
+            (r'/glass_mid_tint$', 'glass'),
+            (r'/headlights_(aho|main)$', 'DRL'),
+            (r'/glass_rear_lights_dho$', 'TAIL_LIGHT'),
+            (r'roadster\.064_', 'THIRD_BRAKE_LIGHT'),
+            (r'roadster\.050_|roadster\.051_glass', 'REFLECTOR_RED'),
+            (r'/glass_rear_lights_main$', 'BRAKE_LIGHT'),
+            (r'/(glass_clear|ior_1|glass_amber)$', 'lens'),
+            # LAMP is bright metal, but behind the rear axle it shines as a reversing light.
+            (r'roadster\.039_', 'DARK_CHROME'),
+            (r'/chrome$', 'LAMP'),
+            (r'/seats$', 'SEAT'),
+            (r'/(interior|mirror)$|roadster\.01[24]_', 'INTERIOR'),
+            (r'roadster\.0(24|40|43)_', 'CARBON'),
+            (r'roadster\.03[0-6]_', 'GLOSS_BLACK:lamps'),
+            (r'/grill$', 'SATIN_BLACK:grille'),
+            (r'', 'SATIN_BLACK'),
+        ],
+        'budget': {'paint': 84000, 'RIM': 16000, 'RIM_CENTRE': 3000, 'DISC': 3000, 'CALIPER': 5000, 'CARBON': 14000, 'GLOSS_BLACK:roof': 3000,
+                   'GLOSS_BLACK:lamps': 7000, 'SATIN_BLACK': 14000, 'SATIN_BLACK:grille': 3000, 'INTERIOR': 14000, 'SEAT': 6000,
+                   'glass': 6000, 'lens': 4000, 'DRL': 5000, 'TAIL_LIGHT': 3000, 'BRAKE_LIGHT': 2500, 'REFLECTOR_RED': 1500, 'LAMP': 2000},
+    },
+    'nissan-gtr': {
+        'wheelbase': 2.78,
+        'heading': 90,
+        'lathe': True,
+        'roles': [
+            # Blank, and the lamps' bare insides.
+            (r'^license plate/|^cylinder/|ledstript/ledstript_metal', None),
+            (r'^brakes/.*/plastic\.001$', 'TYRE'),
+            (r'^brakes/.*/metal\.001$', 'RIM'),
+            (r'^brakes/.*/metal$', 'DISC'),
+            (r'^brakes/', 'CALIPER'),
+            (r'^exhausts/', 'EXHAUST'),
+            (r'/carpaint$', 'paint'),
+            (r'^(ledstript(\.001)?/.*/light|front light/.*/metal)$', 'DRL'),
+            (r'^ledstript\.00[12]/', 'HEADLIGHT_HOUSING'),
+            (r'^headlights\.001/', None),
+            (r'^(headlights|front light|tailightsglass)/.*/glass(\.001)?$', 'lens'),
+            (r'^taillights\.001/.*/red_light$', 'TAIL_LIGHT'),
+            (r'^taillights\.00[23]/.*/light(\.001)?$', 'BRAKE_LIGHT'),
+            (r'^taillights\.', 'DARK_CHROME:lamps'),
+            (r'^rear bumper light/|^sideblinker/', 'REFLECTOR_RED'),
+            (r'/glass$', 'glass'),
+            (r'/mirror$', 'MIRROR_GLASS'),
+            (r'logo|^front bumper\.005/', 'BADGE'),
+            (r'^front bumper\.001/|^door handle/', 'DARK_CHROME'),
+            (r'/carbon_fiber$', 'CARBON'),
+            (r'/reflective_plastic$', 'GLOSS_BLACK'),
+            (r'^(side|bottom bumper|top bumper) grid/', 'SATIN_BLACK:grille'),
+            (r'/window_shading$', 'GLOSS_BLACK:border'),
+            (r'', 'SATIN_BLACK'),
+        ],
+        'cabin': {'dash': -.52, 'hip': .16, 'back': 1.0, 'sill': .94, 'floor': .2, 'half_width': .70, 'deck': (1.66, 1.03)},
+        'tyre': .356,
+        'budget': {'paint': 80000, 'GLOSS_BLACK': 12000, 'GLOSS_BLACK:border': 1500, 'SATIN_BLACK': 14000, 'SATIN_BLACK:grille': 26000,
+                   'RIM': 18000, 'DISC': 4000, 'CALIPER': 5000, 'BADGE': 6000, 'DARK_CHROME': 5000, 'DARK_CHROME:lamps': 5000, 'EXHAUST': 5000,
+                   'HEADLIGHT_HOUSING': 5000, 'TAIL_LIGHT': 3800, 'INTERIOR': 8000, 'CARBON': 5000, 'glass': 4000, 'lens': 3000},
+    },
     'red-bull-rb22': {
         'wheelbase': 3.4,
         'roles': [
@@ -626,6 +704,8 @@ def shelby_wheel(p, low, high):
 #   right, up, toward  the driver's directions in the source's scene (glTF: y up), or in the node's own axes
 #   diameter  of the real wheel, metres
 #   low       lower than it is wide, and turned about its middle: others are round at the top
+#   pivot     how far under its upper edge it turns, in the source's units, for one that is no circle
+#   depth     what lies further than this behind its front, in the source's units, is cut off
 #   roles     as for a car; a function gets places in the wheel's own frame. ':hub' marks a surface that stays
 #             as coarse as it is: rounded off, it would rise over the sign on it
 #   inside_out  parts of the source show the driver their inner side: turn those
@@ -665,6 +745,14 @@ WHEELS = {
             (r'', None),
         ],
         'budget': {'METAL': 6500, 'RED': 300, 'CARBON': 2400, 'LEATHER': 2200, 'SOFT': 1000},
+    },
+    # A yoke, 9 degrees from upright, whose width stands for the diameter. It turns on its column, which stands
+    # close under its upper edge and is cut off behind the hub: it is one piece with it.
+    'tesla-roadster-wheel': {
+        'around': ((.14, .54, .36), (.56, .75, .8)),
+        'right': (-1, 0, 0), 'up': (0, .9877, .1564), 'toward': (0, .1564, -.9877), 'diameter': .39,
+        'pivot': .045, 'depth': .125,
+        'roles': [(r'roadster\.014_', 'LEATHER'), (r'', None)],
     },
     # It stands in its car, 16.7 degrees from upright.
     'corvette-c8-wheel': {
@@ -1074,6 +1162,20 @@ def straighten(parts, degrees):
         obj.data.transform(Matrix.Translation((-centre, 0, 0)))
 
 
+def seat_wheels(parts):
+    """Puts the middle of the body and of each axle on the centre line, and every tyre on the ground."""
+    low, high = bounds(v.co for v in parts['paint'].data.vertices)
+    boxes = hubs([v.co for v in parts['TYRE'].data.vertices])
+    move = {}
+    for front in (True, False):
+        (left_low, left_high), (right_low, right_high) = boxes[True, front], boxes[False, front]
+        middle = (left_low.x + left_high.x + right_low.x + right_high.x) / 4
+        move[front] = Vector((-middle, 0, -min(left_low.z, right_low.z)))
+    for role, obj in parts.items():
+        for v in obj.data.vertices:
+            v.co += move[v.co.y < 0] if role in WHEEL_ROLES else Vector((-(low.x + high.x) / 2, 0, 0))
+
+
 def curve_edges(objects, step=.0005, rounds=3):
     """
     Rounds off a coarse body. The normals at both ends of an edge say how the surface between them
@@ -1238,6 +1340,20 @@ def cull_hidden(parts, see_through=SEE_THROUGH_ROLES):
         before = len(mesh.polygons)
         keep_faces(mesh, lambda face: any(v.index in touched for v in face.verts))
         print(f'  {obj.name}: hid {before - len(mesh.polygons)} of {before} faces')
+
+
+def line_paint(parts):
+    """What only the cabin sees of the painted panels becomes trim: the far door's inside would shine red through the windows."""
+    mesh = parts['paint'].data
+    outside = seen_from_outside(mesh.polygons, surface_tree(obj for role, obj in parts.items() if role not in WHEEL_ROLES))
+    # Faces along the edge of the outer skin stay paint, whichever way they face.
+    edge = {v for i in outside for v in mesh.polygons[i].vertices}
+    is_inner = lambda vertices: not any(v in edge for v in vertices)
+    lining = mesh.copy()
+    keep_faces(lining, lambda face: is_inner(v.index for v in face.verts))
+    keep_faces(mesh, lambda face: not is_inner(v.index for v in face.verts))
+    print(f'  lining: {len(lining.polygons)} painted faces')
+    merge(parts, 'INTERIOR', lining)
 
 
 def fit_wheels(parts, radius):
@@ -1674,12 +1790,16 @@ def load_wheel(source, wheel):
                 boxes = loose_parts(mesh)
                 keep_faces(mesh, lambda face: all(lowest[i] < boxes[face.index][0][i] and boxes[face.index][1][i] < highest[i] for i in range(3)))
             mesh.transform(into_frame)
+        if 'depth' in wheel and mesh.polygons:
+            front = max(v.co.z for v in mesh.vertices)
+            keep_faces(mesh, lambda face: front - face.calc_center_median().z < wheel['depth'])
         pieces = turned_out(mesh) if wheel.get('inside_out') else [mesh]
         found += [(role, piece) for piece in pieces if piece.polygons]
     points = [v.co for _, mesh in found for v in mesh.vertices]
     low, high = bounds(points)
     radius = (high.x - low.x) / 2
-    middle = Vector(((low.x + high.x) / 2, (low.y + high.y) / 2 if wheel.get('low') else high.y - radius, 0))
+    pivot = (high.y - low.y) / 2 if wheel.get('low') else wheel.get('pivot', radius)
+    middle = Vector(((low.x + high.x) / 2, high.y - pivot, 0))
     rim = [p.z for p in points if (p - middle).to_2d().length > .9 * radius]
     middle.z = (min(rim) + max(rim)) / 2
     place = Matrix.Scale(wheel['diameter'] / 2 / radius, 4) @ Matrix.Translation(-middle)
@@ -1923,12 +2043,16 @@ def main():
     parts = load(Path(source).resolve(), car)
     if 'turned' in car:
         straighten(parts, car['turned'])
+    if car.get('seated'):
+        seat_wheels(parts)
     if 'gap' in parts:
         close_gaps(parts)
         fill_gaps(parts['gap'].data)
     if car.get('lathe'):
         lathe_tyres(parts['TYRE'])
     cull_hidden(parts, set() if car.get('dark_glass') else SEE_THROUGH_ROLES | car.get('kept', set()))
+    if car.get('lined'):
+        line_paint(parts)
     if car.get('curved'):
         curve_edges([obj for role, obj in parts.items() if role not in {'TYRE', 'INTERIOR', 'SEAT', 'BADGE'}])
     for role, obj in parts.items():

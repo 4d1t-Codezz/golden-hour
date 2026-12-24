@@ -58,14 +58,18 @@ export function runSummary(run, units) {
   ].join(' · ');
 }
 
-/** A garage car's published figures: "759 hp · 0–60 mph in 2.5 s · 217 mph"; empty without any. */
+/**
+ * A garage car's published figures: "759 hp · 0–60 mph in 2.5 s · 217 mph"; empty without any. A maker that
+ * keeps the power to itself may have given the torque at the wheels.
+ */
 export function carFigures(spec) {
   if (!spec) return [];
-  const { hp, zeroToSixty, zeroTo100, topMph } = spec.published;
+  const { hp, wheelTorque, zeroToSixty, zeroTo100, topMph } = spec.published;
   // Some makers only state the metric sprint, to 100 km/h.
   const sprint = zeroToSixty ? { name: '0–60 mph', value: zeroToSixty } : { name: '0–62 mph', value: zeroTo100 };
   return [
-    { name: 'Power', value: hp.toLocaleString('en-US'), unit: 'hp' },
+    // Tesla gives no power, only the torque at the wheels.
+    hp ? { name: 'Power', value: hp.toLocaleString('en-US'), unit: 'hp' } : { name: 'Wheel torque', value: wheelTorque.toLocaleString('en-US'), unit: 'Nm' },
     { name: sprint.name, value: sprint.value.toFixed(1), unit: 's' },
     { name: 'Top speed', value: String(topMph), unit: 'mph' },
   ];

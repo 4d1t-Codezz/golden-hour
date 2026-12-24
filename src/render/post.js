@@ -481,6 +481,7 @@ export function createPost(renderer, fullscreen) {
     uBoostKick: { value: 0 },
     uBoostFlow: { value: 0 },
     uBoostStill: { value: 0 },
+    uBoostElectric: { value: 0 },
     uVanish: { value: new THREE.Vector2(0.5, 0.5) },
     uFromSeat: { value: 0 },
     uNight: sharedUniforms.uNight,
@@ -560,11 +561,12 @@ export function createPost(renderer, fullscreen) {
     developUniforms.uTime.value = params.time;
     developUniforms.uMotionBlur.value = params.motionBlur;
     developUniforms.uGrain.value = params.grain;
-    const { level = 0, kick = 0, flow = 0, still = false } = params.boost ?? {};
+    const { level = 0, kick = 0, flow = 0, still = false, electric = false } = params.boost ?? {};
     developUniforms.uBoost.value = level;
     developUniforms.uBoostKick.value = kick;
     developUniforms.uBoostFlow.value = flow;
     developUniforms.uBoostStill.value = still ? 1 : 0;
+    developUniforms.uBoostElectric.value = electric ? 1 : 0;
     if (level > 0) vanishingPoint(params.camera, developUniforms.uVanish.value);
     developUniforms.uFromSeat.value = params.fromSeat ? 1 : 0;
     developUniforms.uRain.value = params.rain ?? 0;
