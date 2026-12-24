@@ -4,3 +4,4 @@ dist/
 .claude/
 audio-check/
 release/
+__pycache__/
