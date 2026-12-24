@@ -231,7 +231,7 @@ void main() {
   float pixel = length(fwidth(vCabinPos));
 
   // Grain, metres across and deep. Computed for every material, as derivatives need.
-  bool isLeather = part == ${PART.LEATHER} || part == ${PART.SECOND};
+  bool isLeather = part == ${PART.LEATHER} || part == ${PART.SECOND} || part == ${PART.GLOVE};
   float size = isLeather ? 0.0024 : 0.0013;
   float depth = isLeather ? 0.00016 : part == ${PART.SOFT} ? 0.00007 : 0.0;
   float grainSeen = 1.0 - smoothstep(0.2, 0.55, pixel / size);
@@ -250,6 +250,18 @@ void main() {
     albedo = (part == ${PART.SECOND} ? uSecond : uLeather) * mix(0.6, 1.0, crease);
     roughness = 0.72;
     sheen = 0.4;
+    if (part == ${PART.GLOVE}) {
+      // Worn smooth: its shine shows the shape of the fingers, which so dark a colour hides.
+      albedo = vec3(0.017, 0.016, 0.016) * mix(0.6, 1.0, crease);
+      roughness = 0.46;
+      sheen = 0.9;
+    }
+  } else if (part == ${PART.SLEEVE}) {
+    // Ribs 3 mm wide run along the arm.
+    float ribs = 0.5 + 0.5 * cos(vUv.x * 6.2831853 / 0.003);
+    albedo = vec3(0.052, 0.056, 0.066) * mix(0.8, 0.6 + 0.4 * ribs, 1.0 - smoothstep(0.25, 0.6, pixel / 0.003));
+    roughness = 0.95;
+    sheen = 0.1;
   } else if (part == ${PART.SUEDE}) {
     // The nap lies this way and that in soft patches, and catches light at its tips.
     vec2 patchAt = vUv * 60.0;
