@@ -152,3 +152,15 @@ test('a tunnel roof keeps the rain off the car', async () => {
   assert.ok(open > 0);
   assert.ok(rainIn(1) < open / 4);
 });
+
+test('a hard hit breaks glass, a light one only thumps', async () => {
+  const ringing = async (impact) => {
+    const { audio } = await drive();
+    const { nodes } = FakeAudioContext.latest;
+    const before = nodes.length;
+    audio.update({ ...DRIVING, impact }, FRAME);
+    return nodes.slice(before).filter((node) => node.kind === 'Oscillator' && node.frequency.value > 2000).length;
+  };
+  assert.equal(await ringing(0.2), 0);
+  assert.ok((await ringing(0.8)) > 3);
+});
