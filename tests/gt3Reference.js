@@ -1,6 +1,7 @@
 // Scripted drives and engine renders whose results are recorded in fixtures/gt3-reference.json.
 // The drives were recorded with version 1.12.0, when the 911 GT3 RS was the only car, so replaying
-// them proves that giving every car its own specification left the GT3 RS as it was. The engine was
+// them proves that giving every car its own specification left the GT3 RS as it was. The two with the
+// brake pedal were recorded again when the brakes were made stronger on purpose (1.18.0). The engine was
 // recorded again when its sound was reworked for clear harmonics and even levels; it proves that
 // work on the other engines leaves this one alone.
 // Each function takes the module under test, so the same script can record or replay.

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { DIM, FACE, WHITE, background, readoutAt, write } from '../cockpitDisplays.js';
 import {
-  COCKPIT_PART as PART, DISPLAY, RIM, clusterPlace, dashboard, displayFace, facing, hood, hub, key, moved, onBand, paddle, range, rim, roundKey, roundVent, shiftLight,
+  COCKPIT_PART as PART, DISPLAY, RIM, clusterPlace, dashboard, displayFace, hood, hub, key, moved, onBand, paddle, range, rim, roundKey, roundVent, shiftLight,
   spoke, wheelPlace,
 } from '../cockpitParts.js';
 import { disc, plate, rectangle } from '../cockpitShapes.js';

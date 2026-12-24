@@ -65,6 +65,17 @@ export const LIVERY_PRESETS = Object.freeze([
     caliperColor: '#1b1b1d',
     windowTint: 0.8,
   }),
+  preset('champagne', 'Champagne & Burgundy', {
+    paint: '#c9bbaf',
+    finish: 'satin',
+    flake: 0.45,
+    accent: '#4a0f1a',
+    stripes: 'side',
+    stripeColor: '#8f1420',
+    wheelColor: '#4d101b',
+    caliperColor: '#1b1b1d',
+    windowTint: 0.7,
+  }),
   preset('heritage', 'Heritage Stripes', {
     paint: '#ecebe5',
     finish: 'gloss',

@@ -46,14 +46,15 @@ export function sparkCount(slideSpeed, closingSpeed, dt) {
 
 /**
  * Emits sparks for one collision contact. `impact` is a collision.step() record (pointX/Z,
- * normalX/Z, slideSpeed, speed); the car supplies its ground height and velocity. `random`
+ * normalX/Z, slideSpeed, speed and, where it is not the bumper that touches, height above the ground);
+ * the car supplies its ground height and velocity. `random`
  * returns [0, 1).
  */
 export function emitSparks(pool, impact, car, dt, random = Math.random) {
   const wanted = sparkCount(impact.slideSpeed ?? 0, impact.speed ?? 0, dt) + pool.carry;
   const count = Math.floor(wanted);
   pool.carry = wanted - count;
-  const y = (car.y ?? 0) + SPARKS.contactHeight;
+  const y = (car.y ?? 0) + (impact.height ?? SPARKS.contactHeight);
   for (let n = 0; n < count; n++) {
     const i = pool.next;
     pool.next = (pool.next + 1) % pool.capacity;

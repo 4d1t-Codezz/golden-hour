@@ -311,3 +311,18 @@ test('gravity slows the car uphill and a steep bank pulls it down the slope', ()
   for (let t = 0; t < 3; t += 1 / 60) stepVehicle(parked, idle, 1 / 60, 1, { slope: 0.1, bank: 0.05 });
   assert.equal(parked.speed, 0, 'a stationary car holds on a hill');
 });
+
+test('a dead engine stops turning and pushes no more; a misfiring one still limps along', () => {
+  const run = (modifiers) => {
+    const car = createVehicle(0, 0, 0);
+    car.modifiers = modifiers;
+    for (let i = 0; i < 300; i++) stepVehicle(car, { throttle: 1, brake: 0, steer: 0 }, 1 / 60);
+    return car;
+  };
+  const dead = run({ powerScale: 0, engineDead: true });
+  assert.ok(dead.rpm < 1);
+  assert.ok(Math.abs(dead.speed) < 0.1);
+  const sound = run({});
+  const misfiring = run({ misfire: true });
+  assert.ok(misfiring.speed > 5 && misfiring.speed < 0.92 * sound.speed);
+});

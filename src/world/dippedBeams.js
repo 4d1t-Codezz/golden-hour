@@ -52,7 +52,7 @@ varying vec3 vRoad;
 varying vec3 vLamp;
 void main() {
   float reach = vBeam.y / ${HALF_REACH.toFixed(1)};
-  float beam = headlightBeam(vec3(vBeam.x, 0.0, vBeam.y)) * (1.0 - smoothstep(28.0, ${ROWS.at(-1).toFixed(1)}, vBeam.y)) / (1.0 + reach * reach * reach);
+  float beam = dippedBeam(vec3(vBeam.x, 0.0, vBeam.y)) * (1.0 - smoothstep(28.0, ${ROWS.at(-1).toFixed(1)}, vBeam.y)) / (1.0 + reach * reach * reach);
   if (beam < 0.004) discard;
   // A wet road mirrors nearly all of it onward.
   vec3 light = vLamp * dot(DIPPED_BEAM, vec3(0.2126, 0.7152, 0.0722)) * beam * (1.0 - 0.85 * uWetness);

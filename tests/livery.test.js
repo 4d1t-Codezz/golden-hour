@@ -81,7 +81,7 @@ test('a missing accent follows the paint colour', () => {
 });
 
 test('presets are distinct, named and already valid', () => {
-  assert.ok(LIVERY_PRESETS.length >= 5 && LIVERY_PRESETS.length <= 8);
+  assert.ok(LIVERY_PRESETS.length >= 5 && LIVERY_PRESETS.length <= 10);
   const ids = new Set(LIVERY_PRESETS.map((p) => p.id));
   assert.equal(ids.size, LIVERY_PRESETS.length);
   for (const { id, name, livery } of LIVERY_PRESETS) {

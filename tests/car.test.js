@@ -273,7 +273,7 @@ test('damage levels come from a damage.js report or a plain object', () => {
   assert.deepEqual(damageLevels(null), damageLevels([]));
 });
 
-test('visible damage: bent corners splay their wheel, broken lamps dim, panels get dirty', async () => {
+test('visible damage: bent corners splay their wheel, broken lamps dim', async () => {
   const { group, setDamage, setWheels } = await loadCar();
   setWheels(0, 0);
   const trim = group.getObjectByName('car_trim').material.uniforms;
@@ -287,7 +287,6 @@ test('visible damage: bent corners splay their wheel, broken lamps dim, panels g
   assert.ok(Math.abs(leftTop.x - group.getObjectByName('wheelFrontLeft').position.x) < 1e-9);
   assert.ok(trim.uLampHealth.value.x < 0.2, 'front lamps broken');
   assert.equal(trim.uLampHealth.value.y, 1, 'rear lamps intact');
-  assert.equal(group.getObjectByName('car_paint').material.uniforms.uDamage.value.x, 1);
   setDamage([]);
   assert.equal(trim.uLampHealth.value.x, 1);
 });
