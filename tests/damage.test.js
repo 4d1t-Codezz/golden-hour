@@ -122,9 +122,9 @@ test('modifiers stay within sane bounds even for a wrecked car', () => {
   for (let i = 0; i < 10; i++) for (const hit of hits) damage.applyImpact(hit);
   for (let i = 0; i < 600; i++) damage.update(1);
   const mods = damage.modifiers();
-  assert.ok(mods.powerScale >= 0.3 && mods.powerScale <= 1);
-  assert.ok(mods.maxSpeedScale >= 0.6 && mods.maxSpeedScale <= 1);
-  assert.ok(mods.brakeScale >= 0.6 && mods.brakeScale <= 1);
+  assert.ok(mods.powerScale >= 0 && mods.powerScale <= 1);
+  assert.ok(mods.maxSpeedScale >= 0.2 && mods.maxSpeedScale <= 1);
+  assert.ok(mods.brakeScale >= 0.4 && mods.brakeScale <= 1);
   assert.ok(Math.abs(mods.steerPull) <= 0.25);
   for (const grip of mods.gripScale) assert.ok(grip >= 0.3 && grip <= 1);
   assert.ok(damage.totalSeverity > 0.5 && damage.totalSeverity <= 1);
@@ -189,4 +189,30 @@ test('a barely touched part never reports a "-0%" effect', () => {
   const report = damage.report();
   assert.ok(report.length > 0);
   for (const entry of report) assert.doesNotMatch(entry.detail, /-0%/, entry.title);
+});
+
+test('a medium crash leaves the car drivable, a hard one wrecks it once, until it is repaired', () => {
+  const damage = createDamage();
+  damage.applyImpact(frontal(50));
+  assert.equal(damage.wrecked, false);
+  assert.ok(damage.modifiers().powerScale > 0.6);
+  damage.takeEvents();
+  damage.applyImpact(frontal(95));
+  damage.applyImpact(frontal(20));
+  assert.equal(damage.wrecked, true);
+  assert.equal(damage.takeEvents().filter(({ type }) => type === 'wrecked').length, 1);
+  const limping = damage.modifiers();
+  assert.ok(limping.powerScale > 0 && limping.powerScale < 0.3);
+  assert.ok(limping.maxSpeedScale < 0.45 && limping.brakeScale < 0.75 && limping.misfire);
+  damage.repair();
+  assert.equal(damage.wrecked, false);
+  assert.equal(damage.modifiers().maxSpeedScale, 1);
+});
+
+test('a crash at motorway speed into a wall kills the engine', () => {
+  const damage = createDamage();
+  damage.applyImpact(frontal(140));
+  assert.equal(damage.engineDead, true);
+  assert.equal(damage.modifiers().powerScale, 0);
+  assert.equal(damage.report().find(({ zone }) => zone === 'engine').title, 'Engine dead');
 });

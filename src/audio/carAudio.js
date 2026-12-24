@@ -31,6 +31,8 @@ const SLOW = 0.25;
 const FADE_OUT_TAU = 0.012;
 const FADE_OUT_SECONDS = 0.08;
 const IMPACT_COOLDOWN = 0.15;
+// Impacts from this strength on break glass.
+const GLASS_BREAK_STRENGTH = 0.35;
 // Contact with a barrier comes and goes frame to frame while the body grinds along it; the
 // scrape holds this long after the last contact so it reads as one continuous grind.
 const SCRAPE_HOLD = 0.12;
@@ -462,6 +464,34 @@ export function createCarAudio(road) {
     crunch.connect(crunchFilter).connect(crunchGain).connect(nodes.effectsBus);
     crunch.start(now, Math.random() * 2);
     crunch.stop(now + 0.9);
+    if (strength > GLASS_BREAK_STRENGTH) triggerGlass(strength);
+  }
+
+  /** Lamps and panes go: a hiss of splinters, then bits of glass ringing out on the road. */
+  function triggerGlass(strength) {
+    const now = context.currentTime;
+    const burst = context.createBufferSource();
+    burst.buffer = nodes.noise;
+    const highs = context.createBiquadFilter();
+    highs.type = 'highpass';
+    highs.frequency.value = 4200;
+    const burstGain = context.createGain();
+    burstGain.gain.setValueAtTime(0.22 * strength, now + 0.03);
+    burstGain.gain.setTargetAtTime(0, now + 0.05, 0.07);
+    burst.connect(highs).connect(burstGain).connect(nodes.effectsBus);
+    burst.start(now + 0.03, Math.random());
+    burst.stop(now + 0.5);
+    for (let i = 0; i < 9; i++) {
+      const at = now + 0.06 + 0.75 * Math.random() ** 1.6;
+      const bit = context.createOscillator();
+      bit.frequency.value = 2600 + 5200 * Math.random();
+      const bitGain = context.createGain();
+      bitGain.gain.setValueAtTime(0.035 * strength * (0.4 + 0.6 * Math.random()), at);
+      bitGain.gain.exponentialRampToValueAtTime(0.0001, at + 0.05 + 0.09 * Math.random());
+      bit.connect(bitGain).connect(nodes.effectsBus);
+      bit.start(at);
+      bit.stop(at + 0.16);
+    }
   }
 
   /** One axle crossing a pour joint, `delay` seconds from now. */

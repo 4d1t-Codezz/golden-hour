@@ -145,3 +145,61 @@ test('traffic never drives into the back of a longer vehicle', () => {
     }
   }
 });
+
+/** The player's car hits `other` from behind or from its right, `speed` m/s faster. */
+function strike(other, speed, from) {
+  const forward = [Math.sin(other.heading), Math.cos(other.heading)];
+  const right = [-forward[1], forward[0]];
+  const [nx, nz] = from === 'behind' ? forward.map((v) => -v) : right;
+  const reach = from === 'behind' ? other.halfZ : other.halfX;
+  return { speed, normalX: nx, normalZ: nz, pointX: other.x + nx * reach, pointZ: other.z + nz * reach, kind: 'traffic' };
+}
+function followed() {
+  const fleet = createTraffic(track, 20, true);
+  const other = fleet.cars.find((c) => c.lane === 2 && c.model !== 'truck');
+  const player = { ...track.lanePose(other.s - 40, 7.4), speed: other.speed };
+  const drive = (seconds, room = null) => {
+    for (let t = 0; t < seconds; t += 1 / 60) fleet.update(1 / 60, Object.assign(player, track.lanePose(other.s - 40, 7.4)), room);
+  };
+  drive(0.1);
+  return { fleet, other, drive };
+}
+test('a car hit from behind is shoved forward', () => {
+  const { fleet, other } = followed();
+  const before = other.speed;
+  fleet.knock(other, strike(other, 6, 'behind'));
+  assert.ok(other.speed > before + 2 && other.speed < before + 6);
+});
+test('a nudge from the side pushes a car across the road and it steers back into its lane', () => {
+  const { fleet, other, drive } = followed();
+  const lane = other.lateral;
+  const aside = () => track.project(other.x, other.z).lateral - lane;
+  fleet.knock(other, strike(other, 6, 'right'));
+  drive(0.4);
+  assert.ok(aside() < -0.3, `pushed ${aside()} m`);
+  drive(12);
+  assert.ok(Math.abs(aside()) < 0.1);
+  assert.ok(other.speed > 5);
+});
+test('a hard hit disables a car: it slews round, stops inside the barriers and is whole again out of sight', () => {
+  const { fleet, other, drive } = followed();
+  const hit = strike(other, 15, 'right');
+  hit.pointX -= Math.sin(other.heading) * 1.8;
+  hit.pointZ -= Math.cos(other.heading) * 1.8;
+  fleet.knock(other, hit);
+  drive(8);
+  assert.equal(other.speed, 0);
+  assert.ok(Math.abs(Math.sin(other.heading - track.lanePose(other.s, 0).heading)) > 0.1);
+  assert.ok(Math.abs(track.project(other.x, other.z).lateral) + other.halfX <= track.boundsAt(other.s).left + 0.05);
+  fleet.update(1 / 60, { ...track.lanePose(other.s + 500, 0), speed: 0 });
+  assert.equal(other.knocked, null);
+});
+test('in a room a struck car returns to the place all friends see it in', () => {
+  const { fleet, other } = followed();
+  const player = () => ({ ...track.lanePose(other.s - 40, 7.4), speed: 20 });
+  fleet.update(1 / 60, player(), 5);
+  fleet.knock(other, strike(other, 15, 'right'));
+  for (let i = 0; i < 900; i++) fleet.update(1 / 60, player(), 5 + i / 60);
+  assert.equal(other.knocked, null);
+  assert.ok(Math.abs(track.project(other.x, other.z).lateral - other.lateral) < 0.05);
+});

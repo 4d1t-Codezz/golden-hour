@@ -239,6 +239,8 @@ export function createVehicle(x, z, heading, spec = DEFAULT_SPEC) {
     boostCharge: 1,
     boostActive: false,
     spinRpm: 0,
+    misfireClock: 0,
+    misfireCut: false,
     accelX: 0,
     accelY: 0,
     bodyVelocity: { pitch: 0, roll: 0, heave: 0 },
@@ -279,6 +281,8 @@ function readModifiers(car) {
     steerPull: clamp(finiteOr(m.steerPull, 0), -0.5, 0.5),
     maxSpeedScale: clamp(finiteOr(m.maxSpeedScale, 1), 0, 2),
     brakeScale: clamp(finiteOr(m.brakeScale, 1), 0, 2),
+    misfire: Boolean(m.misfire),
+    engineDead: Boolean(m.engineDead),
   };
 }
 
@@ -404,7 +408,7 @@ function selectDirection(car, input, dt) {
   return car.gear === -1 ? driven(brakeInput, throttleInput) : driven(throttleInput, brakeInput);
 }
 
-function updateEngine(car, pedals, h) {
+function updateEngine(car, pedals, mods, h) {
   const { gear, spec } = car;
   const { idleRpm, redline, launchRpm } = spec;
   const clutchOpen = gear === 0 || pedals.handbrake;
@@ -425,8 +429,9 @@ function updateEngine(car, pedals, h) {
     target = Math.max(target, Math.min(engineRpmForGear(car.speed, car.shiftTarget, spec), redline - 100));
     response = BLIP_RESPONSE;
   }
+  if (mods.engineDead) target = 0;
   car.rpm += (target - car.rpm) * (1 - Math.exp(-response * h));
-  car.rpm = clamp(car.rpm, idleRpm * 0.8, spec.maxRpm);
+  car.rpm = clamp(car.rpm, mods.engineDead ? 0 : idleRpm * 0.8, spec.maxRpm);
   if (car.rpm >= redline) car.limiterCut = true;
   else if (car.rpm < redline - LIMITER_HYSTERESIS) car.limiterCut = false;
   if (spec.turbo) updateTurbo(car, pedals.throttle, spec, h);
@@ -447,7 +452,7 @@ function engineForce(car, pedals, mods) {
     return 0;
   }
   // Progressive pedal map: the first part of the travel opens the throttle quickest, as in a road car.
-  const throttle = car.limiterCut ? 0 : 1 - (1 - pedals.throttle) * (1 - pedals.throttle);
+  const throttle = car.limiterCut || car.misfireCut ? 0 : 1 - (1 - pedals.throttle) * (1 - pedals.throttle);
   const engaged = engineRpmForGear(car.speed, gear, spec) >= spec.idleRpm;
   const brakeTorque = engaged ? engineBrakeTorque(car.rpm, spec) : 0;
   const turboPush = spec.turbo ? spec.turbo.offBoost + (1 - spec.turbo.offBoost) * car.turboSpool : 1;
@@ -545,7 +550,7 @@ function substep(car, pedals, mods, grip, env, h) {
   const memoryFall = pedals.brake > 0.1 ? 0 : THROTTLE_MEMORY_FALL;
   car.throttleMemory += clamp(pedals.throttle - car.throttleMemory, -memoryFall * h, THROTTLE_MEMORY_RISE * h);
   updateGearbox(car, pedals, h);
-  updateEngine(car, pedals, h);
+  updateEngine(car, pedals, mods, h);
   let drive = engineForce(car, pedals, mods);
   let motorDrive = frontMotorForce(car, pedals, mods);
   if (car.boostActive && !car.limiterCut && car.gear > 0) {
@@ -797,6 +802,10 @@ export function stepVehicle(car, input, dt, surfaceGrip = 1, env = null) {
   car.brake = pedals.brake;
   car.handbrake = pedals.handbrake;
   updateGround(car, env ? env.height : undefined, total);
+
+  // A damaged ignition drops out for a moment, again and again, without a regular beat.
+  car.misfireClock = mods.misfire ? car.misfireClock + total : 0;
+  car.misfireCut = Math.sin(car.misfireClock * 11) + Math.sin(car.misfireClock * 17.3) > 0.9;
 
   for (let i = 0; i < steps; i++) substep(car, pedals, mods, grip, env, h);
 
