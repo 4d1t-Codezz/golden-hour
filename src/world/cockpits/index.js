@@ -31,8 +31,8 @@ import porsche911Gt3 from './porsche911Gt3.js';
  *             hidden: metres at its left that lie behind the wheel and stay free
  *             apart: for screens too small for both, the metres at the top of the picture that belong to the
  *             navigation alone. The interior shows them on a face of their own; draw() gets the rest.
- *   wheel     file in assets/cockpit with the real wheel, sign included (cockpitWheel.js). interior() then makes
- *             none, and badge is only for a wheel that comes without a sign.
+ *   wheel     file in assets/cockpit with the real wheel, sign included (cockpitWheel.js). interior() then only
+ *             adds what that lacks, such as paddles, and badge is for a wheel that comes without a sign.
  *   badge     the maker's sign on the wheel, if not as badge() in cockpitParts.js has it: { width, height, at }
  *   dialRpm   where the rev counter ends, if not at dialRpmFor(redline)
  */

@@ -12,7 +12,8 @@ import { Vector3 } from 'three';
 //   wheel    middle of the steering wheel [y, z], its radius, how far its top leans away (radians)
 //   trim     what the band along the doors is made of (a key of COCKPIT_PART)
 //   colors   leather, second (leather in the second colour), stitching, and the accent of the instruments
-//            and small parts; light: the colour of the light under the trim at night, if the car has any
+//            and small parts; light: the colour of the light under the trim at night, if the car has any;
+//            sign: the metal of a sign that is part of a modelled wheel, if not silver
 
 /** Where the windscreen meets the dashboard at x: [y, z]. */
 export function screenBaseAt({ base, baseSide }, x) {

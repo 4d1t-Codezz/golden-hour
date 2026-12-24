@@ -480,15 +480,37 @@ def pagani_wheel_carbon(p, low, high):
     return None if high.z < -.02 and high.x - low.x > .1 else 'CARBON'
 
 
+def corvette_wheel(p, low, high):
+    """Rim and hub are one surface; the cover under the sign and the pads on the spokes lie on it."""
+    if high.x - low.x > .2:
+        return 'LEATHER'
+    if abs(low.x + high.x) < .02:
+        return 'LEATHER:hub'
+    return 'GLOSS' if high.x - low.x > .06 else 'SOFT'
+
+
+def lamborghini_wheel_leather(p, low, high):
+    return 'SUEDE' if high.x - low.x > .3 else 'LEATHER'
+
+
+def mclaren_wheel_leather(p, low, high):
+    return 'SUEDE' if high.x - low.x > .3 else 'LEATHER:hub'
+
+
+def mclaren_wheel_metal(p, low, high):
+    """The round cover in the middle is black on the real one, or the sign on it could not be read."""
+    return 'METAL:hub' if high.x - low.x > .1 else 'GLOSS:hub'
+
+
 # How to read a steering wheel:
-#   node      its name in the source, or
+#   node      its name, in a source with more than the wheel, or
 #   around    for a wheel that is part of a larger mesh: the lowest and highest corner of the space that holds
 #             it, in the source's scene. What reaches out of it belongs to the car.
-#   right, up, toward  the driver's directions in the source's own axes (glTF: y up in the file as a whole,
-#             but a node may lie any way)
+#   right, up, toward  the driver's directions in the source's scene (glTF: y up), or in the node's own axes
 #   diameter  of the real wheel, metres
 #   roles     as for a car; a function gets places in the wheel's own frame. ':hub' marks a surface that stays
 #             as coarse as it is: rounded off, it would rise over the sign on it
+#   inside_out  parts of the source show the driver their inner side: turn those
 #   budget    as for a car, for a source that is fine enough not to need rounding off
 WHEELS = {
     'bmw-m4-wheel': {
@@ -523,6 +545,47 @@ WHEELS = {
             (r'', None),
         ],
         'budget': {'METAL': 6500, 'RED': 300, 'CARBON': 2400, 'LEATHER': 2200, 'SOFT': 1000},
+    },
+    # It stands in its car, 16.7 degrees from upright.
+    'corvette-c8-wheel': {
+        'right': (1, 0, 0), 'up': (0, .9579, -.2872), 'toward': (0, .2872, .9579), 'diameter': .36,
+        'roles': [
+            (r'steering wheel decals.*badge', 'BADGE'),
+            (r'steering wheel_interior aluminium', 'METAL'),
+            (r'steering wheel_interior', corvette_wheel),
+            (r'steering wheel_black', 'GLOSS'),
+            (r'', None),
+        ],
+    },
+    'porsche-911-wheel': {
+        'right': (-1, 0, 0), 'up': (0, 1, 0), 'toward': (0, 0, -1), 'diameter': .36, 'inside_out': True,
+        'roles': [
+            (r'/material\.010', 'BADGE'),
+            (r'/material\.00[49]', 'CARBON'),
+            (r'/material\.007', 'METAL'),
+            (r'/material\.006|/molette', 'SOFT'),
+            (r'/(sans_)?trou|/material\.008', 'LEATHER'),
+        ],
+        'budget': {'CARBON': 2600, 'METAL': 3600, 'SOFT': 3600, 'LEATHER': 4400},
+    },
+    'lamborghini-wheel': {
+        'right': (0, 0, -1), 'up': (0, 1, 0), 'toward': (1, 0, 0), 'diameter': .36,
+        'roles': [
+            (r'/leather', lamborghini_wheel_leather),
+            (r'/material\.00[13]', 'GLOSS'),
+            (r'/material\.002', 'RED'),
+            (r'/metalgoldenlogo', 'SIGN'),
+        ],
+        'budget': {'SUEDE': 5200, 'LEATHER': 2000, 'GLOSS': 1800, 'RED': 300, 'SIGN': 3400},
+    },
+    # It leans 13.1 degrees. Every surface is there twice, the second time inside out.
+    'mclaren-wheel': {
+        'right': (-1, 0, 0), 'up': (0, .974, .2263), 'toward': (0, .2263, -.974), 'diameter': .36,
+        'roles': [
+            (r'charcoal', mclaren_wheel_leather),
+            (r'silver', mclaren_wheel_metal),
+            (r'', None),
+        ],
     },
 }
 
@@ -655,6 +718,22 @@ def split(mesh, role_at):
         piece = mesh.copy()
         keep_faces(piece, lambda face: roles[face.index] == role)
         yield role, piece
+
+
+def turned_out(mesh):
+    """The mesh in up to two pieces, all of whose loose parts show their outside."""
+    boxes = loose_parts(mesh)
+    volumes = {}
+    for polygon, (low, high) in zip(mesh.polygons, boxes):
+        part = (*low, *high)
+        volumes[part] = volumes.get(part, 0) + (polygon.center - (low + high) / 2).dot(polygon.normal) * polygon.area
+    for inside_out in (False, True):
+        piece = mesh.copy()
+        keep_faces(piece, lambda face: (volumes[(*boxes[face.index][0], *boxes[face.index][1])] < 0) == inside_out)
+        if inside_out:
+            piece.flip_normals()
+        if piece.polygons:
+            yield piece
 
 
 def loose_parts(mesh):
@@ -1298,20 +1377,21 @@ def load_wheel(source, wheel):
     for obj in [obj for obj in bpy.context.scene.objects if obj.type == 'MESH']:
         if 'node' in wheel and not (obj.parent and obj.parent.name == wheel['node']):
             continue
-        role = role_of(obj.name.lower(), wheel['roles'])
+        role = role_of(f'{obj.name}/{obj.active_material.name}'.lower(), wheel['roles'])
         if role is None:
             continue
-        if 'around' in wheel:
-            mesh = bake(obj, obj.matrix_world)
-            (left, floor, back), (right, roof, front) = wheel['around']
-            lowest, highest = (left, -front, floor), (right, -back, roof)
-            boxes = loose_parts(mesh)
-            keep_faces(mesh, lambda face: all(lowest[i] < boxes[face.index][0][i] and boxes[face.index][1][i] < highest[i] for i in range(3)))
-            mesh.transform(into_frame)
-        else:
+        if 'node' in wheel:
             mesh = bake(obj, into_frame @ Matrix.Diagonal(obj.matrix_world.to_scale()).to_4x4())
-        if mesh.polygons:
-            found.append((role, mesh))
+        else:
+            mesh = bake(obj, obj.matrix_world)
+            if 'around' in wheel:
+                (left, floor, back), (right, roof, front) = wheel['around']
+                lowest, highest = (left, -front, floor), (right, -back, roof)
+                boxes = loose_parts(mesh)
+                keep_faces(mesh, lambda face: all(lowest[i] < boxes[face.index][0][i] and boxes[face.index][1][i] < highest[i] for i in range(3)))
+            mesh.transform(into_frame)
+        pieces = turned_out(mesh) if wheel.get('inside_out') else [mesh]
+        found += [(role, piece) for piece in pieces if piece.polygons]
     points = [v.co for _, mesh in found for v in mesh.vertices]
     low, high = bounds(points)
     radius = (high.x - low.x) / 2

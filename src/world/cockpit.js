@@ -147,7 +147,7 @@ vec3 cabinLight(VehicleSurface s, vec3 n) {
 const CABIN_FRAGMENT_SHADER = /* glsl */ `
 ${CABIN_GLSL}
 ${WEAVE_GLSL}
-uniform vec3 uLeather, uSecond, uStitching, uAccent;
+uniform vec3 uLeather, uSecond, uStitching, uAccent, uSign;
 uniform float uBrightness;
 // How far up the shift lights are lit.
 uniform float uLeds;
@@ -248,7 +248,7 @@ void main() {
     sheen = 1.0;
   } else if (part == ${PART.SIGN}) {
     // Hardly metallic: a mirror of the dark cabin would vanish at night.
-    albedo = vec3(0.6);
+    albedo = uSign;
     metallic = SIGN_METALLIC;
     roughness = 0.3;
     sheen = 1.0;
@@ -508,6 +508,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     ...shared,
     uLeather: { value: new THREE.Color() },
     uSecond: { value: new THREE.Color() },
+    uSign: { value: new THREE.Color() },
     uStitching: { value: new THREE.Color() },
     uLeds: { value: 0 },
   };
@@ -621,9 +622,10 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
       fromRest.copy(atRest).invert();
       turnWheel(0);
 
-      const { leather, second = leather, stitching, accent, light = '#000000' } = fit.colors;
+      const { leather, second = leather, stitching, accent, light = '#000000', sign = '#e2e4e6' } = fit.colors;
       cabinUniforms.uLeather.value.set(leather);
       cabinUniforms.uSecond.value.set(second);
+      cabinUniforms.uSign.value.set(sign);
       cabinUniforms.uStitching.value.set(stitching);
       shared.uAccent.value.set(accent);
       parts.screenLights.forEach(({ at, toward }, i) => {

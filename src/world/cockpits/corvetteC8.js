@@ -1,7 +1,7 @@
 import { DIM, RED, WHITE, background, dialOn, drawScale, drawTyres, readoutAt, write } from '../cockpitDisplays.js';
 import {
-  COCKPIT_PART as PART, DISPLAY, MARK, RIM, at, clusterPlace, dashboard, displayFace, facing, hood, hub, key, lit, moved, onBand, paddle, range, rim,
-  roundArch, roundedSection, slatVent, spoke, trimLine, turned, vector,
+  COCKPIT_PART as PART, DISPLAY, at, clusterPlace, dashboard, displayFace, facing, hood, key, lit, moved, onBand, range, roundArch, roundedSection,
+  slatVent, trimLine, turned, vector,
 } from '../cockpitParts.js';
 import { plate, rectangle, sweep } from '../cockpitShapes.js';
 
@@ -13,7 +13,7 @@ const CLUSTER = Object.freeze({ width: 0.284, height: 0.112 });
 const SCREEN = Object.freeze({ width: 0.182, height: 0.104 });
 /** Metres at the left of the screen that lie behind the wheel. */
 const HIDDEN = 0.026;
-const DIAL = Object.freeze({ at: [0.5, 0.5], share: 0.48, sweep: [(Math.PI * 5) / 4, -Math.PI / 4] });
+const DIAL = Object.freeze({ at: [0.5, 0.57], share: 0.42, sweep: [(Math.PI * 5) / 4, -Math.PI / 4] });
 const ACCENT = '#e8262a';
 
 const screenPlace = ({ fit: { dash }, shape }) => facing([0.065, dash.y - 0.044, shape.edge(0) - 0.036], 0.16, -0.3);
@@ -36,27 +36,6 @@ function ridge({ fit: { dash }, shape }) {
   ];
 }
 
-function steeringWheel({ wheel }) {
-  const { place, parts } = rim({ radius: wheel.radius, outline: RIM.square, cover: PART.LEATHER, marked: false });
-  return [
-    ...parts,
-    // The spokes leave the hub level and run down to the lower corners.
-    ...spoke(place(-0.13), 0.03, 0.022, PART.GLOSS), ...spoke(place(Math.PI + 0.13), 0.03, 0.022, PART.GLOSS),
-    ...hub(),
-    ...[-1, 1].flatMap((side) => {
-      const pad = turned(at(side * 0.095, -0.0035, 0.0045), -side * 0.14);
-      return [
-        plate(rectangle(0.052, 0.04, 0.01), { depth: 0.012, bevel: 0.0025, reach: 0.02 }, PART.GLOSS, pad),
-        ...[-0.0125, 0.0125].flatMap((x, i) => [
-          lit(i + (side < 0 ? 0 : 2), key(0.021, 0.0135, PART.SOFT, moved(pad, x, 0.0085, 0.003))),
-          lit(MARK.ARROW - i, key(0.021, 0.0135, PART.SOFT, moved(pad, x, -0.0085, 0.003))),
-        ]),
-        paddle(side, PART.METAL, 0.68),
-      ];
-    }),
-  ];
-}
-
 /** interior(space) of cockpits/index.js. */
 function interior(space) {
   const { fit, shape } = space;
@@ -72,7 +51,6 @@ function interior(space) {
       plate(rectangle(CLUSTER.width + 0.016, CLUSTER.height + 0.014, 0.012), { depth: 0.02, bevel: 0.004, reach: 0.06 }, PART.GLOSS, cluster),
       plate(rectangle(SCREEN.width + 0.018, SCREEN.height + 0.016, 0.012), { depth: 0.022, bevel: 0.003, reach: 0.058 }, PART.GLOSS, moved(screen, 0, 0, -0.0008)),
     ],
-    wheel: steeringWheel(fit),
     displays: [
       displayFace({ ...CLUSTER, radius: 0.008, shows: DISPLAY.CLUSTER }, moved(cluster, 0, 0, 0.0006)),
       displayFace({ ...SCREEN, radius: 0.004, shows: DISPLAY.CENTRE }, moved(screen, 0, 0, 0.0004)),
@@ -88,9 +66,8 @@ function drawInstruments(ctx, { redline, dialRpm }) {
   ctx.arc(x, y, radius - 8, angleOf(redline / dialRpm), angleOf(1));
   ctx.stroke();
   drawScale(ctx, DIAL, {
-    end: dialRpm, steps: [250, 500, 1000], figure: (rpm) => String(rpm / 1000), size: 38, weight: 700, colorAt: (rpm) => (rpm >= redline ? RED : WHITE),
+    end: dialRpm, steps: [250, 500, 1000], figure: (rpm) => String(rpm / 1000), size: 34, weight: 700, colorAt: (rpm) => (rpm >= redline ? RED : WHITE),
   });
-  write(ctx, 'mph', x, y + radius * 0.86, 24, DIM);
   drawTyres(ctx, 152, 236, 0.9, { tyre: '#9aa6b2', pressures: [32, 32, 34, 34] });
   write(ctx, 'SPORT', 152, 78, 30, ACCENT, { weight: 700 });
   [['OIL', '98°'], ['COOLANT', '90°'], ['TRANS', '84°'], ['FUEL', '¾']].forEach(([label, value], i) => {
@@ -117,17 +94,18 @@ export default Object.freeze({
     belt: [0.77, 0.83, 0.88],
     mirror: 0.01,
     dash: { y: 0.855, z: 0.55 },
-    wheel: { at: [0.755, 0.38], radius: 0.177, lean: 0.4 },
+    wheel: { at: [0.77, 0.38], radius: 0.18, lean: 0.45 },
     trim: 'METAL',
     colors: { leather: '#1a1a1d', second: '#5c1012', stitching: '#c9322f', accent: ACCENT, light: '#b0473c' },
   },
   interior,
-  badge: { width: 0.042, at: [0, 0.0125, 0.0129] },
+  wheel: 'corvette-c8-wheel.glb',
   face: {
     draw: drawInstruments,
     needle: { at: DIAL.at, radius: DIAL.share, sweep: DIAL.sweep, shows: 'revs', from: 0.6, to: 0.98, width: 0.02, color: '#ff553a', hasBand: true },
-    speed: { at: readoutAt(0.5, 0.25, 0.2) },
-    gear: { at: readoutAt(0.5, 0.53, 0.38) },
+    // The hub hides what lies further down.
+    speed: { at: readoutAt(0.5, 0.4, 0.19) },
+    gear: { at: readoutAt(0.5, 0.64, 0.33) },
   },
   centre: { ...SCREEN, hidden: HIDDEN, navigation: ({ width, height }) => [(width * HIDDEN) / SCREEN.width, 0, width * (0.7 - HIDDEN / SCREEN.width), height], draw: drawTiles },
 });

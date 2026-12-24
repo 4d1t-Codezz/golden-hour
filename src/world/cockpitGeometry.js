@@ -247,7 +247,7 @@ export function buildCockpit({ fit: carFit, interior, badge: sign }, modelled = 
   const shape = dashShape(fit);
   const panes = windowPanes(fit).map(panePlanes);
   const blocked = blockers(fit, shape);
-  const { cabin, wheel, displays } = interior({ fit, shape, viewer });
+  const { cabin, wheel = [], displays } = interior({ fit, shape, viewer });
   // A modelled wheel has its own sign, as a picture or as a part of itself, unless the car names one.
   const signs = [modelled?.badge ?? (sign || !modelled ? badge(sign) : null)].filter(Boolean);
   const mirror = displayFace({ ...MIRROR, radius: 0.022, shows: DISPLAY.MIRROR }, moved(mirrorPlace(fit), 0, 0, 0.0006));
@@ -256,7 +256,7 @@ export function buildCockpit({ fit: carFit, interior, badge: sign }, modelled = 
     panes,
     screenLights: lightsOf(displays),
     cabin: bakeOpenness(merge([...cabin, ...surroundings.flat()]), panes, blocked),
-    wheel: bakeOpenness(modelled ? modelled.wheel.clone() : merge(wheel), panes, blocked, wheelPlace(fit)),
+    wheel: bakeOpenness(merge(modelled ? [modelled.wheel, ...wheel] : wheel), panes, blocked, wheelPlace(fit)),
     displays: bakeOpenness(merge([...displays, mirror, ...signs.map((geometry) => geometry.clone().applyMatrix4(wheelPlace(fit)))]), panes, blocked),
   };
 }
