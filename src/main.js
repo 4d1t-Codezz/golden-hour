@@ -723,7 +723,7 @@ async function main() {
 
   function cycleCamera() {
     const name = chase.cycleMode();
-    ui.toast(({chase: 'Chase', far: 'Wide chase', cockpit: 'Cockpit', hood: 'Hood', bumper: 'Bumper'})[name]);
+    ui.toast(({chase: 'Chase', far: 'Wide chase', cockpit: 'Cockpit', hood: 'Hood', bumper: 'Bumper'})[name], { about: 'camera' });
     invalidated = true;
   }
 

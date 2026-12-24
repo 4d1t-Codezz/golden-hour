@@ -11,9 +11,9 @@
   --ui-text: #fff;
   --ui-muted: rgba(255, 255, 255, 0.74);
   --ui-faint: rgba(255, 255, 255, 0.6);
-  --ui-line: rgba(255, 255, 255, 0.13);
-  --ui-tray: rgba(255, 255, 255, 0.085);
-  --ui-fill: rgba(255, 255, 255, 0.15);
+  --ui-line: rgba(255, 255, 255, 0.11);
+  --ui-tray: rgba(255, 255, 255, 0.055);
+  --ui-fill: rgba(255, 255, 255, 0.13);
   --ui-fill-strong: rgba(255, 255, 255, 0.27);
   --ui-solid: rgba(28, 29, 34, 0.96);
   --ui-accent: #ffb35c;
@@ -120,9 +120,9 @@ body {
 }
 .ui:not([data-device='mouse'], [data-device='touch'], .lite) :focus,
 .lite :focus-visible {
-  outline: 2.5px solid #fff;
-  outline-offset: 2px;
-  box-shadow: 0 0 0 6px rgba(0, 0, 0, 0.35);
+  outline: 2px solid #fff;
+  outline-offset: 1.5px;
+  box-shadow: 0 0 24px 2px rgba(255, 255, 255, 0.22);
 }
 
 /* ---- Screens: one column of glass in the same place on the left ------------------------------ */
@@ -390,11 +390,9 @@ body {
   font-weight: 500 !important;
 }
 .ui-destination > .ui-icon:first-child {
-  width: 32px;
-  height: 32px;
-  padding: 6px;
-  border-radius: 50%;
-  background: var(--ui-fill);
+  width: 30px;
+  height: 30px;
+  padding: 4px;
 }
 .ui-destination .ui-button-hint {
   overflow: hidden;
@@ -415,7 +413,7 @@ body {
   position: absolute;
   top: 0;
   right: 12px;
-  left: 55px;
+  left: 53px;
   border-top: 0.5px solid var(--ui-line);
 }
 .ui-destination:hover::before,
@@ -427,8 +425,8 @@ body {
   transition-duration: 0s !important;
 }
 .ui:not([data-device='mouse'], [data-device='touch']) .ui-destination:focus {
-  outline-offset: -2.5px;
-  background: var(--ui-fill);
+  outline: none;
+  background: var(--ui-fill-strong);
   box-shadow: none;
 }
 
@@ -671,27 +669,28 @@ body {
 .ui-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 4px;
+  margin-inline: -7px;
 }
 .ui-card {
   display: flex;
   align-items: center;
   gap: 9px;
   min-height: 44px;
-  padding: 6px 13px;
-  border-radius: 15px;
-  background: rgba(255, 255, 255, 0.1);
+  padding: 6px 9px;
+  border-radius: 16px;
+  background: none;
   font-size: 14px !important;
   font-weight: 550 !important;
   line-height: 1.2 !important;
   text-align: left;
 }
 .ui-card:hover {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
 }
 .ui-card.is-on {
-  background: rgba(255, 255, 255, 0.34);
-  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.17);
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.5), inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
 }
 /* Turns up only when loading takes long enough to be noticed. */
 .ui-card[aria-busy='true']::after {
@@ -757,10 +756,105 @@ body {
   width: 5px;
   background: var(--stripe);
 }
+.ui-showroom {
+  position: absolute;
+  right: var(--ui-edge);
+  bottom: 40px;
+  left: calc(2 * var(--ui-edge) + 392px);
+  display: grid;
+  gap: 16px;
+  pointer-events: none;
+}
+.ui-car-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px 36px;
+  padding: 0 6px;
+  text-shadow: 0 2px 22px rgba(0, 0, 0, 0.5);
+}
+.ui-car-name {
+  font-size: clamp(30px, 3.4vw, 48px);
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
 .ui-car-figures {
-  min-height: 1.4em;
-  font-size: 13px;
+  display: flex;
+  gap: 28px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.ui-car-figures > div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.ui-car-figures dt {
+  font-size: 12.5px;
+  font-weight: 550;
   color: var(--ui-muted);
+}
+.ui-car-figures dd {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+}
+.ui-car-figures small {
+  margin-left: 3px;
+  font-size: 13px;
+  letter-spacing: 0;
+  color: var(--ui-muted);
+}
+.ui-shelf {
+  border-radius: 32px;
+  overflow: hidden;
+  pointer-events: auto;
+}
+.ui-cars {
+  display: flex;
+  margin: 0;
+  padding: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  mask-image: linear-gradient(90deg, transparent, #000 22px calc(100% - 22px), transparent);
+}
+.ui-cars .ui-card {
+  position: relative;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  width: 140px;
+  padding: 6px 8px 9px;
+  border-radius: 24px;
+  background: none;
+  font-size: 12.5px !important;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--ui-muted);
+}
+.ui-cars .ui-card.is-on {
+  color: var(--ui-text);
+}
+.ui-cars img {
+  width: 100%;
+  height: auto;
+}
+.ui-cars .ui-card[aria-busy='true']::after {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+}
+.ui:not([data-device='mouse'], [data-device='touch']) .ui-cars :focus {
+  outline-offset: -2px;
+}
+/* The shelf has the bottom of the page. */
+.ui[data-screen='garage'] .ui-hints {
+  bottom: auto;
+  top: calc(var(--ui-edge) + 88px);
 }
 
 /* ---- Help, news, credits, best runs, multiplayer ---------------------------------------------- */
@@ -1492,7 +1586,11 @@ body {
   border-radius: 23px;
   font-weight: 600;
 }
-.ui-toast::before {
+/* Only a warning has a colour. */
+.ui-toast[data-tone='info'] {
+  padding-left: 20px;
+}
+.ui-toast:not([data-tone='info'])::before {
   content: '';
   flex: none;
   width: 9px;
@@ -1780,9 +1878,20 @@ body:has(.ui[data-mode='driving']) .map-credit {
     width: 100%;
   }
   /* What these two change shows above them. */
-  :is([data-screen='garage'], [data-screen='freeway']) > .ui-stack {
+  [data-screen='freeway'] > .ui-stack {
     height: 62%;
     align-self: flex-end;
+  }
+  [data-screen='garage'] > .ui-stack {
+    height: 46%;
+    align-self: flex-end;
+  }
+  .ui-showroom {
+    bottom: calc(46% + 44px);
+    left: var(--ui-edge);
+  }
+  .ui[data-screen='garage'] .ui-hints {
+    display: none;
   }
 }
 @media (max-width: 860px) and (pointer: fine) {

@@ -58,26 +58,31 @@ void main() {
   vec4 tint = vec4(0.0);
   vec3 look = vec3(0.0);
   float bezel = 0.0;
+  float height = 0.0;  // within the piece, from 0 at its foot to 1 at its top
   float total = 0.0;
   for (int i = 0; i < uCount; i++) {
     float weight = exp(-max(boxDistance(at, uShape[i], uLook[i].x) - d, 0.0) / (3.0 * uPixel)) + 1e-6;
     tint += weight * uTint[i];
     look += weight * uLook[i];
+    height += weight * clamp(0.5 + 0.5 * (at.y - uShape[i].y) / uShape[i].w, 0.0, 1.0);
     bezel += weight * min(BEZEL * uPixel, 0.85 * min(uShape[i].z, uShape[i].w));
     total += weight;
   }
   tint /= total;
   look /= total;
   bezel /= total;
+  height /= total;
   float opacity = look.y;
   float density = look.z;
 
   float coverage = clamp(0.5 - d, 0.0, 1.0);
   float below = glassDistance(at + vec2(0.0, 7.0 * uPixel));
   float shade = 1.0 - smoothstep(-8.0, ${SHADOW_REACH.toFixed(1)} - 8.0, below / uPixel);
-  float shadow = shade * shade * mix(0.2, 0.32, density);
+  // Coloured glass throws its own colour on what lies under it, clear glass only a shadow.
+  vec3 glow = tint.rgb * tint.a * tint.a * 0.5;
+  float shadow = shade * shade * mix(mix(0.16, 0.26, density), 0.42, tint.a);
   if (coverage <= 0.0) {
-    gl_FragColor = vec4(vec3(0.0), shadow * opacity);
+    gl_FragColor = vec4(glow, shadow * opacity);
     return;
   }
 
@@ -92,7 +97,7 @@ void main() {
   vec3 ray = refract(vec3(0.0, 0.0, -1.0), normalize(vec3(outward * slope, 1.0)), 1.0 / INDEX);
   vec2 bend = ray.xy / -ray.z * THICKNESS * bezel;
 
-  float lod = log2(max(uPixel, 0.5)) - 1.0 + mix(0.5, mix(1.7, 3.3, density), smoothstep(0.0, 0.9, t));
+  float lod = log2(max(uPixel, 0.5)) - 1.0 + mix(0.2, mix(1.4, 2.9, density), smoothstep(0.0, 0.9, t));
   lod = max(lod, 0.0);
   vec3 color;
   if (rest > 0.0) {
@@ -105,24 +110,27 @@ void main() {
   float ceiling = mix(0.52, 0.36, density);
   color /= 1.0 + behind * (1.0 / ceiling - 1.0);
   color = max(mix(vec3(dot(color, LUMA)), color, 1.32), 0.0);
-  // Over the night the glass itself still catches a little light.
-  color += mix(0.055, 0.03, behind);
-  color = mix(color, tint.rgb * (0.86 + 0.5 * dot(color, LUMA)), tint.a);
+  // Over the night the glass itself still catches a little light, from the sky above more than below.
+  float sheen = height * height;
+  color += mix(0.012, 0.05, sheen) * vec3(0.9, 0.96, 1.08);
+  vec3 lit = tint.rgb * (0.9 + 0.5 * dot(color, LUMA)) + 0.13 * sheen * (1.0 - tint.rgb * 0.5);
+  color = mix(color, lit, tint.a);
 
   // Light runs along the rim where it faces the light, and leaves opposite.
   float facing = dot(outward, uLight);
-  float glint = facing > 0.0 ? facing * facing : 0.6 * facing * facing;
-  float line = smoothstep(1.6 * uPixel, 0.3 * uPixel, -d);
-  float halo = smoothstep(11.0 * uPixel, 0.0, -d);
-  float light = mix(0.55, 1.0, smoothstep(0.02, 0.5, behind));
-  color += light * (line * (0.16 + 0.7 * glint) + halo * halo * 0.2 * glint);
+  float glint = facing > 0.0 ? 1.0 : 0.6;
+  glint *= facing * facing * facing * facing;
+  float line = smoothstep(1.3 * uPixel, 0.2 * uPixel, -d);
+  float halo = smoothstep(9.0 * uPixel, 0.0, -d);
+  float light = mix(0.72, 1.0, smoothstep(0.02, 0.5, behind));
+  color += light * (line * (0.09 + 0.85 * glint) + halo * halo * 0.16 * glint);
 
   // A finger lights the glass up from below.
   float finger = length(at - uTouch.xy) / uPixel;
   color += uTouch.z * (0.07 + 0.24 * exp(-finger * finger / 3600.0));
 
   float alpha = mix(shadow, 1.0, coverage);
-  gl_FragColor = vec4(color * coverage / alpha, alpha * opacity);
+  gl_FragColor = vec4(mix(glow * shadow, color, coverage) / alpha, alpha * opacity);
 }
 `;
 
