@@ -23,6 +23,11 @@ function doorTop(fit, side, viewer) {
     strip(PART.LEATHER, [[0.006, 0], [0.009, 0.008], [0.018, 0.0125], [0.032, 0.014], [0.045, 0.0125], [0.055, 0.007], [0.061, -0.003], [0.063, -0.016], [0.06, -0.028], [0.052, -0.036]]),
     strip(PART[fit.trim], [[0.052, -0.035], [0.047, -0.04], [0.045, -0.06], [0.046, -0.085], [0.05, -0.095]]),
     strip(PART.LEATHER, [[0.05, -0.094], [0.058, -0.098], [0.066, -0.11], [0.07, -0.13], [0.082, -0.15], [0.105, -0.163], [0.12, -0.175], [0.124, -0.195], [0.112, -0.22], [0.08, -0.26], [0.066, -0.33], [0.066, -0.45]]),
+    // The handle to pull the door shut by.
+    sweep(range(12, (t) => {
+      const z = lerp(dash.z - 0.1, dash.z - 0.36, t);
+      return vector(side * (beltX - 0.05 - 0.024 * smoothstep(Math.sin(t * Math.PI), 0, 0.5)), height(z) - 0.075, z);
+    }), () => oval(0.005, 0.008, 8), PART.METAL, vector(0, 1, 0)),
     stitches(stations.map((z) => vector(side * (beltX - 0.0415), height(z) + 0.0135, z)), PART.STITCHING, vector(0, 1, 0)),
   ];
 }
@@ -32,13 +37,13 @@ function doorTop(fit, side, viewer) {
 const HEADROOM = 0.045;
 
 /** A fit with that headroom. */
-function withHeadroom(fit) {
+export function withHeadroom(fit) {
   const { top: [topY, topZ], topSide: [sideX, sideY, sideZ] } = fit.screen;
   return { ...fit, screen: { ...fit.screen, top: [topY + HEADROOM, topZ], topSide: [sideX, sideY + HEADROOM, sideZ] } };
 }
 
 /** The windscreen's upper edge at x. */
-function roofEdge({ top, topSide }, x) {
+export function roofEdge({ top, topSide }, x) {
   const share = Math.min(Math.abs(x) / topSide[0], 1) ** 2.2;
   return vector(x, lerp(top[0], topSide[1], share), lerp(top[1], topSide[2], share));
 }
@@ -236,27 +241,66 @@ function lightsOf(displays) {
   });
 }
 
+/** For a car without a roof: the sky all around, as panes that rays to every side but the ground pass. */
+function openPanes() {
+  const FAR = 60;
+  const ABOVE = 3;
+  const wall = (z) => [[FAR, -FAR, z], [FAR, FAR, z], [-FAR, FAR, z], [-FAR, -FAR, z]];
+  return [[[FAR, ABOVE, FAR], [FAR, ABOVE, -FAR], [-FAR, ABOVE, -FAR], [-FAR, ABOVE, FAR]], wall(FAR), wall(-FAR)]
+    .map((corners) => panePlanes(corners.map((corner) => vector(...corner))));
+}
+
+/**
+ * The cockpit of a car that is open to the sky (fit.open): its own body stays in view all around, and only the
+ * modelled wheel, with the instruments on it, and what interior() adds are drawn here.
+ */
+function buildOpenCockpit(fit, interior, { wheel }) {
+  const { edge: [side, height, front] } = fit.open;
+  const panes = openPanes();
+  // Light comes in over the edge of the tub alone.
+  const blocked = (p, d) => {
+    if (p.y > height) return false;
+    if (d.y <= 0) return true;
+    const travel = (height - p.y) / d.y;
+    return Math.abs(p.x + d.x * travel - fit.eye[0]) > side || p.z + d.z * travel > front;
+  };
+  const { cabin, displays } = interior({ fit });
+  return {
+    panes,
+    screenLights: lightsOf(displays),
+    cabin: bakeOpenness(merge(cabin), panes, blocked),
+    wheel: bakeOpenness(wheel, panes, blocked, wheelPlace(fit)),
+    displays: bakeOpenness(merge(displays), panes, blocked),
+  };
+}
+
 /**
  * What a car of cockpits/ makes: geometries for the cabin, the wheel (in its own frame) and the displays, and
  * its window panes. The sign on the wheel is among the displays, whose picture it shares, as the wheel stands at rest.
  * modelled: the car's wheel from a file, as readWheel() returns it, for a car that names one.
+ * modelledCabin: the same for its cabin, from readCabin(). It takes the place of the doors, pillars and roof that
+ * are built otherwise. The mirror is built too, unless interior() has a face for one.
  */
-export function buildCockpit({ fit: carFit, interior, badge: sign }, modelled = null) {
+export function buildCockpit({ fit: carFit, interior, badge: sign }, modelled = null, modelledCabin = null) {
+  if (carFit.open) return buildOpenCockpit(carFit, interior, modelled);
   const fit = withHeadroom(carFit);
   const viewer = vector(...fit.eye);
   const shape = dashShape(fit);
   const panes = windowPanes(fit).map(panePlanes);
   const blocked = blockers(fit, shape);
-  const { cabin, wheel, displays } = interior({ fit, shape, viewer });
+  const { cabin = [], wheel = [], displays } = interior({ fit, shape, viewer });
   // A modelled wheel has its own sign, as a picture or as a part of itself, unless the car names one.
   const signs = [modelled?.badge ?? (sign || !modelled ? badge(sign) : null)].filter(Boolean);
-  const mirror = displayFace({ ...MIRROR, radius: 0.022, shows: DISPLAY.MIRROR }, moved(mirrorPlace(fit), 0, 0, 0.0006));
-  const surroundings = [doorTop(fit, -1, viewer), doorTop(fit, 1, viewer), pillarsAndRoof(fit, viewer), mirrorBody(fit), column(fit)];
+  const surroundings = () => [doorTop(fit, -1, viewer), doorTop(fit, 1, viewer), pillarsAndRoof(fit, viewer), column(fit)].flat();
+  const hasMirror = displays.some(({ attributes: { aPart } }) => aPart.getX(0) === DISPLAY.MIRROR);
+  const mirror = hasMirror ? [] : [displayFace({ ...MIRROR, radius: 0.022, shows: DISPLAY.MIRROR }, moved(mirrorPlace(fit), 0, 0, 0.0006))];
+  const built = [...cabin, ...(modelledCabin ? [] : surroundings()), ...(hasMirror ? [] : [mirrorBody(fit)].flat())];
+  const light = (geometries, place) => bakeOpenness(merge(geometries), panes, blocked, place);
   return {
     panes,
     screenLights: lightsOf(displays),
-    cabin: bakeOpenness(merge([...cabin, ...surroundings.flat()]), panes, blocked),
-    wheel: bakeOpenness(modelled ? modelled.wheel.clone() : merge(wheel), panes, blocked, wheelPlace(fit)),
-    displays: bakeOpenness(merge([...displays, mirror, ...signs.map((geometry) => geometry.clone().applyMatrix4(wheelPlace(fit)))]), panes, blocked),
+    cabin: built.length === 0 ? modelledCabin : merge([modelledCabin, light(built)].filter(Boolean)),
+    wheel: light(modelled ? [modelled.wheel, ...wheel] : wheel, wheelPlace(fit)),
+    displays: light([...displays, ...mirror, ...signs.map((geometry) => geometry.clone().applyMatrix4(wheelPlace(fit)))]),
   };
 }

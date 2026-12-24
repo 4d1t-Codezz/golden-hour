@@ -125,6 +125,7 @@ export function createChaseCamera(camera, heightAt) {
   let impactShake = 0;
   let lastImpactCount = 0;
   let leans = false;
+  let steady = false;
   const lean = createLean();
   const driverHead = createDriverHead();
   const driverTurn = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -159,6 +160,11 @@ export function createChaseCamera(camera, heightAt) {
   function setLean(on) {
     if (on !== leans) lean.reset();
     leans = on;
+  }
+
+  /** Whether the driver's head is spared the shaking and swaying of the drive. */
+  function setSteady(on) {
+    steady = on;
   }
 
   function cycleMode() {
@@ -296,8 +302,8 @@ export function createChaseCamera(camera, heightAt) {
     // How far the body's nose and its left side point up.
     const [, leftY, , , , , , , , noseY] = matrix.elements;
     if (!initialised) driverHead.reset();
-    const view = driverHead.update(vehicle ?? {}, Math.asin(noseY), Math.asin(leftY), dt);
-    camera.position.set(eye[0] + view.x, eye[1], eye[2] + view.z).applyMatrix4(matrix);
+    const view = driverHead.update(vehicle ?? {}, Math.asin(noseY), Math.asin(leftY), dt, steady);
+    camera.position.set(eye[0] + view.x, eye[1] + view.y, eye[2] + view.z).applyMatrix4(matrix);
     // The car looks along +z, a camera along -z.
     camera.quaternion.setFromEuler(driverTurn.set(view.pitch, heading + view.yaw + Math.PI, -view.roll));
   }
@@ -355,5 +361,5 @@ export function createChaseCamera(camera, heightAt) {
   const jolt = (amount) => {
     impactShake = Math.min(1.5, impactShake + amount);
   };
-  return { update, jolt, cycleMode, snap, setBaseFov, setLean, modeName: () => CAMERA_MODES[modeIndex].name };
+  return { update, jolt, cycleMode, snap, setBaseFov, setLean, setSteady, modeName: () => CAMERA_MODES[modeIndex].name };
 }

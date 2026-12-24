@@ -1,52 +1,26 @@
 import { DIM, FACE, RED, WHITE, background, drawTyres, readoutAt, write } from '../cockpitDisplays.js';
-import {
-  COCKPIT_PART as PART, DISPLAY, dashboard, displayFace, facing, key, lit, moved, onBand, range, slatVent, trimLine, turned,
-} from '../cockpitParts.js';
-import { plate, rectangle } from '../cockpitShapes.js';
+import { DISPLAY, displayFace, facing } from '../cockpitParts.js';
 
-// BMW M4 (G82): instruments and middle screen are one long pane of glass, bent toward the driver, that
-// stands before a low dashboard of carbon with narrow vents.
+// BMW M4 (G82): the cabin is modelled after the real one. The instruments stand under a hood of their own, the
+// middle screen leans back over the vents.
 
-const CLUSTER = Object.freeze({ width: 0.27, height: 0.092 });
-const SCREEN = Object.freeze({ width: 0.286, height: 0.092 });
+const CLUSTER = Object.freeze({ width: 0.282, height: 0.096 });
+const SCREEN = Object.freeze({ width: 0.27, height: 0.0815 });
 /** Metres at the left of the screen that lie behind the wheel. */
-const HIDDEN = 0.098;
-const BEND = 0.2;
+const HIDDEN = 0.008;
 const CLUSTER_SHARE = (FACE.width * CLUSTER.height) / CLUSTER.width / FACE.height;
 const CLUSTER_PIXELS = CLUSTER_SHARE * FACE.height;
 const BAR = Object.freeze([0.05, 1 - CLUSTER_SHARE * 0.24, 0.9, CLUSTER_SHARE * 0.15]);
 const BLUE = '#5b8fd9';
 
-/** Where the two halves of the glass stand. */
-function glassPlaces({ eye, dash }) {
-  const cluster = facing([eye[0], dash.y - 0.077, dash.z - 0.03], 0.16);
-  const bend = turned(moved(cluster, CLUSTER.width / 2 + 0.004, 0, 0), -BEND);
-  return { cluster, screen: moved(bend, SCREEN.width / 2 + 0.004, 0, 0) };
-}
-
 /** interior(space) of cockpits/index.js. */
-function interior(space) {
-  const { fit, shape } = space;
-  const { cluster, screen } = glassPlaces(fit);
-  const pane = ({ width, height }, place) => plate(rectangle(width + 0.014, height + 0.012, 0.007), { depth: 0.012, bevel: 0.002, reach: 0.05 }, PART.GLOSS, moved(place, 0, 0, -0.0008));
-  const foot = facing([fit.eye[0] - 0.13, fit.dash.y - 0.135, fit.dash.z + 0.012]);
-  const vent = { slats: 2, frame: PART.SOFT };
-  return {
-    cabin: [
-      ...dashboard(space, { band: PART.CARBON }), pane(CLUSTER, cluster), pane(SCREEN, screen),
-      plate(rectangle(0.5, 0.03, 0.01), { depth: 0.05, bevel: 0.006, reach: 0.015 }, PART.SOFT, foot),
-      ...trimLine(space, 0.146),
-      ...[0.075, -0.075].flatMap((x) => slatVent(facing([x, fit.dash.y - 0.178, shape.edge(0) - 0.012], 0.12), 0.14, 0.036, vent)),
-      ...slatVent(onBand(shape, shape.half - 0.075, 0.098), 0.12, 0.042, vent), ...slatVent(onBand(shape, 0.1 - shape.half, 0.098), 0.15, 0.036, vent),
-      // Climate keys under the vents.
-      ...range(8, (t, i) => lit(i % 4, key(0.026, 0.0115, PART.SOFT, facing([0.112 - 0.224 * t, fit.dash.y - 0.212, shape.edge(0) - 0.021], 0.05)))),
-    ],
-    displays: [
-      displayFace({ ...CLUSTER, radius: 0.004, shows: DISPLAY.CLUSTER, area: [0, 1 - CLUSTER_SHARE, 1, CLUSTER_SHARE] }, moved(cluster, 0, 0, 0.0004)),
-      displayFace({ ...SCREEN, radius: 0.004, shows: DISPLAY.CENTRE }, moved(screen, 0, 0, 0.0004)),
-    ],
-  };
-}
+const interior = () => ({
+  displays: [
+    displayFace({ ...CLUSTER, radius: 0.004, shows: DISPLAY.CLUSTER, area: [0, 1 - CLUSTER_SHARE, 1, CLUSTER_SHARE] }, facing([0.379, 0.9205, 0.6445], 0.079)),
+    displayFace({ ...SCREEN, radius: 0.002, shows: DISPLAY.CENTRE }, facing([-0.0379, 0.9095, 0.4938], 0.4126)),
+    displayFace({ width: 0.24, height: 0.048, radius: 0.012, shows: DISPLAY.MIRROR }, facing([0.0226, 1.2275, 0.188])),
+  ],
+});
 
 /** The view for the track: revs across the top, the gear in the middle. */
 function drawInstruments(ctx, { redline, dialRpm }) {
@@ -87,17 +61,18 @@ function drawTiles(ctx, { width, height }) {
 
 export default Object.freeze({
   fit: {
-    eye: [0.37, 1.158, -0.26],
+    eye: [0.39, 1.158, -0.26],
     screen: { base: [0.985, 0.8], baseSide: [0.7, 0.985, 0.62], top: [1.265, 0.27], topSide: [0.57, 1.265, 0.17] },
     belt: [0.78, 0.965, 0.985],
     mirror: 0.01,
     dash: { y: 1.0, z: 0.4, hood: 0 },
-    wheel: { at: [0.895, 0.18], radius: 0.185, lean: 0.4 },
+    wheel: { at: [0.911, 0.239], radius: 0.185, lean: 0.256 },
     trim: 'CARBON',
-    colors: { leather: '#18181b', stitching: '#3b78c4', accent: '#e23a2e', light: '#3f6fd0' },
+    colors: { leather: '#38383b', second: '#a8a49d', stitching: '#3b78c4', accent: '#e23a2e', light: '#3f6fd0' },
   },
   interior,
   wheel: 'bmw-m4-wheel.glb',
+  cabin: 'bmw-m4-cabin.glb',
   face: {
     draw: drawInstruments,
     bar: BAR,

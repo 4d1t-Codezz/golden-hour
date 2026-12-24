@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { DIM, FACE, RED, WHITE, background, readoutAt, write } from '../cockpitDisplays.js';
 import {
-  COCKPIT_PART as PART, DISPLAY, MARK, RIM, dashboard, displayFace, facing, hub, key, lit, moved, onBand, paddle, range, rim, roundKey, slatVent, spoke,
-  tipped, trimLine, vector, wheelPlace,
+  COCKPIT_PART as PART, DISPLAY, MARK, dashboard, displayFace, facing, key, lit, moved, onBand, paddle, range, roundKey, slatVent, tipped, trimLine,
+  vector, wheelPlace,
 } from '../cockpitParts.js';
 import { disc, oval, plate, rectangle, sweep } from '../cockpitShapes.js';
 
@@ -14,7 +14,7 @@ const STRIP = Object.freeze({ width: 0.216, height: 0.05 });
 const SCREEN = Object.freeze({ width: 0.112, height: 0.158 });
 const STRIP_SHARE = (FACE.width * STRIP.height) / STRIP.width / FACE.height;
 const STRIP_PIXELS = STRIP_SHARE * FACE.height;
-const BAR = Object.freeze([0.03, 1 - STRIP_SHARE * 0.27, 0.94, STRIP_SHARE * 0.17]);
+const BAR = Object.freeze([0.09, 1 - STRIP_SHARE * 0.27, 0.82, STRIP_SHARE * 0.17]);
 const ORANGE = '#ff7a1a';
 
 const stripPlace = ({ eye, dash }) => facing([eye[0], dash.y - 0.03, dash.z - 0.045], 0.28);
@@ -56,16 +56,6 @@ function middle(space) {
   ];
 }
 
-function steeringWheel({ wheel }) {
-  const { place, parts } = rim({ radius: wheel.radius, outline: RIM.flatBottomed, cover: PART.SUEDE, marked: false });
-  return [
-    ...parts,
-    ...spoke(place(0.04), 0.024, 0.015, PART.METAL), ...spoke(place(Math.PI - 0.04), 0.024, 0.015, PART.METAL),
-    ...spoke(place(-Math.PI / 2), 0.022, 0.026, PART.METAL),
-    ...hub(),
-  ];
-}
-
 /** interior(space) of cockpits/index.js. */
 function interior(space) {
   const { fit, shape } = space;
@@ -78,7 +68,7 @@ function interior(space) {
       ...[-1, 1].map((side) => plate(rectangle(0.09, 0.02, 0.006), { depth: 0.008, bevel: 0.002, reach: 0.01 }, PART.METAL,
         moved(wheelPlace(fit), side * 0.05, -0.02, -0.052).multiply(tipped(0.1)))),
     ],
-    wheel: [...steeringWheel(fit), ...rocker],
+    wheel: rocker,
     displays: [
       displayFace({ ...STRIP, radius: 0.01, shows: DISPLAY.CLUSTER, area: [0, 1 - STRIP_SHARE, 1, STRIP_SHARE] }, stripPlace(fit)),
       displayFace({ ...SCREEN, radius: 0.005, shows: DISPLAY.CENTRE }, moved(screenPlace(space), 0, 0, 0.0004)),
@@ -123,10 +113,11 @@ export default Object.freeze({
     dash: { y: 0.86, z: 0.59, hood: 0 },
     wheel: { at: [0.755, 0.36], radius: 0.18, lean: 0.38 },
     trim: 'METAL',
-    colors: { leather: '#17181a', stitching: '#e0701c', accent: ORANGE, light: '#a8a39a' },
+    colors: { leather: '#38383b', stitching: '#e0701c', accent: ORANGE, light: '#a8a39a' },
   },
   interior,
-  badge: { width: 0.08, height: 0.02, at: [0, 0.009, 0.0142] },
+  wheel: 'mclaren-wheel.glb',
+  badge: { width: 0.046, height: 0.0115, at: [0, 0, 0.0318] },
   face: {
     draw: drawStrip,
     bar: BAR,

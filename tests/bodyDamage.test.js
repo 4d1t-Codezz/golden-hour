@@ -40,7 +40,7 @@ async function wreckOf(name) {
   };
   return { carModel, wreck, hit, damage, state };
 }
-const paintOf = (carModel) => carModel.bodyMeshes().filter((mesh) => mesh.material.name === 'carPaint');
+const paintOf = (carModel) => carModel.bodyMeshes().filter((mesh) => ['carPaint', 'carPrint'].includes(mesh.material.name));
 function extent(carModel, axis, sign, accept = () => true) {
   let most = -Infinity;
   for (const mesh of paintOf(carModel)) {
@@ -110,10 +110,11 @@ for (const name of Object.keys(CAR_MODELS)) {
     assert.equal(wreck.loose.length, 0, 'the next hard blow finishes off what hung');
     const thrown = wreck.debris.pieces.length;
     assert.ok(thrown >= 2);
-    const wide = extent(carModel, 0, -1);
+    const widthWhereHit = () => extent(carModel, 0, -1, (x, y, z) => Math.abs(z - 0.3) < 0.3);
+    const wide = widthWhereHit();
     hit(right(6, 0.3));
     assert.ok(wreck.debris.pieces.length > thrown, 'mirror');
-    assert.ok(extent(carModel, 0, -1) < wide);
+    assert.ok(widthWhereHit() < wide);
     for (const { half } of wreck.debris.pieces) assert.ok(half.x < 1.1 && half.y < 0.6 && half.z < 1.1, `${half.x} ${half.y} ${half.z}`);
   });
 }

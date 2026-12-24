@@ -7,6 +7,7 @@ import ferrari488 from './ferrari488.js';
 import mclaren720s from './mclaren720s.js';
 import paganiHuayra from './paganiHuayra.js';
 import porsche911Gt3 from './porsche911Gt3.js';
+import redBullRb22 from './redBullRb22.js';
 import shelbyGt500 from './shelbyGt500.js';
 
 /**
@@ -32,8 +33,11 @@ import shelbyGt500 from './shelbyGt500.js';
  *             hidden: metres at its left that lie behind the wheel and stay free
  *             apart: for screens too small for both, the metres at the top of the picture that belong to the
  *             navigation alone. The interior shows them on a face of their own; draw() gets the rest.
- *   wheel     file in assets/cockpit with the real wheel, sign included (cockpitWheel.js). interior() then makes
- *             none, and badge is only for a wheel that comes without a sign.
+ *   wheel     file in assets/cockpit with the real wheel, sign included (cockpitWheel.js). interior() then only
+ *             adds what that lacks, such as paddles, and badge is for a wheel that comes without a sign.
+ *   cabin     file in assets/cockpit with the real cabin (cockpitCabin.js). interior() then only returns the
+ *             displays, at the places prepare-car.py prints for the real ones, and among them the mirror
+ *             (DISPLAY.MIRROR) if that cabin has one.
  *   badge     the maker's sign on the wheel, if not as badge() in cockpitParts.js has it: { width, height, at }
  *   dialRpm   where the rev counter ends, if not at dialRpmFor(redline)
  */
@@ -46,6 +50,7 @@ export const COCKPITS = Object.freeze({
   amgone: amgOne,
   chiron: bugattiChiron,
   huayra: paganiHuayra,
+  rb22: redBullRb22,
   c8: corvetteC8,
   gt500: shelbyGt500,
 });

@@ -262,6 +262,31 @@ export const ENGINE_LAYOUTS = Object.freeze({
     levels: ENGINE_LEVELS.v6Hybrid,
   },
 
+  // The same kind of engine without a road car's silencers: one open pipe, straight-cut gears that howl
+  // along with it, and overrun that crackles into every corner.
+  v6Formula: {
+    ...FLAT_SIX,
+    idleRpm: 4000,
+    banks: 'LRLRLR',
+    intervals: [90, 150],
+    offsets: [0, 1, -1, 1.5, 0.5, -1],
+    bankLevel: [1, 0.95],
+    pipes: { leftHeader: 0.37, rightHeader: 0.42, collector: 0.8, intakeRunner: 0.16 },
+    muffler: { closed: 3200, opening: 7600, body: 150 },
+    softness: 1.1,
+    turbulence: 0.85,
+    rasp: { frequency: 3200, amount: 1.1 },
+    airbox: 700,
+    roughness: 1.2,
+    mechanical: 1.1,
+    overrun: 1.3,
+    crack: { from: 6500, full: 11500 },
+    gearWhine: { order: 23, level: 2.6 },
+    turbo: { whistle: [5000, 11000], level: 0.014, blowOff: 0.15 },
+    motors: { hzPerSpeed: 48, level: 0.012 },
+    levels: ENGINE_LEVELS.v6Formula,
+  },
+
   // Ford's 5.2 l Predator: 1-5-4-8-6-3-7-2 on a cross-plane crank, the uneven banks of the Corvette's V8 but
   // through valves in the exhaust that open wide. A 2.65 l compressor of four-lobed rotors sits in the V, geared
   // 2.6 to 1, and howls over it all as soon as the throttle opens.

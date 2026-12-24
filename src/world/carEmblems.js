@@ -201,6 +201,15 @@ function pagani(ctx) {
   ctx.fillText('PAGANI', 12, 12.2, 17);
 }
 
+/** The car's name, as a racing car carries no badge. */
+function redBull(ctx) {
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f4f5f7';
+  ctx.font = '700 6.4px "Helvetica Neue", Arial, sans-serif';
+  ctx.fillText('RB22', 12, 12.2, 20);
+}
+
 /** Shelby's snake in polished metal on the black cap of the hub. */
 function shelby(ctx) {
   disc(ctx, 11.9, metal(ctx));
@@ -226,6 +235,7 @@ export const EMBLEMS = {
   c8: corvette,
   488: ferrari,
   huayra: pagani,
+  rb22: redBull,
   gt500: shelby,
 };
 
