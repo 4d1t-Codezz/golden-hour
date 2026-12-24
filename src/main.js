@@ -368,7 +368,7 @@ async function main() {
   }
 
   // ---- Car placement ------------------------------------------------------------------------
-  const carGround = { slope: 0, bank: 0, height: undefined, tarmacGrip: 1 };
+  const carGround = { slope: 0, bank: 0, height: undefined, tarmacGrip: 1, wetness: 0 };
   // The body hangs from a pivot above the chassis. bodyFrame is the body's own frame with the
   // pivot height taken back out, so offsets in car space (rigid cameras, TAA) stay valid.
   const bodyPivot = carModel.group.getObjectByName('carBodyPivot');
@@ -395,6 +395,7 @@ async function main() {
     carGround.bank = Math.atan2(left - right, TRACK_HALF * 2);
     // Its change over time loads the tyres in compressions and lightens them over crests.
     carGround.height = ground;
+    carGround.wetness = sharedUniforms.uRain.value;
     // Collisions tell a road deck overhead from the one under the car by this height.
     car.y = ground;
 

@@ -35,7 +35,8 @@ const KEY_STEER_RETURN_RATE = 11;
 // A key press still takes a moment of pedal travel, which keeps a 520 hp car from snapping.
 const KEY_THROTTLE_RISE = 6;
 const KEY_THROTTLE_FALL = 10;
-const KEY_BRAKE_RISE = 8;
+// The brake answers faster than that: a stab at the key is an emergency until proven otherwise.
+const KEY_BRAKE_RISE = 16;
 const KEY_BRAKE_FALL = 12;
 const STICK_SMOOTHING = 18;
 
