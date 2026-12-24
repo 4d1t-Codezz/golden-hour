@@ -2,6 +2,9 @@ import { readSong } from './songTags.js';
 
 // Beyond this many seconds "previous" starts the song again, as every music player does.
 const RESTART_AFTER = 3;
+// The music is there to accompany the car. At the full slider, the loudest songs (-9 LUFS) then
+// play about 2 LU below the idling engine, 6 below a cruise and 13 below full throttle.
+const LOUDEST_GAIN = 0.15;
 
 function shuffled(files, random) {
   const order = [...files];
@@ -73,7 +76,7 @@ export function createFileSource({ library, audio = new Audio(), changed, random
     mediaSession?.setActionHandler('previoustrack', use ? () => send('previous') : null);
   }
 
-  audio.volume = volume;
+  audio.volume = volume * LOUDEST_GAIN;
   for (const event of ['play', 'pause', 'seeked', 'durationchange']) audio.addEventListener(event, report);
   audio.addEventListener('playing', () => (failures = 0));
   // The keyboard's play key still reaches a source that has been switched off.
@@ -86,7 +89,8 @@ export function createFileSource({ library, audio = new Audio(), changed, random
 
   function send(action, value) {
     if (action === 'volume') {
-      volume = audio.volume = value;
+      volume = value;
+      audio.volume = volume * LOUDEST_GAIN;
       report();
     }
     if (!songs.length) return;

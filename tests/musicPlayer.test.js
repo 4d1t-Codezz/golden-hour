@@ -103,6 +103,15 @@ test('says what is wrong when there is no song to show', async () => {
   }
 });
 
+test('hands the app back when the music comes from somewhere else', async () => {
+  const desktop = fakeDesktop();
+  const player = createMusicPlayer({ desktop });
+  player.select('spotify');
+  await settle();
+  player.select(null);
+  assert.deepEqual(desktop.calls.at(-1).slice(0, 2), ['spotify', 'release']);
+});
+
 test('dragging the volume sends the last value without flooding the app', async () => {
   const desktop = fakeDesktop();
   const player = createMusicPlayer({ desktop });

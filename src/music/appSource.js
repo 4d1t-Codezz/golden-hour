@@ -24,20 +24,23 @@ export function createAppSource({ desktop, app, changed }) {
     else changed({ status: state.title ? 'ready' : 'silent', ...state });
   }
 
-  /** Sends the first value at once and then the newest one after each interval. */
+  /** Sends the first value at once and then the newest one after each interval and answer. */
   function limited(action) {
-    let timer = null;
+    let busy = false;
     let waiting = null;
-    function sendWaiting() {
-      timer = null;
-      if (waiting === null) return;
-      send(action, waiting);
-      waiting = null;
-      timer = setTimeout(sendWaiting, SLIDER_INTERVAL);
+    async function sendWaiting() {
+      busy = true;
+      while (connected && waiting !== null) {
+        const interval = new Promise((resolve) => setTimeout(resolve, SLIDER_INTERVAL));
+        const answer = send(action, waiting);
+        waiting = null;
+        await Promise.all([answer, interval]);
+      }
+      busy = false;
     }
     return (value) => {
       waiting = value;
-      if (timer === null) sendWaiting();
+      if (!busy) sendWaiting();
     };
   }
   const sliders = { volume: limited('volume'), seek: limited('seek') };
@@ -54,6 +57,7 @@ export function createAppSource({ desktop, app, changed }) {
     },
     disconnect() {
       connected = false;
+      desktop.send(app, 'release'); // Its volume, which the game has turned down.
     },
     async open() {
       changed({ status: 'connecting' });
