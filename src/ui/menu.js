@@ -894,6 +894,8 @@ export function createUI(options = {}) {
     setSetting,
     /** Moves the glass on by `dt` seconds; returns what to draw behind the page (see glass.js), a new array after each change. */
     updateGlass: (dt) => glass.update(dt),
+    /** From the driver's seat the car's own instruments tell speed, gear and revs. */
+    setSeated: (seated) => root.classList.toggle('is-seated', seated),
     /** How dark to draw the picture behind the glass, 0..1. */
     get shade() {
       return glass.shade;

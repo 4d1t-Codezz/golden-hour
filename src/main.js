@@ -394,6 +394,7 @@ async function main() {
   function setSeated(next) {
     if (next === seated) return;
     seated = next;
+    ui.setSeated(next);
     cockpit.group.visible = next;
     carModel.setInside(next);
     camera.near = next ? CABIN_NEAR : CAMERA_NEAR;

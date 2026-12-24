@@ -1094,6 +1094,10 @@ body {
   inset: 0 0 0 90%;
   background: rgba(255, 77, 99, 0.6);
 }
+.is-seated :is(.ui-hud-speed, .ui-hud-gear, .ui-hud-rev),
+.is-seated .ui-hud-main:not(:has(.is-damaged)) {
+  display: none;
+}
 .ui-hud-boost {
   display: flex;
   align-items: center;

@@ -225,7 +225,7 @@ export function createHud(container, { glass, onTierChange }) {
   }
 
   container.append(score, instruments, statsPanel);
-  glass.add(cluster, { density: 0.35, from: [0, 30] });
+  glass.add(cluster, { density: 0.35, from: [0, 30], flows: true });
   glass.add(advisory, { density: 0.35, from: [0, 20] });
   // Grows and shrinks with what it has to say.
   glass.add(runPanel, { density: 0.35, from: [0, -30], flows: true });
