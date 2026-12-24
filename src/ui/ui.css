@@ -1620,16 +1620,66 @@ body:has(.ui[data-mode='driving']) .map-credit {
   visibility: hidden;
   pointer-events: none;
 }
-.ui-loading::before {
+.load-photos,
+.load-photos figure,
+.load-photos img {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+}
+.load-photos {
+  z-index: -1;
+}
+/* Only opacity and transform move: they go on while the game's start keeps the page busy. */
+.load-photos figure {
+  opacity: 0;
+  animation: load-photo 25s linear infinite;
+}
+.load-photos figure:nth-child(1) { animation-delay: -1.5s; }
+.load-photos figure:nth-child(2) { animation-delay: 3.5s; }
+.load-photos figure:nth-child(3) { animation-delay: 8.5s; }
+.load-photos figure:nth-child(4) { animation-delay: 13.5s; }
+.load-photos figure:nth-child(5) { animation-delay: 18.5s; }
+@keyframes load-photo {
+  0% { opacity: 0; }
+  5%, 20% { opacity: 1; }
+  25%, 100% { opacity: 0; }
+}
+.load-photos img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: load-drift 25s linear infinite;
+  animation-delay: inherit;
+}
+@keyframes load-drift {
+  from { transform: scale(1.02); }
+  25%, to { transform: scale(1.09); }
+}
+.load-photos::after {
   content: '';
   position: absolute;
   inset: 0;
-  z-index: -1;
-  background: url('../../assets/launch.jpg') 37% 50% / cover;
-  animation: approach 18s ease-in-out infinite alternate;
+  background: linear-gradient(transparent 55%, rgba(5, 7, 12, 0.6));
 }
-@keyframes approach {
-  to { transform: scale(1.09); }
+.load-photos figcaption {
+  position: absolute;
+  z-index: 1;
+  bottom: 6vh;
+  left: 5vw;
+  max-width: 44vw;
+  font-size: clamp(26px, 3.6vw, 50px);
+  font-weight: 750;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  text-shadow: 0 2px 22px rgba(0, 0, 0, 0.55);
+}
+@media (max-width: 860px) {
+  .load-photos figcaption {
+    top: 6vh;
+    bottom: auto;
+    max-width: 90vw;
+  }
 }
 .ui-loading-inner {
   box-sizing: border-box;
@@ -1875,10 +1925,13 @@ body:has(.ui[data-mode='driving']) .map-credit {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .load-photos figure:first-child {
+    opacity: 1;
+  }
   .ui *,
   .ui *::before,
   .ui *::after,
-  .ui-loading::before {
+  .load-photos :is(figure, img) {
     transition-duration: 0s !important;
     animation: none !important;
   }

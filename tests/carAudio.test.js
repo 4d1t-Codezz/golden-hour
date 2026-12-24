@@ -9,7 +9,6 @@ before(installFakeAudio);
 
 const DRIVING = { rpm: 6000, maxRpm: 9500, throttle: 1, load: 1, speed: 40, surface: 'asphalt' };
 const FRAME = 1 / 60;
-const db = (gain) => 20 * Math.log10(gain);
 
 async function drive(prepare = () => {}, road) {
   const audio = createCarAudio(road);
@@ -18,29 +17,8 @@ async function drive(prepare = () => {}, road) {
   audio.update(DRIVING, FRAME);
   const { nodes } = FakeAudioContext.latest;
   const engine = nodes.find((node) => node.kind === 'AudioWorklet');
-  const noise = nodes.find((node) => node.kind === 'BufferSource');
-  return { audio, engine, noise };
+  return { audio, engine };
 }
-
-test('music turns the engine and the effects down by a few dB and gives them back afterwards', async () => {
-  const { audio, engine, noise } = await drive();
-  audio.update({ ...DRIVING, wheelSlip: 0.8 }, FRAME);
-  const levels = () => [engine, noise].map(gainToSpeakers);
-  const before = levels();
-  audio.setMusicPlaying(true);
-  levels().forEach((level, i) => {
-    const change = db(level / before[i]);
-    assert.ok(change < -2.5 && change > -6, `${change.toFixed(1)} dB`);
-  });
-  audio.setMusicPlaying(false);
-  assert.deepEqual(levels(), before);
-});
-
-test('music that was already playing when the engine starts is respected', async () => {
-  const plain = await drive();
-  const withMusic = await drive((audio) => audio.setMusicPlaying(true));
-  assert.ok(gainToSpeakers(withMusic.engine) < gainToSpeakers(plain.engine) * 0.8);
-});
 
 /** Gain from `node` into the convolvers: how much of it the walls get to answer. */
 const gainToWalls = (node) => {

@@ -11,7 +11,14 @@ export const MUSIC_APPS = Object.freeze({
   appleMusic: Object.freeze({ id: 'com.apple.Music', event: 'com.apple.Music.playerInfo' }),
 });
 
-const ACTIONS = new Set(['read', 'toggle', 'next', 'previous', 'seek', 'volume']);
+/**
+ * A music app plays past the game, which can only turn it down. This share of the app's volume is
+ * the full slider of the music card, so that even a loud song stays behind the engine, as the
+ * player's own files do (src/music/fileSource.js).
+ */
+export const APP_SHARE = 0.15;
+
+const ACTIONS = new Set(['read', 'toggle', 'next', 'previous', 'seek', 'volume', 'release']);
 // macOS asks the player for permission the first time and the script waits for the answer.
 const TIMEOUT_MS = 125_000;
 const MAX_COVER_BYTES = 40_000_000;
@@ -72,9 +79,28 @@ function failure(error) {
   return { error: 'failed' };
 }
 
-/** @param {(args: string[]) => Promise<string>} [script] runs osascript and resolves to its output */
-export function createMusicApps(script = runScript) {
+const percent = (fraction) => Math.round(100 * Math.min(1, fraction));
+// Spotify answers with one percent less than it was told.
+const isSame = (a, b) => Math.abs(a - b) <= 1;
+
+/**
+ * @param {(args: string[]) => Promise<string>} [script] runs osascript and resolves to its output
+ * @param {{ load(): object, save(held: object): void }} [memory] outlives a game that was cut short
+ */
+export function createMusicApps(script = runScript, memory = { load: () => ({}), save() {} }) {
   let cover = { song: null, image: null };
+  // What the game has made of each app's volume, in percent: { card: what the music card shows,
+  // told: what the app was set to, own: what it goes back to }.
+  const held = memory.load();
+  // The apps this game has turned down itself; `held` may also know them from the last one.
+  const borrowed = new Set();
+  const queues = {};
+
+  function hold(key, volumes) {
+    if (volumes) held[key] = volumes;
+    else delete held[key];
+    memory.save(held);
+  }
 
   // Music hands over the picture itself, up to a few megabytes: once per song is enough.
   async function appleMusicCover(state) {
@@ -86,15 +112,59 @@ export function createMusicApps(script = runScript) {
     return cover.image;
   }
 
+  const control = async (key, action, argument = 0) =>
+    JSON.parse(await script(['-l', 'JavaScript', '-e', CONTROL_SCRIPT, MUSIC_APPS[key].id, action, String(argument)]));
+
+  /** Whether the app still has the volume the game gave it, now or in a game that could not let go. */
+  function isTurnedDown(key, volume) {
+    if (!held[key] || !isSame(volume, held[key].told)) return false;
+    return borrowed.has(key) || held[key].told !== held[key].own;
+  }
+
+  async function turnTo(key, card) {
+    const told = Math.round(card * APP_SHARE);
+    const state = await control(key, 'volume', told);
+    if (state.running) hold(key, { card, told, own: card });
+    return state;
+  }
+
+  /** Gives the app its volume back, unless its owner has changed it there. */
+  async function release(key) {
+    if (!borrowed.delete(key)) return {};
+    const state = await control(key, 'read');
+    if (!state.running) return state;
+    const { told, own } = held[key];
+    if (isSame(percent(state.volume), told)) await control(key, 'volume', own);
+    hold(key, null);
+    return state;
+  }
+
+  async function perform(key, action, value) {
+    if (action === 'release') return release(key);
+    const amount = Math.max(0, Number(value) || 0);
+    let state = action === 'volume' ? await turnTo(key, percent(amount)) : await control(key, action, amount);
+    if (!state.running) {
+      borrowed.delete(key);
+      return state;
+    }
+    const volume = percent(state.volume);
+    if (action !== 'volume' && !isTurnedDown(key, volume)) {
+      // Its owner's choice in the app counts as it is; only a volume from before the game is turned down.
+      if (borrowed.has(key)) hold(key, { card: percent(volume / APP_SHARE / 100), told: volume, own: volume });
+      else state = await turnTo(key, volume);
+    }
+    borrowed.add(key);
+    return { ...state, volume: held[key].card / 100 };
+  }
+
   /** Performs one action and resolves to the app's state afterwards, or to `{ error }`. */
   return async function send(key, action, value) {
     if (!Object.hasOwn(MUSIC_APPS, key) || !ACTIONS.has(action)) return { error: 'failed' };
-    const amount = Math.max(0, Number(value) || 0);
-    // The apps count the volume in percent and the place in a song in seconds.
-    const argument = action === 'volume' ? Math.round(100 * Math.min(1, amount)) : amount;
     try {
-      const { id } = MUSIC_APPS[key];
-      const state = JSON.parse(await script(['-l', 'JavaScript', '-e', CONTROL_SCRIPT, id, action, String(argument)]));
+      // One after the other: an answer from before a new volume would look like its owner's change.
+      const answer = (queues[key] ?? Promise.resolve()).then(() => perform(key, action, value));
+      queues[key] = answer.catch(() => {});
+      const state = await answer;
       if (key === 'appleMusic' && state.title) state.artwork = await appleMusicCover(state);
       return state;
     } catch (error) {

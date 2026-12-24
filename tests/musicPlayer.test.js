@@ -103,6 +103,15 @@ test('says what is wrong when there is no song to show', async () => {
   }
 });
 
+test('hands the app back when the music comes from somewhere else', async () => {
+  const desktop = fakeDesktop();
+  const player = createMusicPlayer({ desktop });
+  player.select('spotify');
+  await settle();
+  player.select(null);
+  assert.deepEqual(desktop.calls.at(-1).slice(0, 2), ['spotify', 'release']);
+});
+
 test('dragging the volume sends the last value without flooding the app', async () => {
   const desktop = fakeDesktop();
   const player = createMusicPlayer({ desktop });
@@ -134,6 +143,19 @@ test('plays chosen files, skips through all of them and keeps them for next time
   await settle();
   assert.equal(player.state.playing, true, 'goes on with the next song');
   assert.deepEqual(library.files, files);
+});
+
+test('own songs keep their distance to the car when the game is turned down as a whole', async () => {
+  const { player, audio } = filePlayer([song('A')]);
+  player.setMasterVolume(0.8);
+  player.select('files');
+  await settle();
+  const before = audio.volume;
+  player.setMasterVolume(0.4);
+  assert.ok(Math.abs(audio.volume - before / 2) < 1e-9);
+  assert.equal(player.state.volume, 0.8, 'the card still shows what was chosen there');
+  player.setVolume(0.4);
+  assert.ok(Math.abs(audio.volume - before / 4) < 1e-9);
 });
 
 test('previous restarts a song that has been playing, or goes back at its start', async () => {

@@ -167,6 +167,12 @@ function wedge() {
   return run([[-0.5, 0], [0.5, 0], [-0.5, 1]], 1, FINISH.PANELS).rotateY(-Math.PI / 2);
 }
 
+/** Plastic barrel of sand with its lid, for crash cushions. */
+function sandBarrel() {
+  const ring = (radius, height, y) => finished(new THREE.CylinderGeometry(radius, radius, height, 14).translate(0, y, 0), FINISH.CONCRETE, true);
+  return mergeGeometries([ring(0.43, 0.44, 0.22), ring(0.46, 0.06, 0.47), ring(0.43, 0.38, 0.69), ring(0.465, 0.07, 0.915)]);
+}
+
 export const BARRIER_LENGTH = 8;
 
 /**
@@ -178,6 +184,7 @@ export const PARTS = Object.freeze({
   barrier: { create: () => barrier(0.86, BARRIER_LENGTH - 0.025), reach: 2400 },
   guardrail: { create: () => guardrail(BARRIER_LENGTH), reach: 900 },
   reflector: { create: () => box([0.02, 0.1, 0.1], [0, 0, 0], FINISH.REFLECTOR), reach: 420, small: true },
+  sandBarrel: { create: sandBarrel, reach: 420 },
   lens: { create: () => box([1, 1, 1], [0, 0, 0], FINISH.LENS), reach: 1200 },
   tube: { create: () => bar(8), reach: 1600 },
   wire: { create: () => bar(4), reach: 520, small: true },

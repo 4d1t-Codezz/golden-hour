@@ -1,12 +1,14 @@
 export const release = {
-  version: '1.17.0',
-  title: 'Tunnel Run',
+  version: '1.18.0',
+  title: 'Liquid Glass',
   notes: [
-    'Your music on a glass card: Spotify and Apple Music on a Mac, your own files everywhere.',
-    'Real tunnels with tiled walls, lamps and signs, and engines that roar inside them.',
-    'New street lamps, and cars that sit in the light and shade around them.',
-    'Rough concrete barriers, worn lane lines and real cars in the parking lots.',
-    'Paint that looks like metal, and finer gaps between body panels.',
-    'Clearer menus for keyboard, mouse and controller, with quiet sounds.',
+    'Every menu and the driving display are liquid glass that bends the road behind it.',
+    'A cockpit camera with live instruments, a turning wheel and a working mirror. Press C.',
+    'New in the garage: the Bugatti Chiron.',
+    'Hard crashes tear the car apart, and the brakes bite harder.',
+    'Fourteen kinds of traffic, from taxis to semis, and real exits with frontage roads.',
+    'Night light falls in pools, and lamps and headlights visibly glow.',
+    'Nitro flames and speed lines at the edges of the screen.',
+    'The car is louder than the music. The camera can lean into bends (Settings).',
   ],
 };

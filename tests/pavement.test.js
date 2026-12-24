@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import * as THREE from 'three';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
-import { HOUSTON_EXITS } from '../src/world/houstonExits.js';
+import { EXIT_LENGTH, HOUSTON_EXITS, RAMP } from '../src/world/houstonExits.js';
 import { CONCRETE_STRETCHES, isConcreteAt } from '../src/world/pavement.js';
 import { nearestSymbol, planPavementSymbols } from '../src/world/pavementSymbols.js';
-import { ONCOMING, createSideRoads, frontageAt } from '../src/world/sideRoads.js';
+import { KIND, ONCOMING, createSideRoads, frontageAt } from '../src/world/sideRoads.js';
 
 const track = createHoustonTrack();
 
@@ -24,20 +25,35 @@ test('the frontage road and the oncoming carriageway stay beside the freeway', (
   assert.ok(ONCOMING[0] < ONCOMING[1] && ONCOMING[1] < -track.halfWidth - 2);
 });
 
-test('side roads face up', () => {
+test('side roads face up, and no kerb overhangs', () => {
+  const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const kinds = new Set();
   for (const { geometry } of createSideRoads(track).children) {
-    geometry.computeVertexNormals();
-    const { normal } = geometry.attributes;
-    for (let i = 0; i < normal.count; i++) assert.ok(normal.getY(i) > 0.9 || Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)) === 0);
+    const { index } = geometry;
+    const { position, build, road } = geometry.attributes;
+    for (let i = 0; i < index.count; i += 3) {
+      const corners = [0, 1, 2].map((k) => index.getX(i + k));
+      [a, b, c].forEach((corner, k) => corner.fromBufferAttribute(position, corners[k]));
+      const normal = b.sub(a).cross(c.sub(a));
+      if (normal.length() < 1e-4) continue;
+      const kind = build.getX(corners[0]);
+      kinds.add(kind);
+      const up = normal.normalize().y;
+      assert.ok(up > (kind === KIND.KERB ? -1e-3 : 0.9), `a surface of kind ${kind} at ${road.getY(corners[0]).toFixed(0)} faces ${up.toFixed(2)}`);
+    }
   }
+  assert.equal(kinds.size, Object.keys(KIND).length);
 });
 
-test('painted symbols keep apart, and every exit is announced', () => {
+test('painted symbols keep apart, and the lane of every exit has its arrows', () => {
   const symbols = planPavementSymbols(track);
   const stations = symbols.map(({ s }) => s).sort((a, b) => a - b);
   assert.ok(stations[0] >= 0 && stations.at(-1) < track.length);
   for (let i = 1; i < stations.length; i++) assert.ok(stations[i] - stations[i - 1] > 20, `symbols overlap at ${stations[i]}`);
-  for (const { start } of HOUSTON_EXITS) assert.ok(stations.some((s) => s < start && s > start - 100));
+  for (const { start } of HOUSTON_EXITS) {
+    const within = stations.filter((s) => s > start && s < start + EXIT_LENGTH);
+    assert.ok(within.filter((s) => s > start + RAMP.TAPER && s < start + RAMP.PAINT).length >= 2, `no arrows in the lane at ${start}`);
+  }
 });
 
 test('the nearest symbol is found across the seam of the loop', () => {

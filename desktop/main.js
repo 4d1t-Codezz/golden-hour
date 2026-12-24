@@ -1,5 +1,6 @@
 // Desktop shell: serves the static build from disk and shows it in its own window.
 import { execFile } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, Menu, app, ipcMain, net, protocol, session, shell, systemPreferences } from 'electron';
@@ -8,6 +9,8 @@ import { MUSIC_APPS, createMusicApps } from './musicApps.js';
 
 const GAME_URL = 'app://golden-hour/';
 const GAME_ROOT = app.isPackaged ? join(process.resourcesPath, 'game') : join(import.meta.dirname, '..', 'dist');
+// A music app that does not answer must not keep the game from quitting.
+const RELEASE_TIMEOUT_MS = 3000;
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'fullscreen']);
 
 let gameWindow;
@@ -70,9 +73,24 @@ function createWindow() {
   gameWindow.loadURL(GAME_URL);
 }
 
+/** The volumes the game has borrowed from the music apps, on disk in case it cannot give them back. */
+function volumeMemory() {
+  const file = join(app.getPath('userData'), 'music-volumes.json');
+  return {
+    load() {
+      try {
+        return JSON.parse(readFileSync(file, 'utf8'));
+      } catch {
+        return {}; // The first time.
+      }
+    },
+    save: (held) => writeFileSync(file, JSON.stringify(held)),
+  };
+}
+
 /** Lets the game page show and control the player's own music app (macOS only). */
 function connectMusicApps() {
-  const send = createMusicApps();
+  const send = createMusicApps(undefined, volumeMemory());
   const fromGame = (handler) => (event, ...args) => {
     if (!event.senderFrame?.url.startsWith(GAME_URL)) throw new Error('Not the game page');
     return handler(...args);
@@ -83,8 +101,17 @@ function connectMusicApps() {
     if (Object.hasOwn(MUSIC_APPS, key)) execFile('/usr/bin/open', ['-g', '-b', MUSIC_APPS[key].id]);
   }));
   for (const [key, { event }] of Object.entries(MUSIC_APPS)) {
-    systemPreferences.subscribeNotification(event, () => gameWindow?.webContents.send('music:changed', key));
+    systemPreferences.subscribeNotification(event, () => {
+      // There is none yet at the start, and none any more while the game quits.
+      if (gameWindow && !gameWindow.isDestroyed()) gameWindow.webContents.send('music:changed', key);
+    });
   }
+  // The game quits once the music apps have their own volume back.
+  app.once('will-quit', (event) => {
+    event.preventDefault();
+    const released = Promise.all(Object.keys(MUSIC_APPS).map((key) => send(key, 'release')));
+    Promise.race([released, new Promise((resolve) => setTimeout(resolve, RELEASE_TIMEOUT_MS))]).finally(() => app.quit());
+  });
 }
 
 function start() {

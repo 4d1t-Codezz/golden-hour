@@ -11,10 +11,12 @@ const MATERIALS = {
   guardrail: { restitution: 0.25, friction: 0.3 },
   wall: { restitution: 0.15, friction: 0.45 },
   parapet: { restitution: 0.2, friction: 0.4 },
+  // Tyres ride along it.
+  kerb: { restitution: 0.05, friction: 0.12 },
   building: { restitution: 0.1, friction: 0.5 },
   tree: { restitution: 0.15, friction: 0.6 },
 };
-const SOLID_BARRIERS = new Set(['guardrail', 'wall', 'parapet']);
+const SOLID_BARRIERS = new Set(['guardrail', 'wall', 'parapet', 'kerb']);
 
 // A barrier belongs to a road deck more than this far above or below the car (a crossing or the
 // bridge overhead) and must not catch it.
@@ -236,7 +238,8 @@ export function createCollision({
     const centreLateral = lateralOf(car.x, car.z, centrePoint, centreTangent);
     const trusted = previous && Math.hypot(car.x - previous.x, car.z - previous.z) < TELEPORT_DISTANCE;
     const referenceLateral = trusted ? previous.lateral : centreLateral;
-    const centreBounds = track.boundsAt(centreS);
+    // Beside an exit there are several carriageways; the car stays on the one it was on.
+    const centreBounds = track.boundsAt(centreS, referenceLateral);
 
     for (const side of [1, -1]) {
       const sideKey = side > 0 ? 'right' : 'left';
@@ -255,7 +258,7 @@ export function createCollision({
       for (const corner of frame.corners) {
         // Corner arc length by stepping along the centre tangent: accurate over a car length.
         const s = wrapS(centreS + (corner.x - centrePoint.x) * centreTangent.x + (corner.z - centrePoint.z) * centreTangent.z);
-        const bounds = track.boundsAt(s);
+        const bounds = track.boundsAt(s, referenceLateral);
         const kind = bounds[`${sideKey}Kind`] ?? bounds.kind;
         const limit = bounds[sideKey];
         if (!SOLID_BARRIERS.has(kind) || !Number.isFinite(limit)) continue;
@@ -417,7 +420,8 @@ export function createCollision({
     step(car, dt, moving = []) {
       const impacts = [];
       for (const other of moving) {
-        if (Math.abs(other.x-car.x)>6 || Math.abs(other.z-car.z)>6 || Math.abs(other.y-car.y)>3) continue;
+        const near=reach+Math.hypot(other.halfX,other.halfZ);
+        if (Math.abs(other.x-car.x)>near || Math.abs(other.z-car.z)>near || Math.abs(other.y-car.y)>3) continue;
         const contact=boxContact(car,normalizeCollider(other));
         if (!contact) continue;
         // Solve the contact in the other car's moving frame.
