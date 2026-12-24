@@ -155,7 +155,7 @@ export default Object.freeze({
     dash: { y: 0.845, z: 0.56, hood: 0.2 },
     wheel: { at: [0.757, 0.34], radius: 0.178, lean: 0.4 },
     trim: 'CARBON',
-    colors: { leather: '#17171a', stitching: '#c4161c', accent: '#f2c200' },
+    colors: { leather: '#38383b', stitching: '#c4161c', accent: '#f2c200' },
   },
   interior,
   dialRpm: LAST_RPM,

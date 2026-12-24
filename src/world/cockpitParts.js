@@ -24,6 +24,8 @@ export const COCKPIT_PART = Object.freeze({
   LED: 13, // a shift light, see shiftLight()
   KEY: 14, // black plastic with a symbol that is lit at night, see lit()
   SIGN: 15, // the raised sign on a modelled wheel, in the same metal as badge()
+  PICTURE: 16, // of a modelled cabin: looks as its texture does, whose bright symbols are lit at night
+  GRILLE: 17, // plastic full of small holes, over a loudspeaker
 });
 /** The symbols on lit keys. */
 export const MARK = Object.freeze({ BAR: 0, RING: 1, ARROW: 2, LINES: 3 });
@@ -108,6 +110,8 @@ export function dashboard({ fit, shape, viewer }, { band: bandPart = PART.LEATHE
     strip(bandPart, band),
     strip(lower, below),
     ...[-1, 1].flatMap((side) => [seam(0.05, 0.0006, side), seam(-0.0125, -0.17, side)]),
+    ...[-1, 1].map((side) => loudspeaker(shape, side * (shape.half - 0.14))),
+    ...glovebox(shape),
     // The slot that blows air at the windscreen.
     sheet(xs.slice(8, -8).map((x) => {
       const [glassY, glassZ] = shape.glass(x);
@@ -115,6 +119,25 @@ export function dashboard({ fit, shape, viewer }, { band: bandPart = PART.LEATHE
       return [[x, y - 0.0015, glassZ - 0.05], [x, y, glassZ - 0.058], [x, y + 0.001, glassZ - 0.07], [x, y, glassZ - 0.078]];
     }), PART.HOLLOW, { viewer }),
   ];
+}
+
+/** The grille of a loudspeaker in the top of the dashboard, half way to the glass. */
+function loudspeaker(shape, x) {
+  const [glassY, glassZ] = shape.glass(x);
+  const [y, z] = [shape.top(x), shape.face(x) + 0.06];
+  const slope = Math.atan2(y - glassY, glassZ - z);
+  return plate(rectangle(0.13, 0.055, 0.02), { depth: 0.004, bevel: 0.0015, reach: 0.027 }, PART.GRILLE,
+    at(x, lerp(glassY, y, smoothstep(0.5, 0, 0.9)) + 0.004, lerp(glassZ, z, 0.5)).multiply(tipped(slope - Math.PI / 2)));
+}
+
+/** The gap around the lid in front of the passenger, on the lower part of the dashboard. */
+function glovebox(shape) {
+  const across = range(12, (t) => lerp(-0.2, 0.07 - shape.half, t));
+  // Points of that part's profile, as dashboard() has them: [z from its face, y from its top].
+  const [top, ...down] = [[-0.0115, -0.166], [-0.019, -0.195], [-0.017, -0.23], [-0.002, -0.275], [0.03, -0.33]];
+  const on = (x, [dz, dy]) => vector(x, shape.top(x) + dy, shape.face(x) + dz);
+  const groove = (path) => sweep(path, () => oval(0.0016, 0.0012, 4), PART.HOLLOW, vector(0, 0, -1));
+  return [groove(across.map((x) => on(x, top))), ...[across[0], across.at(-1)].map((x) => groove([top, ...down].map((point) => on(x, point))))];
 }
 
 /** Where the instruments stand under their hood, facing the driver. */
@@ -152,12 +175,14 @@ export function hood({ fit, shape, viewer }, { cover = PART.LEATHER, lining = PA
     const down = ([x, , z]) => [x, dash.y - 0.24, z + 0.03];
     return [down(loop[0]), ...loop, down(loop.at(-1))];
   };
+  const wall = arch(stations.at(-1));
   const seam = arch([-0.012, 0.1885, 0.0342]).slice(5, -5).map((point) => vector(...point));
   return [
     sheet(stations.slice(0, LIP + 1).map(arch), cover, { viewer }),
     sheet(stations.slice(LIP).map(arch), lining, { viewer }),
     stitches(seam, PART.STITCHING, ({ x, y }) => vector(x - eye[0], y - dash.y + 0.12, 0)),
-    plate(rectangle(0.36 * widen, 0.26, 0.02), { depth: 0.002, bevel: 0.001, reach: 0.13 }, PART.HOLLOW, facing([eye[0], dash.y - 0.09, dash.z + 0.1], 0.1)),
+    // In the outline of the lining's far end, or it would show over the hood.
+    sheet([wall, wall.map(() => [eye[0], dash.y - 0.12, dash.z + 0.1])], PART.HOLLOW, { viewer }),
   ];
 }
 

@@ -114,7 +114,7 @@ export default Object.freeze({
     dash: { y: 0.965, z: 0.44, hood: 0.2 },
     wheel: { at: [0.874, 0.215], radius: 0.18, lean: 0.4 },
     trim: 'CARBON',
-    colors: { leather: '#151517', stitching: '#b3b6ba', accent: YELLOW, light: '#8d949c' },
+    colors: { leather: '#38383b', stitching: '#b3b6ba', accent: YELLOW, light: '#8d949c' },
   },
   interior,
   wheel: 'porsche-911-wheel.glb',

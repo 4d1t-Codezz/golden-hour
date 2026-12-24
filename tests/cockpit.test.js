@@ -12,7 +12,7 @@ import { CAR_MODELS } from '../src/world/carModels.js';
 import { createCockpit } from '../src/world/cockpit.js';
 import { buildCockpit, leavesThrough } from '../src/world/cockpitGeometry.js';
 import { COCKPIT_PART, DISPLAY, wheelPlace } from '../src/world/cockpitParts.js';
-import { readWheel, wheelUrl } from '../src/world/cockpitWheel.js';
+import { cockpitFileUrl, readWheel } from '../src/world/cockpitWheel.js';
 import { COCKPITS } from '../src/world/cockpits/index.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
 
@@ -32,7 +32,7 @@ await car.ready;
 const names = Object.keys(CAR_MODELS);
 
 const modelled = {};
-for (const [name, { wheel }] of Object.entries(COCKPITS)) if (wheel) modelled[name] = readWheel(await loadModel(wheelUrl(wheel)));
+for (const [name, { wheel }] of Object.entries(COCKPITS)) if (wheel) modelled[name] = readWheel(await loadModel(cockpitFileUrl(wheel)));
 const build = (name) => buildCockpit(COCKPITS[name], modelled[name]);
 
 /** What is drawn of the car: { triangles, box } per material name. */

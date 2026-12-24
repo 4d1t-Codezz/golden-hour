@@ -96,7 +96,7 @@ export default Object.freeze({
     dash: { y: 0.855, z: 0.55 },
     wheel: { at: [0.77, 0.38], radius: 0.18, lean: 0.45 },
     trim: 'METAL',
-    colors: { leather: '#1a1a1d', second: '#5c1012', stitching: '#c9322f', accent: ACCENT, light: '#b0473c' },
+    colors: { leather: '#38383b', second: '#5c1012', stitching: '#c9322f', accent: ACCENT, light: '#b0473c' },
   },
   interior,
   wheel: 'corvette-c8-wheel.glb',

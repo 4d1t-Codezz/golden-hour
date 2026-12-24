@@ -10,7 +10,8 @@ import { FACE, SIGN, createCockpitDisplays } from './cockpitDisplays.js';
 import { buildCockpit } from './cockpitGeometry.js';
 import { inShares, navigationPlaces, shareOut, songPlaces } from './cockpitLayout.js';
 import { COCKPIT_PART as PART, DISPLAY, MARK, wheelPlace } from './cockpitParts.js';
-import { readWheel, wheelUrl } from './cockpitWheel.js';
+import { readCabin } from './cockpitCabin.js';
+import { cockpitFileUrl, readWheel } from './cockpitWheel.js';
 import { COCKPITS } from './cockpits/index.js';
 
 const PANE_COUNT = 3;
@@ -88,6 +89,11 @@ float opening(vec3 from, vec3 along, float softness) {
 // dark still make out the wheel and its keys.
 const float BOUNCE = 0.08;
 const float NIGHT_BOUNCE = 0.3;
+// Share of a street lamp's light that finds its way in through the glass and then fills the cabin: what makes
+// the dashboard come and go as the lamps pass, also where none shines on it. Seen by eyes used to the dark.
+const float LAMP_BOUNCE = 0.45;
+// How bright the cabin is, on average, that shiny parts mirror.
+const float CABIN_ALBEDO = 0.3;
 // What the screens' light does by way of the driver and the wheel: it reaches what lies beside and behind
 // them. Far more than is measured, as eyes used to the dark see it.
 const float SPILL = 38.0;
@@ -121,13 +127,22 @@ vec3 cabinLight(VehicleSurface s, vec3 n) {
     if (lit > 0.0) color += sunLight(s, worldNormal, worldView, lit * sunShadow(worldPos));
   }
   if (uNight > 0.0) {
-    float weight = uNight * access * tunnelSkyVisibility(worldPos);
+    float reaches = uNight * tunnelSkyVisibility(worldPos);
+    float weight = reaches * access;
+    float filling = reaches * LAMP_BOUNCE * (0.35 + 0.65 * smoothstep(0.0, 0.3, open));
+    vec3 filled = vec3(0.0);
     for (int i = 0; i < uStreetLamps.length(); i++) {
       vec3 toLamp = uStreetLamps[i].at.xyz - worldPos;
       vec3 along = normalize(toLamp) * toWorld;
+      vec3 towardLamp;
+      float falls = streetLampIrradiance(toLamp, towardLamp) * uStreetLamps[i].at.w;
+      if (falls <= 1e-3) continue;
+      filled += uStreetLamps[i].color * (falls * filling * opening(vCabinPos, along, 0.8));
       if (dot(n, along) <= 0.0) continue;
       color += lampLight(s, worldNormal, worldView, toLamp, uStreetLamps[i].color, uStreetLamps[i].at.w * weight * opening(vCabinPos, along, 0.03));
     }
+    // Metal and lacquer mirror the lit cabin around them.
+    color += filled * (s.diffuse + CABIN_ALBEDO * envBRDF(s.f0, s.roughness, ndv) * s.layer);
   }
   // Each screen is an area light a hand wide.
   for (int i = 0; i < 2; i++) {
@@ -149,6 +164,7 @@ ${CABIN_GLSL}
 ${WEAVE_GLSL}
 uniform vec3 uLeather, uSecond, uStitching, uAccent, uSign;
 uniform float uBrightness;
+uniform sampler2D uPicture;
 // How far up the shift lights are lit.
 uniform float uLeds;
 const vec3 LINE_OF_LIGHT = vec3(0.62, 0.74, 0.9);
@@ -215,7 +231,7 @@ void main() {
   n = raised(n, grain * depth * grainSeen);
   float crease = mix(0.8, grain, grainSeen);
 
-  vec3 albedo = vec3(0.021, 0.021, 0.022) * mix(0.75, 1.0, crease);
+  vec3 albedo = vec3(0.038, 0.038, 0.04) * mix(0.75, 1.0, crease);
   float metallic = 0.0;
   // The grain hides most of the surface's own sheen: smoother, the dashboard, seen at a low angle, turned
   // nearly as bright as the road whenever a street lamp came toward it.
@@ -286,6 +302,17 @@ void main() {
     albedo = mix(vec3(0.021), vec3(0.45), line);
     roughness = 0.6;
     emitted = SYMBOL * 0.35 * line * uNight;
+  } else if (part == ${PART.GRILLE}) {
+    // Holes 1.8 mm wide in staggered rows.
+    vec2 row = vUv / vec2(0.0032, 0.0028);
+    row.x += 0.5 * mod(floor(row.y), 2.0);
+    float hole = 1.0 - smoothstep(0.24, 0.34, length(fract(row) - 0.5));
+    albedo *= 1.0 - 0.9 * mix(0.25, hole, 1.0 - smoothstep(0.3, 0.7, pixel / 0.0028));
+  } else if (part == ${PART.PICTURE}) {
+    albedo = srgbToLinear(texture(uPicture, vUv).rgb);
+    roughness = 0.6;
+    float bright = min(albedo.r, min(albedo.g, albedo.b));
+    emitted = albedo * 0.35 * smoothstep(0.3, 0.6, bright) * uNight;
   }
 
   VehicleSurface surface = plainSurface(albedo, metallic, roughness, n);
@@ -483,6 +510,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
   const displays = createCockpitDisplays();
   const env = createEnvironmentUniforms();
   const wheels = new Map();
+  const cabins = new Map();
   const built = new Map();
   // Until setCar() is called.
   let car = COCKPITS.gt3;
@@ -510,6 +538,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     uSecond: { value: new THREE.Color() },
     uSign: { value: new THREE.Color() },
     uStitching: { value: new THREE.Color() },
+    uPicture: { value: null },
     uLeds: { value: 0 },
   };
   const eachNeedle = (value) => Array.from({ length: NEEDLES }, value);
@@ -605,14 +634,17 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     eye: () => car.fit.eye,
     /** Loads what the cockpit of a garage car needs before setCar(). */
     async load(name) {
-      const { wheel: file } = COCKPITS[name];
-      if (file && !wheels.has(name)) wheels.set(name, readWheel(await loadModel(wheelUrl(file))));
+      const { wheel: wheelFile, cabin: cabinFile } = COCKPITS[name];
+      const [wheelScene, cabinScene] = await Promise.all([[wheelFile, wheels], [cabinFile, cabins]]
+        .map(([file, loaded]) => file && !loaded.has(name) && loadModel(cockpitFileUrl(file))));
+      if (wheelScene) wheels.set(name, readWheel(wheelScene));
+      if (cabinScene) cabins.set(name, readCabin(cabinScene));
     },
     /** Fits the cockpit to a garage car. */
     setCar(name, { label, redline }) {
       car = COCKPITS[name];
       const { fit } = car;
-      if (!built.has(name)) built.set(name, buildCockpit(car, wheels.get(name)));
+      if (!built.has(name)) built.set(name, buildCockpit(car, wheels.get(name), cabins.get(name)?.cabin));
       const parts = built.get(name);
       cabin.geometry = parts.cabin;
       wheel.geometry = parts.wheel;
@@ -627,6 +659,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
       cabinUniforms.uSecond.value.set(second);
       cabinUniforms.uSign.value.set(sign);
       cabinUniforms.uStitching.value.set(stitching);
+      cabinUniforms.uPicture.value = cabins.get(name)?.picture ?? null;
       shared.uAccent.value.set(accent);
       parts.screenLights.forEach(({ at, toward }, i) => {
         shared.uGlowAt.value[i].copy(at);
