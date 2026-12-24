@@ -216,3 +216,16 @@ test('a crash at motorway speed into a wall kills the engine', () => {
   assert.equal(damage.modifiers().powerScale, 0);
   assert.equal(damage.report().find(({ zone }) => zone === 'engine').title, 'Engine dead');
 });
+
+test('the report on an electric car speaks of motors, not of an engine and its exhaust', () => {
+  const electric = createDamage({ isElectric: () => true });
+  const rear = (speedKmh) => ({ ...frontal(speedKmh), normalZ: 1, localZ: -2.1 });
+  for (const speed of [50, 70, 90, 110]) {
+    electric.applyImpact(frontal(speed));
+    electric.applyImpact(rear(speed));
+    electric.update(60);
+    const text = electric.report().map(({ title, detail }) => `${title} ${detail}`).join(' ');
+    assert.match(text, /motor/i);
+    assert.doesNotMatch(text, /engine|exhaust|misfir/i);
+  }
+});

@@ -51,7 +51,7 @@ function drawInstruments(ctx, { redline, dialRpm }) {
 /** The middle screen without a song: tiles beside the navigation, over the climate. */
 function drawTiles(ctx, { width, height }) {
   background(ctx, { width, height });
-  [['MEDIA', '—'], ['TRIP', '42 mi'], ['M MODE', 'Track']].forEach(([label, value], i) => {
+  [['MEDIA', '—'], ['TRIP', '42 mi']].forEach(([label, value], i) => {
     const y = 34 + 70 * i;
     write(ctx, label, width * 0.75, y, 18, DIM, { weight: 600, align: 'left' });
     write(ctx, value, width * 0.75, y + 26, 26, WHITE, { weight: 600, align: 'left' });

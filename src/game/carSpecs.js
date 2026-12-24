@@ -69,6 +69,9 @@ function specify({ mass, wheelbase, rearWeight, track, wheelRadius, tyres, torqu
     // Exhaust-driven compressors: { offBoost, lag }, the share of the torque curve there is before
     // they spin up and the seconds they take. null breathes freely.
     turbo: null,
+    // For a car without an engine: { regen: { torque, power, fadeRpm } }, how hard its motors brake when the
+    // throttle closes (at the motor, watts) and the revs below which that fades out.
+    electric: null,
     // Electric motors on the front axle: { power (W), force (N at the road, before power limits) }.
     frontMotors: null,
     launchRpm: 3900,
@@ -94,6 +97,7 @@ function specify({ mass, wheelbase, rearWeight, track, wheelRadius, tyres, torqu
     shift: shiftMap(redline, shift),
     gears: rest.ratios.length,
     peakTorque: Math.max(...torque.map(([, newtonMetres]) => newtonMetres)),
+    peakPower: Math.max(...torque.map(([rpm, newtonMetres]) => (newtonMetres * rpm * Math.PI) / 30)),
     cgToFront,
     cgToRear,
     staticFrontAxle: frontAxle,
@@ -113,6 +117,14 @@ function specify({ mass, wheelbase, rearWeight, track, wheelRadius, tyres, torqu
     },
     rpmPerMetrePerSecond: 60 / (2 * Math.PI * wheelRadius),
   });
+}
+
+/** Torque of electric motors: all of it from rest, then as much as their power allows. */
+function motorTorque({ torque, power, maxRpm }) {
+  const baseRpm = (power / torque) * (30 / Math.PI);
+  const steps = 24;
+  const falling = Array.from({ length: steps + 1 }, (_, i) => baseRpm * (maxRpm / baseRpm) ** (i / steps));
+  return [[0, torque], ...falling.map((rpm) => [rpm, (power * 30) / Math.PI / rpm])];
 }
 
 // Tyres: Pacejka-style lateral curve sin(C * atan(B * slip)). The wider rear tyres are stiffer and
@@ -662,6 +674,93 @@ export const CAR_SPECS = Object.freeze({
     published: { hp: 754, zeroTo100: 3, topMph: 224 },
   }),
 
+  // The prototype of 2017: one motor in front and two behind, a single gear and no engine. Tesla has given its
+  // sprints, its top speed (over 250 mph) and 10,000 Nm at the wheels, but neither its mass nor its power:
+  // those are what the sprints need.
+  roadster: specify({
+    name: 'Tesla Roadster',
+    engine: 'electric',
+    mass: 2000,
+    yawInertia: 2900,
+    wheelbase: 2.92,
+    track: 1.6,
+    // The battery lies flat under the floor.
+    rearWeight: 0.52,
+    cgHeight: 0.4,
+    wheelRadius: 0.335,
+    brakeFrontBias: 0.72,
+    absEfficiency: 0.93,
+    tractionEfficiency: 0.96,
+    dragArea: 0.5,
+    drivetrainEfficiency: 0.95,
+    downforce: 0.25,
+    downforceFrontShare: 0.42,
+    tyres: {
+      front: { B: 16, C: 1.5, mu: 1.34, cornering: -0.05 },
+      rear: { B: 24, C: 1.35, mu: 1.42, cornering: -0.05 },
+    },
+    frontDrive: 0.33,
+    torque: motorTorque({ torque: 1650, power: 760e3, maxRpm: 21500 }),
+    electric: { regen: { torque: 270, power: 90e3, fadeRpm: 700 } },
+    idleRpm: 0,
+    launchRpm: 0,
+    redline: 21000,
+    maxRpm: 21500,
+    ratios: [1],
+    reverseRatio: 1,
+    finalDrive: 6.3,
+    topSpeed: 112.5,
+    body: { pitchPerG: 0.014, rollPerG: 0.026, rollHz: 1.9, rollDamping: 0.75, pitchHz: 1.8, pitchDamping: 0.7 },
+    published: { wheelTorque: 10000, zeroToSixty: 1.9, zeroToHundredMph: 4.2, quarterMile: 8.8, topMph: 250 },
+  }),
+  // Heavy, but every number is made to be used: a twin-turbo V6 in front, the gearbox at the back, and four
+  // driven wheels that send most of it rearward until those slip.
+  gtr: specify({
+    name: 'Nissan GT-R (R35, 2017)',
+    engine: 'v6Turbo',
+    mass: 1780,
+    yawInertia: 2850,
+    wheelbase: 2.78,
+    track: 1.595,
+    rearWeight: 0.46,
+    cgHeight: 0.49,
+    // 255/40 R20 and 285/35 R20.
+    wheelRadius: 0.354,
+    brakeFrontBias: 0.78,
+    dragArea: 0.62,
+    drivetrainEfficiency: 0.82,
+    downforce: 0.3,
+    downforceFrontShare: 0.45,
+    tyres: {
+      front: { B: 16, C: 1.5, mu: 1.24, cornering: -0.05 },
+      rear: { B: 22, C: 1.37, mu: 1.36, cornering: -0.05 },
+    },
+    frontDrive: 0.35,
+    // VR38DETT: 573 PS at 6800 rpm, 633 Nm from 3300 to 5800 rpm.
+    displacement: 3.8,
+    torque: [
+      [0, 190],
+      [1000, 280],
+      [2000, 440],
+      [3300, 633],
+      [5800, 633],
+      [6800, 592],
+      [7000, 565],
+      [7200, 300],
+    ],
+    turbo: { offBoost: 0.5, lag: 0.32 },
+    idleRpm: 750,
+    redline: 7000,
+    maxRpm: 7200,
+    launchRpm: 3800,
+    ratios: [4.056, 2.301, 1.595, 1.248, 1.001, 0.796],
+    reverseRatio: 3.383,
+    finalDrive: 3.7,
+    shift: { upLight: 2500, downLight: 1450, upTimeFull: 0.1, kick: 0.5 },
+    topSpeed: 87.6,
+    body: { pitchPerG: 0.02, rollPerG: 0.036, rollHz: 1.75, rollDamping: 0.65, pitchHz: 1.65, pitchDamping: 0.58 },
+    published: { hp: 565, zeroToSixty: 2.9, quarterMile: 11.1, trapMph: 125, topMph: 196, brakingMetres: 31.5, lateralG: 1.04 },
+  }),
   // Half the weight of the others with their power, on slicks, and wings that press it onto the road
   // harder the faster it goes: grip grows with speed instead of running out.
   rb22: specify({
@@ -717,6 +816,57 @@ export const CAR_SPECS = Object.freeze({
     body: { pitchPerG: 0.005, rollPerG: 0.007, rollHz: 4, rollDamping: 0.8, pitchHz: 3.8, pitchDamping: 0.75 },
     // Teams publish no road tests: these are the figures commonly given for the 2026 cars.
     published: { hp: 1000, zeroTo100: 2.6, zeroTo200: 4.9, topMph: 217 },
+  }),
+
+  // Nearly two tonnes with most of it on the front wheels, and 847 Nm for the rear ones.
+  gt500: specify({
+    name: 'Ford Mustang Shelby GT500',
+    engine: 'crossPlaneV8Supercharged',
+    mass: 1890,
+    yawInertia: 3150,
+    wheelbase: 2.72,
+    track: 1.62,
+    rearWeight: 0.45,
+    cgHeight: 0.5,
+    // 305/30 and 315/30 R20.
+    wheelRadius: 0.345,
+    brakeFrontBias: 0.72,
+    dragArea: 1,
+    drivetrainEfficiency: 0.84,
+    // 250 kg at 290 km/h with the big wing.
+    downforce: 0.38,
+    tyres: {
+      front: { B: 15, C: 1.5, mu: 1.22, cornering: -0.03 },
+      rear: { B: 23, C: 1.36, mu: 1.5, cornering: -0.12 },
+    },
+    // Predator, 5.2 l V8 with a 2.65 l supercharger: 760 hp at 7300 rpm, 847 Nm at 5000 rpm. The
+    // compressor hangs on the crankshaft, so there is no lag.
+    displacement: 5.2,
+    torque: [
+      [0, 350],
+      [1000, 520],
+      [2000, 680],
+      [3000, 770],
+      [4000, 825],
+      [5000, 847],
+      [6000, 815],
+      [7000, 758],
+      [7300, 741],
+      [7500, 715],
+      [7650, 380],
+    ],
+    idleRpm: 750,
+    redline: 7500,
+    maxRpm: 7650,
+    launchRpm: 2200,
+    ratios: [3.14, 2.05, 1.43, 1.1, 0.86, 0.68, 0.56],
+    reverseRatio: 2.9,
+    finalDrive: 3.73,
+    shift: { upLight: 2400, downLight: 1300, upTimeFull: 0.08, kick: 1.1 },
+    // Held to 180 mph.
+    topSpeed: 80.5,
+    body: { pitchPerG: 0.024, rollPerG: 0.038, rollHz: 1.7, rollDamping: 0.62, pitchHz: 1.6, pitchDamping: 0.56 },
+    published: { hp: 760, zeroToSixty: 3.3, quarterMile: 11.3, trapMph: 132, topMph: 180 },
   }),
 
   // The nineties' long-legged turbo: a heavy iron six ahead of the driver, a manual gearbox and rear tyres

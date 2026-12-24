@@ -281,13 +281,16 @@ test('the light of each screen starts at the screen and shines at the driver', (
 });
 
 test('a modelled wheel is as large as the real one and faces the driver', () => {
-  const diameters = { m4: 0.37, chiron: 0.36, huayra: 0.35, c8: 0.36, gt3: 0.36, svj: 0.36, '720s': 0.36, rb22: 0.268, supra: 0.37 };
+  const diameters = { m4: 0.37, chiron: 0.36, huayra: 0.35, c8: 0.36, gt3: 0.36, svj: 0.36, '720s': 0.36, rb22: 0.268, gt500: 0.37, roadster: 0.39, supra: 0.37 };
   assert.deepEqual(Object.keys(modelled).sort(), Object.keys(diameters).sort());
   for (const [name, { wheel, badge, picture, print }] of Object.entries(modelled)) {
     wheel.computeBoundingBox();
     const { min, max } = wheel.boundingBox;
     assert.ok(Math.abs(max.x - min.x - diameters[name]) < 0.004, `${name}: ${max.x - min.x} wide`);
-    assert.ok(Math.abs(max.x + min.x) < 0.002 && Math.abs(COCKPITS[name].fit.open ? max.y + min.y : max.y - diameters[name] / 2) < 0.002, `${name}: turns about its middle`);
+    assert.ok(Math.abs(max.x + min.x) < 0.002, `${name}: turns about its middle`);
+    // A yoke has no rim over its column, only the hub.
+    if (name === 'roadster') assert.ok(max.y > 0.03 && min.y < -0.1, `${name}: its column is at the hub`);
+    else assert.ok(Math.abs(COCKPITS[name].fit.open ? max.y + min.y : max.y - diameters[name] / 2) < 0.002, `${name}: turns about its middle`);
     const { normal, position, aPart } = wheel.attributes;
     // A sign that is part of the hub is on the driver's side of the rim; the test above covers the others.
     // What a racing car's wheel says is printed on it.

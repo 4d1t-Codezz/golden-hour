@@ -11,7 +11,7 @@ const cars = Object.entries(CAR_SPECS);
 function rolling(spec, speed, gear = 0) {
   const car = createVehicle(0, 0, 0, spec);
   car.speed = car.vz = speed;
-  car.gear = gear;
+  car.gear = Math.min(gear, spec.gears);
   return car;
 }
 
@@ -27,6 +27,7 @@ function drive(car, seconds, input, each = () => {}) {
 // about one and the same car (surface, driver, rollout, tyres).
 const TOLERANCE = {
   zeroToSixty: 0.08,
+  zeroToHundredMph: 0.13,
   zeroTo100: 0.16,
   zeroTo200: 0.06,
   zeroTo300: 0.09,
@@ -48,7 +49,13 @@ for (const [id, spec] of cars) {
     }
   });
 
-  test(`${id} makes its published power`, () => {
+  // Tesla gives the torque at the wheels instead.
+  if (spec.published.wheelTorque) {
+    test(`${id} puts its published torque down`, () => {
+      const wheelTorque = spec.peakTorque * spec.ratios[0] * spec.finalDrive * spec.drivetrainEfficiency;
+      assert.ok(Math.abs(wheelTorque / spec.published.wheelTorque - 1) < 0.05, `${wheelTorque.toFixed(0)} Nm`);
+    });
+  } else test(`${id} makes its published power`, () => {
     const watts = Math.max(...spec.torque.map(([rpm]) => (torqueAt(rpm, spec) * rpm * 2 * Math.PI) / 60));
     const hp = (watts + (spec.frontMotors?.power ?? 0)) / 745.7;
     assert.ok(Math.abs(hp / spec.published.hp - 1) < 0.13, `${hp.toFixed(0)} hp`);
@@ -79,7 +86,7 @@ for (const [id, spec] of cars) {
       const { shiftEvent } = car;
       drive(car, 10, () => ({ throttle }));
       assert.ok(car.shiftEvent - shiftEvent <= 1, `keeps shifting at ${throttle} throttle`);
-      assert.ok(car.gear >= 4 && car.rpm < spec.redline, `gear ${car.gear} at ${car.rpm.toFixed(0)} rpm`);
+      assert.ok(car.gear >= Math.min(4, spec.gears) && car.rpm < spec.redline, `gear ${car.gear} at ${car.rpm.toFixed(0)} rpm`);
     }
   });
 }
@@ -135,4 +142,31 @@ test('the single-clutch gearbox interrupts the push longer than the torque conve
   };
   assert.ok(leastPush(CAR_SPECS.svj) < 0.1);
   assert.ok(leastPush(CAR_SPECS.m4) > 0.2);
+});
+
+test('an electric car needs neither gears nor revs: full push from rest to a silent stop', () => {
+  const spec = CAR_SPECS.roadster;
+  const car = drive(rolling(spec, 0), 0.5, () => ({}));
+  assert.equal(car.rpm, 0, 'nothing turns at a standstill');
+  let hardest = 0;
+  drive(car, 1, () => ({ throttle: 1 }), ({ longG }, t) => {
+    if (t < 0.25) hardest = Math.max(hardest, longG);
+  });
+  assert.ok(hardest > 1, `${hardest.toFixed(2)} g within a quarter of a second`);
+  let limited = false;
+  drive(car, 40, () => ({ throttle: 1 }), ({ limiterCut }) => (limited ||= limiterCut));
+  assert.deepEqual([car.gear, car.shiftEvent, limited], [1, 0, false]);
+  assert.ok(car.rpm < spec.redline);
+});
+
+test('an electric car slows itself down when the throttle closes, and then rolls on', () => {
+  const slowing = (id, speed) => drive(rolling(CAR_SPECS[id], speed, 6), 1, () => ({})).longG;
+  assert.ok(slowing('roadster', 25) < slowing('gt3', 25) - 0.05);
+  assert.ok(slowing('roadster', 25) > -0.35, 'gentler than the brakes');
+  assert.ok(slowing('roadster', 1.5) > -0.1);
+});
+
+test('an electric car backs up like the others', () => {
+  const car = drive(rolling(CAR_SPECS.roadster, 0), 2.5, () => ({ brake: 1 }));
+  assert.ok(car.gear === -1 && car.speed < -2, `${car.speed.toFixed(1)} m/s`);
 });

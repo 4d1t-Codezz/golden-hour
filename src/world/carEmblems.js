@@ -201,6 +201,16 @@ function pagani(ctx) {
   ctx.fillText('PAGANI', 12, 12.2, 17);
 }
 
+function tesla(ctx) {
+  fill(ctx, shape('tesla'), metal(ctx, '#ffffff', '#a4abb3'));
+}
+
+/** The wheel of the GT-R wears the car's own sign, not Nissan's. */
+function gtr(ctx) {
+  fill(ctx, shape('gtrRed'), '#c4121f');
+  fill(ctx, shape('gtrMetal'), metal(ctx));
+}
+
 /** The car's name, as a racing car carries no badge. */
 function redBull(ctx) {
   ctx.textAlign = 'center';
@@ -208,6 +218,20 @@ function redBull(ctx) {
   ctx.fillStyle = '#f4f5f7';
   ctx.font = '700 6.4px "Helvetica Neue", Arial, sans-serif';
   ctx.fillText('RB22', 12, 12.2, 20);
+}
+
+/** Shelby's snake in polished metal on the black cap of the hub. */
+function shelby(ctx) {
+  disc(ctx, 11.9, metal(ctx));
+  disc(ctx, 11.3, '#121315');
+  ctx.translate(3.2, 2.6);
+  ctx.scale(0.76, 0.78);
+  fill(ctx, shape('cobra'), metal(ctx, '#ffffff', '#8a9199'));
+  // The hood behind the head, the belly and the upper coil.
+  ctx.strokeStyle = '#33373c';
+  ctx.lineWidth = 0.55;
+  ctx.lineJoin = 'round';
+  ctx.stroke(new Path2D('M10 .8 10.2 3.4 9.4 6.8M5.6 3.2 9.2 2.6 8.6 6 7.9 6.4M10.2 3.6 11.6 6.4 11 10.6 9.1 16 8.2 20.4M11.8 19.4 12.5 22.4 18.6 21'));
 }
 
 /** Three ovals: an upright and a lying one that overlap to a T within the large one. */
@@ -232,7 +256,10 @@ export const EMBLEMS = {
   c8: corvette,
   488: ferrari,
   huayra: pagani,
+  roadster: tesla,
+  gtr,
   rb22: redBull,
+  gt500: shelby,
   supra: toyota,
 };
 

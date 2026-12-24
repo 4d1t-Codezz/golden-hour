@@ -16,6 +16,7 @@ import { createInput } from './game/input.js';
 import { createChaseCamera } from './game/chaseCamera.js';
 import { createCollision } from './game/collision.js';
 import { createDamage } from './game/damage.js';
+import { powerShare } from './game/driverView.js';
 import {createTraffic} from './game/traffic.js';
 import {createFleet, TRAFFIC_RANGE} from './world/fleet.js';
 import { createParkedCars } from './world/parkedCars.js';
@@ -321,7 +322,7 @@ async function main() {
 
   let rollDistance = 0;
   const collision = createCollision({ track, extraColliders: world.colliders });
-  const damage = createDamage();
+  const damage = createDamage({ isElectric: () => Boolean(car.spec.electric) });
   car.modifiers = damage.modifiers();
 
   // ---- Sizing and quality -------------------------------------------------------------------
@@ -578,6 +579,8 @@ async function main() {
       speed: car.speed,
       rpm: car.rpm,
       gear: car.gear,
+      gears: car.spec.gears,
+      power: car.spec.electric ? powerShare(car) : null,
       shiftEvent: car.shiftEvent,
       idleRpm: car.idleRpm,
       redline: car.redline,
@@ -821,7 +824,7 @@ async function main() {
     for (const impact of impacts) wreck.hit(impact, car);
     wreck.update(dt, car, damage, size.renderHeight);
     exhaust.update(car.boostActive, raceTime, ui.model);
-    audio.setBoost(car.boostActive);
+    audio.setBoost(car.boostActive, Boolean(car.spec.electric));
     boostEffect.update(car.boostActive, car.speed, dt);
 
     const tunnelFactor = tunnel.tunnelFactorAt(car.x, car.y + 1, car.z);
@@ -1042,7 +1045,7 @@ async function main() {
         time: sharedUniforms.uTime.value,
         motionBlur: parked ? 0 : motionBlurAmount,
         grain: GRAIN_AMOUNT,
-        boost: parked ? null : { ...boostEffect, still: reducedMotion.matches },
+        boost: parked ? null : { ...boostEffect, still: reducedMotion.matches, electric: Boolean(car.spec.electric) },
         fromSeat: seated,
         throughGlass: seated && windscreen.isThere() ? ((picture) => windscreen.render({
           ...picture,

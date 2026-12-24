@@ -24,7 +24,12 @@
 //   gearWhine  gearbox mesh order and loudness
 //   turbo      whistle (Hz, slow to fast), its loudness and that of the blow-off; surge: 1 if the boost
 //              flutters back through the compressors when the throttle closes; null without
+//   supercharger  whine of a compressor geared to the crankshaft: its order and loudness; null without
 //   motors     electric motor whine: Hz per m/s of road speed, and loudness; null without
+//   isElectric whether there is no engine at all; electricSynth.js then plays the motors: { hzPerSpeed (turns
+//              of the shaft per m/s), polePairs, orders ([order of the shaft, loudness] of each tone), rush
+//              (loudness of the noise around them), inverter { hz, level }, level }. It needs nothing else
+//              from this list but idleRpm, crack and frontEngine
 //   frontEngine  whether it sits ahead of the driver, for the onboard cameras
 //   levels     output gains (dB) over load and revs that make every engine as loud as the others
 //              in the same driving, measured by scripts/levelEngines.mjs
@@ -56,6 +61,7 @@ const FLAT_SIX = {
   crack: { from: 5500, full: 9000 },
   gearWhine: { order: 27, level: 1 },
   turbo: null,
+  supercharger: null,
   motors: null,
   frontEngine: false,
   levels: ENGINE_LEVELS.flatSix,
@@ -261,6 +267,47 @@ export const ENGINE_LAYOUTS = Object.freeze({
     levels: ENGINE_LEVELS.v6Hybrid,
   },
 
+  // Tesla's three permanent-magnet motors, 6.3 turns to one of the wheels: a growl that leaps off the line and
+  // climbs into a howl. Poles at 3 and 6, the second gear's teeth at 8.6, slots at 18, the first gear's at 25.
+  electric: {
+    isElectric: true,
+    idleRpm: 0,
+    crack: { from: Infinity, full: Infinity },
+    motors: {
+      hzPerSpeed: 3,
+      polePairs: 3,
+      orders: [[1, 0.35], [2, 0.3], [3, 0.6], [6, 1], [8.6, 0.55], [12, 0.4], [18, 0.5], [25, 0.22], [36, 0.12]],
+      rush: 0.35,
+      inverter: { hz: 4200, level: 0.5 },
+      level: 0.074,
+    },
+    frontEngine: false,
+  },
+
+  // Nissan VR38DETT, a 3.8 l V6 of 60 degrees with a turbocharger on each bank: 1-2-3-4-5-6, a pulse every 120
+  // degrees from alternate banks. A hard, hollow growl through titanium pipes, with whistle and blow-off.
+  v6Turbo: {
+    ...FLAT_SIX,
+    idleRpm: 750,
+    offsets: [0, 1.5, -1, 1, -1.5, 0.5],
+    balance: [1, 0.96, 1.04, 0.97, 1.03, 0.98],
+    bankLevel: [1, 0.8],
+    pipes: { leftHeader: 0.36, rightHeader: 0.42, collector: 1.6, intakeRunner: 0.28 },
+    muffler: { closed: 1050, opening: 2900, body: 92 },
+    softness: 1.5,
+    turbulence: 0.85,
+    rasp: { frequency: 1850, amount: 0.85 },
+    airbox: 330,
+    roughness: 0.95,
+    mechanical: 1,
+    overrun: 1.1,
+    crack: { from: 4200, full: 6800 },
+    gearWhine: { order: 21, level: 1.1 },
+    turbo: { whistle: [2900, 8200], level: 0.018, blowOff: 0.7 },
+    frontEngine: true,
+    levels: ENGINE_LEVELS.v6Turbo,
+  },
+
   // The same kind of engine without a road car's silencers: one open pipe, straight-cut gears that howl
   // along with it, and overrun that crackles into every corner.
   v6Formula: {
@@ -284,6 +331,34 @@ export const ENGINE_LAYOUTS = Object.freeze({
     turbo: { whistle: [5000, 11000], level: 0.014, blowOff: 0.15 },
     motors: { hzPerSpeed: 48, level: 0.012 },
     levels: ENGINE_LEVELS.v6Formula,
+  },
+
+  // Ford's 5.2 l Predator: 1-5-4-8-6-3-7-2 on a cross-plane crank, the uneven banks of the Corvette's V8 but
+  // through valves in the exhaust that open wide. A 2.65 l compressor of four-lobed rotors sits in the V, geared
+  // 2.6 to 1, and howls over it all as soon as the throttle opens.
+  crossPlaneV8Supercharged: {
+    ...FLAT_SIX,
+    idleRpm: 750,
+    banks: 'LRLRRLRL',
+    intervals: [90],
+    offsets: [0, 1.5, -2, 1.5, -1, 1.5, 1, -1],
+    balance: [1, 0.93, 1.06, 0.95, 1.05, 0.94, 1.04, 0.96],
+    bankLevel: [1, 0.72],
+    primaries: [0, 0.1, 0.04, 0.17, 0.03, 0.14, 0.08, 0.19],
+    pipes: { leftHeader: 0.56, rightHeader: 0.7, collector: 1.4, intakeRunner: 0.2 },
+    muffler: { closed: 1250, opening: 3900, body: 78 },
+    softness: 1.05,
+    turbulence: 0.95,
+    rasp: { frequency: 2000, amount: 0.95 },
+    airbox: 360,
+    roughness: 1.4,
+    mechanical: 0.85,
+    overrun: 1.5,
+    crack: { from: 4000, full: 7000 },
+    gearWhine: { order: 23, level: 0.4 },
+    supercharger: { order: 10.4, level: 0.045 },
+    frontEngine: true,
+    levels: ENGINE_LEVELS.crossPlaneV8Supercharged,
   },
 
   // Toyota 2JZ-GTE: 1-5-3-6-2-4 in a cast-iron block, two turbochargers that wake one after the other and

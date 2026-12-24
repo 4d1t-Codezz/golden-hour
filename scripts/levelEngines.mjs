@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { CAR_SPECS } from '../src/game/carSpecs.js';
 import { ENGINE_LAYOUTS } from '../src/audio/engineLayouts.js';
 import { LEVEL_LOADS, LEVEL_REVS } from '../src/audio/engineModel.js';
-import { EngineSynth } from '../src/audio/engineSynth.js';
+import { createSynth } from '../src/audio/createSynth.js';
 import { EngineVoicing } from '../src/audio/engineVoicing.js';
 import { loudness } from './loudness.mjs';
 
@@ -38,7 +38,7 @@ export function targetLoudness(revs, load) {
 
 /** Loudness (LUFS) of a car's engine, as one of the cameras hears it, held at these revs and load. */
 export function engineLoudness(spec, layout, revs, load, view = 'chase') {
-  const synth = new EngineSynth(RATE, layout, 7);
+  const synth = createSynth(RATE, layout, 7);
   const voicing = new EngineVoicing(RATE);
   voicing.setFrontEngine(layout.frontEngine);
   voicing.setPerspective(view);
@@ -71,7 +71,7 @@ function measureLevels(layout, specs) {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const specs = Object.groupBy(Object.values(CAR_SPECS), ({ engine }) => engine);
-  const engines = Object.entries(ENGINE_LAYOUTS).map(([name, layout]) => {
+  const engines = Object.entries(ENGINE_LAYOUTS).filter(([, layout]) => !layout.isElectric).map(([name, layout]) => {
     const rows = measureLevels(layout, specs[name]).map((row) => `    [${row.join(', ')}],\n`);
     return `  ${name}: [\n${rows.join('')}  ],\n`;
   });
