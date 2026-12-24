@@ -330,6 +330,8 @@ async function main() {
   // Eases the boost screen effect in and out instead of snapping it on.
   const boostEffect = createBoostEnvelope();
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  chase.setSteady(reducedMotion.matches);
+  reducedMotion.addEventListener('change', () => chase.setSteady(reducedMotion.matches));
   // Rain the camera sees (none under a tunnel roof) and how far it streams at the screen with speed.
   let rainFall = 0;
   let rainRush = 0;
