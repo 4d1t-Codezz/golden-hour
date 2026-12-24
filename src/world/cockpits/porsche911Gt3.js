@@ -122,7 +122,8 @@ export default Object.freeze({
   face: {
     draw(ctx, car) {
       drawModes(ctx);
-      drawTyres(ctx, SIDE_WIDTH * 1.4, SIDE_HEIGHT * 0.54, 0.85, { tyre: YELLOW, pressures: [29, 29, 30, 30] });
+      // The rim hides the pressures at the right.
+      drawTyres(ctx, SIDE_WIDTH * 1.4, SIDE_HEIGHT * 0.54, 0.85, { tyre: YELLOW, pressures: [29, '', 30, ''] });
       drawRevs(ctx, car);
     },
     needle: { at: DIAL.at, radius: DIAL.share, sweep: DIAL.sweep, shows: 'revs', from: 0.1, to: 0.86, width: 0.022, color: YELLOW, hasBand: false },
