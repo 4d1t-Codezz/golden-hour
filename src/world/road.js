@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { LAMP_ROW } from '../render/nightLights.js';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { GROUND_NOISE_GLSL } from './groundNoiseGlsl.js';
-import { exitWidthAt } from './houstonExits.js';
+import { lampShiftAt } from './exitLamps.js';
+import { EDGE_LINE, EXIT_LENGTH, HALF_LANE, RAMP, ROAD_EDGE, exitAt, rampAt } from './houstonExits.js';
 import { PAVEMENT_GLSL, isConcreteAt, pavementUniforms } from './pavement.js';
 import { SYMBOLS_GLSL, nearestSymbol, symbolTexture } from './pavementSymbols.js';
 import { LAMP_STREAKS_GLSL, roadBend } from './lampStreaksGlsl.js';
@@ -18,13 +19,15 @@ const DECK_HEIGHT = 3.4;
 
 const roadVertexShader = /* glsl */ `
 attribute vec2 travel;
-// 1 where the road is concrete, 1 where it is a bridge deck, and the width of a ramp beside it.
+// 1 where the road is concrete, 1 where it is a bridge deck, and how far a ramp moves the lamps out.
 attribute vec3 build;
 // See roadBend().
 attribute vec2 bend;
 // See nearestSymbol().
 attribute vec2 symbol;
-varying vec2 vSymbol;
+// See rightEdgeAt().
+attribute vec2 rightEdge;
+varying vec2 vSymbol, vRightEdge;
 varying vec3 vWorldPos;
 varying vec2 vUv;
 varying vec2 vTravel;
@@ -36,6 +39,7 @@ void main() {
   vBend = bend;
   vBuild = build;
   vSymbol = symbol;
+  vRightEdge = rightEdge;
   vec4 worldPos = modelMatrix * vec4(position, 1.0);
   vWorldPos = worldPos.xyz;
   vUv = uv;
@@ -52,7 +56,7 @@ ${STREET_LIGHT_GLSL}
 ${LAMP_STREAKS_GLSL}
 
 varying vec2 vTravel;
-varying vec2 vSymbol;
+varying vec2 vSymbol, vRightEdge;
 varying vec3 vBuild;
 varying vec2 vBend;
 uniform sampler2D uMirrorMap;
@@ -137,13 +141,15 @@ void main() {
   bool concrete = vBuild.x > 0.5;
 
   // --- Surface --------------------------------------------------------------------------------
-  float lanes = 1.0 - smoothstep(EDGE_LINE - 0.1, EDGE_LINE + 0.25, absAcross);
+  // Beside an exit another lane lies between the lanes and the shoulder on the right.
+  float shoulderLine = across > 0.0 ? vRightEdge.x - 0.13 : EDGE_LINE;
+  float lanes = 1.0 - smoothstep(shoulderLine - 0.1, shoulderLine + 0.25, absAcross);
   Pavement p = layPavement(world, vec2(across, along), pixel, concrete, lanes, step(0.5, vBuild.y));
   // Rumble strip: grooves milled across the shoulder every foot.
-  float strip = stripe(absAcross, EDGE_LINE + 0.52, 0.19, pixel.x);
+  float strip = stripe(absAcross, shoulderLine + 0.52, 0.19, pixel.x);
   float groove = mix(0.5, 0.5 + 0.5 * cos(along * 6.2831853 / 0.305), 1.0 - smoothstep(0.08, 0.2, pixel.y));
   p.albedo *= 1.0 - 0.5 * strip * groove * groove;
-  addDebris(p, smoothstep(EDGE_LINE + 0.1, uHalfWidth + 0.2, absAcross));
+  addDebris(p, smoothstep(shoulderLine + 0.1, shoulderLine + 1.55, absAcross));
 
   // --- Markings -------------------------------------------------------------------------------
   float laneOffset = mod(across + 0.5 * LANE_WIDTH, LANE_WIDTH) - 0.5 * LANE_WIDTH;
@@ -161,15 +167,31 @@ void main() {
   bool solid = insideLanes < 0.5;
   float fromLine = solid ? across - sign(across) * (EDGE_LINE + BESIDE_JOINT) : line;
   float fromDash = solid ? 0.0 : dashPhase - 1.53;
-  const float HALF_LINE = 0.079;
-  vec2 mark = markStripe(fromLine, 0.0, HALF_LINE, pixel.x);
+  float halfLine = 0.079, halfDash = 1.53;
+  vec2 gore = vec2(0.0);
+  if (solid && across > 0.0) {
+    if (vRightEdge.y < 0.5) {
+      // Short wide dots between the lanes and the one that comes or goes.
+      const float DOTS = 3.66;
+      solid = false;
+      halfLine = 0.1;
+      halfDash = 0.457;
+      fromDash = fract(along / DOTS) * DOTS - halfDash;
+    } else if (vRightEdge.y > 1.5) {
+      halfLine = 0.1;
+      if (across > ${EDGE_LINE.toFixed(2)}) gore = goreChevrons(across, vRightEdge.x - ${(2 * HALF_LANE).toFixed(2)}, along, vRightEdge.y > 2.5 ? -1.0 : 1.0, pixel);
+    } else {
+      fromLine = across - vRightEdge.x;
+    }
+  }
+  vec2 mark = markStripe(fromLine, 0.0, halfLine, pixel.x);
   // Dust settles against the sides of the paint.
-  p.albedo *= 1.0 - 0.3 * stripe(abs(fromLine), HALF_LINE + 0.011, 0.012, pixel.x) * step(abs(fromDash), 1.53);
+  p.albedo *= 1.0 - 0.3 * stripe(abs(fromLine), halfLine + 0.011, 0.012, pixel.x) * step(abs(fromDash), halfDash);
   float paint = paintMarking(p, solid && across < 0.0 ? YELLOW_PAINT : WHITE_PAINT,
-    solid ? mark : crossMarks(mark, markStripe(fromDash, 0.0, 1.53, pixel.y)), vec2(across, along), pixel);
+    joinMarks(solid ? mark : crossMarks(mark, markStripe(fromDash, 0.0, halfDash, pixel.y)), gore), vec2(across, along), pixel);
   // It stands some 3 mm proud of the road, so its edges face sideways and catch the light.
-  vec2 rim = paint * vec2(sign(fromLine) * stripe(abs(fromLine), HALF_LINE - 0.004, 0.004, pixel.x),
-    sign(fromDash) * stripe(abs(fromDash), 1.523, 0.007, pixel.y));
+  vec2 rim = paint * vec2(sign(fromLine) * stripe(abs(fromLine), halfLine - 0.004, 0.004, pixel.x),
+    sign(fromDash) * stripe(abs(fromDash), halfDash - 0.007, 0.007, pixel.y));
   paint = max(paint, paintSymbol(p, vSymbol, vec2(across, along), laneOffset, pixel));
   // Raised reflective markers on their dark adhesive pads, halfway along each gap; some have been torn off.
   float markerAlong = dashPhase - 0.5 * (3.06 + uDashPeriod);
@@ -305,6 +327,20 @@ void main() {
 `;
 
 /**
+ * [lateral of the white line along the right-hand shoulder, what divides the lanes from it]: 1 nothing,
+ * 0 dots beside a lane of an exit, 2 the gore where a ramp leaves, 3 the gore where one joins.
+ */
+export function rightEdgeAt(s) {
+  const ramp = rampAt(s);
+  if (!ramp?.attached) return [EDGE_LINE, 1];
+  const { along } = exitAt(s);
+  // The dots start where the line along the shoulder has left this road's own pavement.
+  if (ramp.rightLine < ROAD_EDGE + 0.1) return [ramp.rightLine, 1];
+  if (ramp.from < RAMP.PAINT) return [ramp.rightLine, 0];
+  return [ramp.rightLine, along < EXIT_LENGTH / 2 ? 2 : 3];
+}
+
+/**
  * Ribbon along the centreline, following the track's elevation and banking. uv.x runs -1 (left
  * edge) to +1 (right edge); uv.y is metres along the road. The seam ring is duplicated so uv.y
  * reaches `length` without wrapping back to 0.
@@ -320,6 +356,7 @@ function buildRibbonGeometry(track, symbols, start, stop) {
   const build = new Float32Array(rings * columns * 3);
   const symbol = new Float32Array(rings * columns * 2);
   const bend = new Float32Array(rings * columns * 2);
+  const rightEdge = new Float32Array(rings * columns * 2);
   const step = length / count;
 
   for (let r = 0; r < rings; r++) {
@@ -341,6 +378,8 @@ function buildRibbonGeometry(track, symbols, start, stop) {
     const station = i * step;
     const nearest = nearestSymbol(symbols, station, length);
     const bends = roadBend(track, i);
+    const lampShift = lampShiftAt(station);
+    const right = rightEdgeAt(station);
     for (let c = 0; c < columns; c++) {
       const u = (c / CROSS_SEGMENTS) * 2 - 1;
       // + to the right of travel, which is (-tz, tx); banking lowers the right side.
@@ -356,9 +395,10 @@ function buildRibbonGeometry(track, symbols, start, stop) {
       travel[k * 2 + 1] = tz;
       build[k * 3] = Number(isConcreteAt(station));
       build[k * 3 + 1] = Number(heights[i] > DECK_HEIGHT);
-      build[k * 3 + 2] = exitWidthAt(station);
+      build[k * 3 + 2] = lampShift;
       symbol.set(nearest, k * 2);
       bend.set(bends, k * 2);
+      rightEdge.set(right, k * 2);
       uvs[k * 2] = u;
       uvs[k * 2 + 1] = (start + r) * step;
     }
@@ -388,6 +428,7 @@ function buildRibbonGeometry(track, symbols, start, stop) {
   geometry.setAttribute('travel', new THREE.BufferAttribute(travel, 2));
   geometry.setAttribute('build', new THREE.BufferAttribute(build, 3));
   geometry.setAttribute('symbol', new THREE.BufferAttribute(symbol, 2));
+  geometry.setAttribute('rightEdge', new THREE.BufferAttribute(rightEdge, 2));
   geometry.setAttribute('bend', new THREE.BufferAttribute(bend, 2));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { soundWallAt } from './freewayStructures.js';
+import { HOUSTON_EXITS, JUNCTION } from './houstonExits.js';
 import { tunnelNear } from './freewayTunnels.js';
 import { frontageAt } from './sideRoads.js';
 
@@ -25,11 +26,12 @@ const lateralAt = (s) => frontageAt(s)[1] + SETBACK;
  */
 export function planUtilityLines(track, crossings, interchanges) {
   const near = (stations, s, margin) => stations.some((station) => Math.abs(station - s) < margin);
+  const sideStreets = HOUSTON_EXITS.map(({ start }) => start + JUNCTION);
   const lines = [];
   let line = [];
   for (let s = 20; s < track.length; s += SPAN) {
     const buried = s > BURIED[0] && s < BURIED[1];
-    if (!buried && !tunnelNear(s, 40) && !soundWallAt(1, s) && !near(crossings, s, 26) && !near(interchanges, s, 330)) {
+    if (!buried && !tunnelNear(s, 40) && !soundWallAt(1, s) && !near(crossings, s, 26) && !near(sideStreets, s, 8) && !near(interchanges, s, 330)) {
       line.push(s);
       continue;
     }
@@ -40,7 +42,7 @@ export function planUtilityLines(track, crossings, interchanges) {
   return lines;
 }
 
-/** Puts up the lines. Returns a test for ground that must stay clear of trees: (x, z) => boolean. */
+/** Puts up the lines. Returns the stations of the poles and a test for ground that must stay clear of trees: isBelow(x, z). */
 export function buildUtilityLines(track, kit, crossings, interchanges) {
   const lines = planUtilityLines(track, crossings, interchanges);
   for (const line of lines) {
@@ -64,9 +66,10 @@ export function buildUtilityLines(track, kit, crossings, interchanges) {
       }
     });
   }
-  return (x, z) => {
+  const isBelow = (x, z) => {
     const { s, lateral } = track.project(x, z);
     const fromKerb = lateral - frontageAt(s)[1];
     return fromKerb > 0 && fromKerb < CLEARED && lines.some((line) => s > line[0] - 6 && s < line.at(-1) + 6);
   };
+  return { poles: lines.flat(), isBelow };
 }

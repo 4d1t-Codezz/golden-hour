@@ -1,4 +1,4 @@
-import { CAR_HALF_LENGTH, TRAFFIC_TYPES, trafficModel } from './trafficTypes.js';
+import { CAR_HALF_LENGTH, FIRST_HEAVY_LANE, TRAFFIC_TYPES, trafficModel } from './trafficTypes.js';
 
 /** Height of the oncoming carriageway, which stays near the ground where ours is raised. */
 export const oncomingHeightAt = (track, s) => Math.max(0.05, track.roadHeightAt(s) * 0.15);
@@ -26,9 +26,9 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
         (freeway ? [94, 50, 36, 78, 23][lane] : [43, 98][lane]) +
         dir * ((i * track.length) / count + 22 * Math.sin(i * 7.1 + lane) * Number(i > 0));
       const initial = wrap(start + offset);
-      if (freeway && Math.abs(gap(initial - start)) < 16) continue;
       const model = trafficModel(id, lane);
       const { halfX, halfZ } = TRAFFIC_TYPES[model];
+      if (freeway && Math.abs(gap(initial - start)) < 16 + halfZ - CAR_HALF_LENGTH) continue;
       const other = {
         id,
         model,
@@ -52,8 +52,6 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
   // Two opposite-direction streams on the depressed roadway beyond the median.
   // Compute only the slots in view, using the same clock on all room clients.
   let elapsed = 0;
-  // Only two opposing lanes are drawn, so both carry the full mix, trucks included.
-  const FIRST_SHARED_LANE = 2;
   function opposingTraffic(s, visible) {
     const slots = Math.floor((track.length * density) / 8200);
     if (!slots) return;
@@ -74,7 +72,8 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
           y: oncomingHeightAt(track, station),
           s: station,
           id: 50000 + 2 * slot + lane,
-          model: trafficModel(50000 + 2 * slot + lane, FIRST_SHARED_LANE),
+          // Only two opposing lanes are drawn, so both carry the full mix, trucks included.
+          model: trafficModel(50000 + 2 * slot + lane, FIRST_HEAVY_LANE),
           dir: -1,
           lane,
           distance,
@@ -105,11 +104,14 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
     }
   }
 
+  // Distances are between centres of ordinary cars; longer vehicles need this much more.
+  const extraLength = (a, b) => a.halfZ + b.halfZ - 2 * CAR_HALF_LENGTH;
+
   // Reserve a gap through the whole crossing, including space for a fast car coming up behind.
   const duration = 3.2;
   function planMerge(c, ahead, near, player) {
     const distance = gap(c.s - near.s);
-    if (c.model === 'truck' || c.merge || c.cooldown > 0 || distance < 22 || distance > 255) return;
+    if (TRAFFIC_TYPES[c.model].heavy || c.merge || c.cooldown > 0 || distance < 22 || distance > 255) return;
     if (wrap(ahead.s - c.s) > 65 || c.cruise - ahead.speed < 1.2) return;
     for (const lane of [c.lane - 1, c.lane + 1]) {
       if (!groups[lane]) continue;
@@ -118,7 +120,7 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
       const blocked = groups[lane].some((other) => {
         const d = gap(other.s - c.s);
         const end = d + (other.speed - c.speed) * duration;
-        return d < 0 ? Math.max(d, end) > -25 : Math.min(d, end) < 31;
+        return d < 0 ? Math.max(d, end) > -25 - extraLength(c, other) : Math.min(d, end) < 31 + extraLength(c, other);
       });
       if (blocked || cars.some((other) => other.merge?.lane === lane && Math.abs(gap(other.s - c.s)) < 60)) continue;
       c.merge = { lane, time: 0 };
@@ -160,7 +162,7 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
       for (const c of cars) {
         if (Math.abs(c.lateral - lateral) > 2.3 && lanes[c.merge?.lane] !== lateral) continue;
         const d = gap(c.s - s);
-        space = Math.min(space, Math.abs(d) * (d < 0 ? 0.6 : 1));
+        space = Math.min(space, (Math.abs(d) - (c.halfZ - CAR_HALF_LENGTH)) * (d < 0 ? 0.6 : 1));
       }
       const value = space - Math.abs(lateral) * 0.35;
       if (value > best) {
@@ -170,8 +172,6 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
     }
     return lane;
   }
-  // Following distances are between centres of ordinary cars; vans and trucks need this much more.
-  const extraLength = (a, b) => a.halfZ + b.halfZ - 2 * CAR_HALF_LENGTH;
   function update(dt, player, roomSeconds = null) {
     const near = track.project(player.x, player.z);
     const visible = [];

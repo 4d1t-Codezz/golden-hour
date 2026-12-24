@@ -86,7 +86,9 @@ function dashboard(fit, shape, viewer) {
     const z = shape.face(x);
     const y = shape.top(x);
     return [[z + 0.036, y - 0.146], [z + 0.014, y - 0.149], [z - 0.002, y - 0.156], [z - 0.013, y - 0.17], [z - 0.019, y - 0.195],
-      [z - 0.017, y - 0.23], [z - 0.002, y - 0.275], [z + 0.03, y - 0.33], [z + 0.09, y - 0.39], [z + 0.17, y - 0.44]];
+      [z - 0.017, y - 0.23], [z - 0.002, y - 0.275], [z + 0.03, y - 0.33], [z + 0.09, y - 0.39], [z + 0.17, y - 0.44],
+      // Closes the footwell, through which the road would show.
+      [z + 0.17, y - 0.9]];
   };
   // The seams stop short of the instruments on either side.
   const seam = (dz, dy, side) => stitches(
@@ -235,6 +237,16 @@ function doorTop(fit, side, viewer) {
 const roundedSection = (a, b) => range(17, (t) => t * Math.PI * 2).slice(0, -1)
   .map((angle) => [a * squared(Math.cos(angle), 0.7), b * squared(Math.sin(angle), 0.7)]);
 
+// The lining and the pillars' upper ends stand this far (metres) above the edge of the car's own glass. A
+// screen shows less than a driver sees, who would look past a roof edge just over the eyes.
+const HEADROOM = 0.045;
+
+/** A fit with that headroom. */
+function withHeadroom(fit) {
+  const { top: [topY, topZ], topSide: [sideX, sideY, sideZ] } = fit.screen;
+  return { ...fit, screen: { ...fit.screen, top: [topY + HEADROOM, topZ], topSide: [sideX, sideY + HEADROOM, sideZ] } };
+}
+
 /** The windscreen's upper edge at x. */
 function roofEdge({ top, topSide }, x) {
   const share = Math.min(Math.abs(x) / topSide[0], 1) ** 2.2;
@@ -255,20 +267,20 @@ function pillarsAndRoof(fit, viewer) {
     // Slim toward the eye, deep along the glass, wider where it stands on the dashboard.
     const section = (t) => {
       const foot = 1 - smoothstep(t, 0.08, 0.3);
-      return roundedSection(0.021 + 0.004 * foot, 0.034 + 0.012 * foot);
+      return roundedSection(0.018 + 0.004 * foot, 0.027 + 0.01 * foot);
     };
     parts.push(sweep(line.getPoints(44), section, PART.LINING, (point) => inside.clone().sub(point)));
 
     const visor = roofEdge(fit.screen, side * topSide[0] * 0.55);
-    parts.push(plate(rectangle(topSide[0] * 0.72, 0.125, 0.018), { depth: 0.012, bevel: 0.005, crown: 0.001, reach: 0.0625 }, PART.LINING,
-      facing([visor.x, visor.y - 0.004, visor.z - 0.085]).multiply(tipped(Math.PI / 2 - 0.22))));
+    parts.push(plate(rectangle(topSide[0] * 0.72, 0.11, 0.018), { depth: 0.012, bevel: 0.005, crown: 0.001, reach: 0.055 }, PART.LINING,
+      facing([visor.x, visor.y + 0.002, visor.z - 0.09]).multiply(tipped(Math.PI / 2 - 0.22))));
   }
   const across = range(25, (t) => roofEdge(fit.screen, lerp(topSide[0], -topSide[0], t) * 1.01));
   parts.push(
     // Thinner at its ends, where it runs into the pillars.
     sweep(across, (t) => {
       const size = 0.7 + 0.3 * smoothstep(Math.min(t, 1 - t), 0, 0.1);
-      return roundedSection(0.016 * size, 0.03 * size);
+      return roundedSection(0.012 * size, 0.024 * size);
     }, PART.LINING, vector(0, -1, -0.45)),
     sheet(across.map(({ x, y, z }) => range(9, (t) =>
       [x * 1.04, y + 0.004 + 0.04 * smoothstep(t, 0, 0.5) * (1 - 0.5 * (x / topSide[0]) ** 2), lerp(z - 0.01, topSide[2] - 0.8, t)])), PART.LINING, { viewer }),
@@ -278,7 +290,7 @@ function pillarsAndRoof(fit, viewer) {
 
 /** The rear-view mirror hangs from the top of the windscreen and is turned toward the driver. */
 function mirrorPlace({ eye, screen }) {
-  const place = vector(0, screen.top[0] - 0.062, screen.top[1] + 0.02);
+  const place = vector(0.03, screen.top[0] - 0.054, screen.top[1] + 0.05);
   const normal = vector(...eye).sub(place).normalize().add(vector(0, 0.02, -1)).normalize();
   const right = vector(0, 1, 0).cross(normal).normalize();
   return new THREE.Matrix4().makeBasis(right, normal.clone().cross(right), normal).setPosition(place);
@@ -544,7 +556,8 @@ function bakeOpenness(geometry, panes, blocked, place = new THREE.Matrix4()) {
 }
 
 /** What a car's fit makes: geometries for the cabin, the wheel (in its own frame) and the displays, and its window panes. */
-export function buildCockpit(fit) {
+export function buildCockpit(carFit) {
+  const fit = withHeadroom(carFit);
   const viewer = vector(...fit.eye);
   const shape = dashShape(fit);
   const panes = windowPanes(fit).map(panePlanes);

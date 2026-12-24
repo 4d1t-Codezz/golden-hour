@@ -3,6 +3,8 @@ import { surfaceGripForDistance } from './world/terrainField.js';
 // Canvas 2D fallback. Use the same world coordinates, tyre forces and road
 // barriers as the WebGL game. Project metres onto a rotating overhead map.
 import {HOUSTON_START, createHoustonTrack} from './world/houstonTrack.js';
+import { carriagewaysAt } from './world/houstonExits.js';
+import { wrapS } from './world/trackLayout.js';
 import {createTraffic} from './game/traffic.js';
 import {loadSession,saveSession} from './game/session.js';
 import {freewayPanel} from './ui/freewayPanel.js';
@@ -138,15 +140,18 @@ export function startLite(canvas) {
     }
     {
       const ramp = new Path2D();
-      for (let i=from;i<=s+reach;i+=2) {
-        const p=track.lanePose(i, track.boundsAt(i).right);
-        ramp.lineTo(p.x,p.z);
+      for (let i = from; i <= s + reach; i += 2) {
+        for (const { left, right } of carriagewaysAt(wrapS(i, track.length))) {
+          if (right <= track.halfWidth) continue;
+          // Each piece runs a little into the next, so that no seam shows.
+          for (const [at, lateral] of [[i, Math.max(left, track.halfWidth - .08)], [i + 2.1, Math.max(left, track.halfWidth - .08)], [i + 2.1, right], [i, right]]) {
+            const p = track.lanePose(at, lateral);
+            if (at === i && lateral !== right) ramp.moveTo(p.x, p.z);
+            else ramp.lineTo(p.x, p.z);
+          }
+          ramp.closePath();
+        }
       }
-      for(let i=Math.floor((s+reach-from)/2)*2+from;i>=from;i-=2) {
-        const p=track.lanePose(i,track.halfWidth-.08);
-        ramp.lineTo(p.x,p.z);
-      }
-      ramp.closePath();
       ctx.fillStyle=night?'#19202c':'#35383b';
       ctx.fill(ramp);
     }
@@ -230,14 +235,14 @@ export function startLite(canvas) {
     if (!running) return;
     if (pressed.includes('KeyR')) reset();
     const near = track.project(car.x, car.z);
-    const bound = track.boundsAt(near.s);
+    const bound = track.boundsAt(near.s, near.lateral);
     const grip = near.lateral >= -bound.left && near.lateral <= bound.right
       ? 1 : surfaceGripForDistance(near.distance, track.halfWidth);
     stepVehicle(car, input.controls(dt, car.speed), dt, grip, {tarmacGrip:1});
     visible=traffic.update(dt,car);
     if(collision.step(car, dt, visible.filter(vehicle => vehicle.kind === 'traffic')).length)traffic.crash();
     const point = track.project(car.x, car.z);
-    const range = track.boundsAt(point.s);
+    const range = track.boundsAt(point.s, point.lateral);
     if (point.lateral > range.right + 3 || point.lateral < -range.left - 3) reset();
     const turn = car.heading - heading;
     heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-8 * dt));

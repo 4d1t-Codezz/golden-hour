@@ -5,6 +5,7 @@
 // No audio files. Every continuous parameter is ramped with setTargetAtTime so per-frame
 // updates never click.
 
+import { TRAFFIC_TYPES } from '../game/trafficTypes.js';
 import { createEngineControl } from './engineControl.js';
 import { createMenuSoundPlayer } from './menuSounds.js';
 import {
@@ -35,9 +36,11 @@ const IMPACT_COOLDOWN = 0.15;
 // scrape holds this long after the last contact so it reads as one continuous grind.
 const SCRAPE_HOLD = 0.12;
 // The mix has no compressor: engineModel.outputGain() already keeps the engine's levels in order,
-// and one would take back the difference a tunnel makes. Instead the open road leaves the
-// loudspeakers about 8 dB of headroom for the tunnel to use, and the limiter only meets its peaks.
-const MIX_LEVEL = 10 ** (-3.5 / 20);
+// and one would take back the difference a tunnel makes. Instead the mix is as loud as the open
+// road allows: flat out, its peaks end 2 to 4 dB below full scale and the limiter hardly acts. In a
+// tunnel, 5 LU louder still, it holds the peaks. Music does not turn any of this down; the music is
+// what stays behind (fileSource.js, desktop/musicApps.js).
+const MIX_LEVEL = 10 ** (1.5 / 20);
 const LIMITER_THRESHOLD_DB = -3;
 const LIMITER_RATIO = 20;
 // DynamicsCompressorNode turns everything up by 60 % of what it would take off a full-scale peak.
@@ -55,10 +58,6 @@ const WALL_DRIFT_HZ = 0.45;
 // The tunnel's long echo is detached after nothing has been sent into it for this long, so its FFT
 // work only runs where it can be heard.
 const ECHO_IDLE_SECONDS = 3;
-// While music plays the game steps back by 4 dB: enough for the music to lead, not enough to lose
-// the engine. It glides, so starting a song never sounds like a cut.
-const MUSIC_DUCK_GAIN = 10 ** (-4 / 20);
-const MUSIC_DUCK_TAU = 0.35;
 // menuSounds.js keeps its sounds far below full scale; this sets them against the mix.
 // Players set the volume by the engine, about 24 LU above these at idle; much lower and the
 // softest ticks would be lost on laptop speakers.
@@ -150,13 +149,11 @@ function buildGraph(context, engineNode) {
   const clipper = context.createWaveShaper();
   clipper.curve = softClipCurve(2049, { knee: 0.85, inputRange: CLIP_INPUT_RANGE });
   clipper.oversample = '4x';
-  // After the limiter, so that ducking for music really is the few dB it asks for.
-  const musicDuck = g(1);
-  master.connect(limiter).connect(clipDrive).connect(clipper).connect(musicDuck).connect(context.destination);
+  master.connect(limiter).connect(clipDrive).connect(clipper).connect(context.destination);
   // Output meter for the debug hook, so the mix can be checked without listening.
   const meter = context.createAnalyser();
   meter.fftSize = 2048;
-  musicDuck.connect(meter);
+  clipper.connect(meter);
 
   // Everything but the menus: silent until driving starts, and again while the game is paused.
   const world = g(0);
@@ -256,7 +253,6 @@ function buildGraph(context, engineNode) {
     master,
     world,
     menuBus,
-    musicDuck,
     meter,
     engineVolume,
     effectsVolume,
@@ -311,7 +307,6 @@ export function createCarAudio(road) {
   const volume = { master: 0.8, engine: 1, effects: 0.85, menu: 0.7 };
   let menuSounds = null;
   let stopTimer = 0;
-  let musicPlaying = false;
 
   const engineControl = createEngineControl();
   let impactCooldown = 0;
@@ -334,10 +329,6 @@ export function createCarAudio(road) {
     set(nodes.world.gain, isSilenced() ? 0 : 1, FADE_OUT_TAU);
     set(nodes.engineVolume.gain, volume.engine, 0.05);
     set(nodes.effectsVolume.gain, volume.effects, 0.05);
-  }
-
-  function applyMusicDuck() {
-    if (nodes) set(nodes.musicDuck.gain, musicPlaying ? MUSIC_DUCK_GAIN : 1, MUSIC_DUCK_TAU);
   }
 
   /** In a background tab the render loop stops, and a held engine note would drone on forever. */
@@ -370,7 +361,6 @@ export function createCarAudio(road) {
       nodes = buildGraph(context, engineNode);
       menuSounds = createMenuSoundPlayer(context, nodes.menuBus);
       applySilence().catch(() => {}); // Before the first click a browser may refuse to start.
-      applyMusicDuck();
       if (typeof document !== 'undefined') document.addEventListener('visibilitychange', applySilence);
       return true;
     })().catch((error) => {
@@ -386,7 +376,7 @@ export function createCarAudio(road) {
    */
   function horn(side, model) {
     const now = context.currentTime;
-    const [low, high] = model === 'truck' ? [185, 233] : model === 'van' ? [350, 440] : [415, 520];
+    const [low, high] = TRAFFIC_TYPES[model].heavy ? [185, 233] : model === 'van' ? [350, 440] : [415, 520];
     const out = context.createGain();
     out.gain.setValueAtTime(0, now);
     out.gain.linearRampToValueAtTime(0.2, now + 0.03);
@@ -649,11 +639,6 @@ export function createCarAudio(road) {
       volume.effects = clamp(effects, volume.effects);
       volume.menu = clamp(menu, volume.menu);
       applyVolume();
-    },
-    /** Call when a music player starts or stops: the game's own sound steps back a little for it. */
-    setMusicPlaying(playing) {
-      musicPlaying = Boolean(playing);
-      applyMusicDuck();
     },
     /** The game is paused: it falls silent, and only the menus can still be heard. */
     suspend() {

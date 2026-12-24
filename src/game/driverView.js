@@ -15,7 +15,7 @@ const SETTING_SHARE = 0.25;
 export const driverFov = (setting) => clamp(RESTING_FOV + (setting - DEFAULT_SETTING) * SETTING_SHARE, 50, 56);
 
 // Radians: the eyes rest on the road a little below the horizon, so that the instruments stay in view.
-const LOOK_DOWN = 0.095;
+const LOOK_DOWN = 0.122;
 // The eyes go where the car will be in so many seconds, no farther than MAX_LOOK (radians).
 const LOOK_AHEAD = 0.16;
 const MAX_LOOK = 0.11;

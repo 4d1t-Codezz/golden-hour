@@ -4,7 +4,6 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
-    <link rel="preload" as="image" href="./assets/launch.jpg" />
     <title>Golden Hour</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 40 40%27%3E%3Ccircle cx=%2720%27 cy=%2720%27 r=%2718%27 fill=%27%23ffba63%27/%3E%3C/svg%3E" />
     <!-- Relative URLs throughout: the static build is hosted under a sub-path. -->
@@ -22,6 +21,18 @@
     <canvas id="view"></canvas>
     <!-- Static so it paints before any module loads; src/ui/menu.js adopts and drives it. -->
     <div id="loading" class="ui-loading" role="progressbar" aria-label="Loading">
+      <!-- Photos of the game itself, a different one first each time. -->
+      <div class="load-photos" aria-hidden="true">
+        <figure><img src="./assets/loading/chiron.jpg" alt="" /><figcaption>Bugatti Chiron</figcaption></figure>
+        <figure><img src="./assets/loading/svj.jpg" alt="" /><figcaption>Lamborghini Aventador SVJ</figcaption></figure>
+        <figure><img src="./assets/loading/720s.jpg" alt="" /><figcaption>McLaren 720S</figcaption></figure>
+        <figure><img src="./assets/loading/one.jpg" alt="" /><figcaption>Mercedes-AMG Project ONE</figcaption></figure>
+        <figure><img src="./assets/loading/488.jpg" alt="" /><figcaption>Ferrari 488 GTB</figcaption></figure>
+      </div>
+      <script>
+        const photos = document.querySelector('.load-photos');
+        for (let turns = Math.floor(Math.random() * photos.children.length); turns > 0; turns--) photos.append(photos.firstElementChild);
+      </script>
       <div class="ui-loading-inner">
         <div class="load-model">Houston · I-10 · I-610 · I-69</div>
         <div class="ui-brand">Golden Hour</div>

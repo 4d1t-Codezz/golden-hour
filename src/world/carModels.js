@@ -129,6 +129,19 @@ export const CAR_MODELS = Object.freeze({
       changes: 'New materials and wheel rig, hidden parts removed.',
     },
   },
+  chiron: {
+    label: 'Bugatti Chiron',
+    file: 'bugatti-chiron.glb',
+    exhaust: [0.1, 0.33, -2.16],
+    plate: { size: US_PLATE, at: [0.568, -2.125], depth: 0.055 },
+    credit: {
+      title: 'Free Bugatti Chiron',
+      author: 'ALIEEEN',
+      url: 'https://sketchfab.com/3d-models/free-bugatti-chiron-374890e62c5a44e9a739ca638b6e0a18',
+      licence: CC_BY,
+      changes: 'New materials and wheel rig, rounded body.',
+    },
+  },
   c8: {
     label: 'Corvette C8',
     file: 'corvette-c8.glb',

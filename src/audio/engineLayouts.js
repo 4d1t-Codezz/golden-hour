@@ -184,6 +184,31 @@ export const ENGINE_LAYOUTS = Object.freeze({
     levels: ENGINE_LEVELS.crossPlaneV8Turbo,
   },
 
+  // Bugatti's 8.0 l W16: 1-14-9-4-7-12-15-6-13-8-3-16-11-2-5-10, a pulse every 45 degrees, so close
+  // that they melt into a hum. Cylinders 1 to 8 are one bank, and each bank fires unevenly, 45, 90 and
+  // 135 degrees apart: the beat under the hum. Four turbochargers take the edge off it and breathe
+  // louder than the exhaust.
+  w16QuadTurbo: {
+    ...FLAT_SIX,
+    idleRpm: 750,
+    banks: 'LRRLLRRLRLLRRLLR',
+    intervals: [45],
+    offsets: [0, 1, -1, 0.5, -0.5, 1.5, 0, -1, 1, -0.5, 0.5, -1.5, 1, 0, -1, 0.5],
+    balance: [1, 0.96, 1.04, 0.98, 1.03, 0.95, 1.02, 0.99, 1.05, 0.97, 1, 1.03, 0.96, 1.02, 0.98, 1.01],
+    bankLevel: [1, 0.72],
+    pipes: { leftHeader: 0.52, rightHeader: 0.6, collector: 1.7, intakeRunner: 0.27 },
+    muffler: { closed: 1000, opening: 3000, body: 68 },
+    softness: 1.5,
+    turbulence: 0.4,
+    rasp: { frequency: 1800, amount: 0.75 },
+    airbox: 300,
+    mechanical: 0.7,
+    crack: { from: 4000, full: 6700 },
+    gearWhine: { order: 24, level: 0.5 },
+    turbo: { whistle: [2000, 6800], level: 0.026, blowOff: 1 },
+    levels: ENGINE_LEVELS.w16QuadTurbo,
+  },
+
   // Mercedes-AMG's Formula 1 derived 1.6 l V6: 90 degrees between the banks but three crank throws, so
   // it fires 90 and 150 degrees apart, a buzz at order 1.5 under order 3, up to 11,000 rpm.
   v6Hybrid: {

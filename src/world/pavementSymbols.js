@@ -10,7 +10,7 @@ import { arrow, shield, text } from './signPainting.js';
 const LENGTH = 6.4;
 const WIDTH = 2.3;
 const TEXELS_PER_METRE = 100;
-/** Shields go in the three middle lanes; what follows them only in the right-hand lane. */
+/** Shields go in the three middle lanes; what follows them only in the lane that opens for an exit. */
 const PICTURES = ['610', '10', '69', 'ARROW', 'ONLY'];
 const SHIELDS = 3;
 
@@ -39,7 +39,7 @@ export function planPavementSymbols(track) {
     for (const offset of [-620, -330, 420]) symbols.push({ s: (section.start + offset + track.length) % track.length, picture: routeOf(section) });
   }
   for (const { start } of HOUSTON_EXITS) {
-    [-250, -190, -130, -70].forEach((offset, i) => symbols.push({ s: start + offset, picture: SHIELDS + (i % 2) }));
+    [88, 116, 144].forEach((offset, i) => symbols.push({ s: start + offset, picture: SHIELDS + (i % 2) }));
   }
   return symbols;
 }
@@ -89,7 +89,7 @@ float paintSymbol(inout Pavement p, vec2 symbol, vec2 road, float fromLane, vec2
   // Taken before any branch, and from values that run on from lane to lane.
   vec2 scale = uPixelScale / vec2(SIZE.x * PICTURES, SIZE.y);
   vec2 dx = vec2(dFdx(across), dFdx(symbol.x)) * scale, dy = vec2(dFdy(across), dFdy(symbol.x)) * scale;
-  bool here = symbol.y < ${(SHIELDS - 0.5).toFixed(1)} ? abs(across) < 1.5 * LANE_WIDTH : abs(across - 2.0 * LANE_WIDTH) < 0.5 * LANE_WIDTH;
+  bool here = symbol.y < ${(SHIELDS - 0.5).toFixed(1)} ? abs(across) < 1.5 * LANE_WIDTH : abs(across - 3.0 * LANE_WIDTH) < 0.5 * LANE_WIDTH;
   vec2 at = vec2(fromLane / SIZE.x + 0.5, symbol.x / SIZE.y);
   if (!here || symbol.y < 0.0 || min(at.x, at.y) < 0.01 || max(at.x, at.y) > 0.99) return 0.0;
   vec4 texel = textureGrad(uSymbols, vec2((floor(symbol.y + 0.5) + at.x) / PICTURES, at.y), dx, dy);

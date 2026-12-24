@@ -1,4 +1,4 @@
-import { exitWidthAt } from './houstonExits.js';
+import { exitAt } from './houstonExits.js';
 import { tunnelNear } from './freewayTunnels.js';
 import { HIGH_MAST_HEIGHT } from './roadsideParts.js';
 import { ONCOMING, frontageAt } from './sideRoads.js';
@@ -27,8 +27,8 @@ export function planMasts(track, interchanges, ramps, isBuilt) {
       return;
     }
   };
-  // Between the freeway and the frontage road where no exit ramp takes the room, else past the other side.
-  const beside = (s) => (exitWidthAt(s) ? [ONCOMING[0] - 4.5] : [17.3, ONCOMING[0] - 4.5]);
+  // Between the freeway and the frontage road where no exit takes the room, else past the other side.
+  const beside = (s) => (exitAt(s) ? [ONCOMING[0] - 4.5] : [17.3, ONCOMING[0] - 4.5]);
   for (const middle of interchanges) for (const offset of MAST_STATIONS) add('highMast', middle + offset, beside(middle + offset));
   for (let s = 1650, i = 0; s < track.length; s += TOWER_SPACING, i++) {
     const right = [30, 45, 60].map((beyond) => frontageAt(s)[1] + beyond);

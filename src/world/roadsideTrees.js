@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
-import { exitWidthAt } from './houstonExits.js';
+import { vergeHeightAt } from './freewayGround.js';
+import { EXIT_LENGTH, HOUSTON_EXITS, JUNCTION, RAMP, exitAt, rampAt, vergesAt } from './houstonExits.js';
 import { dataTexture } from './pavement.js';
 import { tunnelNear } from './freewayTunnels.js';
 import { soundWallAt } from './freewayStructures.js';
@@ -184,13 +185,13 @@ export function plantTrees(track, crossings, isBuilt = () => false) {
   };
   const between = (a, b) => a + (b - a) * random();
   const plants = [];
-  function plant(species, s, lateral) {
+  function plant(species, s, lateral, y = 0) {
     const { first, views, frame, width, sizes } = SPECIES[species];
     const at = track.lanePose(s, lateral);
     // On the inside of a bend, or where the loop passes itself, this may be on another road.
     if (track.project(at.x, at.z).distance < Math.abs(lateral) - 2 || isBuilt(at.x, at.z)) return;
     plants.push({
-      species, s, lateral, x: at.x, z: at.z,
+      species, s, lateral, x: at.x, y, z: at.z,
       size: frame * between(...sizes),
       layer: first + Math.floor(random() * views),
       width: random() < 0.5 ? -width : width,
@@ -198,6 +199,8 @@ export function plantTrees(track, crossings, isBuilt = () => false) {
       warmth: random(),
     });
   }
+  /** The side streets at the exits' traffic lights leave the frontage road here. */
+  const inSideStreet = (s, side) => side > 0 && HOUSTON_EXITS.some(({ start }) => Math.abs(start + JUNCTION - s) < 9);
   const underBridge = (s, margin) => crossings.some((station) => Math.abs(station - s) < margin);
 
   for (let s = 0; s < track.length; s += 260) {
@@ -211,7 +214,7 @@ export function plantTrees(track, crossings, isBuilt = () => false) {
         for (let along = between(0, spacing); along < 260; along += spacing * between(0.6, 1.6)) {
           const station = s + along;
           // The streets that cross come down to the ground here.
-          if (station >= track.length || underBridge(station, 13)) continue;
+          if (station >= track.length || underBridge(station, 13) || inSideStreet(station, side)) continue;
           const wall = soundWallAt(side, station);
           const edge = side < 0 ? -ONCOMING[0] + (wall ? 9 : 5.5) : frontageAt(station)[1] + (wall ? 8 : 4);
           const species = tall === 'oak' && random() < 0.35 ? 'smallOak' : tall === 'pine' && random() < 0.22 ? 'oak' : tall;
@@ -222,7 +225,7 @@ export function plantTrees(track, crossings, isBuilt = () => false) {
       if (tall !== 'palm') {
         for (let along = between(0, 9); along < 260; along += between(3, 14)) {
           const station = s + along;
-          if (station >= track.length || underBridge(station, 13) || soundWallAt(side, station)) continue;
+          if (station >= track.length || underBridge(station, 13) || soundWallAt(side, station) || inSideStreet(station, side)) continue;
           plant(random() < 0.75 ? 'shrub' : 'myrtle', station, side * ((side < 0 ? -ONCOMING[0] : frontageAt(station)[1]) + between(3, 13)));
         }
       }
@@ -231,9 +234,9 @@ export function plantTrees(track, crossings, isBuilt = () => false) {
     const strip = random();
     for (let along = 0; along < 260 && strip < 0.75; along += strip < 0.3 ? between(9, 13) : between(2.4, 9)) {
       const station = s + along;
-      const inner = 11 + exitWidthAt(station) + 2.6;
+      const inner = 13.6;
       const outer = frontageAt(station)[0] - 1.8;
-      if (station >= track.length || outer - inner < 1.5 || underBridge(station, 12) || tunnelNear(station, 8)) continue;
+      if (station >= track.length || exitAt(station) || outer - inner < 1.5 || underBridge(station, 12) || tunnelNear(station, 8)) continue;
       plant(strip < 0.3 ? 'myrtle' : strip < 0.38 ? 'palm' : 'shrub', station, between(inner, outer));
     }
     // Hedges in the median, with gaps.
@@ -245,7 +248,35 @@ export function plantTrees(track, crossings, isBuilt = () => false) {
       }
     }
   }
+  for (const { start } of HOUSTON_EXITS) plantExit(start);
   return plants;
+
+  /** Rows of crape myrtles in the wide verge, with beds of shrubs between them and on the banks of the ramps. */
+  function plantExit(start) {
+    const end = start + EXIT_LENGTH;
+    const sight = 30;
+    const put = (species, s, lateral) => {
+      if (!underBridge(s, 12)) plant(species, s, lateral, vergeHeightAt(track, s, lateral));
+    };
+    for (let s = start + RAMP.NOSE + sight; s < end - RAMP.NOSE - sight; s += between(8, 11)) {
+      const [[inner, outer]] = vergesAt(s);
+      if (outer - inner > 9) put('myrtle', s, (inner + outer) / 2 + between(-0.7, 0.7));
+    }
+    for (let s = start + RAMP.NOSE + sight; s < end - RAMP.NOSE - sight; s += between(1.3, 2.6)) {
+      // In beds, with grass between them.
+      if (Math.sin(s / 11) < -0.1) continue;
+      const [[inner, outer]] = vergesAt(s);
+      const lateral = between(inner + 1.6, inner + Math.max(1.8, (outer - inner) * 0.42));
+      if (outer - lateral > 1.8) put('shrub', s, lateral);
+    }
+    for (let s = start + 20; s < end - 20; s += between(2, 4.5)) {
+      const ramp = rampAt(s);
+      if (ramp.joined || Math.sin(s / 17) < 0.15) continue;
+      const [inner, outer] = vergesAt(s).at(-1);
+      const lateral = between(inner + (outer - inner) * 0.45, outer - 1.6);
+      if (lateral - inner > 1.6) put('shrub', s, lateral);
+    }
+  }
 }
 
 /** Everything plantTrees() chose, in stretches that can be culled. */
@@ -264,7 +295,7 @@ export function createRoadsideTrees(track, crossings, pictures, isBuilt) {
     const geometry = new THREE.InstancedBufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3));
     geometry.setIndex([0, 1, 2, 0, 2, 3]);
-    geometry.setAttribute('place', new THREE.InstancedBufferAttribute(new Float32Array(plants.flatMap(({ x, z, size }) => [x, -0.12, z, size])), 4));
+    geometry.setAttribute('place', new THREE.InstancedBufferAttribute(new Float32Array(plants.flatMap(({ x, y, z, size }) => [x, y - 0.12, z, size])), 4));
     geometry.setAttribute('look', new THREE.InstancedBufferAttribute(new Float32Array(plants.flatMap(({ layer, width, tint, warmth }) => [layer, width, tint, warmth])), 4));
     geometry.setAttribute('road', new THREE.InstancedBufferAttribute(new Float32Array(plants.flatMap(({ lateral, s }) => [lateral, s])), 2));
     geometry.instanceCount = plants.length;
