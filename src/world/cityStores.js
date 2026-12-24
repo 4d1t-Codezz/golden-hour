@@ -1,11 +1,14 @@
 import { blankRecord, dockRecord, plainRecord, secondCladding, shopFrontRecord } from './facadeLooks.js';
 import { SHOP_SIGNS, STORE_SIGNS } from './citySigns.js';
+import { SURFACE } from './facadeSurfaces.js';
 import { oriented, rectangle } from './planShapes.js';
 import { GROUND, alongEdge, course, directionOf, edges, facesAway, facesRoad, frontEdges, lengthOf, lit, outward, plainShell, slab, wall, wallSign } from './wallParts.js';
 import { SECTION, divide, standForward } from './wallSections.js';
 
 /** Paint on portals, canopies and the band round a store. */
 const ACCENTS = [[0.4, 0.1, 0.07], [0.045, 0.085, 0.165], [0.06, 0.15, 0.095], [0.45, 0.29, 0.1], [0.5, 0.48, 0.43], [0.12, 0.12, 0.125]];
+
+const DOOR_PAINT = [[0.2, 0.21, 0.22], [0.07, 0.075, 0.08], [0.32, 0.31, 0.28], [0.05, 0.08, 0.13]];
 
 const PIER = { width: 0.7, depth: 0.24, spacing: 9.5 };
 const PIPE = { width: 0.18, depth: 0.16, spacing: 13 };
@@ -24,6 +27,17 @@ function uprights(build, edge, top, { width, depth, spacing }, record) {
   }
 }
 
+/** A steel door under the first lamp of a wall, in a frame that stands off it. */
+function serviceDoor(build, edge) {
+  const { add, geometry, record, trim } = build;
+  const middle = record.lampEvery / 2;
+  if (!record.lampHeight || lengthOf(edge) < middle + 1.5) return;
+  const door = add({ ...plainRecord(record), wall: DOOR_PAINT[record.seed % DOOR_PAINT.length], surface: SURFACE.STUCCO });
+  for (const [half, height, out, finish] of [[0.68, 2.3, 0.09, trim], [0.56, 2.18, 0.13, door]]) {
+    geometry.band(alongEdge(edge, middle - half, out), alongEdge(edge, middle + half, out), GROUND, height, finish);
+  }
+}
+
 /**
  * Keeps a long wall without windows from reading as a blank slab: a darker foot, a painted band
  * under the parapet, downpipes and, on masonry, piers. Walls that face away from the freeway go
@@ -35,6 +49,7 @@ function dressBlindWall(build, edge, top, { band, footed = true, piers = false }
   if (footed) course(build, edge, GROUND, 0.95, 0.07, add({ ...plainRecord(record), wall: record.wall.map((c) => c * 0.5) }));
   course(build, edge, top - 0.95, top - 0.3, 0.1, band);
   if (!site.near) return;
+  serviceDoor(build, edge);
   if (piers) uprights(build, edge, top, PIER, build.plain);
   uprights(build, edge, top, PIPE, build.trim);
 }

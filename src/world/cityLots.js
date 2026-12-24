@@ -12,11 +12,14 @@ const PARKING_MODULE = 17.5;
 // The verge rolls a few centimetres; lots lie just above it.
 const LOT_Y = 0.08;
 const WALK_Y = 0.13;
+/** Plots, as cityPlan.js names them, with shop windows along the front. */
+const SHOPS = ['stripMall', 'bigBox', 'diner'];
 
 /** Records every lot shares. */
 export function lotRecords(add) {
   return {
     walk: add({ ...CONCRETE_APRON }),
+    shopWalk: add({ ...CONCRETE_APRON, glow: 0.42, warmth: 0.45 }),
     apron: add({ ...CONCRETE_APRON, wall: [0.2, 0.195, 0.185], surface: SURFACE.STAINED }),
     lawn: add({ ...LAWN }),
     steel: add({ ...STEEL }),
@@ -33,7 +36,7 @@ export function lotRecords(add) {
  */
 export function layLot(lot, track, { geometry, signs, add, cars }, shared) {
   const random = sceneryRandom(lot.seed * 13 + 1);
-  const { side, station, along, width, set, depth, kerb } = lot;
+  const { kind, side, station, along, width, set, depth, kerb } = lot;
   // Local plan: u runs along the freeway, v away from it, both in metres from the kerb's middle.
   const origin = track.lanePose(station, side * kerb);
   const away = [-along[1] * side, along[0] * side];
@@ -50,6 +53,8 @@ export function layLot(lot, track, { geometry, signs, add, cars }, shared) {
   const half = width / 2;
   flat(-half - 1, half + 1, 0, 1.9, WALK_Y, shared.walk);
   flat(-half - 1, half + 1, set - 1.8, set + depth + 3, WALK_Y, depth ? shared.walk : shared.apron);
+  // Light from the shop windows and from under the canopy lies on the pavement in front of them.
+  if (SHOPS.includes(kind)) flat(-half, half, set - 1.8, set, WALK_Y + 0.02, shared.shopWalk);
   const paved = set - 1.8 - 1.9;
   if (!lot.cars) {
     // Apartments and garages keep their cars behind; a lawn lies in front.

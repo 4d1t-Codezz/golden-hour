@@ -6,7 +6,7 @@ import { buildingRecords, raiseBuilding } from '../src/world/cityMassing.js';
 import { kerbAt, planCity } from '../src/world/cityPlan.js';
 import { BILLBOARD_SIGNS, FASCIA_SIGNS, PYLON_SIGNS, SIGN_WORDS, signOn } from '../src/world/citySigns.js';
 import { contrast } from '../src/world/contrast.js';
-import { FacadeGeometry, signedArea } from '../src/world/facadeGeometry.js';
+import { DROP_STEPS, FacadeGeometry, signedArea } from '../src/world/facadeGeometry.js';
 import { FINISH, FacadeRecords, RECORD_TEXELS } from '../src/world/facadeRecords.js';
 import { LOOKS } from '../src/world/facadeLooks.js';
 import { TRAFFIC_TYPES } from '../src/game/trafficTypes.js';
@@ -54,6 +54,8 @@ function faces({ geometry: { quads, arrays }, records: { values } }) {
       wall: values.slice(at, at + 3),
       finish: values[at + 31],
       joints: values[at + 32],
+      opening: [left, right],
+      lamp: { height: values[at + 36], every: values[at + 37] },
       hasWindows: values[at + 31] === FINISH.FACADE && values[at + 25] > 0 && right > left && head > sill,
     };
   });
@@ -435,6 +437,41 @@ test('the forward parts of a glass front are framed in metal, never in brick or 
     for (const { wall, finish } of faces(raised(site)).filter(({ normal, corners }) => normal[2] > 0.9 && corners[2][1] > 5)) {
       if (finish === FINISH.FACADE) assert.ok(Math.max(...wall) - Math.min(...wall) < 0.06, `seed ${site.seed}: ${wall}`);
     }
+  }
+});
+
+test('the lower corners of a wall know how far below its top they are, for the rain to run down', () => {
+  const geometry = new FacadeGeometry(4);
+  geometry.wall([0, 0], [10, 0], -0.4, 12, 7, { bays: 2, storeys: 3, topB: 9 });
+  geometry.cap(rectangle([0, 0], [1, 0], 4, 4), 5, 7);
+  const drops = Array.from({ length: 8 }, (_, vertex) => geometry.arrays.record[vertex * 2 + 1] / DROP_STEPS);
+  assert.deepEqual(drops, [12.4, 9.4, 0, 0, 0, 0, 0, 0]);
+});
+
+test('lamps hang on the walls of stores, warehouses and homes, over head height and clear of the windows', () => {
+  for (const look of ['retail', 'warehouse', 'apartments', 'lowOffice', 'hotel']) {
+    let withLamps = 0;
+    for (const site of blocks({ looks: [look], width: 58, height: 9 })) {
+      const lampFaces = faces(raised(site)).filter(({ finish, lamp }) => finish === FINISH.FACADE && lamp.height !== 0);
+      withLamps += Math.sign(lampFaces.length);
+      for (const face of lampFaces) {
+        const name = `${look} ${site.seed}: lamp at ${face.lamp.height}`;
+        assert.ok(Math.abs(face.lamp.height) > 2 && Math.abs(face.lamp.height) < site.height, name);
+        if (!face.hasWindows || face.lamp.every > 0) continue;
+        const pier = Math.min(face.opening[0], 1 - face.opening[1]) * width(face) / Math.abs(face.uv[1][0] - face.uv[0][0]);
+        assert.ok(pier > 0.2, `${name} on a pier ${pier.toFixed(2)} m wide`);
+      }
+    }
+    assert.ok(withLamps >= 8, `${withLamps} of 30 ${look}`);
+  }
+});
+
+test('taller blocks by the freeway have something on the roof that shows over its edge from the road', () => {
+  for (const site of blocks({ looks: ['punched', 'stripWindow', 'hotel', 'apartments'], width: 66, height: 30, seeds: 12 })) {
+    const eye = [33, 1.5, 24 + 60];
+    const roofline = Math.max(...faces(raised({ ...site, near: false })).flatMap(({ corners }) => corners.map(([, y]) => y).filter((y) => y < site.height + 1.4)));
+    const shows = faces(raised(site)).some(({ corners }) => corners.some(([, y, z]) => z < 23 && (y - eye[1]) / (eye[2] - z) > (roofline - eye[1]) / (eye[2] - 24) + 0.01));
+    assert.ok(shows, `${site.look} ${site.seed}`);
   }
 });
 

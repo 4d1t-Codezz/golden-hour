@@ -116,7 +116,7 @@ function entrance(build, edge) {
   const half = Math.min(random.between(2.2, 3.6), length / 2 - 1.5);
   const [a, b] = [middle - half, middle + half].map((at) => alongEdge(edge, at, 0.12));
   const head = 3.1;
-  geometry.wall(a, b, GROUND, head, add({ ...lobbyRecord(random, record), opening: [0.03, 0.97, 0.02, 0.97], recess: 0.1 }), { bays: 1, storeys: 1, base: 0 });
+  geometry.wall(a, b, GROUND, head, add({ ...lobbyRecord(random, record), opening: [0.03, 0.97, 0.02, 0.97], recess: 0.1, lampHeight: 0 }), { bays: 1, storeys: 1, base: 0 });
   const reach = Math.min(random.between(1.8, 4.5), (site.room ?? Infinity) - 1.4);
   if (reach < 1.2) return;
   slab(build, oriented([a, b, alongEdge(edge, middle + half + 0.4, reach), alongEdge(edge, middle - half - 0.4, reach)]), head, head + 0.4, random.chance(0.5) ? trim : build.plain);
