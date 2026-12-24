@@ -40,7 +40,7 @@ export const moved = (place, x, y, z) => place.clone().multiply(at(x, y, z));
 /** `place` turned about its own upright axis; at a positive angle it looks further to the driver's right. */
 export const turned = (place, yaw) => place.clone().multiply(new THREE.Matrix4().makeRotationY(yaw));
 /** A circle's cosine or sine pushed toward a square's: the smaller the power, the squarer. */
-export const squared = (value, power) => Math.sign(value) * Math.abs(value) ** power;
+const squared = (value, power) => Math.sign(value) * Math.abs(value) ** power;
 
 /** Frame of a part that faces the driver: x to the driver's right, y up, z toward the driver. A negative yaw turns it to the driver's seat. */
 export const facing = ([x, y, z], lean = 0, yaw = 0) =>
@@ -217,6 +217,7 @@ export function displayFace({ width, height, radius, shows, area: [left, bottom,
 export const RIM = Object.freeze({
   round: () => 1,
   flatBottomed: (angle) => (1 + (Math.max(-Math.sin(angle), 0) / 0.8) ** 16) ** (-1 / 16),
+  rectangle: (angle) => ((Math.abs(Math.cos(angle)) / 1.02) ** 7 + (Math.abs(Math.sin(angle)) / 0.61) ** 7) ** (-1 / 7),
   square(angle) {
     const along = Math.sin(angle);
     return ((Math.abs(Math.cos(angle)) / 1.04) ** 4 + (Math.abs(along) / (along > 0 ? 0.88 : 0.8)) ** 4) ** (-1 / 4);

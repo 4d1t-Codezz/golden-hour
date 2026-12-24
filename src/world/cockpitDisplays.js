@@ -145,21 +145,6 @@ export function drawMap(ctx, x, y, width, height, route) {
   ctx.restore();
 }
 
-export function gauge(ctx, x, top, label, value, share, color) {
-  const height = 130;
-  ctx.lineWidth = 9;
-  ctx.lineCap = 'round';
-  for (const [from, stroke] of [[1, '#1d242c'], [share, color]]) {
-    ctx.strokeStyle = stroke;
-    ctx.beginPath();
-    ctx.moveTo(x, top + height);
-    ctx.lineTo(x, top + height * (1 - from));
-    ctx.stroke();
-  }
-  write(ctx, label, x, top + height + 38, 24, DIM);
-  write(ctx, value, x, top - 34, 30, WHITE);
-}
-
 /** `text` cut to `width` at the font that is set. */
 function fitted(ctx, text, width) {
   if (ctx.measureText(text).width <= width) return text;
