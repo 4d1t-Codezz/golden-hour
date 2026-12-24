@@ -146,6 +146,8 @@ body {
   pointer-events: auto;
 }
 .ui-stack {
+  /* Above the garage's drag area: at rest, glass has no layer of its own and the buttons would lie below it. */
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 12px;
