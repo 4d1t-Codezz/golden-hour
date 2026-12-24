@@ -4,6 +4,7 @@ import { CAR_SPECS } from '../src/game/carSpecs.js';
 import {
   carFigures,
   damageToastText,
+  formatDistance,
   formatLapTime,
   revFraction,
   sectionLabel,
@@ -75,4 +76,16 @@ test('the garage line gives power, sprint and top speed, and nothing for a car w
   assert.equal(carFigures(CAR_SPECS.amgone), '1,049 hp · 0–62 mph in 2.9 s · 219 mph');
   assert.equal(carFigures(undefined), '');
   for (const spec of Object.values(CAR_SPECS)) assert.match(carFigures(spec), /^[\d,]+ hp · 0–6[02] mph in \d\.\d s · \d+ mph$/);
+});
+
+test('distances on the road read as on its signs: tenths far away, round feet or metres close by', () => {
+  assert.equal(formatDistance(1609.344 * 1.24, 'mph'), '1.2 mi');
+  assert.equal(formatDistance(1609.344 * 0.25, 'mph'), '0.3 mi');
+  assert.equal(formatDistance(270, 'mph'), '900 ft');
+  assert.equal(formatDistance(3, 'mph'), '0 ft');
+  assert.equal(formatDistance(1609.344 * 0.194, 'mph'), '1000 ft');
+  assert.equal(formatDistance(1240, 'kmh'), '1.2 km');
+  assert.equal(formatDistance(960, 'kmh'), '950 m');
+  assert.equal(formatDistance(999, 'kmh'), '1.0 km');
+  assert.equal(formatDistance(20, 'kmh'), '0 m');
 });

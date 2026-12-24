@@ -24,6 +24,17 @@ export function formatMinutes(seconds) {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 }
 
+/** A distance ahead as road signs give it: "1.2 mi", "900 ft", "1.2 km", "850 m". */
+export function formatDistance(metres, units) {
+  if (units === 'mph') {
+    // Below that the feet round to a thousand.
+    const miles = metres / 1609.344;
+    return miles >= 0.195 ? `${miles.toFixed(1)} mi` : `${Math.floor((metres * 3.28084) / 100 + 0.5) * 100} ft`;
+  }
+  const rounded = Math.floor(metres / 50 + 0.5) * 50;
+  return rounded >= 1000 ? `${(metres / 1000).toFixed(1)} km` : `${rounded} m`;
+}
+
 const SECTION_LABELS = {
   forest: 'Forest',
   mountain: 'Mountain pass',
