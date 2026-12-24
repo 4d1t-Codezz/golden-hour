@@ -3,21 +3,27 @@ import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
 import { dialRpmFor, instrumentReading, steeringWheelAngle } from '../game/driverView.js';
 import { songPosition } from '../music/musicPlayer.js';
-import { speedInUnits } from '../ui/format.js';
-import { WEAVE_GLSL } from './car.js';
-import { FACE, createCockpitDisplays, songBar } from './cockpitDisplays.js';
+import { BRANCH_POINTS, MAP_BEHIND, ROUTE_POINTS, ROUTE_STEP } from '../game/navigation.js';
+import { formatDistance, speedInUnits } from '../ui/format.js';
+import { WEAVE_GLSL, loadCarModel } from './car.js';
+import { FACE, SIGN, createCockpitDisplays } from './cockpitDisplays.js';
 import { buildCockpit } from './cockpitGeometry.js';
+import { inShares, navigationPlaces, shareOut, songPlaces } from './cockpitLayout.js';
 import { COCKPIT_PART as PART, DISPLAY, MARK, wheelPlace } from './cockpitParts.js';
+import { readWheel, wheelUrl } from './cockpitWheel.js';
 import { COCKPITS } from './cockpits/index.js';
 
 const PANE_COUNT = 3;
 const PLANES_PER_PANE = 5;
 
-const VERTEX_SHADER = /* glsl */ `
+/** place: the matrix (GLSL) that puts a vertex where it belongs in its mesh. */
+const vertexShader = (place) => /* glsl */ `
 attribute float aPart;
 attribute vec4 aOpen;
 // From the mesh's own frame to the car body's.
 uniform mat4 uInCar;
+// Turns the sign with the wheel.
+uniform mat4 uTurned;
 varying float vPart;
 varying vec2 vUv;
 varying vec3 vCabinPos;
@@ -28,12 +34,13 @@ void main() {
   vPart = aPart;
   vUv = uv;
   vOpen = aOpen;
-  vec4 inCar = uInCar * vec4(position, 1.0);
-  vCabinPos = inCar.xyz;
-  vCabinNormal = mat3(uInCar) * normal;
+  mat4 place = ${place};
+  vec4 placed = place * vec4(position, 1.0);
+  vCabinPos = (uInCar * placed).xyz;
+  vCabinNormal = mat3(uInCar) * mat3(place) * normal;
   // By way of the world, as the car's shell goes, 32-bit numbers would round to a millimetre some
   // kilometres from the origin, and at arm's length that shows: the dashboard would tremble.
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * modelViewMatrix * placed;
 }
 `;
 
@@ -300,10 +307,20 @@ uniform float uNeedleWidth, uNeedle, uHasBand;
 // The bar of the song on the middle screen, and how far it has got, 0..1.
 uniform vec4 uSongBar;
 uniform float uSongPlace;
+// The map: its place on the middle screen; its width and height in metres of land and its height in units of
+// the drawing; and its roads in metres right of and ahead of the car (game/navigation.js).
+uniform vec4 uMap;
+uniform vec3 uMapSize;
+uniform vec2 uRoute[${ROUTE_POINTS}], uBranch[${BRANCH_POINTS}], uStreet[2];
 uniform vec3 uAccent;
 uniform float uBrightness;
 const float FACE_ASPECT = ${(FACE.width / FACE.height).toFixed(5)};
 const vec3 WARNING = vec3(1.0, 0.045, 0.03);
+
+// The picture of the instruments, which lies over that of the maker's sign.
+vec4 facePicture(vec2 uv) {
+  return texture(uFace, vec2(uv.x, 1.0 - (1.0 - uv.y) * ${(FACE.height / SIGN.height).toFixed(6)}), texelBias());
+}
 
 // 1 inside the area, and where in it, 0..1 each way.
 float within(vec4 area, vec2 uv, out vec2 at) {
@@ -321,7 +338,7 @@ vec3 withReadout(vec3 color, vec4 area, float row, vec2 uv) {
 }
 
 vec3 cluster(vec2 uv) {
-  vec3 color = srgbToLinear(texture(uFace, uv, texelBias()).rgb);
+  vec3 color = srgbToLinear(facePicture(uv).rgb);
   color = withReadout(color, uSpeedArea, 1.0, uv);
   color = withReadout(color, uGearArea, 0.0, uv);
   vec3 lit = uRevs > uRedline ? WARNING : uAccent;
@@ -349,8 +366,45 @@ vec3 cluster(vec2 uv) {
   return color;
 }
 
+// Distance to a road from a to b, and in t how far along it the nearest point lies.
+float toRoad(vec2 p, vec2 a, vec2 b, out float t) {
+  vec2 along = b - a;
+  t = clamp(dot(p - a, along) / max(dot(along, along), 1e-3), 0.0, 1.0);
+  return length(p - a - along * t);
+}
+
+// The roads ahead with the car's nose up, over the ground drawn on the canvas.
+vec3 withMap(vec3 color, vec2 uv) {
+  const vec3 ROAD = vec3(0.05, 0.08, 0.115);
+  float blur = fwidth(uv.y) / uMap.w * uMapSize.y;
+  vec2 at;
+  if (within(uMap, uv, at) < 0.5) return color;
+  float unit = uMapSize.y / uMapSize.z;
+  // The car stands low in the middle.
+  vec2 p = (at - vec2(0.5, 0.24)) * uMapSize.xy;
+  float t;
+  float street = toRoad(p, uStreet[0], uStreet[1], t);
+  color = mix(color, ROAD * 0.45, smoothstep(2.2 * unit + blur, 2.2 * unit, street));
+  float branch = 1e9;
+  for (int i = 1; i < ${BRANCH_POINTS}; i++) branch = min(branch, toRoad(p, uBranch[i - 1], uBranch[i], t));
+  color = mix(color, ROAD, smoothstep(2.2 * unit + blur, 2.2 * unit, branch));
+  float route = 1e9, station = 0.0;
+  for (int i = 1; i < ${ROUTE_POINTS}; i++) {
+    float away = toRoad(p, uRoute[i - 1], uRoute[i], t);
+    if (away < route) { route = away; station = float(i - 1) + t; }
+  }
+  color = mix(color, ROAD, smoothstep(5.5 * unit + blur, 5.5 * unit, route));
+  // Behind the car the way is grey.
+  if (station > ${(MAP_BEHIND / ROUTE_STEP).toFixed(2)}) color = mix(color, uAccent, smoothstep(3.4 * unit + blur, 3.4 * unit, route));
+  // The car: an arrow head with a notch in its tail.
+  vec2 q = vec2(abs(p.x), p.y) / unit;
+  float edge = min((13.0 - q.y) * 0.4 - q.x, (q.y + 4.0 + 0.6 * q.x) * 0.85);
+  color = mix(color, vec3(0.01), smoothstep(-2.0 - blur / unit, -2.0, edge));
+  return mix(color, vec3(0.9), smoothstep(-blur / unit, 0.0, edge));
+}
+
 vec3 centre(vec2 uv) {
-  vec3 color = srgbToLinear(texture(uCentre, uv, texelBias()).rgb);
+  vec3 color = withMap(srgbToLinear(texture(uCentre, uv, texelBias()).rgb), uv);
   vec2 at;
   float played = within(uSongBar, uv, at) * step(at.x, uSongPlace);
   return mix(color, vec3(0.8), played);
@@ -364,9 +418,24 @@ vec3 rearView(vec2 uv) {
   return texture(uRear, vec2(1.0 - uv.x, uv.y)).rgb * mix(0.03, 0.8, window);
 }
 
+// The maker's sign: enamel fields between lines of metal, cut out along its own outline.
+vec3 makersSign(vec3 n) {
+  vec4 picture = texture(uFace, vUv * vec2(${(SIGN.size / FACE.width).toFixed(6)}, ${(SIGN.size / SIGN.height).toFixed(6)}), texelBias());
+  if (picture.a < 0.5) discard;
+  vec3 color = srgbToLinear(picture.rgb);
+  float most = max(color.r, max(color.g, color.b));
+  float isGrey = 1.0 - smoothstep(0.08, 0.3, most - min(color.r, min(color.g, color.b)));
+  VehicleSurface enamel = plainSurface(color, 0.25 * isGrey * smoothstep(0.25, 0.6, most), 0.3, n);
+  return cabinLight(enamel, n);
+}
+
 void main() {
   int shows = int(vPart + 0.5);
   vec3 n = normalize(vCabinNormal);
+  if (shows == ${DISPLAY.BADGE}) {
+    gl_FragColor = finalColor(makersSign(n), TAG_CAR);
+    return;
+  }
   VehicleSurface glass = plainSurface(vec3(0.004), 0.0, 0.12, n);
   if (shows == ${DISPLAY.MIRROR}) {
     gl_FragColor = finalColor(rearView(vUv), TAG_CAR);
@@ -388,17 +457,20 @@ const GLOW = 0.0016;
 const AMBIENT = 3.2;
 // Share of the redline at which the first shift light comes on, and the last.
 const SHIFT_LIGHTS = Object.freeze([0.74, 0.98]);
+/** Metres of land from the lower to the upper edge of the map. */
+const MAP_HEIGHT = 620;
 
 /**
  * What the driver sees of the car from the seat. `group` belongs in the car's body frame, whose world
  * matrix is `bodyMatrix` (kept by reference). Hidden, it costs nothing: call update() only while shown.
  */
-export function createCockpit({ bodyMatrix, rearTexture = null }) {
+export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = loadCarModel }) {
   const group = new THREE.Group();
   group.name = 'cockpit';
   group.visible = false;
   const displays = createCockpitDisplays();
   const env = createEnvironmentUniforms();
+  const wheels = new Map();
   const built = new Map();
   // Until setCar() is called.
   let car = COCKPITS.gt3;
@@ -446,13 +518,19 @@ export function createCockpit({ bodyMatrix, rearTexture = null }) {
     uHasBand: { value: 0 },
     uSongBar: { value: new THREE.Vector4() },
     uSongPlace: { value: 0 },
+    uMap: { value: new THREE.Vector4() },
+    uMapSize: { value: new THREE.Vector3() },
+    uRoute: { value: new Float32Array(2 * ROUTE_POINTS) },
+    uBranch: { value: new Float32Array(2 * BRANCH_POINTS) },
+    uStreet: { value: new Float32Array(4) },
+    uTurned: { value: new THREE.Matrix4() },
   };
 
-  function part(name, uniforms, fragmentShader) {
+  function part(name, uniforms, fragmentShader, place = 'mat4(1.0)') {
     const mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
       name,
       uniforms: withShared({ ...uniforms, uInCar: { value: new THREE.Matrix4() } }),
-      vertexShader: VERTEX_SHADER,
+      vertexShader: vertexShader(place),
       fragmentShader,
     }));
     mesh.name = name;
@@ -464,15 +542,28 @@ export function createCockpit({ bodyMatrix, rearTexture = null }) {
   }
   const cabin = part('cockpitCabin', cabinUniforms, CABIN_FRAGMENT_SHADER);
   const wheel = part('cockpitWheel', cabinUniforms, CABIN_FRAGMENT_SHADER);
-  const screens = part('cockpitDisplays', displayUniforms, DISPLAY_FRAGMENT_SHADER);
+  const screens = part('cockpitDisplays', displayUniforms, DISPLAY_FRAGMENT_SHADER, `aPart > ${DISPLAY.BADGE}.0 - 0.5 ? uTurned : mat4(1.0)`);
   const turn = new THREE.Matrix4();
   const atRest = new THREE.Matrix4();
+  const fromRest = new THREE.Matrix4();
 
   function turnWheel(angle) {
     // Clockwise as the driver sees it, for a right turn.
     wheel.matrix.multiplyMatrices(atRest, turn.makeRotationZ(-angle));
     wheel.matrixWorldNeedsUpdate = true;
     wheel.material.uniforms.uInCar.value.copy(wheel.matrix);
+    screens.material.uniforms.uTurned.value.multiplyMatrices(wheel.matrix, fromRest);
+  }
+
+  /** Where the song's bar and the map lie on the middle screen, for the shader. */
+  function fitCentre() {
+    const { centre } = car;
+    const places = shareOut(centre, Boolean(song));
+    const { map } = navigationPlaces(places.navigation);
+    const [, , width, height] = map;
+    displayUniforms.uMap.value.set(...inShares(centre, map));
+    displayUniforms.uMapSize.value.set((MAP_HEIGHT * width) / height, MAP_HEIGHT, height);
+    displayUniforms.uSongBar.value.set(...(places.song ? inShares(centre, songPlaces(places.song).bar) : [0, 0, 0, 0]));
   }
 
   /** Where the moving parts of a car's instruments lie, for the shader. */
@@ -495,17 +586,23 @@ export function createCockpit({ bodyMatrix, rearTexture = null }) {
     group,
     /** The driver's eye in the car, for chaseCamera.js. */
     eye: () => car.fit.eye,
+    /** Loads what the cockpit of a garage car needs before setCar(). */
+    async load(name) {
+      const { wheel: file } = COCKPITS[name];
+      if (file && !wheels.has(name)) wheels.set(name, readWheel(await loadModel(wheelUrl(file))));
+    },
     /** Fits the cockpit to a garage car. */
     setCar(name, { label, redline }) {
       car = COCKPITS[name];
       const { fit } = car;
-      if (!built.has(name)) built.set(name, buildCockpit(car));
+      if (!built.has(name)) built.set(name, buildCockpit(car, wheels.get(name)));
       const parts = built.get(name);
       cabin.geometry = parts.cabin;
       wheel.geometry = parts.wheel;
       screens.geometry = parts.displays;
       parts.panes.flat().forEach((plane, i) => shared.uPanes.value[i].copy(plane));
       atRest.copy(wheelPlace(fit));
+      fromRest.copy(atRest).invert();
       turnWheel(0);
 
       const { leather, second = leather, stitching, accent, light = '#000000' } = fit.colors;
@@ -521,21 +618,29 @@ export function createCockpit({ bodyMatrix, rearTexture = null }) {
       shared.uAmbientFrom.value = fit.dash.y - 0.15;
       dialRpm = car.dialRpm ?? dialRpmFor(redline);
       displayUniforms.uRedline.value = redline / dialRpm;
-      displayUniforms.uSongBar.value.set(...songBar(car.centre));
+      fitCentre();
       fitFace(car.face);
-      displays.setCar({ face: car.face, centre: car.centre, label, redline, dialRpm, accent });
+      displays.setCar({ face: car.face, centre: car.centre, model: name, signPicture: wheels.get(name)?.picture, label, redline, dialRpm, accent });
     },
     /** The state of the music player (musicPlayer.js): a song shows on the car's middle screen. */
     setMusic(state) {
       song = state.status === 'ready' ? state : null;
       displays.setSong(song);
+      fitCentre();
     },
-    /** vehicle: the vehicle.js state; eye: the camera's place in car space; night: 0..1; exposure: uExposure. */
-    update(vehicle, eye, night, exposure) {
+    /**
+     * vehicle: the vehicle.js state; eye: the camera's place in car space; night: 0..1; exposure: uExposure;
+     * guide: what the navigation knows (game/navigation.js); units: the player's, for its distances.
+     */
+    update(vehicle, eye, night, exposure, { road, next, map }, units) {
       shared.uEye.value.copy(eye);
       turnWheel(steeringWheelAngle(vehicle.steerAngle));
       const reading = instrumentReading(vehicle, dialRpm);
       displays.show(reading);
+      displays.showWay({ road, next, distance: next.distance > 0 ? formatDistance(next.distance, units) : 'Now' });
+      displayUniforms.uRoute.value = map.route;
+      displayUniforms.uBranch.value = map.branch;
+      displayUniforms.uStreet.value = map.street;
       displayUniforms.uRevs.value = reading.revs;
       const { needle } = car.face;
       displayUniforms.uNeedle.value = needle?.shows === 'mph' ? Math.min(Math.abs(speedInUnits(vehicle.speed, 'mph')) / needle.end, 1) : reading.revs;

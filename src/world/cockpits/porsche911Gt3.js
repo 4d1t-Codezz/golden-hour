@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { DIM, FACE, RED, WHITE, background, dialOn, drawMap, drawScale, drawTyres, fillDisc, readoutAt, write } from '../cockpitDisplays.js';
+import { DIM, FACE, RED, WHITE, background, dialOn, drawScale, drawTyres, fillDisc, readoutAt, write } from '../cockpitDisplays.js';
 import {
-  COCKPIT_PART as PART, DISPLAY, MARK, RIM, at, clusterPlace, dashboard, displayFace, emblem, facing, hood, hub, key, lit, moved, onBand, paddle, range, rim,
+  COCKPIT_PART as PART, DISPLAY, MARK, RIM, at, clusterPlace, dashboard, displayFace, facing, hood, hub, key, lit, moved, onBand, paddle, range, rim,
   roundArch, roundKey, slatVent, spoke, trimLine, turned,
 } from '../cockpitParts.js';
 import { disc, plate, rectangle } from '../cockpitShapes.js';
@@ -61,7 +61,7 @@ function steeringWheel({ wheel }) {
     ...parts,
     ...spoke(place(-0.06), 0.034, 0.02, PART.GLOSS), ...spoke(place(Math.PI + 0.06), 0.034, 0.02, PART.GLOSS),
     ...[-0.16, 0.16].flatMap((off) => spoke(place(off - Math.PI / 2), 0.012, 0.01, PART.METAL)),
-    ...hub(), ...emblem(),
+    ...hub(),
     ...knob(-0.085, -0.0165, 0.6), ...knob(-0.1185, -0.0105, 1.9), ...knob(0.085, -0.0165, 2.6), ...knob(0.1185, -0.0105, 1.2),
     ...[-1, 1].flatMap((side) => [
       lit(MARK.LINES, key(0.02, 0.011, PART.SOFT, at(side * 0.083, 0.0145, 0.0055))),
@@ -118,13 +118,12 @@ function drawModes(ctx) {
   });
 }
 
-/** The middle screen without a song: the way ahead beside the menu. */
-function drawRoute(ctx, { width, height }) {
+/** The middle screen without a song: the menu, beside the navigation. */
+function drawMenu(ctx, { width, height }) {
   background(ctx, { width, height });
   ['Map', 'Media', 'Phone', 'Car', 'Trip'].forEach((label, i) => {
     write(ctx, label, 26, height * (0.14 + 0.18 * i), 24, i === 0 ? WHITE : DIM, { weight: 600, align: 'left' });
   });
-  drawMap(ctx, 122, 12, width - 134, height - 24, YELLOW);
 }
 
 export default Object.freeze({
@@ -150,5 +149,5 @@ export default Object.freeze({
     speed: { at: readoutAt(DIAL.at[0], 0.235, 0.2) },
     gear: { at: readoutAt(72 / FACE.width, 0.72, 0.38) },
   },
-  centre: { ...SCREEN, draw: drawRoute },
+  centre: { ...SCREEN, hidden: 0.012, navigation: ({ width, height }) => [122, 12, width - 134, height - 24], draw: drawMenu },
 });

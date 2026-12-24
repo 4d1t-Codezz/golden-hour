@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COCKPIT_PART as PART, DISPLAY, dashShape, displayFace, facing, moved, range, roundedSection, tipped, vector, wheelPlace } from './cockpitParts.js';
+import { COCKPIT_PART as PART, DISPLAY, badge, dashShape, displayFace, facing, moved, range, roundedSection, tipped, vector, wheelPlace } from './cockpitParts.js';
 import { merge, oval, plate, rectangle, sheet, stitches, sweep } from './cockpitShapes.js';
 
 // The cabin around a car's interior: door tops, windscreen pillars, roof edge with sun visors, rear-view
@@ -236,21 +236,27 @@ function lightsOf(displays) {
   });
 }
 
-/** What a car of cockpits/ makes: geometries for the cabin, the wheel (in its own frame) and the displays, and its window panes. */
-export function buildCockpit({ fit: carFit, interior }) {
+/**
+ * What a car of cockpits/ makes: geometries for the cabin, the wheel (in its own frame) and the displays, and
+ * its window panes. The sign on the wheel is among the displays, whose picture it shares, as the wheel stands at rest.
+ * modelled: the car's wheel from a file, as readWheel() returns it, for a car that names one.
+ */
+export function buildCockpit({ fit: carFit, interior, badge: sign }, modelled = null) {
   const fit = withHeadroom(carFit);
   const viewer = vector(...fit.eye);
   const shape = dashShape(fit);
   const panes = windowPanes(fit).map(panePlanes);
   const blocked = blockers(fit, shape);
   const { cabin, wheel, displays } = interior({ fit, shape, viewer });
+  // A sign that is not a picture is part of the modelled wheel itself.
+  const signs = modelled ? [modelled.badge].filter(Boolean) : [badge(sign)];
   const mirror = displayFace({ ...MIRROR, radius: 0.022, shows: DISPLAY.MIRROR }, moved(mirrorPlace(fit), 0, 0, 0.0006));
   const surroundings = [doorTop(fit, -1, viewer), doorTop(fit, 1, viewer), pillarsAndRoof(fit, viewer), mirrorBody(fit), column(fit)];
   return {
     panes,
     screenLights: lightsOf(displays),
     cabin: bakeOpenness(merge([...cabin, ...surroundings.flat()]), panes, blocked),
-    wheel: bakeOpenness(merge(wheel), panes, blocked, wheelPlace(fit)),
-    displays: bakeOpenness(merge([...displays, mirror]), panes, blocked),
+    wheel: bakeOpenness(modelled ? modelled.wheel.clone() : merge(wheel), panes, blocked, wheelPlace(fit)),
+    displays: bakeOpenness(merge([...displays, mirror, ...signs.map((geometry) => geometry.clone().applyMatrix4(wheelPlace(fit)))]), panes, blocked),
   };
 }

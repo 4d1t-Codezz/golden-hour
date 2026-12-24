@@ -5,13 +5,16 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createDriverHead, driverFov } from '../src/game/driverView.js';
+import { createNavigation } from '../src/game/navigation.js';
 import { carSpec } from '../src/game/carSpecs.js';
 import { createCar } from '../src/world/car.js';
 import { CAR_MODELS } from '../src/world/carModels.js';
 import { createCockpit } from '../src/world/cockpit.js';
 import { buildCockpit, leavesThrough } from '../src/world/cockpitGeometry.js';
 import { DISPLAY, wheelPlace } from '../src/world/cockpitParts.js';
+import { readWheel, wheelUrl } from '../src/world/cockpitWheel.js';
 import { COCKPITS } from '../src/world/cockpits/index.js';
+import { createHoustonTrack } from '../src/world/houstonTrack.js';
 
 // GLTFLoader decodes embedded images with createImageBitmap, which Node lacks.
 globalThis.self ??= globalThis;
@@ -27,6 +30,10 @@ const stock = await loadModel(new URL('../assets/car/porsche_911_gt3_rs.glb', im
 const car = createCar({ model: Promise.resolve(stock), loadModel });
 await car.ready;
 const names = Object.keys(CAR_MODELS);
+
+const modelled = {};
+for (const [name, { wheel }] of Object.entries(COCKPITS)) if (wheel) modelled[name] = readWheel(await loadModel(wheelUrl(wheel)));
+const build = (name) => buildCockpit(COCKPITS[name], modelled[name]);
 
 /** What is drawn of the car: { triangles, box } per material name. */
 function drawn() {
@@ -93,7 +100,7 @@ test('a car picked while sitting inside is seen from inside too', async () => {
 test('each cockpit is sound, within budget, and leaves the driver a clear view of the road', () => {
   for (const name of names) {
     const fit = COCKPITS[name].fit;
-    const { cabin, wheel, displays, panes } = buildCockpit(COCKPITS[name]);
+    const { cabin, wheel, displays, panes } = build(name);
     const triangles = [cabin, wheel, displays].reduce((sum, { index }) => sum + index.count / 3, 0);
     assert.ok(triangles < 60000, `${name}: ${triangles} triangles`);
     for (const geometry of [cabin, wheel, displays]) {
@@ -121,7 +128,7 @@ test('the road fills the picture: little roof above it, the instruments below, t
   const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
   for (const name of names) {
     const fit = COCKPITS[name].fit;
-    const { cabin, wheel, displays } = buildCockpit(COCKPITS[name]);
+    const { cabin, wheel, displays } = build(name);
     const wheelMesh = new THREE.Mesh(wheel, material);
     wheelMesh.applyMatrix4(wheelPlace(fit));
     wheelMesh.updateMatrixWorld();
@@ -150,7 +157,7 @@ test('the road fills the picture: little roof above it, the instruments below, t
 
 test('light reaches the top of the dashboard but not the depths below it', () => {
   const { fit } = COCKPITS.m4;
-  const { cabin } = buildCockpit(COCKPITS.m4);
+  const { cabin } = build('m4');
   const { position, normal, aOpen } = cabin.attributes;
   const mean = (matches) => {
     let [sum, count] = [0, 0];
@@ -167,23 +174,58 @@ test('light reaches the top of the dashboard but not the depths below it', () =>
   assert.ok(foot < top / 3, `foot ${foot}`);
 });
 
-test('every cockpit has instruments, a mirror, and a screen that shows the music in its own proportions', () => {
+test('every cockpit has instruments, a mirror, and shows navigation and music in their own proportions', () => {
   for (const name of names) {
-    const { aPart, position } = buildCockpit(COCKPITS[name]).displays.attributes;
+    const { attributes: { aPart, position, uv }, index } = build(name).displays;
     const shows = new Set(aPart.array);
-    assert.ok(shows.has(DISPLAY.CLUSTER) && shows.has(DISPLAY.MIRROR) && shows.has(DISPLAY.CENTRE), name);
-    const corners = [];
-    for (let i = 0; i < position.count; i++) if (aPart.getX(i) === DISPLAY.CENTRE) corners.push(new THREE.Vector3().fromBufferAttribute(position, i));
-    const span = Math.max(...corners.map((a) => Math.max(...corners.map((b) => a.distanceTo(b)))));
+    assert.ok([DISPLAY.CLUSTER, DISPLAY.CENTRE, DISPLAY.MIRROR].every((kind) => shows.has(kind)), name);
     const { width, height } = COCKPITS[name].centre;
-    assert.ok(Math.abs(span - Math.hypot(width, height)) < 0.03, `${name}: ${span} across`);
+    const [a, b] = [new THREE.Vector3(), new THREE.Vector3()];
+    let highest = 0;
+    let lowest = 1;
+    for (let i = 0; i < index.count; i += 3) {
+      const [from, to] = [index.getX(i), index.getX(i + 1)];
+      if (aPart.getX(from) !== DISPLAY.CENTRE) continue;
+      const onScreen = a.fromBufferAttribute(position, from).distanceTo(b.fromBufferAttribute(position, to));
+      const onPicture = Math.hypot((uv.getX(from) - uv.getX(to)) * width, (uv.getY(from) - uv.getY(to)) * height);
+      assert.ok(Math.abs(onScreen - onPicture) < 1e-4, `${name}: ${onScreen} shows ${onPicture}`);
+      highest = Math.max(highest, uv.getY(from));
+      lowest = Math.min(lowest, uv.getY(from));
+    }
+    assert.ok(highest > 0.99 && lowest < 0.01, `${name}: the whole picture shows`);
+  }
+});
+
+test('the sign lies on the hub in front of the driver, all of it in the picture', () => {
+  const { pitch } = createDriverHead().update({}, 0, 0, 1 / 60);
+  const lowest = pitch - THREE.MathUtils.degToRad(driverFov(42) / 2);
+  // A modelled wheel has its sign where the real one has it.
+  for (const name of names.filter((name) => !modelled[name])) {
+    const { fit } = COCKPITS[name];
+    const { displays: { attributes: { aPart, position, uv } }, wheel } = build(name);
+    assert.ok(aPart.array.includes(DISPLAY.BADGE), name);
+    const hub = new THREE.Mesh(wheel, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    const toWheel = wheelPlace(fit).invert();
+    const point = new THREE.Vector3();
+    for (let i = 0; i < position.count; i++) {
+      if (aPart.getX(i) !== DISPLAY.BADGE) continue;
+      point.fromBufferAttribute(position, i);
+      const { y, z } = point.clone().sub(new THREE.Vector3(...fit.eye));
+      // No sign reaches into the corners of its square.
+      if (Math.abs(uv.getX(i) - 0.5) < 0.1) assert.ok(Math.atan2(y, z) > lowest, `${name}: in the picture`);
+      if (Math.hypot(uv.getX(i) - 0.5, uv.getY(i) - 0.5) > 0.51) continue;
+      point.applyMatrix4(toWheel).setZ(0.1);
+      const hit = new THREE.Raycaster(point, new THREE.Vector3(0, 0, -1)).intersectObject(hub)[0];
+      const depth = hit.point.z - new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(toWheel).z;
+      assert.ok(depth < -0.0002 && depth > -0.006, `${name}: ${depth} in front of it at ${uv.getX(i)}, ${uv.getY(i)}`);
+    }
   }
 });
 
 test('the light of each screen starts at the screen and shines at the driver', () => {
   for (const name of names) {
     const { eye, dash } = COCKPITS[name].fit;
-    const { screenLights } = buildCockpit(COCKPITS[name]);
+    const { screenLights } = build(name);
     assert.equal(screenLights.length, 2, name);
     for (const { at, toward } of screenLights) {
       assert.ok(Math.abs(at.y - dash.y) < 0.3 && Math.abs(at.z - dash.z) < 0.25, `${name}: ${at.toArray()}`);
@@ -191,6 +233,27 @@ test('the light of each screen starts at the screen and shines at the driver', (
     }
   }
 });
+
+test('a modelled wheel is as large as the real one and faces the driver', () => {
+  const diameters = { m4: 0.37, chiron: 0.36 };
+  assert.deepEqual(Object.keys(modelled).sort(), Object.keys(diameters).sort());
+  for (const [name, { wheel, badge, picture }] of Object.entries(modelled)) {
+    wheel.computeBoundingBox();
+    const { min, max } = wheel.boundingBox;
+    assert.ok(Math.abs(max.x - min.x - diameters[name]) < 0.004, `${name}: ${max.x - min.x} wide`);
+    assert.ok(Math.abs(max.x + min.x) < 0.002 && Math.abs(max.y - diameters[name] / 2) < 0.002, `${name}: turns about its middle`);
+    // The paddles and the column's cover lie behind the rim, the hub before it or level with it.
+    assert.ok(-min.z > max.z, `${name}: the driver sees its front`);
+    const { normal } = wheel.attributes;
+    let toward = 0;
+    for (let i = 0; i < normal.count; i++) toward += normal.getZ(i) > 0.7 ? 1 : 0;
+    assert.ok(toward > normal.count * 0.1, name);
+    assert.equal(Boolean(badge), Boolean(picture), name);
+  }
+  assert.ok(modelled.m4.badge, 'the BMW sign is a picture');
+});
+
+const GUIDE = createNavigation(createHoustonTrack()).guide({ x: 0, z: 0, heading: 0 });
 
 test('the cockpit starts hidden, draws in three calls and turns its wheel with the steering', () => {
   const cockpit = createCockpit({ bodyMatrix: new THREE.Matrix4() });
@@ -201,7 +264,7 @@ test('the cockpit starts hidden, draws in three calls and turns its wheel with t
 
   const wheel = cockpit.group.getObjectByName('cockpitWheel');
   const topOfRim = (steerAngle) => {
-    cockpit.update({ steerAngle, speed: 0, gear: 1, rpm: 900 }, new THREE.Vector3(...COCKPITS.c8.fit.eye), 0, 1);
+    cockpit.update({ steerAngle, speed: 0, gear: 1, rpm: 900 }, new THREE.Vector3(...COCKPITS.c8.fit.eye), 0, 1, GUIDE, 'mph');
     return new THREE.Vector3(0, 0.15, 0).applyMatrix4(wheel.matrix).x;
   };
   const straight = topOfRim(0);

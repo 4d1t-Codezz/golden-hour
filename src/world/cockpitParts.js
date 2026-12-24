@@ -27,8 +27,8 @@ export const COCKPIT_PART = Object.freeze({
 /** The symbols on lit keys. */
 export const MARK = Object.freeze({ BAR: 0, RING: 1, ARROW: 2, LINES: 3 });
 const PART = COCKPIT_PART;
-/** What each face of the displays shows: instruments, the screen that also shows the music, the mirror. */
-export const DISPLAY = Object.freeze({ CLUSTER: 0, CENTRE: 1, MIRROR: 2 });
+/** What each face of the displays shows: instruments, navigation and music, the mirror, the sign on the wheel. */
+export const DISPLAY = Object.freeze({ CLUSTER: 0, CENTRE: 1, MIRROR: 2, BADGE: 3 });
 
 const { lerp, smoothstep } = THREE.MathUtils;
 export const vector = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -286,13 +286,21 @@ export function hub() {
   ];
 }
 
-/** A plain round emblem for the middle of the hub: no maker's sign. */
-export function emblem() {
-  return [
-    plate(disc(0.0175), { depth: 0.004, bevel: 0.0015, hole: 0.0032 }, PART.METAL, at(0, 0.004, 0.0132)),
-    plate(disc(0.0148), { depth: 0.003, bevel: 0.001, crown: 0.0012, reach: 0.0148 }, PART.GLOSS, at(0, 0.004, 0.0126)),
-    plate(rectangle(0.0045, 0.015, 0.0015), { depth: 0.002, bevel: 0.0006, reach: 0.002 }, PART.ACCENT, at(0, 0.004, 0.0146)),
-  ];
+/** Where the maker's sign lies on hub(): the width of its square picture and its middle, in the wheel's frame. */
+const BADGE = Object.freeze({ width: 0.05, at: [0, 0.009, 0.0128] });
+
+/**
+ * The surface of the maker's sign, domed like the hub under it. The shader cuts it out by the picture; height
+ * leaves away what is empty above and below a low one.
+ */
+export function badge({ width, height = width, at: [x, y, z] } = BADGE) {
+  const SAG = 0.0022;
+  const line = (length) => range(9, (t) => (t - 0.5) * length);
+  const geometry = sheet(line(height).map((up) => line(width).map((across) =>
+    [x + across, y + up, z - (SAG * (across ** 2 + up ** 2)) / 0.025 ** 2])), DISPLAY.BADGE, { viewer: vector(0, 0, 10) });
+  const { position, uv } = geometry.attributes;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, (position.getX(i) - x) / width + 0.5, (position.getY(i) - y) / width + 0.5);
+  return geometry;
 }
 
 /** The shift paddle behind the rim; size: how much taller than here. */

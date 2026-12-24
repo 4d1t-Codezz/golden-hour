@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { safeCover } from '../src/music/cover.js';
-import { createCockpitDisplays, songBar } from '../src/world/cockpitDisplays.js';
+import { createCockpitDisplays } from '../src/world/cockpitDisplays.js';
 import { COCKPITS } from '../src/world/cockpits/index.js';
 
 /** Node has no canvas: this one writes down the words and pictures drawn, and refuses numbers that are none. */
@@ -23,13 +23,14 @@ function fakeContext() {
     },
   });
 }
+globalThis.Path2D = fakeContext;
 globalThis.document = { createElement: () => ({ getContext: fakeContext }) };
 
 const setUp = (name = '488') => {
   const loads = [];
   const displays = createCockpitDisplays({ load: (url, done) => loads.push({ url, done }) });
   const { face, centre } = COCKPITS[name];
-  displays.setCar({ face, centre, label: 'Car', redline: 8000, dialRpm: 10000, accent: '#fff' });
+  displays.setCar({ face, centre, model: name, label: 'Car', redline: 8000, dialRpm: 10000, accent: '#fff' });
   drawn.length = 0;
   return { displays, loads };
 };
@@ -44,7 +45,6 @@ test('every car draws its instruments, its own page and a song', () => {
     drawn.length = 0;
     displays.setSong(null);
     assert.ok(drawn.length > 0 && !drawn.includes(SONG.title), `${name}: its own page is back`);
-    assert.ok(songBar(COCKPITS[name].centre).every((share) => share > 0 && share < 1), name);
   }
 });
 
@@ -58,11 +58,28 @@ test('a long title takes two lines before it is cut', () => {
   assert.equal(drawn[2], SONG.artist);
 });
 
-test('the song keeps clear of the part of a screen that lies behind the wheel', () => {
-  const size = { width: 0.286, height: 0.092 };
-  const [left, , width] = songBar({ ...size, hidden: 0.1 });
-  assert.ok(left > 0.1 / size.width);
-  assert.ok(Math.abs(left + width - (songBar(size)[0] + songBar(size)[2])) < 1e-9, 'it still ends at the right');
+const WAY = { road: 'I-10 Katy Fwy', next: { turn: 'exit', name: 'Taylor St', number: '767A' }, distance: '1.2 mi' };
+
+test('the way ahead shows beside the song and beside the page of the car', () => {
+  for (const name of Object.keys(COCKPITS)) {
+    const { displays } = setUp(name);
+    displays.showWay(WAY);
+    assert.ok([WAY.road, WAY.next.name, WAY.distance].every((words) => drawn.includes(words)), `${name}: ${drawn}`);
+    drawn.length = 0;
+    displays.setSong(SONG);
+    assert.ok([WAY.road, WAY.next.name, WAY.distance, SONG.title].every((words) => drawn.includes(words)), `${name}: ${drawn}`);
+  }
+});
+
+test('the way ahead is only drawn again when its words change, and the song is left alone', () => {
+  const { displays } = setUp('gt3');
+  displays.setSong(SONG);
+  assert.equal(displays.showWay(WAY), true);
+  drawn.length = 0;
+  assert.equal(displays.showWay({ ...WAY }), false);
+  assert.deepEqual(drawn, []);
+  assert.equal(displays.showWay({ ...WAY, distance: '1.1 mi' }), true);
+  assert.ok(drawn.includes('1.1 mi') && !drawn.includes(SONG.title));
 });
 
 test('the readout is only drawn again when the speed or the gear changes', () => {

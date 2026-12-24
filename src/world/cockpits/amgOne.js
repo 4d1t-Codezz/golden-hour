@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { DIM, FACE, RED, WHITE, background, drawMap, readoutAt, write } from '../cockpitDisplays.js';
+import { DIM, FACE, RED, WHITE, background, readoutAt, write } from '../cockpitDisplays.js';
 import {
-  COCKPIT_PART as PART, DISPLAY, MARK, RIM, at, dashboard, displayFace, emblem, facing, key, lit, moved, onBand, paddle, range, rim, roundKey, shiftLight,
+  COCKPIT_PART as PART, DISPLAY, MARK, RIM, at, dashboard, displayFace, facing, key, lit, moved, onBand, paddle, range, rim, roundKey, shiftLight,
   slatVent, spoke, vector,
 } from '../cockpitParts.js';
 import { disc, oval, plate, rectangle, sweep } from '../cockpitShapes.js';
@@ -37,8 +37,7 @@ function steeringWheel({ wheel }) {
     ...spoke(place(0), 0.036, 0.03, PART.CARBON), ...spoke(place(Math.PI), 0.036, 0.03, PART.CARBON),
     // One plate of carbon across the middle, with a small pad on it.
     plate(rectangle(0.232, 0.092, 0.02), { depth: 0.014, bevel: 0.004, reach: 0.046 }, PART.CARBON, at(0, 0.009, 0.004)),
-    plate(rectangle(0.092, 0.07, 0.02), { depth: 0.03, bevel: 0.008, crown: 0.003, reach: 0.035 }, PART.LEATHER, at(0, 0.004, 0.0092)),
-    ...emblem(),
+    plate(rectangle(0.092, 0.07, 0.02), { depth: 0.03, bevel: 0.008, crown: 0.003, reach: 0.035 }, PART.LEATHER, at(0, 0.014, 0.0092)),
     ...[-1, 1].flatMap((side) => {
       const knob = at(side * 0.079, -0.001, 0.012);
       return [
@@ -101,7 +100,7 @@ function drawInstruments(ctx, { redline, dialRpm }) {
   });
 }
 
-/** The middle screen without a song: the driving programme beside the map. */
+/** The middle screen without a song: the driving programme beside the navigation. */
 function drawProgramme(ctx, { width, height }) {
   background(ctx, { width, height });
   ['Race Safe', 'Race', 'EV', 'Race Plus', 'Strat 2'].forEach((label, i) => {
@@ -112,7 +111,6 @@ function drawProgramme(ctx, { width, height }) {
     }
     write(ctx, label, 30, y, 23, i === 3 ? WHITE : DIM, { weight: 600, align: 'left' });
   });
-  drawMap(ctx, width * 0.36, 10, width * 0.64 - 10, height - 20, TEAL);
 }
 
 export default Object.freeze({
@@ -127,11 +125,12 @@ export default Object.freeze({
     colors: { leather: '#151618', stitching: '#e8d32a', accent: TEAL },
   },
   interior,
+  badge: { width: 0.037, at: [0, 0.027, 0.0135] },
   face: {
     draw: drawInstruments,
     bar: BAR,
     speed: { at: readoutAt(780 / FACE.width, 1 - CLUSTER_SHARE * 0.62, 0.38) },
     gear: { at: readoutAt(0.5, 1 - CLUSTER_SHARE * 0.67, 0.48) },
   },
-  centre: { ...SCREEN, draw: drawProgramme },
+  centre: { ...SCREEN, navigation: ({ width, height }) => [width * 0.34, 10, width * 0.66 - 10, height - 20], draw: drawProgramme },
 });

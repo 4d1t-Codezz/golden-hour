@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { DIM, FACE, RED, WHITE, background, drawMap, readoutAt, write } from '../cockpitDisplays.js';
+import { DIM, FACE, RED, WHITE, background, readoutAt, write } from '../cockpitDisplays.js';
 import {
-  COCKPIT_PART as PART, DISPLAY, MARK, RIM, dashboard, displayFace, emblem, facing, hub, key, lit, moved, onBand, paddle, range, rim, roundKey, slatVent, spoke,
+  COCKPIT_PART as PART, DISPLAY, MARK, RIM, dashboard, displayFace, facing, hub, key, lit, moved, onBand, paddle, range, rim, roundKey, slatVent, spoke,
   tipped, trimLine, vector, wheelPlace,
 } from '../cockpitParts.js';
 import { disc, oval, plate, rectangle, sweep } from '../cockpitShapes.js';
@@ -62,7 +62,7 @@ function steeringWheel({ wheel }) {
     ...parts,
     ...spoke(place(0.04), 0.024, 0.015, PART.METAL), ...spoke(place(Math.PI - 0.04), 0.024, 0.015, PART.METAL),
     ...spoke(place(-Math.PI / 2), 0.022, 0.026, PART.METAL),
-    ...hub(), ...emblem(),
+    ...hub(),
   ];
 }
 
@@ -104,11 +104,10 @@ function drawStrip(ctx, { redline, dialRpm }) {
   write(ctx, '¾', 974, y + 1, 40, WHITE, { align: 'right' });
 }
 
-/** The middle screen without a song: the map over the climate. */
-function drawRoute(ctx, { width, height }) {
+/** The middle screen without a song: the clock over the navigation, the climate below it. */
+function drawClimate(ctx, { width, height }) {
   background(ctx, { width, height });
   write(ctx, '22:04', width / 2, 24, 25, WHITE, { weight: 600 });
-  drawMap(ctx, 0, 46, width, height * 0.62, ORANGE);
   const y = height * 0.86;
   write(ctx, '70°', 50, y, 34, WHITE, { weight: 600 });
   write(ctx, 'AUTO', width / 2, y, 24, ORANGE, { weight: 600 });
@@ -127,11 +126,12 @@ export default Object.freeze({
     colors: { leather: '#17181a', stitching: '#e0701c', accent: ORANGE, light: '#a8a39a' },
   },
   interior,
+  badge: { width: 0.08, height: 0.02, at: [0, 0.009, 0.0142] },
   face: {
     draw: drawStrip,
     bar: BAR,
     speed: { at: readoutAt(0.255, 1 - STRIP_SHARE * 0.67, 0.29) },
     gear: { at: readoutAt(0.52, 1 - STRIP_SHARE * 0.67, 0.34) },
   },
-  centre: { ...SCREEN, draw: drawRoute },
+  centre: { ...SCREEN, navigation: ({ width, height }) => [0, 46, width, height * 0.62], draw: drawClimate },
 });

@@ -1,21 +1,25 @@
 import * as THREE from 'three';
 import { DIM, FACE, WHITE, background, dialOn, drawScale, fillDisc, readoutAt, write } from '../cockpitDisplays.js';
 import {
-  COCKPIT_PART as PART, DISPLAY, MARK, RIM, at, clusterPlace, dashboard, displayFace, facing, hood, hub, lit, moved, onBand, paddle, range, rim, roundArch, roundKey, roundedSection,
-  slatVent, spoke, turned, vector,
+  COCKPIT_PART as PART, DISPLAY, clusterPlace, dashboard, displayFace, facing, hood, moved, onBand, range, roundArch, roundedSection, slatVent,
+  turned, vector,
 } from '../cockpitParts.js';
 import { disc, oval, plate, rectangle, sweep } from '../cockpitShapes.js';
 
-// Bugatti Chiron: a mechanical speedometer to 310 mph between two small screens, and no screen in the
-// middle. Instead a narrow aluminium spine with four round knobs runs down between the seats, edged by the
-// line of light that comes over the roof: together the C of the car's flank. Dark leather above, cognac below.
+// Bugatti Chiron: a mechanical speedometer to 310 mph between two small screens, revs and navigation on the
+// left, the trip or the music on the right, and no screen in the middle. Instead a narrow aluminium spine with
+// four round knobs runs down between the seats, edged by the line of light that comes over the roof: together
+// the C of the car's flank. Dark leather above, cognac below.
 
 const DIAL = Object.freeze({ radius: 0.0615, at: [0.753, 0.5], share: 0.5, sweep: [(Math.PI * 5) / 4, -Math.PI / 4] });
 const LAST_MPH = 310;
 const SCREEN = Object.freeze({ width: 0.09, height: 0.084 });
 // The left screen's part of the picture has the screen's own proportions.
 const LEFT_WIDTH = (SCREEN.width / SCREEN.height) * FACE.height;
-const REV_BAR = Object.freeze([0.03, 0.78, LEFT_WIDTH / FACE.width - 0.06, 0.1]);
+/** The part of the left screen that shows the navigation, metres high. */
+const GUIDE_HEIGHT = 0.056;
+const PICTURE_HEIGHT = SCREEN.height + GUIDE_HEIGHT;
+const REV_BAR = Object.freeze([0.03, 0.82, LEFT_WIDTH / FACE.width - 0.06, 0.1]);
 const BLUE = '#5aa9ea';
 
 function instrumentPlaces(fit) {
@@ -65,33 +69,6 @@ function spine({ fit: { dash, screen }, shape }) {
   ];
 }
 
-function steeringWheel({ wheel }) {
-  const { place, parts } = rim({ radius: wheel.radius, outline: RIM.flatBottomed, cover: PART.LEATHER, marked: false });
-  // The middle takes up the shape of the radiator grille.
-  const horseshoe = range(30, (t) => {
-    const angle = THREE.MathUtils.lerp(-0.36, 1.36, t) * Math.PI;
-    return vector(0.036 * Math.cos(angle), 0.041 * Math.sin(angle) + 0.002, 0.0088);
-  });
-  return [
-    ...parts,
-    ...[0.08, Math.PI - 0.08].flatMap((angle) => spoke(place(angle), 0.027, 0.02, PART.METAL)),
-    ...[-0.42, 0.42].flatMap((off) => spoke(place(off - Math.PI / 2), 0.015, 0.012, PART.METAL)),
-    ...hub(),
-    sweep(horseshoe, () => oval(0.0028, 0.0026, 10), PART.METAL, vector(0, 0, 1)),
-    ...[-1, 1].flatMap((side) => {
-      // The engine starts on the left; the key on the right is for a standing start.
-      const blue = at(side * 0.106, 0.011, 0.0095);
-      return [
-        plate(disc(0.0165), { depth: 0.014, bevel: 0.002, hole: 0.003 }, PART.METAL, blue),
-        roundKey(0.0135, PART.ACCENT, blue, 0.008),
-        plate(disc(0.0125), { depth: 0.012, bevel: 0.002, crown: 0.001, reach: 0.0125 }, PART.METAL, at(side * 0.092, -0.03, 0.013)),
-        lit(MARK.RING, roundKey(0.0062, PART.SOFT, at(side * 0.079, 0.013, 0.0072))),
-        paddle(side, PART.METAL, 0.9),
-      ];
-    }),
-  ];
-}
-
 /** interior(space) of cockpits/index.js. */
 function interior(space) {
   const { fit, shape } = space;
@@ -104,11 +81,12 @@ function interior(space) {
       ...dashboard(space, { band: PART.SECOND, lower: PART.SECOND }), ...hood(space, { outline: roundArch(0.8) }), ...instruments(fit), ...spine(space),
       ...vents.flatMap(([x, width]) => slatVent(onBand(shape, x, 0.09), width, 0.034, { slats: 2 })),
     ],
-    wheel: steeringWheel(fit),
     displays: [
       displayFace({ ...SCREEN, radius: 0.02, shows: DISPLAY.CLUSTER, area: [0, 0, LEFT_WIDTH / FACE.width, 1] }, left),
       displayFace({ width: 2 * radius, height: 2 * radius, radius, shows: DISPLAY.CLUSTER, area: [dialX - dialWidth / 2, dialY - share, dialWidth, 2 * share] }, dial),
-      displayFace({ ...SCREEN, radius: 0.02, shows: DISPLAY.CENTRE }, right),
+      displayFace({ width: SCREEN.width, height: GUIDE_HEIGHT, radius: 0.02, shows: DISPLAY.CENTRE, area: [0, SCREEN.height / PICTURE_HEIGHT, 1, GUIDE_HEIGHT / PICTURE_HEIGHT] },
+        moved(left, 0, (GUIDE_HEIGHT - SCREEN.height) / 2, 0.0005)),
+      displayFace({ ...SCREEN, radius: 0.02, shows: DISPLAY.CENTRE, area: [0, 0, 1, SCREEN.height / PICTURE_HEIGHT] }, right),
     ],
   };
 }
@@ -119,11 +97,11 @@ function drawSpeedometer(ctx) {
   drawScale(ctx, DIAL, {
     end: LAST_MPH, steps: [5, 10, 50], figure: String, size: 38, colorAt: (mph) => (mph === LAST_MPH ? BLUE : WHITE),
   });
-  write(ctx, 'mph', x, y - radius * 0.32, 24, DIM);
+  write(ctx, 'mph', x, y + radius * 0.24, 22, DIM);
   fillDisc(ctx, x, y, 20, '#c9ced4');
 }
 
-/** The left screen: revs over the speed in figures. */
+/** The left screen: the revs; the navigation lies over the rest. */
 function drawEngine(ctx, { redline, dialRpm }) {
   const [left, bottom, width, height] = [REV_BAR[0] * FACE.width, REV_BAR[1] * FACE.height, REV_BAR[2] * FACE.width, REV_BAR[3] * FACE.height];
   const top = FACE.height - bottom - height;
@@ -132,9 +110,6 @@ function drawEngine(ctx, { redline, dialRpm }) {
   ctx.fillStyle = '#4a1512';
   ctx.fillRect(left + (width * redline) / dialRpm, top, width * (1 - redline / dialRpm), height);
   for (let rpm = 0; rpm <= dialRpm; rpm += 1000) write(ctx, String(rpm / 1000), left + (width * rpm) / dialRpm, top + height + 26, 28, DIM);
-  write(ctx, 'mph', LEFT_WIDTH / 2, 284, 30, DIM);
-  write(ctx, 'OIL 98°', left, 350, 32, WHITE, { align: 'left' });
-  write(ctx, '16.8 psi', left + width, 350, 32, WHITE, { align: 'right' });
 }
 
 /** The right screen without a song: the trip. */
@@ -155,11 +130,12 @@ export default Object.freeze({
     belt: [0.8, 0.87, 0.875],
     mirror: 0.01,
     dash: { y: 0.9, z: 0.6, hood: 0.195 },
-    wheel: { at: [0.803, 0.4], radius: 0.178, lean: 0.4 },
+    wheel: { at: [0.813, 0.415], radius: 0.18, lean: 0.4 },
     trim: 'SECOND',
     colors: { leather: '#19181a', second: '#8a4b26', stitching: '#c98a55', accent: '#3f8fd6', light: '#5f86b8' },
   },
   interior,
+  wheel: 'bugatti-chiron-wheel.glb',
   face: {
     draw(ctx, car) {
       drawEngine(ctx, car);
@@ -167,8 +143,8 @@ export default Object.freeze({
     },
     needle: { at: DIAL.at, radius: DIAL.share, sweep: DIAL.sweep, shows: 'mph', end: LAST_MPH, from: 0.08, to: 0.86, width: 0.018, color: '#ff4a30', hasBand: false },
     bar: REV_BAR,
-    speed: { at: readoutAt(LEFT_WIDTH / 2 / FACE.width, 0.46, 0.3) },
-    gear: { at: readoutAt(DIAL.at[0], 0.2, 0.2) },
+    speed: { at: readoutAt(DIAL.at[0], 0.66, 0.22) },
+    gear: { at: readoutAt(DIAL.at[0], 0.25, 0.17) },
   },
-  centre: { ...SCREEN, draw: drawTrip },
+  centre: { width: SCREEN.width, height: PICTURE_HEIGHT, apart: GUIDE_HEIGHT, draw: drawTrip },
 });

@@ -1,11 +1,16 @@
-"""Turn a downloaded car into the GLB the game draws.
+"""Turn a downloaded car, or its steering wheel alone, into the GLB the game draws.
 
-    blender -b --factory-startup -P scripts/prepare-car.py -- <car> <source.glb> <output.glb>
+    blender -b --factory-startup -P scripts/prepare-car.py -- <car or wheel> <source.glb> <output.glb>
 
 The output stands in the game's car space (metres, ground at y 0, origin midway between the axles,
 nose toward +z) and holds one mesh per role. A role is how src/world/car.js draws a surface:
 'paint', 'accent', 'gap', 'accent_gap', 'glass', 'lens' or a PART name. The source's textures and materials are dropped.
 Sources and licences are listed in src/world/carModels.js.
+
+A steering wheel comes from the same source as its car and goes to assets/cockpit. It is seen from the seat:
+x to the driver's right, y up, z toward the driver, origin in the middle of the rim. Its roles are the names
+in COCKPIT_PART (src/world/cockpitParts.js), with metres as texture coordinates for the grain, and 'BADGE'
+for a sign that is a picture, the only one kept.
 """
 import math
 import re
@@ -390,6 +395,50 @@ CARS['bmw-m4-traffic'] = CARS['bmw-m4'] | {
 
 
 # The Model 3 comes as one mesh per material, so its loose parts are told apart by where they are.
+def bmw_wheel_plastic(p, low, high):
+    """The M4's wheel has one material for the leather of rim and hub, the lower spokes, the keys and the back."""
+    if high.z < .034 and low.z < -.05:
+        return 'SOFT'
+    if high.x - low.x > .12:
+        return 'LEATHER'
+    return 'GLOSS' if high.y - low.y > .08 else 'SOFT'
+
+
+def bugatti_wheel_leather(p, low, high):
+    """The Chiron's hub, which carries the raised sign, apart from the rim."""
+    return 'LEATHER:hub' if abs(low.x + high.x) < .01 and high.x - low.x < .15 else 'LEATHER'
+
+
+# How to read a steering wheel:
+#   node      its name in the source
+#   right, up, toward  the driver's directions in the source's own axes (glTF: y up in the file as a whole,
+#             but a node may lie any way)
+#   diameter  of the real wheel, metres
+#   roles     as for a car; a function gets places in the wheel's own frame. ':hub' marks a surface that stays
+#             as coarse as it is: rounded off, it would rise over the sign on it
+WHEELS = {
+    'bmw-m4-wheel': {
+        'node': 'Steering Wheel', 'right': (1, 0, 0), 'up': (0, 1, 0), 'toward': (0, 0, 1), 'diameter': .37,
+        'roles': [
+            (r'#706', bmw_wheel_plastic),
+            (r'#1063', 'BADGE'),
+            (r'#698', 'CARBON'),
+            (r'#694', 'GLOSS'),
+            (r'#805', 'RED'),
+        ],
+    },
+    'bugatti-chiron-wheel': {
+        'node': 'Steering-wheel', 'right': (0, -1, 0), 'up': (0, 0, 1), 'toward': (-1, 0, 0), 'diameter': .36,
+        'roles': [
+            (r'silver', 'METAL'),
+            (r'interior 1 darker', 'GLOSS'),
+            (r'interior 1', bugatti_wheel_leather),
+            (r'interior 3|plastic', 'SOFT'),
+        ],
+    },
+}
+
+
 def model_3_glass(p, low, high):
     covers_lamp = high.y < -1.4 or low.y > 1.85
     return None if covers_lamp else 'glass'
@@ -1129,9 +1178,76 @@ def copy_normals(source, mesh, reach=.012):
     mesh.normals_split_custom_set(shared)
 
 
+def grain_coordinates(mesh):
+    """Metres along the surface, seen along whichever axis a face lies across."""
+    layer = mesh.uv_layers.new(name='grain')
+    for polygon in mesh.polygons:
+        across = max(range(3), key=lambda axis: abs(polygon.normal[axis]))
+        first, second = [axis for axis in range(3) if axis != across]
+        for loop, v in zip(polygon.loop_indices, polygon.vertices):
+            layer.data[loop].uv = mesh.vertices[v].co[first], mesh.vertices[v].co[second]
+
+
+def load_wheel(source, wheel):
+    """The meshes of a steering wheel in its own frame, joined by role."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=str(source))
+    bpy.context.view_layer.update()
+    # Blender turns glTF's (x, y, z) into (x, -z, y), within every mesh too.
+    axes = [Vector((x, -z, y)) for x, y, z in (wheel['right'], wheel['up'], wheel['toward'])]
+    found = []
+    for obj in [obj for obj in bpy.context.scene.objects if obj.type == 'MESH' and obj.parent and obj.parent.name == wheel['node']]:
+        stretch = Matrix.Diagonal(obj.matrix_world.to_scale()).to_4x4()
+        found.append((role_of(obj.name.lower(), wheel['roles']), bake(obj, Matrix(axes).to_4x4() @ stretch)))
+    points = [v.co for _, mesh in found for v in mesh.vertices]
+    low, high = bounds(points)
+    radius = (high.x - low.x) / 2
+    middle = Vector(((low.x + high.x) / 2, high.y - radius, 0))
+    rim = [p.z for p in points if (p - middle).to_2d().length > .9 * radius]
+    middle.z = (min(rim) + max(rim)) / 2
+    place = Matrix.Scale(wheel['diameter'] / 2 / radius, 4) @ Matrix.Translation(-middle)
+    meshes = {}
+    for role, mesh in found:
+        mesh.transform(place)
+        for role, piece in split(mesh, role) if callable(role) else [(role, mesh)]:
+            meshes.setdefault(role, []).append(piece)
+    badge = meshes.pop('BADGE', None)
+    for obj in list(bpy.context.scene.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    parts = {role: join(pieces, role) for role, pieces in meshes.items()}
+    curve_edges([obj for role, obj in parts.items() if not role.endswith(':hub')])
+    for name in [name for name in parts if ':' in name]:
+        rename(parts, name, name.split(':')[0])
+    for obj in parts.values():
+        grain_coordinates(obj.data)
+    if badge:
+        sign = parts['BADGE'] = bpy.data.objects.new('BADGE', badge[0])
+        bpy.context.scene.collection.objects.link(sign)
+        sign.active_material.name = 'BADGE'
+        for node in sign.active_material.node_tree.nodes:
+            if node.type == 'TEX_IMAGE':
+                # As large as the game paints it, see SIGN in src/world/cockpitDisplays.js.
+                node.image.scale(320, 320)
+    return parts
+
+
+def export(parts, output, y_up=True):
+    """y_up: turn Blender's axes into glTF's; a wheel already has its own."""
+    for obj in parts.values():
+        obj.data.validate()
+    bpy.ops.export_scene.gltf(filepath=str(Path(output).resolve()), export_format='GLB', export_animations=False,
+                              export_vertex_color='NONE', export_extras=False, export_yup=y_up)
+
+
 def main():
     started = time.monotonic()
     name, source, output = sys.argv[sys.argv.index('--') + 1:]
+    if name in WHEELS:
+        parts = load_wheel(Path(source).resolve(), WHEELS[name])
+        for role, obj in sorted(parts.items()):
+            print(f'{role}: {triangles(obj.data)} triangles, {bounds(v.co for v in obj.data.vertices)}')
+        export(parts, output, y_up=False)
+        return
     car = CARS[name]
     parts = load(Path(source).resolve(), car)
     if 'turned' in car:
@@ -1181,10 +1297,7 @@ def main():
         print(f'{role}: {triangles(obj.data)} triangles')
     print(f'total: {sum(triangles(obj.data) for obj in parts.values())} triangles in {time.monotonic() - started:.0f} s')
 
-    for obj in parts.values():
-        obj.data.validate()
-    bpy.ops.export_scene.gltf(filepath=str(Path(output).resolve()), export_format='GLB', export_animations=False,
-                              export_vertex_color='NONE', export_extras=False)
+    export(parts, output)
 
 
 main()

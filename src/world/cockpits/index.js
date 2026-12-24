@@ -21,9 +21,17 @@ import porsche911Gt3 from './porsche911Gt3.js';
  *                       from, to (its ends, shares of the radius), width (share of the height), color,
  *                       hasBand (fills up behind it), shows: 'revs' or 'mph', end (mph at the end) }
  *             bar: [x, y, width, height], which fills with the revs
- *   centre    the screen that also shows the music: { width, height } in metres as its face has them, and
- *             draw(ctx, { width, height }, car) for its page without a song, in units of centreUnits();
- *             hidden: metres at its left that lie behind the wheel, which the song leaves free
+ *   centre    the picture with the navigation and the music: { width, height } in metres as its face has
+ *             them. The rest may be left out:
+ *             navigation({ width, height }): the place of the navigation without a song, [x, y, width, height]
+ *             from the upper left in units of centreUnits(); otherwise it has the whole screen
+ *             draw(ctx, { width, height }, car): the car's own page without a song, in the same units
+ *             hidden: metres at its left that lie behind the wheel and stay free
+ *             apart: for screens too small for both, the metres at the top of the picture that belong to the
+ *             navigation alone. The interior shows them on a face of their own; draw() gets the rest.
+ *   wheel     file in assets/cockpit with the real wheel, sign included (cockpitWheel.js). interior() then makes
+ *             none, and there is no badge.
+ *   badge     the maker's sign on the wheel, if not as badge() in cockpitParts.js has it: { width, height, at }
  *   dialRpm   where the rev counter ends, if not at dialRpmFor(redline)
  */
 export const COCKPITS = Object.freeze({

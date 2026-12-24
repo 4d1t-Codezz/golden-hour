@@ -1,13 +1,13 @@
 import * as THREE from 'three';
-import { DIM, FACE, WHITE, background, dialOn, drawScale, drawTyres, fillDisc, readoutAt, write } from '../cockpitDisplays.js';
+import { DIM, FACE, WHITE, background, dialOn, drawScale, fillDisc, readoutAt, write } from '../cockpitDisplays.js';
 import {
   COCKPIT_PART as PART, DISPLAY, MARK, RIM, clusterPlace, dashboard, displayFace, hood, hub, key, lit, moved, onBand, paddle, range, rim, roundArch, roundKey, roundVent,
   shiftLight, spoke, turned, wheelPlace,
 } from '../cockpitParts.js';
 import { disc, plate, rectangle } from '../cockpitShapes.js';
 
-// Ferrari 488 GTB: a yellow rev counter stands before two screens, the car's state on the left and the
-// speed or the music on the right. Pods with their keys flank the wheel, which carries everything else:
+// Ferrari 488 GTB: a yellow rev counter stands before two screens, the speed and the navigation on the left
+// and the engine's gauges or the music on the right. Pods with their keys flank the wheel, which carries everything else:
 // start button, manettino, indicators, shift lights. Round vents stand out of the dashboard, and the
 // middle has neither screen nor console.
 
@@ -15,6 +15,9 @@ const DIAL = Object.freeze({ radius: 0.062, at: [0.753, 0.5], share: 0.5, sweep:
 const SCREEN = Object.freeze({ width: 0.094, height: 0.08 });
 // The left screen's part of the picture has the screen's own proportions.
 const LEFT_WIDTH = (SCREEN.width / SCREEN.height) * FACE.height;
+/** The part of the left screen that shows the navigation, metres high. */
+const GUIDE_HEIGHT = 0.05;
+const PICTURE_HEIGHT = SCREEN.height + GUIDE_HEIGHT;
 const LAST_RPM = 10000;
 const ROSSO = '#d3121b';
 
@@ -32,7 +35,7 @@ function instruments(fit) {
     frame(left), frame(right),
     plate(disc(DIAL.radius + 0.0075, 48), { depth: 0.045, bevel: 0.003, hole: 0.0078 }, PART.CARBON, moved(dial, 0, 0, 0.007)),
     plate(disc(DIAL.radius + 0.0012, 48), { depth: 0.008, bevel: 0.0006, hole: 0.0016 }, PART.METAL, moved(dial, 0, 0, 0.0035)),
-    plate(disc(DIAL.radius + 0.004, 32), { depth: 0.03, bevel: 0.001, reach: DIAL.radius }, PART.GLOSS, moved(dial, 0, 0, -0.001)),
+    plate(disc(DIAL.radius + 0.004, 20), { depth: 0.03, bevel: 0.001, reach: DIAL.radius }, PART.GLOSS, moved(dial, 0, 0, -0.001)),
   ];
 }
 
@@ -100,7 +103,9 @@ function interior(space) {
     displays: [
       displayFace({ ...SCREEN, radius: 0.01, shows: DISPLAY.CLUSTER, area: [0, 0, LEFT_WIDTH / FACE.width, 1] }, left),
       displayFace({ width: 2 * radius, height: 2 * radius, radius, shows: DISPLAY.CLUSTER, area: [dialX - dialWidth / 2, dialY - share, dialWidth, 2 * share] }, dial),
-      displayFace({ ...SCREEN, radius: 0.01, shows: DISPLAY.CENTRE }, right),
+      displayFace({ width: SCREEN.width, height: GUIDE_HEIGHT, radius: 0.01, shows: DISPLAY.CENTRE, area: [0, SCREEN.height / PICTURE_HEIGHT, 1, GUIDE_HEIGHT / PICTURE_HEIGHT] },
+        moved(left, 0, (GUIDE_HEIGHT - SCREEN.height) / 2, 0.0005)),
+      displayFace({ ...SCREEN, radius: 0.01, shows: DISPLAY.CENTRE, area: [0, 0, 1, SCREEN.height / PICTURE_HEIGHT] }, right),
     ],
   };
 }
@@ -121,15 +126,8 @@ function drawDial(ctx, { redline }) {
   ctx.fillRect(x - 44, y + radius * 0.4, 88, 90);
 }
 
-/** The left screen: speed over the four corners of the car. */
-function drawState(ctx) {
-  const x = LEFT_WIDTH / 2;
-  write(ctx, 'mph', x + 128, 112, 30, DIM, { align: 'left' });
-  ctx.fillStyle = ROSSO;
-  ctx.fillRect(28, 176, LEFT_WIDTH - 56, 4);
-  // Green: the tyres are warm enough.
-  drawTyres(ctx, x, 291, 1, { tyre: '#35c46a' });
-}
+/** The left screen: the speed; the navigation lies over the rest. */
+const drawSpeed = (ctx) => write(ctx, 'mph', LEFT_WIDTH / 2 + 112, 94, 30, DIM, { align: 'left' });
 
 /** The right screen without a song: what the engine's gauges say. */
 function drawGauges(ctx, { width, height }) {
@@ -145,7 +143,7 @@ function drawGauges(ctx, { width, height }) {
   });
 }
 
-const speedAt = readoutAt(LEFT_WIDTH / 2 / FACE.width, 0.77, 0.34);
+const speedAt = readoutAt(LEFT_WIDTH / 2 / FACE.width, 0.81, 0.31);
 const gearAt = readoutAt(DIAL.at[0], 0.192, 0.2);
 
 export default Object.freeze({
@@ -163,12 +161,13 @@ export default Object.freeze({
   dialRpm: LAST_RPM,
   face: {
     draw(ctx, car) {
-      drawState(ctx);
+      drawSpeed(ctx);
       drawDial(ctx, car);
     },
     needle: { at: DIAL.at, radius: DIAL.share, sweep: DIAL.sweep, shows: 'revs', from: 0.1, to: 0.86, width: 0.024, color: '#c40f16', hasBand: false },
     speed: { at: speedAt },
     gear: { at: gearAt },
   },
-  centre: { ...SCREEN, draw: drawGauges },
+  badge: { width: 0.047, at: [0, 0.011, 0.0128] },
+  centre: { width: SCREEN.width, height: PICTURE_HEIGHT, apart: GUIDE_HEIGHT, draw: drawGauges },
 });

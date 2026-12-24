@@ -1,13 +1,13 @@
 import * as THREE from 'three';
-import { DIM, FACE, RED, WHITE, background, dialOn, drawMap, drawScale, readoutAt, write } from '../cockpitDisplays.js';
+import { DIM, FACE, RED, WHITE, background, dialOn, drawScale, readoutAt, write } from '../cockpitDisplays.js';
 import {
-  COCKPIT_PART as PART, DISPLAY, MARK, RIM, at, clusterPlace, dashboard, displayFace, emblem, facing, hexagonArch, hood, hub, key, lit, moved, onBand, paddle, range, rim,
+  COCKPIT_PART as PART, DISPLAY, MARK, RIM, at, clusterPlace, dashboard, displayFace, facing, hexagonArch, hood, hub, key, lit, moved, onBand, paddle, range, rim,
   roundedSection, spoke, tipped, vector, wheelPlace,
 } from '../cockpitParts.js';
 import { plate, rectangle, sheet, sweep } from '../cockpitShapes.js';
 
 // Lamborghini Aventador SVJ: everything has six sides, the hood over the one wide screen of the
-// instruments, the vents, the emblem. A console as steep as in a fighter jet climbs up the middle of the
+// instruments, the vents. A console as steep as in a fighter jet climbs up the middle of the
 // dashboard with a row of toggles and the red cover over the start button. Suede and bare carbon.
 
 const CLUSTER = Object.freeze({ width: 0.262, height: 0.112 });
@@ -74,7 +74,7 @@ function steeringWheel({ wheel }) {
     ...parts,
     ...spoke(place(0.02), 0.03, 0.018, PART.CARBON), ...spoke(place(Math.PI - 0.02), 0.03, 0.018, PART.CARBON),
     ...[-0.36, 0.36].flatMap((off) => spoke(place(off - Math.PI / 2), 0.014, 0.012, PART.GLOSS)),
-    ...hub(), ...emblem(),
+    ...hub(),
     ...[-1, 1].flatMap((side) => [
       plate(hexagon(0.05, 0.026, 0.009), { depth: 0.01, bevel: 0.002, reach: 0.013 }, PART.GLOSS, at(side * 0.1, 0.0005, 0.006)),
       lit(MARK.LINES, key(0.012, 0.011, PART.SOFT, at(side * 0.092, 0.0005, 0.0085))),
@@ -137,10 +137,9 @@ function drawInstruments(ctx, { redline }) {
   }));
 }
 
-/** The middle screen without a song. */
-function drawRoute(ctx, { width, height }) {
+/** The middle screen without a song: the tabs, under the navigation. */
+function drawTabs(ctx, { width, height }) {
   background(ctx, { width, height });
-  drawMap(ctx, 0, 0, width, height - 40, AMBER);
   ['NAV', 'MEDIA', 'CAR', 'TEL'].forEach((label, i) => write(ctx, label, width * (0.14 + 0.24 * i), height - 20, 20, i === 0 ? AMBER : DIM, { weight: 600 }));
 }
 
@@ -156,6 +155,7 @@ export default Object.freeze({
     colors: { leather: '#141416', stitching: '#d8d8d4', accent: AMBER },
   },
   interior,
+  badge: { width: 0.045, at: [0, 0.013, 0.0128] },
   dialRpm: LAST_RPM,
   face: {
     draw: drawInstruments,
@@ -163,5 +163,5 @@ export default Object.freeze({
     speed: { at: readoutAt(0.5, 0.27, 0.2) },
     gear: { at: readoutAt(0.5, 0.52, 0.36) },
   },
-  centre: { ...SCREEN, draw: drawRoute },
+  centre: { ...SCREEN, navigation: ({ width, height }) => [0, 0, width, height - 36], draw: drawTabs },
 });

@@ -1155,7 +1155,7 @@ void main() {
 // ---------------------------------------------------------------------------------------------
 
 /** onProgress(fraction) follows the download when the server reports its size. */
-function loadCarModel(url, onProgress = null) {
+export function loadCarModel(url, onProgress = null) {
   const progress = onProgress && ((event) => event.lengthComputable && onProgress(event.loaded / event.total));
   return new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url, progress || undefined).then((gltf) => gltf.scene);
 }

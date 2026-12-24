@@ -1,19 +1,21 @@
 import * as THREE from 'three';
 import { safeCover } from '../music/cover.js';
+import { drawEmblem } from './carEmblems.js';
+import { centreUnits, navigationPlaces, shareOut, songPlaces } from './cockpitLayout.js';
 
 // What the cockpit's screens show, and the drawing tools the cars' own faces (cockpits/*.js) share. The
 // pictures are drawn once per car; while driving only the small readouts with speed and gear are drawn
-// again, and only when one of them changes. Needle, rev bar and the place in the song move in the
-// shader (cockpit.js), so they cost no upload at all.
+// again, and the navigation's words, each only when they change. Needle, rev bar, map and the place in
+// the song move in the shader (cockpit.js), so they cost no upload at all.
 
 /** Size of the instruments' picture, pixels. A car may spread it over several faces. */
 export const FACE = Object.freeze({ width: 1024, height: 416 });
-const CENTRE = Object.freeze({ width: 640, height: 512 });
+/** The maker's sign on the wheel lies below the instruments in the same picture, in its left corner. */
+export const SIGN = Object.freeze({ size: 320, height: FACE.height + 320 });
+const CENTRE = Object.freeze({ width: 1024, height: 512 });
 // Speed above, gear below.
 const READOUT = Object.freeze({ width: 320, height: 256 });
 const READOUT_ASPECT = READOUT.width / (READOUT.height / 2);
-// The middle screens are drawn in units of this many to the metre, so letters are equally large on all.
-const UNITS_PER_METRE = 2720;
 const FONT = '"Helvetica Neue", Arial, sans-serif';
 export const WHITE = '#f2f5f8';
 export const DIM = '#7d8793';
@@ -25,11 +27,16 @@ export function readoutAt(x, y, height) {
   return [x - width / 2, y - height / 2, width, height];
 }
 
-function drawing({ width, height }) {
-  if (typeof document === 'undefined') return null;
+function createCanvas(width, height) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
+  return canvas;
+}
+
+function drawing({ width, height }) {
+  if (typeof document === 'undefined') return null;
+  const canvas = createCanvas(width, height);
   const texture = new THREE.CanvasTexture(canvas);
   // Decoded in the shader, like every other gamma-encoded input here.
   texture.colorSpace = THREE.NoColorSpace;
@@ -86,6 +93,8 @@ export function fillDisc(ctx, x, y, radius, color) {
   ctx.fill();
 }
 
+const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
+
 /** The car from above between its four tyres and their pressures, 190 * scale high around x, y. */
 export function drawTyres(ctx, x, y, scale, { tyre, pressures = [30, 30, 29, 29], size = 40 }) {
   const across = (value) => x + value * scale;
@@ -108,41 +117,6 @@ export function drawTyres(ctx, x, y, scale, { tyre, pressures = [30, 30, 29, 29]
     ctx.fillRect(across(side * 66 - 9), middle - 26 * scale, 18 * scale, 52 * scale);
     write(ctx, String(pressure), across(side * 124), middle, size * scale, WHITE, { weight: 600 });
   });
-}
-
-/** A map with the route ahead, for the middle screens. */
-export function drawMap(ctx, x, y, width, height, route) {
-  const point = ([across, down]) => [x + across * width, y + down * height];
-  const line = (points, color, thick) => {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = thick;
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    points.forEach((p, i) => (i ? ctx.lineTo(...point(p)) : ctx.moveTo(...point(p))));
-    ctx.stroke();
-  };
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, width, height);
-  ctx.clip();
-  ctx.fillStyle = '#10161d';
-  ctx.fillRect(x, y, width, height);
-  ctx.fillStyle = '#12251f';
-  ctx.fillRect(...point([0.62, 0.08]), width * 0.26, height * 0.24);
-  for (const at of [0.12, 0.3, 0.78, 0.93]) line([[at, 0], [at + 0.05, 1]], '#1f2a35', 3);
-  for (const at of [0.18, 0.4, 0.62, 0.84]) line([[0, at], [1, at - 0.07]], '#1f2a35', 3);
-  const road = [[0.48, 1.1], [0.5, 0.72], [0.55, 0.46], [0.7, 0.26], [0.74, -0.1]];
-  line(road, '#3a4856', 15);
-  line(road, route, 7);
-  const [carX, carY] = point([0.5, 0.72]);
-  ctx.fillStyle = WHITE;
-  ctx.beginPath();
-  ctx.moveTo(carX, carY - 15);
-  ctx.lineTo(carX + 10, carY + 11);
-  ctx.lineTo(carX, carY + 5);
-  ctx.lineTo(carX - 10, carY + 11);
-  ctx.fill();
-  ctx.restore();
 }
 
 /** `text` cut to `width` at the font that is set. */
@@ -170,56 +144,111 @@ function setTitle(ctx, text, width, size) {
   return { lines: wrapped(ctx, text, width), size: smaller };
 }
 
-/** Size of a middle screen in its drawing units. */
-export const centreUnits = ({ width, height }) => ({ width: width * UNITS_PER_METRE, height: height * UNITS_PER_METRE });
-
-/** How much of its left the wheel hides, in the same units. */
-const hiddenUnits = ({ hidden = 0 }) => hidden * UNITS_PER_METRE;
-
-/** Where the song's bar runs on a middle screen: [x, y, width, height] in shares from the lower left. */
-export function songBar(centre) {
-  const { width, height } = centreUnits(centre);
-  const MARGIN = 18;
-  const left = hiddenUnits(centre) + MARGIN;
-  return [left / width, (MARGIN + 2) / height, 1 - (left + MARGIN) / width, 6 / height];
+/** An arrow the way the road goes: 'exit' (off to the right), 'right', 'left' or 'straight'; `size` high, its middle at x, y. */
+function drawTurn(ctx, turn, x, y, size) {
+  const point = (across, up) => [x + across * size * (turn === 'left' ? -1 : 1), y - up * size];
+  // Its foot and its bends, the last point being the tip.
+  const line = {
+    straight: [[0, -0.5], [0, 0.46]],
+    exit: [[-0.18, -0.5], [-0.18, -0.08], [0.3, 0.42]],
+  }[turn] ?? [[-0.26, -0.5], [-0.26, 0.16], [0.42, 0.16]];
+  const [before, tip] = line.slice(-2);
+  const angle = Math.atan2(tip[1] - before[1], tip[0] - before[0]);
+  const barb = (side) => point(tip[0] - 0.36 * Math.cos(angle + side * 0.75), tip[1] - 0.36 * Math.sin(angle + side * 0.75));
+  ctx.strokeStyle = WHITE;
+  ctx.lineWidth = size * 0.14;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  line.forEach((place, i) => (i ? ctx.lineTo(...point(...place)) : ctx.moveTo(...point(...place))));
+  ctx.moveTo(...barb(1));
+  ctx.lineTo(...point(...tip));
+  ctx.lineTo(...barb(-1));
+  ctx.stroke();
 }
 
-/** The song: its words beside its picture on a wide screen, below it on a tall or small one. */
-function drawSong(ctx, centre, { title, artist, playing }, cover) {
-  const { width, height } = centreUnits(centre);
-  const margin = 18;
-  const left = hiddenUnits(centre) + margin;
-  const free = width - left - margin;
-  const beside = width > height * 1.6;
-  const foot = 44;
-  const square = height - foot - margin;
-  const textWidth = beside ? free - square - margin : free;
-  const scale = beside ? Math.min(height / 140, textWidth / 140, 2) : 1.2;
-  const largest = beside ? square : Math.min(free, square - 46 * scale);
-  const heading = setTitle(ctx, title ?? '', textWidth, 21 * scale);
-  const secondLine = (heading.lines.length - 1) * heading.size * 1.12;
-  // Below the picture, a second line of the title takes its room from the picture.
-  const side = beside ? largest : Math.min(largest, square - 46 * scale - secondLine);
-  background(ctx, { width, height });
-  if (cover) {
-    ctx.drawImage(cover, left, margin, side, side);
-  } else {
-    // A note, where there is no picture to show.
-    ctx.fillStyle = '#1b2129';
-    ctx.fillRect(left, margin, side, side);
-    ctx.fillStyle = ctx.strokeStyle = DIM;
-    ctx.lineWidth = side * 0.05;
-    ctx.beginPath();
-    ctx.ellipse(left + side * 0.42, margin + side * 0.7, side * 0.12, side * 0.09, -0.3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(left + side * 0.52, margin + side * 0.68);
-    ctx.lineTo(left + side * 0.52, margin + side * 0.24);
-    ctx.lineTo(left + side * 0.68, margin + side * 0.34);
-    ctx.stroke();
+/**
+ * What comes next and where the car is, over the ground of the map; the roads on it are the shader's.
+ * guide: { road, next: { turn, name, number }, distance (as text) }.
+ */
+function drawNavigation(ctx, area, { road, next, distance }) {
+  const places = navigationPlaces(area);
+  const [x, y, width, height] = places.words;
+  ctx.fillStyle = '#080b0f';
+  ctx.fillRect(...area);
+  ctx.fillStyle = '#10161d';
+  ctx.fillRect(...places.map);
+  const line = (text, left, middle, right, size, color, weight = 600) => {
+    ctx.font = `${weight} ${size}px ${FONT}`;
+    write(ctx, fitted(ctx, text, right - left), left, middle, size, color, { weight, align: 'left' });
+  };
+  const right = x + width - 8;
+  const number = next.number ? `Exit ${next.number}` : '';
+  // Beside the distance, if there is room for all of it.
+  const drawNumber = (left, middle, size) => {
+    ctx.font = `600 ${size}px ${FONT}`;
+    if (ctx.measureText(number).width <= right - left) write(ctx, number, left, middle, size, '#9aa5b1', { weight: 600, align: 'left' });
+  };
+  if (places.road) {
+    const [arrow, large, small] = [height * 0.62, height * 0.38, height * 0.32];
+    const left = x + arrow + 26;
+    drawTurn(ctx, next.turn, x + 14 + arrow / 2, y + height / 2, arrow);
+    ctx.font = `700 ${large}px ${FONT}`;
+    drawNumber(left + ctx.measureText(distance).width + 14, y + height * 0.3, small * 0.86);
+    line(distance, left, y + height * 0.3, right, large, WHITE, 700);
+    line(next.name, left, y + height * 0.72, right, small, WHITE);
+    const [roadX, roadY, roadWidth, roadHeight] = places.road;
+    ctx.font = `600 ${roadHeight * 0.68}px ${FONT}`;
+    write(ctx, fitted(ctx, road, roadWidth - 16), roadX + roadWidth / 2, roadY + roadHeight / 2, roadHeight * 0.68, '#b4bdc7', { weight: 600 });
+    return;
   }
+  const [large, middle, small] = [clamp(height * 0.27, 25, 34), clamp(height * 0.21, 20, 28), clamp(height * 0.17, 17, 22)];
+  const left = x + 12;
+  const top = y + height * 0.23;
+  drawTurn(ctx, next.turn, left + large * 0.45, top, large);
+  ctx.font = `700 ${large}px ${FONT}`;
+  drawNumber(left + large * 1.25 + ctx.measureText(distance).width + 12, top, small);
+  line(distance, left + large * 1.25, top, right, large, WHITE, 700);
+  line(next.name, left, y + height * 0.54, right, middle, WHITE);
+  line(road, left, y + height * 0.81, right, small, '#b4bdc7', 500);
+}
+
+/** A note, where there is no picture to show. */
+function drawNote(ctx, x, y, side) {
+  ctx.fillStyle = '#1b2129';
+  ctx.fillRect(x, y, side, side);
+  ctx.fillStyle = ctx.strokeStyle = DIM;
+  ctx.lineWidth = side * 0.05;
+  ctx.beginPath();
+  ctx.ellipse(x + side * 0.42, y + side * 0.7, side * 0.12, side * 0.09, -0.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(x + side * 0.52, y + side * 0.68);
+  ctx.lineTo(x + side * 0.52, y + side * 0.24);
+  ctx.lineTo(x + side * 0.68, y + side * 0.34);
+  ctx.stroke();
+}
+
+/** The song: its words beside its picture on a wide place, below it on a tall or small one. */
+function drawSong(ctx, area, { title, artist, playing }, cover) {
+  const [x, y, width, height] = area;
+  const { beside, margin, sign: [signX, signY, sign], bar } = songPlaces(area);
+  const left = beside ? signX : x + margin;
+  const textWidth = x + width - margin - left;
+  const size = beside ? clamp(height * 0.21, 21, 32) : 25;
+  const heading = setTitle(ctx, title ?? '', textWidth, size);
+  const lineHeight = heading.size * 1.12;
+  const small = Math.max(size * 0.8, 18);
+  const words = heading.lines.length * lineHeight + small * 1.2;
+  const above = signY - y - margin;
+  const side = beside ? height - 2 * margin : Math.min(textWidth, above - words - 12);
+  if (cover) ctx.drawImage(cover, x + margin, y + margin, side, side);
+  else drawNote(ctx, x + margin, y + margin, side);
+  const top = beside ? y + margin + (above - words) / 2 : y + margin + side + 6;
+  heading.lines.forEach((line, i) => write(ctx, line, left, top + (i + 0.5) * lineHeight, heading.size, WHITE, { weight: 600, align: 'left' }));
+  ctx.font = `500 ${small}px ${FONT}`;
+  write(ctx, fitted(ctx, artist ?? '', textWidth), left, top + heading.lines.length * lineHeight + small * 0.6, small, '#b4bdc7', { align: 'left' });
   // A triangle while it plays, two bars while it stands still.
-  const [signX, signY, sign] = [left + side + margin, margin + 4, beside ? 26 : 20];
   ctx.fillStyle = WHITE;
   if (playing) {
     ctx.beginPath();
@@ -231,14 +260,8 @@ function drawSong(ctx, centre, { title, artist, playing }, cover) {
     ctx.fillRect(signX, signY, sign * 0.28, sign);
     ctx.fillRect(signX + sign * 0.5, signY, sign * 0.28, sign);
   }
-  const x = beside ? signX : left;
-  const y = beside ? margin + side * 0.5 - secondLine / 2 : margin + side + 8 + 12 * scale;
-  heading.lines.forEach((line, i) => write(ctx, line, x, y + i * secondLine, heading.size, WHITE, { weight: 600, align: 'left' }));
-  ctx.font = `500 ${17 * scale}px ${FONT}`;
-  write(ctx, fitted(ctx, artist ?? '', textWidth), x, y + secondLine + 23 * scale, 17 * scale, '#b4bdc7', { align: 'left' });
-  const [barX, barY, barWidth, barHeight] = songBar(centre);
   ctx.fillStyle = '#2b333d';
-  ctx.fillRect(barX * width, (1 - barY - barHeight) * height, barWidth * width, barHeight * height);
+  ctx.fillRect(...bar);
 }
 
 /**
@@ -255,18 +278,20 @@ function loadCover(url, done) {
 
 /**
  * The screens of one cockpit. `textures` holds their pictures (null where there is no canvas, as in
- * tests). setCar() draws a car's screens: { face, centre } of its module and what they are drawn from,
- * { label, redline, dialRpm, accent }. show() takes what instrumentReading() returns and tells whether a
- * readout had to be drawn again. setSong() takes the state of the music player while there is a song,
- * and null for the car's own page.
+ * tests). setCar() draws a car's screens and the sign on its wheel: { face, centre } of its module and
+ * what they are drawn from, { model, signPicture (if the wheel's file has one), label, redline, dialRpm, accent }. show() takes what
+ * instrumentReading() returns and tells whether a readout had to be drawn again; showWay() does the same
+ * for { road, next, distance } of the navigation. setSong() takes the state of the music player while
+ * there is a song, and null for the car's own page.
  */
 export function createCockpitDisplays({ load = loadCover } = {}) {
-  const face = drawing(FACE);
+  const face = drawing({ width: FACE.width, height: SIGN.height });
   const centre = drawing(CENTRE);
   const readout = drawing(READOUT);
   let car = null;
   let shown = {};
   let song = null;
+  let way = null;
   let cover = { url: null, image: null };
 
   function drawReadout(row, text, color = WHITE) {
@@ -277,13 +302,38 @@ export function createCockpitDisplays({ load = loadCover } = {}) {
     readout.texture.needsUpdate = true;
   }
 
+  function drawSign() {
+    // Painted on a canvas of its own, as drawEmblem() clears and fills one.
+    const canvas = createCanvas(SIGN.size, SIGN.size);
+    if (car.signPicture) canvas.getContext('2d').drawImage(car.signPicture, 0, 0, SIGN.size, SIGN.size);
+    else drawEmblem(canvas.getContext('2d'), SIGN.size, car.model);
+    face.ctx.clearRect(0, FACE.height, SIGN.size, SIGN.size);
+    face.ctx.drawImage(canvas, 0, FACE.height);
+  }
+
+  function drawWay() {
+    if (!centre || !way) return;
+    drawNavigation(centre.ctx, shareOut(car.centre, Boolean(song)).navigation, way);
+    centre.texture.needsUpdate = true;
+  }
+
   function drawCentre() {
     if (!centre || !car) return;
+    const { ctx } = centre;
     const units = centreUnits(car.centre);
-    centre.ctx.setTransform(CENTRE.width / units.width, 0, 0, CENTRE.height / units.height, 0, 0);
-    if (song) drawSong(centre.ctx, car.centre, song, cover.image);
-    else car.centre.draw(centre.ctx, units, car);
+    const places = shareOut(car.centre, Boolean(song));
+    ctx.setTransform(CENTRE.width / units.width, 0, 0, CENTRE.height / units.height, 0, 0);
+    background(ctx, units);
+    if (places.song) drawSong(ctx, places.song, song, cover.image);
+    if (places.page && car.centre.draw) {
+      const [x, y, width, height] = places.page;
+      ctx.save();
+      ctx.translate(x, y);
+      car.centre.draw(ctx, { width, height }, car);
+      ctx.restore();
+    }
     centre.texture.needsUpdate = true;
+    drawWay();
   }
 
   function setCover(url) {
@@ -306,6 +356,7 @@ export function createCockpitDisplays({ load = loadCover } = {}) {
       if (face) {
         background(face.ctx, FACE);
         car.face.draw(face.ctx, car);
+        drawSign();
         face.texture.needsUpdate = true;
       }
       drawCentre();
@@ -315,6 +366,12 @@ export function createCockpitDisplays({ load = loadCover } = {}) {
       if (speed !== shown.speed) drawReadout(0, speed, car.face.speed.color);
       if (gear !== shown.gear) drawReadout(1, gear, car.face.gear.color);
       shown = { speed, gear };
+      return isNew;
+    },
+    showWay(next) {
+      const isNew = way?.road !== next.road || way.next.name !== next.next.name || way.distance !== next.distance;
+      way = next;
+      if (isNew) drawWay();
       return isNew;
     },
     setSong(next) {

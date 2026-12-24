@@ -922,6 +922,7 @@ export function createUI(options = {}) {
       return settings;
     },
     get model() { return garagePanel.model; },
+    get units() { return settings.units; },
     /** The livery to apply at start-up and after leaving the garage. */
     get livery() {
       return garagePanel.livery;

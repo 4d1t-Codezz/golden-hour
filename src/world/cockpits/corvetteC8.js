@@ -1,6 +1,6 @@
-import { DIM, RED, WHITE, background, dialOn, drawMap, drawScale, drawTyres, readoutAt, write } from '../cockpitDisplays.js';
+import { DIM, RED, WHITE, background, dialOn, drawScale, drawTyres, readoutAt, write } from '../cockpitDisplays.js';
 import {
-  COCKPIT_PART as PART, DISPLAY, MARK, RIM, at, clusterPlace, dashboard, displayFace, emblem, facing, hood, hub, key, lit, moved, onBand, paddle, range, rim,
+  COCKPIT_PART as PART, DISPLAY, MARK, RIM, at, clusterPlace, dashboard, displayFace, facing, hood, hub, key, lit, moved, onBand, paddle, range, rim,
   roundArch, roundedSection, slatVent, spoke, trimLine, turned, vector,
 } from '../cockpitParts.js';
 import { plate, rectangle, sweep } from '../cockpitShapes.js';
@@ -11,6 +11,8 @@ import { plate, rectangle, sweep } from '../cockpitShapes.js';
 
 const CLUSTER = Object.freeze({ width: 0.284, height: 0.112 });
 const SCREEN = Object.freeze({ width: 0.182, height: 0.104 });
+/** Metres at the left of the screen that lie behind the wheel. */
+const HIDDEN = 0.026;
 const DIAL = Object.freeze({ at: [0.5, 0.5], share: 0.48, sweep: [(Math.PI * 5) / 4, -Math.PI / 4] });
 const ACCENT = '#e8262a';
 
@@ -40,7 +42,7 @@ function steeringWheel({ wheel }) {
     ...parts,
     // The spokes leave the hub level and run down to the lower corners.
     ...spoke(place(-0.13), 0.03, 0.022, PART.GLOSS), ...spoke(place(Math.PI + 0.13), 0.03, 0.022, PART.GLOSS),
-    ...hub(), ...emblem(),
+    ...hub(),
     ...[-1, 1].flatMap((side) => {
       const pad = turned(at(side * 0.095, -0.0035, 0.0045), -side * 0.14);
       return [
@@ -97,10 +99,9 @@ function drawInstruments(ctx, { redline, dialRpm }) {
   });
 }
 
-/** The middle screen without a song: the map beside large round-cornered tiles. */
-function drawRoute(ctx, { width, height }) {
+/** The middle screen without a song: large tiles beside the navigation. */
+function drawTiles(ctx, { width, height }) {
   background(ctx, { width, height });
-  drawMap(ctx, 0, 0, width * 0.68, height, ACCENT);
   [['Audio', '#b3541e'], ['Phone', '#2f7d4f'], ['Apps', '#2c5d9c']].forEach(([label, color], i) => {
     const top = 14 + i * ((height - 14) / 3);
     ctx.fillStyle = color;
@@ -121,11 +122,12 @@ export default Object.freeze({
     colors: { leather: '#1a1a1d', second: '#5c1012', stitching: '#c9322f', accent: ACCENT, light: '#b0473c' },
   },
   interior,
+  badge: { width: 0.042, at: [0, 0.0125, 0.0129] },
   face: {
     draw: drawInstruments,
     needle: { at: DIAL.at, radius: DIAL.share, sweep: DIAL.sweep, shows: 'revs', from: 0.6, to: 0.98, width: 0.02, color: '#ff553a', hasBand: true },
     speed: { at: readoutAt(0.5, 0.25, 0.2) },
     gear: { at: readoutAt(0.5, 0.53, 0.38) },
   },
-  centre: { ...SCREEN, draw: drawRoute },
+  centre: { ...SCREEN, hidden: HIDDEN, navigation: ({ width, height }) => [(width * HIDDEN) / SCREEN.width, 0, width * (0.7 - HIDDEN / SCREEN.width), height], draw: drawTiles },
 });

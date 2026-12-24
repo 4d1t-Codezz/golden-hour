@@ -1094,7 +1094,7 @@ body {
   inset: 0 0 0 90%;
   background: rgba(255, 77, 99, 0.6);
 }
-.is-seated :is(.ui-hud-speed, .ui-hud-gear, .ui-hud-rev),
+.is-seated :is(.ui-hud-section, .ui-hud-speed, .ui-hud-gear, .ui-hud-rev, .ui-hud-best),
 .is-seated .ui-hud-main:not(:has(.is-damaged)) {
   display: none;
 }
@@ -1108,6 +1108,19 @@ body {
 .ui-hud-boost .ui-icon {
   width: 13px;
   height: 13px;
+}
+/* From the seat the card is one low line, or it would cover the car's own screen. */
+.is-seated .ui-hud {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 18px;
+}
+.is-seated :is(.ui-hud-main, .ui-hud-boost) {
+  margin: 0;
+}
+.is-seated .ui-hud-boost {
+  flex: 1;
 }
 .ui-boost-bar {
   appearance: none;

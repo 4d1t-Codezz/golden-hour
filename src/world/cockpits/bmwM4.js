@@ -1,17 +1,16 @@
-import * as THREE from 'three';
-import { DIM, FACE, RED, WHITE, background, drawMap, drawTyres, readoutAt, write } from '../cockpitDisplays.js';
+import { DIM, FACE, RED, WHITE, background, drawTyres, readoutAt, write } from '../cockpitDisplays.js';
 import {
-  COCKPIT_PART as PART, DISPLAY, MARK, RIM, at, dashboard, displayFace, emblem, facing, hub, key, lit, moved, onBand, paddle, range, rim, slatVent, spoke,
-  trimLine, turned,
+  COCKPIT_PART as PART, DISPLAY, dashboard, displayFace, facing, key, lit, moved, onBand, range, slatVent, trimLine, turned,
 } from '../cockpitParts.js';
 import { plate, rectangle } from '../cockpitShapes.js';
 
 // BMW M4 (G82): instruments and middle screen are one long pane of glass, bent toward the driver, that
-// stands before a low dashboard of carbon with narrow vents. The wheel is thick, with a red key on either
-// side of its hub for the driver's own settings and a red mark at its top.
+// stands before a low dashboard of carbon with narrow vents.
 
 const CLUSTER = Object.freeze({ width: 0.27, height: 0.092 });
 const SCREEN = Object.freeze({ width: 0.286, height: 0.092 });
+/** Metres at the left of the screen that lie behind the wheel. */
+const HIDDEN = 0.098;
 const BEND = 0.2;
 const CLUSTER_SHARE = (FACE.width * CLUSTER.height) / CLUSTER.width / FACE.height;
 const CLUSTER_PIXELS = CLUSTER_SHARE * FACE.height;
@@ -23,29 +22,6 @@ function glassPlaces({ eye, dash }) {
   const cluster = facing([eye[0], dash.y - 0.077, dash.z - 0.03], 0.16);
   const bend = turned(moved(cluster, CLUSTER.width / 2 + 0.004, 0, 0), -BEND);
   return { cluster, screen: moved(bend, SCREEN.width / 2 + 0.004, 0, 0) };
-}
-
-function steeringWheel({ wheel }) {
-  const { place, parts } = rim({ radius: wheel.radius, outline: RIM.round, cover: PART.LEATHER });
-  return [
-    ...parts,
-    ...spoke(place(-0.04), 0.034, 0.022, PART.GLOSS), ...spoke(place(Math.PI + 0.04), 0.034, 0.022, PART.GLOSS),
-    ...[-0.2, 0.2].flatMap((off) => spoke(place(off - Math.PI / 2), 0.013, 0.011, PART.METAL)),
-    ...hub(), ...emblem(),
-    ...[-1, 1].flatMap((side) => {
-      const pad = turned(at(side * 0.104, -0.006, 0.004), -side * 0.14);
-      const red = at(side * 0.0755, 0.0285, 0.0085).multiply(new THREE.Matrix4().makeRotationZ(-side * 0.35));
-      return [
-        plate(rectangle(0.054, 0.036, 0.012), { depth: 0.012, bevel: 0.0025, crown: 0.0008, reach: 0.018 }, PART.GLOSS, pad),
-        ...[-0.0125, 0.0125].flatMap((x, i) => [
-          lit(i, key(0.02, 0.0125, PART.SOFT, moved(pad, x, 0.0078, 0.0032))),
-          lit(MARK.LINES - i, key(0.02, 0.0125, PART.SOFT, moved(pad, x, -0.0078, 0.0032))),
-        ]),
-        plate(rectangle(0.026, 0.0155, 0.006), { depth: 0.012, bevel: 0.0028, reach: 0.0077 }, PART.RED, red),
-        paddle(side, PART.CARBON, 0.7),
-      ];
-    }),
-  ];
 }
 
 /** interior(space) of cockpits/index.js. */
@@ -65,7 +41,6 @@ function interior(space) {
       // Climate keys under the vents.
       ...range(8, (t, i) => lit(i % 4, key(0.026, 0.0115, PART.SOFT, facing([0.112 - 0.224 * t, fit.dash.y - 0.212, shape.edge(0) - 0.021], 0.05)))),
     ],
-    wheel: steeringWheel(fit),
     displays: [
       displayFace({ ...CLUSTER, radius: 0.004, shows: DISPLAY.CLUSTER, area: [0, 1 - CLUSTER_SHARE, 1, CLUSTER_SHARE] }, moved(cluster, 0, 0, 0.0004)),
       displayFace({ ...SCREEN, radius: 0.004, shows: DISPLAY.CENTRE }, moved(screen, 0, 0, 0.0004)),
@@ -99,10 +74,9 @@ function drawInstruments(ctx, { redline, dialRpm }) {
   drawTyres(ctx, 838, CLUSTER_PIXELS * 0.68, 0.94, { tyre: BLUE, pressures: [33, 33, 35, 35] });
 }
 
-/** The middle screen without a song: tiles beside the map, whose left the wheel may hide. */
-function drawRoute(ctx, { width, height }) {
+/** The middle screen without a song: tiles beside the navigation, over the climate. */
+function drawTiles(ctx, { width, height }) {
   background(ctx, { width, height });
-  drawMap(ctx, 0, 0, width * 0.72, height - 38, BLUE);
   [['MEDIA', '—'], ['TRIP', '42 mi'], ['M MODE', 'Track']].forEach(([label, value], i) => {
     const y = 34 + 70 * i;
     write(ctx, label, width * 0.75, y, 18, DIM, { weight: 600, align: 'left' });
@@ -123,11 +97,12 @@ export default Object.freeze({
     colors: { leather: '#18181b', stitching: '#3b78c4', accent: '#e23a2e', light: '#3f6fd0' },
   },
   interior,
+  wheel: 'bmw-m4-wheel.glb',
   face: {
     draw: drawInstruments,
     bar: BAR,
     speed: { at: readoutAt(232 / FACE.width, 1 - CLUSTER_SHARE * 0.62, 0.36) },
     gear: { at: readoutAt(0.5, 1 - CLUSTER_SHARE * 0.67, 0.46) },
   },
-  centre: { ...SCREEN, hidden: 0.092, draw: drawRoute },
+  centre: { ...SCREEN, hidden: HIDDEN, navigation: ({ width, height }) => [(width * HIDDEN) / SCREEN.width, 0, width * (0.73 - HIDDEN / SCREEN.width), height - 38], draw: drawTiles },
 });

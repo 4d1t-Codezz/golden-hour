@@ -23,6 +23,7 @@ import {createHouston} from './world/houston.js';
 import { FREEWAY_TUNNELS } from './world/freewayTunnels.js';
 import { BODY_PIVOT_HEIGHT, TRACK_HALF, WHEELBASE_HALF, createCar } from './world/car.js';
 import { CAR_MODELS } from './world/carModels.js';
+import { createNavigation } from './game/navigation.js';
 import { createCockpit } from './world/cockpit.js';
 import { createShadowAtlas } from './render/shadows.js';
 import { PROBE_FACES_PER_FRAME_BY_TIER, PROBE_SIZE_BY_TIER, createReflectionProbe } from './render/probe.js';
@@ -287,6 +288,8 @@ async function main() {
   const fitCockpit = (model) => cockpit.setCar(model, { label: CAR_MODELS[model].label, redline: carSpec(model).redline });
   /** Shows a garage car and gives the simulation, and through it the sound and HUD, its machinery. */
   async function selectCar(model) {
+    // First, so that a cockpit that fails to load leaves the car on show as it was.
+    await cockpit.load(model);
     await carModel.setModel(model);
     // Another car may have been picked while this one loaded.
     if (ui.model !== model) return;
@@ -396,6 +399,7 @@ async function main() {
   const cockpit = createCockpit({ bodyMatrix: bodyFrame, rearTexture: rearView.texture });
   cockpit.setEnvMap(probe.texture, probe);
   music.subscribe(cockpit.setMusic);
+  const navigation = createNavigation(track);
   const driverEye = new THREE.Vector3();
   let seated = false;
 
@@ -960,7 +964,7 @@ async function main() {
       measurePass(`probe ${probeFaces}x face`, `${probe.getSize()}²`, () => probe.update(scene, probePosition(), probeFaces));
       if (seated) {
         driverEye.copy(camera.position).applyMatrix4(bodyFrameInverse);
-        cockpit.update(car, driverEye, sharedUniforms.uNight.value, sharedUniforms.uExposure.value);
+        cockpit.update(car, driverEye, sharedUniforms.uNight.value, sharedUniforms.uExposure.value, navigation.guide(car), ui.units);
         measurePass('rear mirror', rearView.size, () => rearView.update(scene, bodyFrame));
       }
       if (size.mirrorScale > 0) {
