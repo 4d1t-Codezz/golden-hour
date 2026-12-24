@@ -659,6 +659,64 @@ export const CAR_SPECS = Object.freeze({
     body: { pitchPerG: 0.016, rollPerG: 0.027, rollHz: 2, rollDamping: 0.72, pitchHz: 1.9, pitchDamping: 0.62 },
     published: { hp: 754, zeroTo100: 3, topMph: 224 },
   }),
+
+  // The nineties' long-legged turbo: a heavy iron six ahead of the driver, a manual gearbox and rear tyres
+  // that give up long before the engine does.
+  supra: specify({
+    name: 'Toyota Supra Turbo (JZA80, six-speed)',
+    engine: 'inlineSixIron',
+    mass: 1570,
+    yawInertia: 2550,
+    wheelbase: 2.55,
+    track: 1.525,
+    rearWeight: 0.47,
+    cgHeight: 0.49,
+    // 235/45 R17 and 255/40 R17.
+    wheelRadius: 0.318,
+    brakeFrontBias: 0.8,
+    // It stopped as well as far newer cars do.
+    absEfficiency: 0.985,
+    tractionEfficiency: 0.84,
+    dragArea: 0.65,
+    drivetrainEfficiency: 0.86,
+    downforce: 0.06,
+    tyres: {
+      front: { B: 14, C: 1.5, mu: 1.19, cornering: -0.1 },
+      rear: { B: 19, C: 1.38, mu: 1.28, cornering: -0.1 },
+    },
+    // 2JZ-GTE, 3.0 l: 330 PS at 5600 rpm, 441 Nm at 4800 rpm. One turbocharger from low revs, the second from 4000 rpm.
+    displacement: 3,
+    torque: [
+      [0, 170],
+      [1000, 240],
+      [1800, 370],
+      [2400, 410],
+      [3600, 415],
+      [4200, 438],
+      [4800, 441],
+      [5600, 414],
+      [6200, 370],
+      [6800, 315],
+      [7200, 180],
+    ],
+    turbo: { offBoost: 0.5, lag: 0.5 },
+    idleRpm: 700,
+    redline: 6800,
+    maxRpm: 7200,
+    launchRpm: 3600,
+    // Getrag V160.
+    ratios: [3.827, 2.36, 1.685, 1.312, 1, 0.793],
+    reverseRatio: 3.28,
+    finalDrive: 3.266,
+    // A clutch pedal and a lever: the push stops for as long as a quick hand needs.
+    shift: { upLight: 2500, downLight: 1400, upTimeLight: 0.36, upTimeFull: 0.24, downTime: 0.26, upTorqueFloor: 0, kick: 1.3 },
+    slideAllowance: 2,
+    steerResponse: 19,
+    // Limited to 250 km/h.
+    topSpeed: 69.7,
+    body: { pitchPerG: 0.029, rollPerG: 0.056, rollHz: 1.5, rollDamping: 0.58, pitchHz: 1.4, pitchDamping: 0.5 },
+    published: { hp: 326, zeroToSixty: 4.6, zeroTo100: 5.1, quarterMile: 13.1, trapMph: 109, topMph: 155, lateralG: 0.95 },
+  }),
 });
 
 export const DEFAULT_SPEC = CAR_SPECS.gt3;

@@ -201,6 +201,17 @@ function pagani(ctx) {
   ctx.fillText('PAGANI', 12, 12.2, 17);
 }
 
+/** Three ovals: an upright and a lying one that overlap to a T within the large one. */
+function toyota(ctx) {
+  ctx.strokeStyle = metal(ctx, '#ffffff', '#7e858d');
+  for (const [y, rx, ry, width] of [[12, 11, 7.35, 1.5], [8.7, 6.9, 3, 1.25], [11.9, 2.75, 6.6, 1.25]]) {
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.ellipse(12, y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
 /** The painter of each garage car's sign. */
 export const EMBLEMS = {
   gt3: porsche,
@@ -212,6 +223,7 @@ export const EMBLEMS = {
   c8: corvette,
   488: ferrari,
   huayra: pagani,
+  supra: toyota,
 };
 
 /** Paints the sign of a garage car, filling a transparent square canvas of `size` pixels. */

@@ -22,7 +22,8 @@
 //   overrun    how much it burbles and pops off the throttle
 //   crack      rpm from which an upshift under power cracks, and where it is loudest
 //   gearWhine  gearbox mesh order and loudness
-//   turbo      whistle (Hz, slow to fast), its loudness and that of the blow-off; null without
+//   turbo      whistle (Hz, slow to fast), its loudness and that of the blow-off; surge: 1 if the boost
+//              flutters back through the compressors when the throttle closes; null without
 //   motors     electric motor whine: Hz per m/s of road speed, and loudness; null without
 //   frontEngine  whether it sits ahead of the driver, for the onboard cameras
 //   levels     output gains (dB) over load and revs that make every engine as loud as the others
@@ -258,6 +259,30 @@ export const ENGINE_LAYOUTS = Object.freeze({
     turbo: { whistle: [4000, 9500], level: 0.012, blowOff: 0.2 },
     motors: { hzPerSpeed: 42, level: 0.02 },
     levels: ENGINE_LEVELS.v6Hybrid,
+  },
+
+  // Toyota 2JZ-GTE: 1-5-3-6-2-4 in a cast-iron block, two turbochargers that wake one after the other and
+  // a long pipe to the tail. Slower and hoarser than BMW's six, and it chatters when the throttle closes.
+  inlineSixIron: {
+    ...FLAT_SIX,
+    idleRpm: 700,
+    offsets: [0, 1.5, -2, 2, -1, 1.5],
+    balance: [1, 0.95, 1.04, 0.96, 1.05, 0.97],
+    bankLevel: [1, 0.8],
+    pipes: { leftHeader: 0.5, rightHeader: 0.6, collector: 1.95, intakeRunner: 0.42 },
+    muffler: { closed: 1000, opening: 3600, body: 84 },
+    softness: 1.35,
+    turbulence: 0.9,
+    rasp: { frequency: 1800, amount: 0.95 },
+    airbox: 310,
+    roughness: 0.95,
+    mechanical: 0.95,
+    overrun: 1.2,
+    crack: { from: 4500, full: 6800 },
+    gearWhine: { order: 22, level: 0.6 },
+    turbo: { whistle: [2400, 6600], level: 0.024, blowOff: 1, surge: 1 },
+    frontEngine: true,
+    levels: ENGINE_LEVELS.inlineSixIron,
   },
 });
 

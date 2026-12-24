@@ -216,6 +216,22 @@ test('turbochargers whistle with their speed and vent when the throttle closes',
   assert.ok(venting(lift(1)) > venting(lift(0)) + 3, 'boost vents on a lift');
 });
 
+test('boost that finds no valve flutters back through the compressors: separate chuffs, for longer', () => {
+  const { turbo } = ENGINE_LAYOUTS.inlineSixIron;
+  assert.equal(turbo.surge, 1);
+  // Hiss in short windows after the lift; the slope of the signal leaves the engine's low notes out.
+  const chuffs = (surge) => {
+    const layout = { ...ENGINE_LAYOUTS.inlineSixIron, turbo: { ...turbo, surge } };
+    const lift = render(layout, 0.9, (t) => ({ ...(t < 0.5 ? PULL : IDLE), rpm: 2500, maxRpm: 7200, spool: 1 }));
+    const hiss = lift.map((x, i) => (i ? x - lift[i - 1] : 0));
+    return Array.from({ length: 56 }, (_, i) => rmsDb(hiss, Math.round(RATE * (0.505 + 0.005 * i)), Math.round(RATE * (0.51 + 0.005 * i))));
+  };
+  const swing = (levels) => Math.max(...levels.slice(0, 16)) - Math.min(...levels.slice(0, 16));
+  const [vented, fluttering] = [chuffs(0), chuffs(1)];
+  assert.ok(swing(fluttering) > swing(vented) + 5, `${swing(fluttering).toFixed(0)} dB over ${swing(vented).toFixed(0)}`);
+  assert.ok(Math.max(...fluttering.slice(40)) > Math.max(...vented.slice(40)) + 5, 'it goes on after a valve would have closed');
+});
+
 test('electric drive motors whine with the road speed, not the engine', () => {
   const layout = ENGINE_LAYOUTS.v6Hybrid;
   const rolling = (speed) => render(layout, 0.6, { ...IDLE, rpm: 1200, maxRpm: 11500, load: 0.4, throttle: 0.4, speed });

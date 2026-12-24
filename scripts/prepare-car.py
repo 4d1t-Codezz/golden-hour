@@ -110,6 +110,44 @@ def huayra_carbon(p, low, high):
     return 'SATIN_BLACK:grille' if is_grille else 'CARBON'
 
 
+# The Supra too comes as one mesh per material, down to the lamps under their covers.
+def supra_white_lamps(p, low, high):
+    if low.y > 1.6:
+        # The reversing light, innermost of the four round lamps.
+        return 'LAMP'
+    if high.x - low.x < .3:
+        return 'DRL'
+    return 'HEADLIGHT_HOUSING' if high.y > -1.81 else 'lens'
+
+
+def supra_red_lamps(p, low, high):
+    if low.z > .85:
+        return 'BRAKE_LIGHT'
+    if high.x - low.x > .3:
+        return 'SATIN_BLACK' if low.y < 2.03 else 'lens'
+    return 'DARK_CHROME:rings' if high.y - low.y > .04 else 'TAIL_BRAKE_LIGHT'
+
+
+def supra_amber_lamps(p, low, high):
+    is_rear_marker = low.y > 1.6 and min(abs(low.x), abs(high.x)) > .7
+    return 'REFLECTOR_RED' if is_rear_marker else 'REFLECTOR_AMBER'
+
+
+def supra_metal(p, low, high):
+    if high.y < -1.6:
+        return 'HEADLIGHT_HOUSING'
+    if low.z > .8:
+        return 'MIRROR_GLASS' if min(abs(low.x), abs(high.x)) > .7 else 'INTERIOR' if p.y < 1.5 else 'GLOSS_BLACK'
+    return 'EXHAUST' if low.y > 2 else 'DARK_CHROME'
+
+
+def supra_lining(p, low, high):
+    if high.z > .9 and .5 < high.x - low.x < .6 and low.y > -.4:
+        return 'SEAT'
+    # The same material lines the wheel arches and closes the car underneath.
+    return 'SATIN_BLACK' if low.y < -1.45 or low.y > 1.9 or high.z < .3 else 'INTERIOR'
+
+
 def koenigsegg_brakes(p, low, high):
     is_disc = high.z - low.z > .3
     return 'CALIPER' if not is_disc and low.z + high.z > .72 else 'DISC'
@@ -145,6 +183,7 @@ def koenigsegg_brakes(p, low, high):
 #              breaks them up into dashes: the (x, y) of both ends, mirrored to both sides
 #   backing    dark panels behind open grilles, for a body that is empty inside, mirrored to both
 #              sides: innermost and outermost x, lowest and highest z, y
+#   patches    pieces the body lacks, mirrored to both sides: the corners of each, seen from outside on the left
 #   without    roles to leave out
 CARS = {
     'mercedes-amg-one': {
@@ -426,6 +465,30 @@ CARS = {
                    'DARK_CHROME:lamps': 1500, 'DARK_CHROME:cabin': 2000, 'HEADLIGHT_HOUSING': 1500, 'INTERIOR': 7000, 'SEAT': 4000,
                    'glass': 3000, 'lens': 2000},
     },
+    'toyota-supra': {
+        'wheelbase': 2.55,
+        'heading': 180,
+        'lathe': True,
+        'curved': True,
+        'roles': [
+            (r'/licence_plate$', None),
+            (r'/tire$', 'TYRE'),
+            (r'/rims$', 'RIM'),
+            (r'/disk$', 'DISC'),
+            (r'/caliper$', 'CALIPER'),
+            (r'/paint$', 'paint'),
+            (r'/windows$', 'glass'),
+            (r'/white_lights$', supra_white_lamps),
+            (r'/red_lights$', supra_red_lamps),
+            (r'/orange_lights$', supra_amber_lamps),
+            (r'/chrome$', supra_metal),
+            (r'/interior$', supra_lining),
+            (r'/black$', 'SATIN_BLACK'),
+        ],
+        # A piece of the bumper that the source lacks under each side marker.
+        'patches': [((.831, -1.799, .442), (.84, -1.782, .414), (.847, -1.765, .385), (.849, -1.76, .416), (.848, -1.754, .446))],
+        'budget': {'INTERIOR': 20000},
+    },
 }
 # The M4 again, for traffic, where it is drawn many times over (src/world/fleet.js). Its windows are opaque.
 # The panels, the roof and the glass keep the source's own faces: simplified one by one, their shared
@@ -523,6 +586,15 @@ WHEELS = {
             (r'', None),
         ],
         'budget': {'METAL': 6500, 'RED': 300, 'CARBON': 2400, 'LEATHER': 2200, 'SOFT': 1000},
+    },
+    # Leans 18.5 degrees; the stalks behind it stay with the column.
+    'toyota-supra-wheel': {
+        'around': ((-.21, .24, -.092), (-.04, .4, -.005)),
+        'right': (1, 0, 0), 'up': (0, .9483, -.3173), 'toward': (0, .3173, .9483), 'diameter': .37,
+        'roles': [
+            (r'^object_11$', 'LEATHER'),
+            (r'', None),
+        ],
     },
 }
 
@@ -1391,6 +1463,11 @@ def main():
             panel.from_pydata([(side * x, y, z) for x, z in ((inner, low), (outer, low), (outer, high), (inner, high))], [], [(0, 1, 2, 3)])
             panel.update()
             merge(parts, 'SATIN_BLACK', panel)
+    for corners in car.get('patches', []):
+        for side in (1, -1):
+            patch = bpy.data.meshes.new('patch')
+            patch.from_pydata([(side * x, y, z) for x, y, z in corners], [], [tuple(range(len(corners)))[::side]])
+            merge(parts, 'paint', patch)
     if 'cabin' in car:
         add_cabin(parts, **car['cabin'])
         keep_within(parts['INTERIOR'], car['budget'].get('INTERIOR'))

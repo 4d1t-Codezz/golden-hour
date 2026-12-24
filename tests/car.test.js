@@ -332,5 +332,8 @@ test('the lamps shine from the outer part of the lights on the left, and a car w
   const { front, rear } = lampPlaces([bar, running]);
   assert.ok(front[0] > 0.7 && front[0] < 0.9 && front[2] > 1.8);
   assert.ok(rear[0] > 0.5 && rear[0] <= 0.8 && rear[2] < -2.1);
+  // Round lamps that are tail light and brake light in one.
+  const round = light(PART.TAIL_BRAKE_LIGHT, [[0.5, 0.7, -2.1], [0.7, 0.8, -2.1], [-0.6, 0.7, -2.1]]);
+  assert.ok(lampPlaces([round]).rear[0] > 0.5);
   assert.deepEqual(lampPlaces([light(PART.INTERIOR, [[0.5, 0.6, 1.9]])]), {});
 });

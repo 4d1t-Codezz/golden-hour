@@ -67,6 +67,9 @@ export const PART = {
   // Bare carbon fibre under a clear coat, and a honeycomb grille over a dark opening.
   CARBON: 23,
   MESH: 24,
+  // A round lamp that is tail light and brake light in one, and the amber lenses of older cars.
+  TAIL_BRAKE_LIGHT: 25,
+  REFLECTOR_AMBER: 26,
 };
 
 // In the paint mesh aPart separates the body from the parts painted in the accent colour.
@@ -237,7 +240,7 @@ export function lampPlaces(geometries) {
       point.fromBufferAttribute(attributes.position, i);
       if (point.x <= 0) continue;
       if (part === PART.DRL && point.z > 0) boxes.front.expandByPoint(point);
-      if ((part === PART.TAIL_LIGHT || part === PART.BRAKE_LIGHT) && point.z < 0) boxes.rear.expandByPoint(point);
+      if ((part === PART.TAIL_LIGHT || part === PART.BRAKE_LIGHT || part === PART.TAIL_BRAKE_LIGHT) && point.z < 0) boxes.rear.expandByPoint(point);
     }
   }
   const places = {};
@@ -1051,12 +1054,17 @@ void main() {
     albedo = vec3(0.25, 0.01, 0.01);
     roughness = 0.2;
     emission = vec3(0.04, 0.002, 0.001);
-  } else if (part == ${PART.TAIL_LIGHT}) {
+  } else if (part == ${PART.REFLECTOR_AMBER}) {
+    albedo = vec3(0.5, 0.13, 0.008);
+    roughness = 0.2;
+    emission = vec3(0.05, 0.014, 0.001);
+  } else if (part == ${PART.TAIL_LIGHT} || part == ${PART.TAIL_BRAKE_LIGHT}) {
     albedo = vec3(0.3, 0.01, 0.01);
     roughness = 0.2;
     // Light guides are brightest looking straight into them. By day they glow at running-lamp level.
     float guide = mix(0.45, 1.1, abs(dot(n, v)));
     emission = TAIL_LAMP * guide * mix(0.4, 1.0, uLights.z) * mix(0.12, 1.0, rearLamps);
+    if (part == ${PART.TAIL_BRAKE_LIGHT}) emission += BRAKE_LAMP * rearLamps * brake;
   } else if (part == ${PART.BRAKE_LIGHT}) {
     // Unlit: a smoked red lens. Lit: bright enough to bloom.
     albedo = vec3(0.06, 0.003, 0.003);
@@ -1126,7 +1134,7 @@ void main() {
     }
   }
 
-  bool lamp = part >= ${PART.LAMP} && part <= ${PART.HEADLIGHT_HOUSING} || part == ${PART.THIRD_BRAKE_LIGHT};
+  bool lamp = part >= ${PART.LAMP} && part <= ${PART.HEADLIGHT_HOUSING} || part == ${PART.THIRD_BRAKE_LIGHT} || part >= ${PART.TAIL_BRAKE_LIGHT};
   if (lamp) albedo *= mix(0.12, 1.0, whole);
 #ifndef WHEEL
   // Scraped plastic turns grey.

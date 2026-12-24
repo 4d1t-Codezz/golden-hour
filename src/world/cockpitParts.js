@@ -152,12 +152,14 @@ export function hood({ fit, shape, viewer }, { cover = PART.LEATHER, lining = PA
     const down = ([x, , z]) => [x, dash.y - 0.24, z + 0.03];
     return [down(loop[0]), ...loop, down(loop.at(-1))];
   };
+  const end = arch(stations.at(-1));
   const seam = arch([-0.012, 0.1885, 0.0342]).slice(5, -5).map((point) => vector(...point));
   return [
     sheet(stations.slice(0, LIP + 1).map(arch), cover, { viewer }),
     sheet(stations.slice(LIP).map(arch), lining, { viewer }),
     stitches(seam, PART.STITCHING, ({ x, y }) => vector(x - eye[0], y - dash.y + 0.12, 0)),
-    plate(rectangle(0.36 * widen, 0.26, 0.02), { depth: 0.002, bevel: 0.001, reach: 0.13 }, PART.HOLLOW, facing([eye[0], dash.y - 0.09, dash.z + 0.1], 0.1)),
+    // The wall ends where the lining does, so that no corner of it shows above the hood.
+    sheet([1, 0.6, 0.02].map((share) => end.map(([x, y, z]) => [lerp(eye[0], x, share), lerp(dash.y - 0.1, y, share), z])), PART.HOLLOW, { closed: true, viewer }),
   ];
 }
 

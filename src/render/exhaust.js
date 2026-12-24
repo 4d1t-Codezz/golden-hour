@@ -94,8 +94,9 @@ export function createExhaust() {
       glow.uniforms.age.value=age;
       glow.uniforms.burst.value=active ? 1 : 0;
       glow.uniforms.size.value=.42+.38*burst+.06*Math.sin(age*37.);
-      const [x, y, z] = CAR_MODELS[model].exhaust;
+      const { exhaust: [x, y, z], onePipe = false } = CAR_MODELS[model];
       for (const mesh of group.children) {
+        mesh.visible = !onePipe || mesh.userData.side > 0;
         mesh.position.set(mesh.userData.side * x, y, z);
         mesh.scale.z = 1.25 + .3*Math.sin(age*23+mesh.userData.side) + 1.1*burst;
         mesh.scale.x = 1.2 + .5*burst;
