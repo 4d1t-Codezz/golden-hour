@@ -487,6 +487,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
   const built = new Map();
   // Until setCar() is called.
   let car = COCKPITS.gt3;
+  let screenLights = [];
   let dialRpm = 1;
   let song = null;
   let needles = [];
@@ -604,6 +605,10 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     group,
     /** The driver's eye in the car, for chaseCamera.js. */
     eye: () => car.fit.eye,
+    /** What the windscreen is fitted to: see createWindscreen().setCar(). */
+    glass: () => [car.fit, screenLights],
+    /** The light of the screens, current after update(). */
+    screenLight: shared.uGlowColor.value,
     /** Loads what the cockpit of a garage car needs before setCar(). */
     async load(name) {
       const { wheel: file } = COCKPITS[name];
@@ -629,7 +634,8 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
       cabinUniforms.uSign.value.set(sign);
       cabinUniforms.uStitching.value.set(stitching);
       shared.uAccent.value.set(accent);
-      parts.screenLights.forEach(({ at, toward }, i) => {
+      ({ screenLights } = parts);
+      screenLights.forEach(({ at, toward }, i) => {
         shared.uGlowAt.value[i].copy(at);
         shared.uGlowDir.value[i].copy(toward);
       });
