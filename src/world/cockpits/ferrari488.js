@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { DIM, FACE, WHITE, background, readoutAt, write } from '../cockpitDisplays.js';
+import { DIM, FACE, WHITE, background, dialOn, drawScale, drawTyres, fillDisc, readoutAt, write } from '../cockpitDisplays.js';
 import {
-  COCKPIT_PART as PART, DISPLAY, RIM, clusterPlace, dashboard, displayFace, hood, hub, key, moved, onBand, paddle, range, rim, roundKey, roundVent, shiftLight,
-  spoke, wheelPlace,
+  COCKPIT_PART as PART, DISPLAY, MARK, RIM, clusterPlace, dashboard, displayFace, hood, hub, key, lit, moved, onBand, paddle, range, rim, roundArch, roundKey, roundVent,
+  shiftLight, spoke, turned, wheelPlace,
 } from '../cockpitParts.js';
 import { disc, plate, rectangle } from '../cockpitShapes.js';
 
@@ -17,8 +17,6 @@ const SCREEN = Object.freeze({ width: 0.094, height: 0.08 });
 const LEFT_WIDTH = (SCREEN.width / SCREEN.height) * FACE.height;
 const LAST_RPM = 10000;
 const ROSSO = '#d3121b';
-
-const turned = (place, yaw) => place.clone().multiply(new THREE.Matrix4().makeRotationY(yaw));
 
 /** The three instruments: where each stands, seen from the driver. */
 function instrumentPlaces(fit) {
@@ -44,8 +42,8 @@ function pod(shape, x, side) {
   return [
     plate(rectangle(0.08, 0.104, 0.024), { depth: 0.06, bevel: 0.01, crown: 0.002, reach: 0.04 }, PART.LEATHER, place),
     plate(rectangle(0.06, 0.082, 0.014), { depth: 0.004, bevel: 0.0015, reach: 0.03 }, PART.GLOSS, moved(place, 0, 0, 0.0025)),
-    ...[-1, 1].flatMap((column) => [0.028, 0.013].map((y) => key(0.022, 0.0105, PART.SOFT, moved(place, column * 0.0135, y, 0.0045)))),
-    roundKey(0.0155, PART.SOFT, moved(place, 0, -0.018, 0.013), 0.012),
+    ...[-1, 1].flatMap((column) => [0.028, 0.013].map((y, row) => lit(column < 0 ? MARK.LINES : row, key(0.022, 0.0105, PART.SOFT, moved(place, column * 0.0135, y, 0.0045))))),
+    lit(MARK.BAR, roundKey(0.0155, PART.SOFT, moved(place, 0, -0.018, 0.013), 0.012)),
     plate(disc(0.0162), { depth: 0.004, bevel: 0.0008, hole: 0.0018 }, PART.METAL, moved(place, 0, -0.018, 0.0055)),
   ];
 }
@@ -76,8 +74,8 @@ function steeringWheel({ wheel }) {
     ...[-1, 1].flatMap((side) => [
       // Indicators under the thumbs, and the lights, wipers and dampers over them.
       plate(rectangle(0.026, 0.026, 0.006), { depth: 0.006, bevel: 0.0018, crown: 0.0008, reach: 0.013 }, PART.GLOSS, on(side * 0.116, 0.016, 0.0062)),
-      key(0.0045, 0.012, PART.ACCENT, on(side * 0.119, 0.016, 0.008)),
-      roundKey(0.0085, PART.SOFT, on(side * 0.076, 0.022, 0.0095)),
+      lit(MARK.ARROW, key(0.012, 0.012, PART.ACCENT, on(side * 0.117, 0.016, 0.008).multiply(new THREE.Matrix4().makeRotationZ(side < 0 ? Math.PI : 0)))),
+      lit(MARK.RING, roundKey(0.0085, PART.SOFT, on(side * 0.076, 0.022, 0.0095))),
       roundKey(0.0065, side < 0 ? PART.ACCENT : PART.SOFT, on(side * 0.095, 0.0235, 0.0075)),
     ]),
   ];
@@ -94,7 +92,7 @@ function interior(space) {
   const dialWidth = (2 * share * FACE.height) / FACE.width;
   return {
     cabin: [
-      ...dashboard(space, { band: PART.CARBON }), ...hood(space, { cover: PART.LEATHER, square: 0.72 }), ...instruments(fit),
+      ...dashboard(space, { band: PART.CARBON }), ...hood(space, { cover: PART.LEATHER, outline: roundArch(0.72) }), ...instruments(fit),
       ...vents.flatMap(([x, size]) => roundVent(onBand(shape, x, 0.094), size, { proud: 0.022 })),
       ...pod(shape, 0.094, 1), ...pod(shape, 0.571, -1), ...paddles,
     ],
@@ -108,35 +106,16 @@ function interior(space) {
 }
 
 function drawDial(ctx, { redline }) {
-  const [x, y, radius] = [DIAL.at[0] * FACE.width, (1 - DIAL.at[1]) * FACE.height, DIAL.share * FACE.height];
-  const [from, to] = DIAL.sweep;
-  const angleOf = (rpm) => -(from + ((to - from) * rpm) / LAST_RPM);
-  const disk = (size, color) => {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(x, y, size, 0, Math.PI * 2);
-    ctx.fill();
-  };
-  disk(radius, '#e2ab00');
+  const { x, y, radius, angleOf } = dialOn(DIAL);
+  fillDisc(ctx, x, y, radius, '#e2ab00');
   ctx.strokeStyle = ROSSO;
   ctx.lineWidth = 16;
   ctx.beginPath();
-  ctx.arc(x, y, radius - 14, angleOf(redline), angleOf(LAST_RPM));
+  ctx.arc(x, y, radius - 14, angleOf(redline / LAST_RPM), angleOf(1));
   ctx.stroke();
-  for (let rpm = 0; rpm <= LAST_RPM; rpm += 250) {
-    const [cos, sin] = [Math.cos(angleOf(rpm)), Math.sin(angleOf(rpm))];
-    const major = rpm % 1000 === 0;
-    ctx.strokeStyle = '#0a0a0a';
-    ctx.lineWidth = major ? 7 : 3;
-    const inner = radius - (major ? 34 : rpm % 500 === 0 ? 26 : 20);
-    ctx.beginPath();
-    ctx.moveTo(x + cos * (radius - 6), y + sin * (radius - 6));
-    ctx.lineTo(x + cos * inner, y + sin * inner);
-    ctx.stroke();
-    if (major) write(ctx, String(rpm / 1000), x + cos * (radius - 58), y + sin * (radius - 58), 44, '#0a0a0a', { weight: 700 });
-  }
+  drawScale(ctx, DIAL, { end: LAST_RPM, steps: [250, 500, 1000], figure: (rpm) => String(rpm / 1000), size: 44, weight: 700, colorAt: () => '#0a0a0a' });
   write(ctx, 'rpm x1000', x, y - radius * 0.34, 20, '#2a2000', { weight: 600 });
-  disk(26, '#0c0c0d');
+  fillDisc(ctx, x, y, 26, '#0c0c0d');
   // The window with the gear.
   ctx.fillStyle = '#060607';
   ctx.fillRect(x - 44, y + radius * 0.4, 88, 90);
@@ -148,23 +127,8 @@ function drawState(ctx) {
   write(ctx, 'mph', x + 128, 112, 30, DIM, { align: 'left' });
   ctx.fillStyle = ROSSO;
   ctx.fillRect(28, 176, LEFT_WIDTH - 56, 4);
-  ctx.strokeStyle = '#aab4bf';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(x - 34, 208);
-  ctx.bezierCurveTo(x - 14, 196, x + 14, 196, x + 34, 208);
-  ctx.bezierCurveTo(x + 50, 240, x + 36, 270, x + 46, 310);
-  ctx.bezierCurveTo(x + 58, 350, x + 48, 380, x + 34, 386);
-  ctx.lineTo(x - 34, 386);
-  ctx.bezierCurveTo(x - 48, 380, x - 58, 350, x - 46, 310);
-  ctx.bezierCurveTo(x - 36, 270, x - 50, 240, x - 34, 208);
-  ctx.stroke();
-  for (const [side, y, pressure] of [[-1, 240, '30'], [1, 240, '30'], [-1, 348, '29'], [1, 348, '29']]) {
-    // Green: the tyre is warm enough.
-    ctx.fillStyle = '#35c46a';
-    ctx.fillRect(x + side * 66 - 9, y - 26, 18, 52);
-    write(ctx, pressure, x + side * 124, y, 40, WHITE, { weight: 600 });
-  }
+  // Green: the tyres are warm enough.
+  drawTyres(ctx, x, 291, 1, { tyre: '#35c46a' });
 }
 
 /** The right screen without a song: what the engine's gauges say. */

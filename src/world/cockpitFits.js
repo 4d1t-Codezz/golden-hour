@@ -6,11 +6,11 @@
 //   belt     lower edge of the side window: x, then y beside the dashboard and beside the seat
 //   mirror   how far outside the belt's x the door mirror begins, clear of the window's struts
 //   dash     height of the dashboard's top and z of the edge that faces the driver; hood: half the width
-//            of the hood over the instruments, if it is not 0.185
+//            of the hood over the instruments, if it is not 0.185, or 0 for none
 //   wheel    middle of the steering wheel [y, z], its radius, how far its top leans away (radians)
 //   trim     what the band along the doors is made of (a key of COCKPIT_PART)
 //   colors   leather, second (leather in the second colour), stitching, and the accent of the instruments
-//            and small parts
+//            and small parts; light: the colour of the light under the trim at night, if the car has any
 
 /** Where the windscreen meets the dashboard at x: [y, z]. */
 export function screenBaseAt({ base, baseSide }, x) {
