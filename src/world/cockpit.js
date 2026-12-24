@@ -72,8 +72,10 @@ float opening(vec3 from, vec3 along, float softness) {
   return through;
 }
 
-// Light bounced about inside, as a share of what falls on the roof.
+// Light bounced about inside, as a share of what falls on the roof. More at night, when eyes used to the
+// dark still make out the wheel and its keys.
 const float BOUNCE = 0.08;
+const float NIGHT_BOUNCE = 0.3;
 
 vec3 cabinLight(VehicleSurface s, vec3 n) {
   mat3 toWorld = mat3(uBody);
@@ -83,7 +85,7 @@ vec3 cabinLight(VehicleSurface s, vec3 n) {
   float open = vOpen.w;
   // A point that sees little of the outside sees no lamp or reflection of it either.
   float access = smoothstep(0.0, 0.12, open);
-  vec3 bounce = envIrradiance(vec3(0.0, 1.0, 0.0), worldPos, vCabinPos.y) * BOUNCE;
+  vec3 bounce = envIrradiance(vec3(0.0, 1.0, 0.0), worldPos, vCabinPos.y) * mix(BOUNCE, NIGHT_BOUNCE, uNight);
 
   vec3 color = s.diffuse * (envIrradiance(toWorld * normalize(vOpen.xyz), worldPos, vCabinPos.y) * open + bounce);
   vec3 r = reflect(-v, n);
@@ -186,8 +188,8 @@ void main() {
   vec3 emitted = vec3(0.0);
   if (isLeather) {
     albedo = (part == ${PART.SECOND} ? uSecond : uLeather) * mix(0.6, 1.0, crease);
-    roughness = 0.5;
-    sheen = 0.8;
+    roughness = 0.72;
+    sheen = 0.4;
   } else if (part == ${PART.SUEDE}) {
     // The nap lies this way and that in soft patches, and catches light at its tips.
     vec2 patchAt = vUv * 60.0;
@@ -206,7 +208,7 @@ void main() {
   } else if (part == ${PART.METAL}) {
     albedo = vec3(0.52, 0.53, 0.55);
     metallic = 1.0;
-    roughness = 0.34;
+    roughness = 0.42;
     sheen = 1.0;
   } else if (part == ${PART.GLOSS}) {
     albedo = vec3(0.006);

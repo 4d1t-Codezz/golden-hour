@@ -95,7 +95,7 @@ function interior(space) {
   return {
     cabin: [
       ...dashboard(space, { band: PART.CARBON }), ...hood(space, { cover: PART.LEATHER, square: 0.72 }), ...instruments(fit),
-      ...vents.flatMap(([x, size]) => roundVent(onBand(shape, x, 0.094), size, { proud: 0.022, barrel: PART.GLOSS })),
+      ...vents.flatMap(([x, size]) => roundVent(onBand(shape, x, 0.094), size, { proud: 0.022 })),
       ...pod(shape, 0.094, 1), ...pod(shape, 0.571, -1), ...paddles,
     ],
     wheel: steeringWheel(fit),
