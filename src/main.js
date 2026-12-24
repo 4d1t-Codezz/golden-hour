@@ -33,7 +33,7 @@ import { createRearView } from './render/rearView.js';
 import { createFullscreen } from './render/fullscreen.js';
 import { createTAA } from './render/taa.js';
 import { createPost } from './render/post.js';
-import { createGlassPanel } from './render/glassPanel.js';
+import { createGlassLayer } from './render/glassLayer.js';
 import { createMusicPlayer } from './music/musicPlayer.js';
 import { createGpuTimer } from './render/gpuTimer.js';
 import { createSparks } from './render/sparks.js';
@@ -249,9 +249,7 @@ async function main() {
   const fullscreen = createFullscreen();
   const taa = createTAA(renderer, fullscreen);
   const post = createPost(renderer, fullscreen);
-  const glassPanel = createGlassPanel(renderer, fullscreen);
-  // One of its own, so that the small card does not go on copying a menu-sized piece of the picture.
-  const menuGlassPanel = createGlassPanel(renderer, fullscreen);
+  const glassLayer = createGlassLayer(renderer, fullscreen);
   const gpuTimer = createGpuTimer(renderer);
 
   const camera = new THREE.PerspectiveCamera(ui.settings.fov, 1, CAMERA_NEAR, CAMERA_FAR);
@@ -396,6 +394,7 @@ async function main() {
   function setSeated(next) {
     if (next === seated) return;
     seated = next;
+    ui.setSeated(next);
     cockpit.group.visible = next;
     carModel.setInside(next);
     camera.near = next ? CABIN_NEAR : CAMERA_NEAR;
@@ -511,7 +510,8 @@ async function main() {
 
   // Anything that invalidates the converged image restarts the parked accumulation.
   let invalidated = true;
-  let drawnGlass = [null, null];
+  let glass = [];
+  const glassLight = new THREE.Vector3();
 
   function setTier(key) {
     if (!QUALITY_TIERS[key]) return;
@@ -852,9 +852,9 @@ async function main() {
     const daylight = 1 - tunnel.tunnelFactorAt(x, y, z);
     sharedUniforms.uExposure.value = handSetExposure * post.autoExposure.update(dt, camera.position, handSetExposure, daylight);
 
-    const glass = [ui.menuGlass, ui.musicGlass];
-    if (glass.some((panel, i) => panel !== drawnGlass[i])) {
-      drawnGlass = glass;
+    const nextGlass = ui.updateGlass(dt);
+    if (nextGlass !== glass) {
+      glass = nextGlass;
       invalidated = true;
     }
 
@@ -1003,8 +1003,9 @@ async function main() {
         meterSync: scriptedClock,
       }),
     );
-    menuGlassPanel.render(ui.menuGlass, size);
-    glassPanel.render(ui.musicGlass, size);
+    // The sun or moon glints on the rims: they turn a little with the view, but light comes from above.
+    glassLight.copy(sharedUniforms.uSunDir.value).transformDirection(camera.matrixWorldInverse).setY(0.9);
+    glassLayer.render(glass, size, glassLight, ui.shade);
     gpuTimer.end();
 
     if (parked) accumulated++;

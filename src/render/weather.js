@@ -154,7 +154,6 @@ export function houstonLight({ hour, sky }) {
   // A high sun shines through too little air for beams; all they would do is veil the view in grey.
   light.uSunBeams.value = 1 - smoothstep(0.22, 0.5, sunHeight);
   light.uFogDensity.value = 1 / (rain ? 720 : mist ? 970 : haze ? 1600 : 2350 + day * 1350);
-  // Night air leaves the road slightly damp, so lamps and tail lights streak along it.
   light.uRain.value = rain ? 1 : 0;
-  light.uWetness.value = rain || mist ? 1 : 0.4 * Math.max(0, (night - 0.8) * 5);
+  light.uWetness.value = rain || mist ? 1 : 0;
 }

@@ -63,6 +63,9 @@ export function createScreenStack() {
     get top() {
       return open.at(-1)?.name ?? null;
     },
+    get depth() {
+      return open.length;
+    },
     /** True on the title and the pause menu: the way back ends here. */
     get isRoot() {
       return open.length === 1;

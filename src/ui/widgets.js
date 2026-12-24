@@ -37,8 +37,9 @@ export function stackedRow(label, control, hint) {
   return node;
 }
 
+/** Rows that belong together, on a tray of their own below their title. */
 export function group(title, ...rows) {
-  return el('div', { class: 'ui-group' }, el('h3', { class: 'ui-group-title', text: title }), ...rows);
+  return el('div', { class: 'ui-group' }, el('h3', { class: 'ui-group-title', text: title }), el('div', { class: 'ui-tray' }, ...rows));
 }
 
 /**
@@ -46,7 +47,8 @@ export function group(title, ...rows) {
  * change it without entering a sub-menu.
  */
 export function segmented(options, value, onChange, label) {
-  const root = el('div', { class: 'ui-segmented', role: 'radiogroup', 'aria-label': label });
+  const root = el('div', { class: 'ui-segmented', role: 'radiogroup', 'aria-label': label, style: `--count:${options.length}` });
+  const thumb = el('i', { class: 'ui-segment-thumb', 'aria-hidden': 'true' });
   const buttons = options.map(({ value: optionValue, label: optionLabel }) =>
     el('button', {
       type: 'button',
@@ -58,10 +60,14 @@ export function segmented(options, value, onChange, label) {
       onclick: () => set(optionValue, true),
     }),
   );
-  root.append(...buttons);
+  root.append(thumb, ...buttons);
 
   function set(next, notify) {
     value = next;
+    const chosen = options.findIndex((option) => String(option.value) === String(next));
+    // Where no choice fits, the thumb goes out where it lies.
+    root.classList.toggle('is-unset', chosen < 0);
+    if (chosen >= 0) root.style.setProperty('--at', chosen);
     for (const button of buttons) {
       const on = button.dataset.value === String(next);
       button.classList.toggle('is-on', on);
@@ -106,7 +112,7 @@ export function slider({ min, max, step, stride = step, value, format, onInput, 
   const output = el('output', { class: 'ui-slider-value' });
   function paint() {
     const fraction = (Number(input.value) - min) / (max - min);
-    input.style.setProperty('--fill', `${(fraction * 100).toFixed(1)}%`);
+    input.style.setProperty('--at', fraction.toFixed(4));
     output.textContent = format(Number(input.value));
   }
   input.value = value;
@@ -208,11 +214,12 @@ export function cards(options, onPick, label) {
   };
 }
 
+/** `icon` is a node from icons.js. */
 export function button(label, onClick, { variant = '', hint, icon, sound } = {}) {
   return el(
     'button',
     { type: 'button', class: `ui-button ${variant}`.trim(), 'data-sound': sound, onclick: onClick },
-    icon ? el('span', { class: 'ui-button-icon', 'aria-hidden': 'true', text: icon }) : null,
+    icon,
     el('span', { class: 'ui-button-label', text: label }),
     hint ? el('span', { class: 'ui-button-hint', text: hint }) : null,
   );
