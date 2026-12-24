@@ -76,6 +76,8 @@ function specify({ mass, wheelbase, rearWeight, track, wheelRadius, tyres, torqu
     // Stability control steps in once the rear axle slides past this fraction of its peak slip.
     // The threshold leaves room for a lift-off or trail-braking slide before it does.
     slideAllowance: 1.6,
+    // Brakes: more force than the tyres can take, so the ABS (axle grip limit) decides.
+    brakeForcePerWeight: 1.6,
     // Rear brakes that ask for more than the unloaded rear tyres can give cost the car its stability.
     brakeFrontBias: 0.62,
     // Share of a tyre's grip the ABS and the traction control get out of it.
@@ -675,6 +677,8 @@ export const CAR_SPECS = Object.freeze({
     // 18-inch wheels, 0.72 m over the tyre.
     wheelRadius: 0.355,
     brakeFrontBias: 0.58,
+    // Carbon brakes for the grip that the wings add at speed.
+    brakeForcePerWeight: 4.5,
     dragArea: 0.95,
     drivetrainEfficiency: 0.92,
     downforce: 2.6,

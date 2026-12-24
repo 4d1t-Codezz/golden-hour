@@ -7,7 +7,7 @@ import { windscreenShape } from '../src/world/windscreenShape.js';
 
 const FRAME = 1 / 60;
 const PARKED = { arms: [], travel: 0, previous: 0 };
-const cars = Object.entries(COCKPITS);
+const cars = Object.entries(COCKPITS).filter(([, { fit }]) => !fit.open);
 const shape = windscreenShape(COCKPITS.c8.fit);
 
 /** The same numbers every time. */
