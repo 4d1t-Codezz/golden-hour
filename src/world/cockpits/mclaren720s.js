@@ -18,7 +18,7 @@ const BAR = Object.freeze([0.03, 1 - STRIP_SHARE * 0.27, 0.94, STRIP_SHARE * 0.1
 const ORANGE = '#ff7a1a';
 
 const stripPlace = ({ eye, dash }) => facing([eye[0], dash.y - 0.03, dash.z - 0.045], 0.28);
-const screenPlace = ({ fit: { dash }, shape }) => facing([0.002, dash.y - 0.082, shape.edge(0) - 0.05], 0.2, 0.16);
+const screenPlace = ({ fit: { dash }, shape }) => facing([0.002, dash.y - 0.082, shape.edge(0) - 0.05], 0.2, -0.16);
 
 function driverDisplay(fit) {
   const place = stripPlace(fit);
@@ -38,7 +38,7 @@ function middle(space) {
   const { fit: { dash }, shape } = space;
   const place = screenPlace(space);
   const front = shape.edge(0) - 0.045;
-  const modes = facing([0, dash.y - 0.196, front], 0.45, 0.1);
+  const modes = facing([0, dash.y - 0.196, front], 0.45, -0.1);
   return [
     plate(rectangle(SCREEN.width + 0.012, SCREEN.height + 0.014, 0.009), { depth: 0.016, bevel: 0.0025, reach: 0.062 }, PART.GLOSS, moved(place, 0, 0, -0.0008)),
     plate(rectangle(0.19, 0.18, 0.02), { depth: 0.05, bevel: 0.008, reach: 0.09 }, PART.SOFT, moved(place, 0, -0.004, -0.018)),

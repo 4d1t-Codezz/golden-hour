@@ -39,7 +39,7 @@ function hexVent(place, width, height) {
   ];
 }
 
-const screenPlace = ({ fit: { dash }, shape }) => facing([0, dash.y - 0.036, shape.edge(0) - 0.032], 0.18, 0.05);
+const screenPlace = ({ fit: { dash }, shape }) => facing([0, dash.y - 0.036, shape.edge(0) - 0.032], 0.18, -0.05);
 
 /** The console: from the screen down between the seats, with the toggles and the cover of the start button. */
 function console(space) {

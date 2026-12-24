@@ -34,7 +34,7 @@ function instruments(fit) {
   ];
 }
 
-const screenPlace = ({ fit: { dash }, shape }) => facing([0.004, dash.y - 0.092, shape.edge(0) - 0.006], 0.08, 0.06);
+const screenPlace = ({ fit: { dash }, shape }) => facing([0.004, dash.y - 0.092, shape.edge(0) - 0.006], 0.08, -0.06);
 
 function middle(space) {
   const { fit: { dash }, shape } = space;

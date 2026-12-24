@@ -42,7 +42,7 @@ export const turned = (place, yaw) => place.clone().multiply(new THREE.Matrix4()
 /** A circle's cosine or sine pushed toward a square's: the smaller the power, the squarer. */
 export const squared = (value, power) => Math.sign(value) * Math.abs(value) ** power;
 
-/** Frame of a part that faces the driver: x to the driver's right, y up, z toward the driver. */
+/** Frame of a part that faces the driver: x to the driver's right, y up, z toward the driver. A negative yaw turns it to the driver's seat. */
 export const facing = ([x, y, z], lean = 0, yaw = 0) =>
   at(x, y, z).multiply(new THREE.Matrix4().makeRotationY(Math.PI + yaw)).multiply(tipped(-lean));
 
