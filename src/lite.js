@@ -31,7 +31,6 @@ export function startLite(canvas) {
     previous = 0;
   let heading = car.heading;
   const root = el('div', { class: 'ui lite', 'data-mode': 'paused' });
-  root.append(el('div', {class:'ui-boost-lines', 'aria-hidden':'true'}));
   const status = el('div', { class: 'lite-status' });
   const play = button('Drive in 2D', () => pause(false), { variant: 'is-primary', hint: 'Enter' });
   const menu = el(
@@ -235,7 +234,6 @@ export function startLite(canvas) {
     const grip = near.lateral >= -bound.left && near.lateral <= bound.right
       ? 1 : surfaceGripForDistance(near.distance, track.halfWidth);
     stepVehicle(car, input.controls(dt, car.speed), dt, grip, {tarmacGrip:1});
-    root.classList.toggle('is-boosting',car.boostActive);
     visible=traffic.update(dt,car);
     if(collision.step(car, dt, visible.filter(vehicle => vehicle.kind === 'traffic')).length)traffic.crash();
     const point = track.project(car.x, car.z);

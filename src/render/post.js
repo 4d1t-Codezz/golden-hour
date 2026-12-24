@@ -5,7 +5,7 @@ import { VOLUMETRIC, VOLUMETRIC_UPSAMPLE_GLSL, createVolumetricLight } from './v
 import { OCCLUSION, OCCLUSION_UPSAMPLE_GLSL, createAmbientOcclusion } from './ambientOcclusion.js';
 import { createAutoExposure } from './autoExposure.js';
 import { createExposureMeter } from './exposureMeter.js';
-import { BOOST_LOOKS, BOOST_LOOK_GLSL, createWarp, vanishingPoint } from './boostLooks.js';
+import { BOOST_EDGES_GLSL, vanishingPoint } from './boostEdges.js';
 
 /**
  * Post chain, five fullscreen passes plus a tiny exposure meter:
@@ -146,7 +146,6 @@ uniform float uTime;
 uniform float uMotionBlur;
 uniform float uGrain;
 uniform float uNight;
-uniform float uBoost;
 // 1 with the camera in the driver's seat.
 uniform float uFromSeat;
 uniform float uRain;
@@ -309,25 +308,7 @@ vec3 grade(vec3 col) {
   return max(col, vec3(0.0));
 }
 
-// Boost: a zoom blur toward the screen centre and red/blue fringes that both grow toward the
-// edges, so the middle of the road stays sharp while the sides rush past.
-vec3 boostWarp(vec3 col, float noise) {
-  vec2 toCenter = vUv - 0.5;
-  float edge = smoothstep(0.08, 0.6, length(toCenter * vec2(uAspect, 1.0)));
-  float reach = 0.075 * uBoost * edge;
-  vec3 sum = col;
-  for (int i = 1; i <= 6; i++) {
-    float t = (float(i) + noise - 0.5) / 6.0;
-    sum += texture(tColor, vUv - toCenter * reach * t).rgb;
-  }
-  col = sum / 7.0;
-  vec2 shift = toCenter * 0.012 * uBoost * edge;
-  col.r = mix(col.r, texture(tColor, vUv + shift).r, 0.8 * edge);
-  col.b = mix(col.b, texture(tColor, vUv - shift).b, 0.8 * edge);
-  return col;
-}
-
-${BOOST_LOOK_GLSL}
+${BOOST_EDGES_GLSL}
 // Streaks of one rain layer on a grid whose x picks the streak and whose y runs along its fall:
 // each column carries drops at its own pace, and only some cells hold one.
 float rainStreaks(vec2 grid, float seed) {
@@ -366,10 +347,6 @@ void main() {
   vec4 source = texture(tColor, vUv);
   vec3 center = sharpen(source.rgb);
   vec3 col = motionBlur(center, cameraVelocity(source.a), noise);
-  if (uBoost > 0.001 && uBoostLook == 0) col = boostWarp(col, noise);
-  vec2 lightUv;
-  float bent;
-  col = boostLens(col, source.a, lightUv, bent);
 
   vec3 linearColor = pow(col, vec3(2.2));
 
@@ -381,10 +358,10 @@ void main() {
     // The car's own model already carries its creases.
     float share = (1.0 - 0.75 * direct) * mix(0.5, 1.0, step(0.25, source.a));
     float away = uPlanes.x * uPlanes.y / (uPlanes.y - depth * (uPlanes.y - uPlanes.x));
-    linearColor *= mix(1.0, contactLight(vUv, away), uOcclusion * share * (1.0 - bent));
+    linearColor *= mix(1.0, contactLight(vUv, away), uOcclusion * share);
   }
 
-  vec3 glow = decodeBloom(texture(tGlow, lightUv).rgb);
+  vec3 glow = decodeBloom(texture(tGlow, vUv).rgb);
   // Sunlight scattered by the air between the camera and the surface: the beams through the
   // canopy. Added before bloom so the brightest beams glow a little.
   if (uVolumetricColor.r > 0.0) {
@@ -396,25 +373,19 @@ void main() {
   // Raindrops only show where light catches them: against lamps and headlights at night. Against
   // a grey daytime sky they are faint.
   // None falls inside the car.
-  bool dry = uFromSeat > 0.5 && source.a < 0.25;
-  if (uRain > 0.0 && !dry) linearColor += rainfall(vUv) * uRain * (0.4 * mix(0.3, 1.0, uNight) * linearColor + 0.87 * glow + vec3(0.006, 0.007, 0.009));
+  bool cabin = uFromSeat > 0.5 && source.a < 0.25;
+  if (uRain > 0.0 && !cabin) linearColor += rainfall(vUv) * uRain * (0.4 * mix(0.3, 1.0, uNight) * linearColor + 0.87 * glow + vec3(0.006, 0.007, 0.009));
   // Shafts are light added by the air: screen-like so they lift dark areas more than bright ones.
   vec3 shafts = sunShafts(noise, depth);
   linearColor += shafts * (1.0 - 0.6 * clamp(linearColor, 0.0, 1.0));
 
-  linearColor = boostLight(linearColor);
+  if (!cabin) linearColor = boostEdges(linearColor);
 
   vec3 graded = grade(linearColor);
 
   vec2 fromCenter = (vUv - 0.5) * vec2(uAspect, 1.0);
   float vignette = mix(1.0, smoothstep(1.25, 0.25, length(fromCenter)), VIGNETTE);
   graded *= vignette;
-  // Boost: a pulsing cyan rim pulls the eye to the centre of the screen.
-  if (uBoostLook == 0) {
-    float rim = smoothstep(0.35, 1.05, length(fromCenter));
-    float pulse = 0.75 + 0.25 * sin(uTime * 22.0);
-    graded = mix(graded, graded * 0.55 + vec3(0.05, 0.32, 0.6) * pulse, rim * uBoost * 0.55);
-  }
 
   vec3 display = pow(graded, vec3(1.0 / 2.2));
   // S-curve in display space for punch in the mid-tones.
@@ -505,9 +476,9 @@ export function createPost(renderer, fullscreen) {
     uGrain: { value: 0 },
     uBoost: { value: 0 },
     uBoostKick: { value: 0 },
-    uBoostLook: { value: BOOST_LOOKS.current },
+    uBoostFlow: { value: 0 },
+    uBoostStill: { value: 0 },
     uVanish: { value: new THREE.Vector2(0.5, 0.5) },
-    tWarp: { value: null },
     uFromSeat: { value: 0 },
     uNight: sharedUniforms.uNight,
     tVolumetric: { value: null },
@@ -519,9 +490,6 @@ export function createPost(renderer, fullscreen) {
   };
   const volumetrics = createVolumetricLight(renderer, fullscreen);
   const occlusion = createAmbientOcclusion(renderer, fullscreen);
-
-  const warp = createWarp(renderer, fullscreen);
-  developUniforms.tWarp.value = warp.texture;
 
   const autoExposure = createAutoExposure();
   const exposureMeter = createExposureMeter(renderer, fullscreen, autoExposure);
@@ -543,7 +511,6 @@ export function createPost(renderer, fullscreen) {
     developUniforms.uDisplayTexel.value.set(1 / width, 1 / height);
     glowMaterial.uniforms.uBloomTexel.value.set(1 / quarterWidth, 1 / quarterHeight);
     developUniforms.uAspect.value = width / height;
-    warp.setSize(width, height);
     const volume = volumetrics.setSize(width, height);
     developUniforms.uVolumetricTexel.value.set(1 / volume.width, 1 / volume.height);
   }
@@ -581,16 +548,12 @@ export function createPost(renderer, fullscreen) {
     developUniforms.uTime.value = params.time;
     developUniforms.uMotionBlur.value = params.motionBlur;
     developUniforms.uGrain.value = params.grain;
-    const boost = params.boost ?? 0;
-    const kick = params.boostKick ?? 0;
-    developUniforms.uBoost.value = boost;
+    const { level = 0, kick = 0, flow = 0, still = false } = params.boost ?? {};
+    developUniforms.uBoost.value = level;
     developUniforms.uBoostKick.value = kick;
-    if (boost > 0.001) {
-      vanishingPoint(params.camera, developUniforms.uVanish.value);
-      if (developUniforms.uBoostLook.value === BOOST_LOOKS.warp) {
-        warp.render(params.colorTexture, developUniforms.uVanish.value, boost, kick);
-      }
-    }
+    developUniforms.uBoostFlow.value = flow;
+    developUniforms.uBoostStill.value = still ? 1 : 0;
+    if (level > 0) vanishingPoint(params.camera, developUniforms.uVanish.value);
     developUniforms.uFromSeat.value = params.fromSeat ? 1 : 0;
     developUniforms.uRain.value = params.rain ?? 0;
     developUniforms.uRainRush.value = params.rainRush ?? 0;
@@ -604,10 +567,6 @@ export function createPost(renderer, fullscreen) {
     /** 0 switches contact shading off, together with its cost. */
     setContactShading(strength) {
       developUniforms.uOcclusion.value = strength;
-    },
-    /** One of BOOST_LOOKS. */
-    setBoostLook(look) {
-      developUniforms.uBoostLook.value = look;
     },
   };
 }
