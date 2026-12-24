@@ -13,6 +13,7 @@ import { inShares, navigationPlaces, shareOut, songPlaces } from './cockpitLayou
 import { COCKPIT_PART as PART, DISPLAY, MARK, wheelPlace } from './cockpitParts.js';
 import { readWheel, wheelUrl } from './cockpitWheel.js';
 import { COCKPITS } from './cockpits/index.js';
+import { createDriverHands } from './driverHands.js';
 
 const PANE_COUNT = 3;
 const PLANES_PER_PANE = 5;
@@ -560,6 +561,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
   const cabin = part('cockpitCabin', cabinUniforms, CABIN_FRAGMENT_SHADER);
   const wheel = part('cockpitWheel', cabinUniforms, CABIN_FRAGMENT_SHADER);
   const screens = part('cockpitDisplays', displayUniforms, DISPLAY_FRAGMENT_SHADER, `aPart > ${DISPLAY.BADGE}.0 - 0.5 ? uTurned : mat4(1.0)`);
+  const hands = createDriverHands({ makeMesh: (name) => part(name, cabinUniforms, CABIN_FRAGMENT_SHADER), loadModel });
   const turn = new THREE.Matrix4();
   const atRest = new THREE.Matrix4();
   const fromRest = new THREE.Matrix4();
@@ -611,6 +613,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     screenLight: shared.uGlowColor.value,
     /** Loads what the cockpit of a garage car needs before setCar(). */
     async load(name) {
+      await hands.load();
       const { wheel: file } = COCKPITS[name];
       if (file && !wheels.has(name)) wheels.set(name, readWheel(await loadModel(wheelUrl(file))));
     },
@@ -627,6 +630,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
       atRest.copy(wheelPlace(fit));
       fromRest.copy(atRest).invert();
       turnWheel(0);
+      hands.setCar(fit);
 
       const { leather, second = leather, stitching, accent, light = '#000000', sign = '#e2e4e6' } = fit.colors;
       cabinUniforms.uLeather.value.set(leather);
@@ -655,11 +659,13 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     },
     /**
      * vehicle: the vehicle.js state; eye: the camera's place in car space; night: 0..1; exposure: uExposure;
-     * guide: what the navigation knows (game/navigation.js); units: the player's, for its distances.
+     * guide: what the navigation knows (game/navigation.js); units: the player's, for its distances; dt: seconds.
      */
-    update(vehicle, eye, night, exposure, { road, next, map }, units) {
+    update(vehicle, eye, night, exposure, { road, next, map }, units, dt = 0) {
       shared.uEye.value.copy(eye);
-      turnWheel(steeringWheelAngle(vehicle.steerAngle));
+      const wheelAngle = steeringWheelAngle(vehicle.steerAngle);
+      turnWheel(wheelAngle);
+      hands.update(vehicle, wheelAngle, dt);
       const reading = instrumentReading(vehicle, dialRpm);
       displays.show(reading);
       displays.showWay({ road, next, distance: next.distance > 0 ? formatDistance(next.distance, units) : 'Now' });

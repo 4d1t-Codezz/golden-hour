@@ -278,13 +278,14 @@ test('a car with two dials has a needle for the speed and one for the revs, and 
   assert.deepEqual(uDial.value.map(({ z }) => z > 0), [true, false]);
 });
 
-test('the cockpit starts hidden, draws in three calls and turns its wheel with the steering', async () => {
+test('the cockpit starts hidden, draws in seven calls and turns its wheel with the steering', async () => {
   const cockpit = createCockpit({ bodyMatrix: new THREE.Matrix4(), loadModel });
   assert.equal(cockpit.group.visible, false);
   await cockpit.load('c8');
   cockpit.setCar('c8', { label: 'Corvette C8', redline: carSpec('c8').redline });
   assert.deepEqual(cockpit.eye(), COCKPITS.c8.fit.eye);
-  assert.equal(cockpit.group.children.length, 3);
+  // The cabin, the wheel, the displays, and the driver's two hands and two forearms.
+  assert.equal(cockpit.group.children.length, 7);
 
   const wheel = cockpit.group.getObjectByName('cockpitWheel');
   const topOfRim = (steerAngle) => {

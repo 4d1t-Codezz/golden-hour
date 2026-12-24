@@ -977,7 +977,7 @@ async function main() {
       measurePass(`probe ${probeFaces}x face`, `${probe.getSize()}²`, () => probe.update(scene, probePosition(), probeFaces));
       if (seated) {
         driverEye.copy(camera.position).applyMatrix4(bodyFrameInverse);
-        cockpit.update(car, driverEye, sharedUniforms.uNight.value, sharedUniforms.uExposure.value, navigation.guide(car), ui.units);
+        cockpit.update(car, driverEye, sharedUniforms.uNight.value, sharedUniforms.uExposure.value, navigation.guide(car), ui.units, dt);
         measurePass('rear mirror', rearView.size, () => rearView.update(scene, bodyFrame));
       }
       if (size.mirrorScale > 0) {
