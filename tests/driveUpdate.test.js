@@ -16,8 +16,11 @@ test('a tap between frames registers once and recentres', () => {
     const event = { code: 'KeyD', preventDefault() {} };
     handlers.keydown(event);
     handlers.keyup(event);
-    assert.ok(input.controls(1 / 60, 20).steer > 0);
-    assert.equal(input.controls(1 / 60, 20).steer, 0);
+    // Back to the centre without a jump, yet soon: within 0.15 s.
+    const steers = Array.from({ length: 9 }, () => input.controls(1 / 60, 20).steer);
+    assert.ok(steers[0] > 0);
+    assert.ok(steers.every((steer, i) => i === 0 || steer === 0 || steer < steers[i - 1]), steers.join(' '));
+    assert.equal(steers.at(-1), 0);
     handlers.keydown(event);
     handlers.blur();
     assert.equal(input.controls().steer, 0);
