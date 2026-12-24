@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { TRAFFIC_TYPES } from '../game/trafficTypes.js';
 import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
+import { PAINTS, weighted } from './trafficLooks.js';
 import { coarsen } from './vehicleDetail.js';
 
 /**
@@ -10,12 +11,8 @@ import { coarsen } from './vehicleDetail.js';
  * and draws the ones in view.
  */
 
-/** How common each model is, and each paint: mostly white, silver, grey and black, a few red and blue. */
-const MODELS = { suv: 38, electric: 30, pickup: 18, 'm4-coupe': 6, van: 8 };
-const PAINTS = [
-  ['#dfe1e0', 24], ['#a9aeb2', 15], ['#767c82', 12], ['#3b4046', 14], ['#0c0e11', 20],
-  ['#7b1518', 6], ['#1d3559', 6], ['#a99b80', 2], ['#21392e', 1],
-];
+/** How common each model is. */
+const MODELS = { suv: 19, sedan: 19, pickup: 14, electric: 13, 'large-suv': 11, hatchback: 10, minivan: 6, van: 5, 'm4-coupe': 3 };
 const VAN_PAINTS = [['#dadcdb', 9], ['#8d949b', 2], ['#1b3a63', 1]];
 
 /** Nearer than FAR a car is drawn; it dissolves over the last metres, where it is some five pixels tall. */
@@ -33,11 +30,6 @@ const RADIUS = 3.2;
 /** Height of a car park's lamps; cityLots.js raises them, and the ground's pools of light belong to them. */
 export const LOT_LAMP_HEIGHT = 8.6;
 
-function weighted(list, share) {
-  let left = share * list.reduce((sum, [, weight]) => sum + weight, 0);
-  return (list.find(([, weight]) => (left -= weight) < 0) ?? list.at(-1))[0];
-}
-
 const fraction = (value) => value - Math.floor(value);
 
 /**
@@ -45,8 +37,8 @@ const fraction = (value) => value - Math.floor(value);
  * `lamp` [x, z] the nearest lamp. The two `draws` (0 to 1) decide everything else about it.
  */
 export function parkCar({ x, y, z, heading, lamp }, [first, second]) {
-  const model = weighted(Object.entries(MODELS), first);
-  const paint = weighted(model === 'van' ? VAN_PAINTS : PAINTS, second);
+  const [model] = weighted(Object.entries(MODELS), first);
+  const [paint] = weighted(model === 'van' ? VAN_PAINTS : PAINTS, second);
   // Nobody parks quite straight or quite in the middle.
   const [askew, forth, aside] = [first * 977, second * 991, first * 1709].map((value) => fraction(value) - 0.5);
   const [ahead, right] = [forth * 0.6, aside * 0.24];
