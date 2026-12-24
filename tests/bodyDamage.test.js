@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { CAR_MODEL_URL, createCar } from '../src/world/car.js';
@@ -130,6 +131,58 @@ test('a hit only hurts its own corner of the car', async () => {
   }
   assert.ok(struck > 0.7);
   assert.ok(far < 0.05, `${far}`);
+});
+
+test('a crash from the driver\'s seat bends the whole car, not the view of it, and never the cockpit', async () => {
+  const outside = await wreckOf('c8');
+  const seated = await wreckOf('c8');
+  const cockpit = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.5, 0.5).translate(0, 0.8, 0.6), new THREE.ShaderMaterial({ name: 'cockpit' }));
+  const untouched = cockpit.geometry;
+  seated.carModel.body.add(cockpit);
+  seated.carModel.setInside(true);
+  for (const { hit } of [outside, seated]) {
+    hit(front(20, 0.4));
+    hit(rear(20));
+  }
+  const seen = () => {
+    const paint = [];
+    seated.carModel.body.traverseVisible((object) => object.isMesh && object.material.name === 'carPaint' && paint.push(object));
+    return paint;
+  };
+  assert.equal(cockpit.geometry, untouched);
+  assert.equal(seated.wreck.debris.pieces.length, outside.wreck.debris.pieces.length);
+  const [view] = seen();
+  const [whole] = paintOf(seated.carModel);
+  assert.equal(view.geometry.attributes.position, whole.geometry.attributes.position, 'the driver sees the bent bonnet');
+  assert.ok(view.geometry.index.count < whole.geometry.index.count);
+  seated.carModel.setInside(false);
+  assert.deepEqual(seen(), paintOf(seated.carModel));
+  for (const [axis, sign] of [[2, 1], [2, -1], [0, 1]]) assert.equal(extent(seated.carModel, axis, sign), extent(outside.carModel, axis, sign));
+
+  // Repaired from the seat, it is whole from there too.
+  seated.carModel.setInside(true);
+  seated.wreck.repair();
+  assert.equal(seen()[0].geometry.attributes.position, paintOf(seated.carModel)[0].geometry.attributes.position);
+});
+
+test('parts that fly at the driver are not drawn inside the cabin', async () => {
+  const { carModel, wreck, hit, damage, state } = await wreckOf('gt3');
+  hit(front(20));
+  const [piece] = wreck.debris.pieces;
+  const shows = (x, y, z) => {
+    piece.position.set(x, y, z);
+    piece.velocity.set(0, 0, 0);
+    wreck.update(1 / 60, state, damage, 1080);
+    return piece.object.visible;
+  };
+  assert.ok(shows(0, 0.9, 0), 'from outside every piece shows');
+  carModel.setInside(true);
+  assert.equal(shows(0, 0.9, 0.2), false);
+  assert.ok(shows(0, 0.9, 3), 'ahead of the windscreen');
+  assert.ok(shows(3, 0.9, 0), 'beside the car');
+  assert.ok(shows(0, 0.9, -4), 'behind it');
+  carModel.setInside(false);
+  assert.ok(shows(0, 0.9, 0.2));
 });
 
 test('burst tyres sink onto the rim and are whole after a repair', async () => {

@@ -1208,6 +1208,8 @@ function seenFromSeat(geometry, fit, holdsCabin) {
   }
   const ahead = new THREE.BufferGeometry().setIndex(kept);
   for (const [name, attribute] of Object.entries(geometry.attributes)) ahead.setAttribute(name, attribute);
+  // It shares the vertices of the geometry it is cut from, so it goes when that one goes.
+  geometry.addEventListener('dispose', () => ahead.dispose());
   return ahead;
 }
 
@@ -1375,6 +1377,8 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
   let applyInside = () => {};
   let setModel = () => {};
   let shownModel = 'gt3';
+  // The body's meshes of the car on show.
+  let shownBody = [];
   function build(scene) {
     scene.updateMatrixWorld(true);
     const sourceMeshes = [];
@@ -1455,6 +1459,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     }
 
     const stock = [...body.children];
+    shownBody = stock;
     const lampsOf = new Map([['gt3', lampPlaces(bodyParts.get('trim').geometries)]]);
     lampsAt = lampsOf.get('gt3');
     const variants = new Map();
@@ -1535,6 +1540,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
         if (selectedModel !== name) return;
       }
       shownModel = name;
+      shownBody = variants.get(name)?.children ?? stock;
       for (const mesh of stock) mesh.visible = !variants.has(name);
       for (const [key, shell] of variants) shell.visible = key === name;
       const selected = importedWheels.get(name) ?? stockWheels;
@@ -1547,17 +1553,22 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       applyDamage();
     };
 
-    // From the driver's seat only what lies ahead of the cabin is drawn: the same vertices, but fewer
-    // triangles, picked when a car is first seen from there.
-    const views = new Map();
+    // From the driver's seat meshes of their own stand in for the body's: the same vertices, but only the
+    // triangles that lie ahead of the cabin. The body itself stays whole, for crashes to bend.
+    const seatView = new THREE.Group();
+    seatView.name = 'seatView';
+    body.add(seatView);
+    const aheadOf = new WeakMap();
     applyInside = () => {
-      const { fit } = COCKPITS[selectedModel ?? 'gt3'];
-      for (const mesh of variants.get(selectedModel)?.children ?? stock) {
-        if (inside && !views.has(mesh)) {
-          views.set(mesh, { outside: mesh.geometry, ahead: seenFromSeat(mesh.geometry, fit, mesh.material === trimMaterial) });
-        }
-        if (views.has(mesh)) mesh.geometry = inside ? views.get(mesh).ahead : views.get(mesh).outside;
-        mesh.visible = !(inside && mesh.material === glassMaterial);
+      const { fit } = COCKPITS[shownModel];
+      seatView.clear();
+      for (const mesh of shownBody) {
+        mesh.visible = !inside;
+        if (!inside || mesh.material === glassMaterial) continue;
+        if (!aheadOf.has(mesh.geometry)) aheadOf.set(mesh.geometry, seenFromSeat(mesh.geometry, fit, mesh.material === trimMaterial));
+        const view = new THREE.Mesh(aheadOf.get(mesh.geometry), mesh.material);
+        view.layers.mask = mesh.layers.mask;
+        seatView.add(view);
       }
       for (const wheel of wheels) wheel.pivot.visible = !inside;
     };
@@ -1684,13 +1695,6 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     wheelSag.fill(0);
   }
 
-  /** The meshes of the body that are showing, whichever car it is. */
-  function bodyMeshes() {
-    const meshes = [];
-    body.traverseVisible((object) => object.isMesh && meshes.push(object));
-    return meshes;
-  }
-
   const looseMaterials = new Map();
   /** The same look for a piece that has come off: it moves on its own, not with the car. */
   function looseMaterial(material) {
@@ -1726,7 +1730,16 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     getLivery: () => ({ ...livery }),
     setDamage,
     body,
-    bodyMeshes,
+    /** The meshes of the body on show, whole even while the driver sees only the part ahead. */
+    bodyMeshes: () => [...shownBody],
+    /** To be called when their geometry was replaced: the view from the seat follows. */
+    bodyChanged() {
+      if (inside) applyInside();
+    },
+    /** How the cockpit is fitted (see cockpitFits.js) while the camera sits in it, or null. */
+    get seatFit() {
+      return inside ? COCKPITS[shownModel].fit : null;
+    },
     looseMaterial,
     burstTyre,
     mendTyres,

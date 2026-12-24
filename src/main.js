@@ -1084,10 +1084,10 @@ async function main() {
 
   ui.setLoadingProgress(0.75, 'Loading car');
   await carModel.ready;
-  carModel.group.getObjectByName('carBody').add(cockpit.group);
+  wreck.prepare();
+  carModel.body.add(cockpit.group);
   bodyPivot.add(carModel.lamps);
   await selectCar(ui.model).catch(error => console.warn("Could not load saved car", error));
-  wreck.prepare();
   // Prepare every shader now. One that first came into view while driving would freeze that frame:
   // the last line makes three.js do its first-use checks here too, which wait for the GPU.
   renderer.setRenderTarget(sceneTargets[0]);

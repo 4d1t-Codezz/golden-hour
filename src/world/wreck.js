@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createDebris } from '../render/debris.js';
 import { createSmoke } from '../render/smoke.js';
 import { CAR_MODELS } from './carModels.js';
+import { reachesCabin } from './cockpitFits.js';
 import { sharedUniforms } from '../render/sharedLighting.js';
 import { PART, TRACK_HALF, WHEELBASE_HALF } from './car.js';
 import { createBodyDamage, strikeFrom, DENT_SPEED } from './bodyDamage.js';
@@ -39,7 +40,7 @@ const HANG_SPEED = 9;
 const CABIN_PARTS = new Set([PART.INTERIOR, PART.SEAT, PART.CAGE]);
 const MATERIAL_KIND = { carPaint: 'paint', carGlass: 'glass', carLens: 'lens' };
 
-const scratch = { at: new THREE.Vector3(), velocity: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
+const scratch = { at: new THREE.Vector3(), velocity: new THREE.Vector3(), quaternion: new THREE.Quaternion(), matrix: new THREE.Matrix4() };
 
 /** How loose a front, rear or side part gets in a hit: 'off', 'hanging' or null for still in place. */
 export function partFate(speed) {
@@ -266,12 +267,30 @@ export function createWreck({ carModel, sparks, groundAt, random = Math.random }
       breakParts(strike, car);
       breakLamps(meshes);
       scatter(strike, car, depth);
-      bodywork.publish();
+      publish();
     } else if (sinceScratch > SCRATCH_SECONDS && (strike.slide > 1.5 || strike.speed > 0.5)) {
       sinceScratch = 0;
       bodywork.scratch(meshes, strike);
-      bodywork.publish();
+      publish();
     }
+  }
+
+  /** From the driver's seat a piece is lost from sight once it flies through the windscreen. */
+  function showPieces() {
+    const fit = carModel.seatFit;
+    if (fit && debris.pieces.length) carModel.body.updateWorldMatrix(true, false);
+    for (const { object, half } of debris.pieces) {
+      if (fit) {
+        scratch.matrix.copy(carModel.body.matrixWorld).invert().multiply(object.matrixWorld).decompose(scratch.at, scratch.quaternion, scratch.velocity);
+      }
+      object.visible = !(fit && reachesCabin(fit, scratch.at, scratch.quaternion, half));
+    }
+  }
+
+  /** Shows what the bodywork went through, from outside and from the driver's seat. */
+  function publish() {
+    bodywork.publish();
+    carModel.bodyChanged();
   }
 
   function letGo(part, car, strike) {
@@ -336,6 +355,7 @@ export function createWreck({ carModel, sparks, groundAt, random = Math.random }
         fume(dt, car, damage);
       }
       debris.update(dt, car, viewportHeight);
+      showPieces();
       smoke.update(dt);
     },
     /** Readies the materials of loose pieces; call once the car has loaded, before shaders compile. */
@@ -355,6 +375,7 @@ export function createWreck({ carModel, sparks, groundAt, random = Math.random }
     /** The car as it left the garage; what it lost stays on the road. */
     repair() {
       bodywork.repair();
+      carModel.bodyChanged();
       carModel.mendTyres();
       for (const part of loose.splice(0)) {
         hanging.remove(part.object);

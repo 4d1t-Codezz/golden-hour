@@ -1,3 +1,5 @@
+import { Vector3 } from 'three';
+
 // How the cockpit is fitted to a car: the `fit` of its module in cockpits/. Car space, metres: ground at
 // y 0, nose toward +z, the driver on +x. The windscreen and the side windows are measured from the
 // car's own glass, so the pillars stand where they do outside and the bonnet shows as far as it would.
@@ -33,4 +35,27 @@ export function aheadOfCabin({ screen, belt, dash, mirror }) {
     const isMirror = out > mirror + 2 * Math.max(z - dash.z - 0.2, 0) && z < dash.z + 0.3;
     return isShoulder || isMirror;
   };
+}
+
+// Where the cabin ends behind the driver.
+const CABIN_END = -1.6;
+const normal = new Vector3();
+const axis = new Vector3();
+
+/**
+ * Whether a box in car space (its middle, turn and half size) reaches through the windscreen into the
+ * cabin.
+ */
+export function reachesCabin({ screen, belt }, middle, quaternion, half) {
+  const { base, top } = screen;
+  /** Half the thickness of the box as seen along `direction`. */
+  const thickness = (direction) =>
+    ['x', 'y', 'z'].reduce((sum, name) => sum + Math.abs(axis.set(+(name === 'x'), +(name === 'y'), +(name === 'z')).applyQuaternion(quaternion).dot(direction)) * half[name], 0);
+  if (Math.abs(middle.x) - thickness(normal.set(1, 0, 0)) > belt[0]) return false;
+  if (middle.z + thickness(normal.set(0, 0, 1)) < CABIN_END) return false;
+  if (middle.y - thickness(normal.set(0, 1, 0)) > top[0]) return false;
+  // Forward and up, square to the glass.
+  normal.set(0, base[1] - top[1], top[0] - base[0]).normalize();
+  const ahead = (middle.y - base[0]) * normal.y + (middle.z - base[1]) * normal.z;
+  return ahead < thickness(normal);
 }
