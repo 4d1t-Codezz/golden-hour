@@ -103,6 +103,8 @@ void main() {
   // Distance from the middle of a lane, for the wear under traffic.
   float fromLane = across;
   vec2 white = vec2(0.0), yellow = vec2(0.0);
+  // 1 where nobody drives because it is painted off.
+  float gore = 0.0;
   if (kind == ${KIND.ONCOMING}) {
     fromLane = across - 3.5;
     vec2 lanes = joinMarks(markStripe(across, 5.35, 0.07, pixel.x), markStripe(across, 9.05, 0.07, pixel.x));
@@ -128,12 +130,11 @@ void main() {
       else white = joinMarks(white, line);
     }
     if (styles.x >= ${LINE.GORE_OPENS}) {
+      gore = smoothstep(0.0, 1.0, vLines.x - across);
       float line = lateral - across + vLines.x;
       if (lateral < line) white = joinMarks(white, goreChevrons(lateral, line, along, styles.x == ${LINE.GORE_OPENS} ? 1.0 : -1.0, pixel));
     }
   }
-  float gore = 0.0;
-  if (styles.x >= ${LINE.GORE_OPENS}) gore = smoothstep(0.0, 1.0, vLines.x - across);
   Pavement p = layPavement(world, vec2(fromLane, isStreet ? run : along), pixel, concrete || isKerb, traffic * (1.0 - gore), 0.0);
   vec3 n = normalize(vec3(-p.slope.x * 0.42, 1.0, -p.slope.y * 0.42));
   float paint = 0.0;
@@ -168,12 +169,15 @@ void main() {
   vec3 place = vec3(lateral, 0.0, along), up = vec3(0.0, 1.0, 0.0);
   vec3 lampLight = streetLight(place, up, vLamps.x) + sideLampLight(place, up, vLamps.yz);
   color += albedo * lampLight;
-  if (kind == ${KIND.ONCOMING} && uNight > 0.0 && uPass == PASS_MAIN) {
+  bool isOncoming = kind == ${KIND.ONCOMING};
+  float lampShare = isOncoming ? 1.0 : vLamps.z;
+  if (!isKerb && !isStreet && lampShare > 0.0 && uNight > 0.0 && uPass == PASS_MAIN) {
     // As on our own side, from the one row that hangs over these lanes.
-    LampRows lamps = LampRows(LAMP_SPACING, 0.0, LAMP_HEIGHT, ivec2(${LAMP_ROW.ONCOMING}, ${NO_LAMPS}));
+    LampRows lamps = LampRows(LAMP_SPACING, 0.0, LAMP_HEIGHT, ivec2(isOncoming ? ${LAMP_ROW.ONCOMING} : ${LAMP_ROW.RIGHT}, ${NO_LAMPS}));
     float film = mix(0.44, 0.26, uWetness) - 0.13 * uRain;
-    color += lampStreaks(lamps, vTravel, vBend, n, view, vec2(lateral - ONCOMING_LAMPS, along), film, mix(0.04, 0.02, uWetness))
-      * uNight * tunnelSkyVisibility(vWorldPos) * (1.0 + 1.2 * uRain);
+    float beside = lateral - (isOncoming ? ONCOMING_LAMPS : vLamps.y);
+    color += lampStreaks(lamps, vTravel, vBend, n, view, vec2(beside, along), film, mix(0.04, 0.02, uWetness))
+      * lampShare * uNight * tunnelSkyVisibility(vWorldPos) * (1.0 + 1.2 * uRain);
   }
   gl_FragColor = finalColor(applyFog(color, vWorldPos), TAG_WORLD);
 }`;
