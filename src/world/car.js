@@ -25,15 +25,19 @@ export const BODY_PIVOT_HEIGHT = 0.5;
 const MAX_BODY_ANGLE = 0.2;
 const MAX_HEAVE = 0.15;
 const MAX_WHEEL_TRAVEL = 0.1;
-// Camber a fully broken corner shows, radians: enough to read as bent, not cartoonish.
-const MAX_DAMAGE_CAMBER = 0.07;
+// How a fully broken corner stands: its wheel leans and points out (radians) and is pushed in (metres).
+const MAX_DAMAGE_CAMBER = 0.16;
+const MAX_DAMAGE_TOE = 0.12;
+const MAX_WHEEL_SHOVE = 0.05;
+// What is left of the rubber's height between rim and road on a burst tyre.
+const FLAT_TYRE = 0.4;
 
 /** Wheel order used by setWheelCompression and the damage report: FL, FR, RL, RR. */
 export const WHEEL_NAMES = Object.freeze(['wheelFrontLeft', 'wheelFrontRight', 'wheelRearLeft', 'wheelRearRight']);
 
 // Looks chosen per vertex in the trim and wheel shaders. The parts from CALIPER on stay still
 // while the wheel around them spins; the interior parts only ever appear in the trim mesh.
-const PART = {
+export const PART = {
   SATIN_BLACK: 0,
   GLOSS_BLACK: 1,
   DARK_CHROME: 2,
@@ -439,7 +443,9 @@ function createNumberDecal() {
 
 const CAR_VERTEX_SHADER = /* glsl */ `
 attribute float aPart;
+attribute vec3 aWound;
 varying float vPart;
+varying vec3 vWound;
 varying vec2 vUv;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
@@ -453,6 +459,7 @@ void main() {
   vec3 p = position;
   vec3 nrm = normal;
   vPart = aPart;
+  vWound = aWound;
   vUv = uv;
 #ifdef WHEEL
   // Calipers and brake shields ride in the spinning wheel group but must stay put: undo the roll.
@@ -477,6 +484,8 @@ const CAR_COMMON_GLSL = /* glsl */ `
 ${VEHICLE_GLSL}
 
 varying float vPart;
+// Damage at this point, see bodyDamage.js: scraped, crushed, torn away. Zero all over a sound car.
+varying vec3 vWound;
 varying vec2 vUv;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
@@ -517,7 +526,60 @@ vec3 shadeVehicle(VehicleSurface s, vec3 n, vec3 v, float occlusion, float shado
 }
 
 vec4 carOutput(vec3 color) {
+#ifdef LOOSE
+  // A piece lying on the road no longer moves with the car.
+  return finalColor(applyFog(color, vWorldPos), TAG_WORLD);
+#else
   return finalColor(applyFog(color, vWorldPos), TAG_CAR);
+#endif
+}
+
+float hash13(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.zyx + 31.32);
+  return fract((p.x + p.y) * p.z);
+}
+
+float valueNoise(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), f.x), mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), f.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), f.x), f.y),
+    f.z);
+}
+
+// How far a scrape has gone through here, 0..1: fine lines along the car's flanks and across its
+// ends, which close up into a bare patch where the scrape is worst.
+float scrapedThrough(vec3 p, vec3 localNormal, float scraped) {
+  bool end = abs(localNormal.z) > abs(localNormal.x);
+  vec3 lines = end ? vec3(p.x * 6.0, p.y * 130.0, 0.0) : vec3(0.0, p.y * 130.0, p.z * 6.0);
+  float fine = 1.0 - smoothstep(0.4, 1.2, length(fwidth(p)) * 110.0);
+  float grain = 0.6 * mix(0.5, valueNoise(lines), fine) + 0.4 * valueNoise(p * 9.0);
+  return smoothstep(0.0, 0.16, scraped * 1.1 - 1.5 * grain + 0.25);
+}
+
+// Whether the panel is torn away here. A piece that came off is there where the car's panel is not.
+bool tornAway(vec3 p) {
+  if (vWound.z < 0.01) return false;
+  float edge = 0.5 + 0.16 * (valueNoise(p * 26.0) - 0.5);
+  if (vWound.z >= 1.5) {
+    if (vWound.z - 2.0 < edge) discard;
+    return false;
+  }
+  return vWound.z > edge;
+}
+
+// Whether we see the bare back of a piece that came off.
+bool pieceFromBehind(vec3 v) {
+  return vWound.z >= 1.5 && dot(vWorldNormal, v) < 0.0;
+}
+
+// The crash structure and the dirt behind a panel that is gone.
+VehicleSurface structure(vec3 p, vec3 n) {
+  float grime = valueNoise(p * 23.0);
+  return plainSurface(mix(vec3(0.008), vec3(0.035), grime), 0.3, 0.55, n);
 }
 `;
 
@@ -550,7 +612,6 @@ uniform float uStripeMode;
 uniform vec4 uFinish;
 uniform sampler2D uDecal;
 uniform float uDecalEnabled;
-uniform vec4 uDamage;
 
 // 1 inside [lo, hi], with edges antialiased over a pixel.
 float band(float value, float lo, float hi) {
@@ -588,32 +649,6 @@ vec4 numberDecal(vec3 p, vec3 localNormal) {
   vec4 decal = texture2D(uDecal, uv);
   return vec4(srgbToLinear(decal.rgb), decal.a * facing);
 }
-
-float hash13(vec3 p) {
-  p = fract(p * 0.1031);
-  p += dot(p, p.zyx + 31.32);
-  return fract((p.x + p.y) * p.z);
-}
-
-float valueNoise(vec3 p) {
-  vec3 i = floor(p);
-  vec3 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), f.x), mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), f.x), f.y),
-    mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), f.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), f.x), f.y),
-    f.z);
-}
-
-// How damaged this point of the body is: each zone fades in toward its end of the car.
-// Car space has +x on the car's left.
-float zoneDamage(vec3 p) {
-  float front = uDamage.x * smoothstep(1.2, 1.9, p.z);
-  float rear = uDamage.y * smoothstep(-1.35, -2.05, p.z);
-  float left = uDamage.z * smoothstep(0.55, 0.85, p.x);
-  float right = uDamage.w * smoothstep(-0.55, -0.85, p.x);
-  return max(max(front, rear), max(left, right));
-}
 `;
 
 /**
@@ -626,7 +661,7 @@ float zoneDamage(vec3 p) {
  *    is smaller than a pixel the sparkle fades to its average instead of shimmering.
  *  - Pearl mica shifts the hue toward grazing angles.
  * Stripes and the number roundel are solid colours under the same coat; damage dirties the
- * pigment and scuffs through the coat.
+ * pigment and scrapes through the coat to the metal.
  */
 const PAINT_FRAGMENT_SHADER = /* glsl */ `
 ${LIGHTING_GLSL}
@@ -654,22 +689,20 @@ void main() {
   float flake = uFinish.z * (1.0 - solid);
   float pearl = uFinish.w * (1.0 - solid);
 
-  float damage = zoneDamage(p);
-  if (damage > 0.003) {
-    // Octaves on rotated, offset lattices so value noise's grid doesn't show as blocks.
-    float grime = valueNoise(p * 7.0) * 0.5 +
-      valueNoise(mat3(0.8, 0.6, 0.0, -0.6, 0.8, 0.0, 0.0, 0.0, 1.0) * p * 17.0 + 3.1) * 0.3 +
-      valueNoise(mat3(1.0, 0.0, 0.0, 0.0, 0.8, 0.6, 0.0, -0.6, 0.8) * p * 41.0 + 7.7) * 0.2;
-    float dirt = damage * smoothstep(0.3, 0.75, grime + (damage - 0.5) * 0.35);
-    // Long scratches run along the car, so the noise is stretched in z; they fade out before
-    // they would shimmer at a distance.
-    float detail = 1.0 - smoothstep(0.4, 1.2, length(fwidth(p)) * 110.0);
-    float scratch = smoothstep(0.9, 0.95, valueNoise(vec3(p.x * 110.0, p.y * 110.0, p.z * 7.0))) *
-      smoothstep(0.35, 0.8, damage) * smoothstep(0.45, 0.7, grime) * detail;
-    color = mix(color * mix(1.0, 0.5, dirt), vec3(0.09, 0.09, 0.085), scratch * 0.7);
-    coat *= (1.0 - 0.6 * dirt) * (1.0 - scratch);
-    coatRoughness = mix(coatRoughness, 0.5, dirt);
-    flake *= 1.0 - dirt;
+  float bare = 0.0;
+  if (vWound.x + vWound.y > 0.003) {
+    // Folds hold dirt and dull the coat.
+    float grime = valueNoise(p * 7.0) * 0.6 + valueNoise(p * 31.0 + 7.7) * 0.4;
+    float dirt = vWound.y * smoothstep(0.25, 0.75, grime);
+    color *= 1.0 - 0.45 * dirt;
+    coatRoughness = mix(coatRoughness, 0.45, 0.8 * dirt);
+    coat *= 1.0 - 0.5 * dirt;
+    bare = scrapedThrough(p, vLocalNormal, vWound.x);
+    // Grey primer shows around the bare metal.
+    float primer = smoothstep(0.0, 0.35, bare);
+    color = mix(color, vec3(0.2, 0.2, 0.21), primer);
+    coat *= 1.0 - primer;
+    flake *= 1.0 - max(primer, dirt);
   }
 
   if (pearl > 0.0) {
@@ -678,6 +711,11 @@ void main() {
   }
 
   VehicleSurface surface = paintSurface(color, flake, coat, coatRoughness, n);
+  if (bare > 0.6) surface = plainSurface(vec3(0.33, 0.33, 0.34), 0.6, 0.45, n);
+  if (tornAway(p) || pieceFromBehind(v)) {
+    surface = structure(p, n);
+    flake = 0.0;
+  }
 
   // Individual flakes: about a sixth face the right way to glint at any moment. Tinted by the
   // paint and kept faint: brighter, near-white glints read as dust or grain on the body panels
@@ -711,6 +749,7 @@ void main() {
   surface.coat = 1.0;
   surface.coatRoughness = 0.04;
   surface.coatAlpha = specularAlpha(n, 0.04);
+  if (tornAway(vLocalPos)) surface = structure(vLocalPos, n);
   gl_FragColor = carOutput(shadeVehicle(surface, n, v, occlusion, shadow, 1.0));
 }
 `;
@@ -727,6 +766,8 @@ void main() {
   vec3 n = surfaceNormal();
   vec3 v = normalize(cameraPosition - vWorldPos);
   float shadow = sunShadowFor(n, vWorldPos);
+  // A torn grille leaves its hole open.
+  if (tornAway(vLocalPos)) discard;
   gl_FragColor = carOutput(shadeVehicle(plainSurface(vec3(0.03), 0.5, 0.5, n), n, v, 0.6, shadow, 1.0));
 }
 `;
@@ -751,6 +792,35 @@ bool isInnerSkin() {
   return dot(vLocalNormal, fromCabin) < 0.0;
 }
 
+// Distance to the nearest line of a net of cracks with cells of about 1.
+float crackNet(vec2 at) {
+  vec2 cell = floor(at);
+  float nearest = 8.0;
+  float second = 8.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 there = cell + vec2(x, y);
+      float away = length(there + 0.9 * hash33(vec3(there, 4.7)).xy - at);
+      if (away < nearest) { second = nearest; nearest = away; }
+      else second = min(second, away);
+    }
+  }
+  return second - nearest;
+}
+
+// Cracked safety glass: long splits that branch into an ever finer net toward the blow, where the
+// pane turns white. level is 0 (whole) to 1.
+float crackedGlass(vec3 p, vec3 localNormal, float level) {
+  vec2 at = abs(localNormal.x) > 0.6 ? p.zy : vec2(p.x, p.y - p.z);
+  float pixel = length(fwidth(at));
+  float wide = 0.0014 + 0.6 * pixel;
+  float splits = smoothstep(wide, 0.0, crackNet(at * 5.0) / 5.0) * smoothstep(0.02, 0.2, level);
+  float net = smoothstep(wide, 0.0, crackNet(at * 21.0) / 21.0) * smoothstep(0.35, 0.8, level);
+  // From farther away than a crack is wide only its share of the light is left.
+  float seen = min(1.0, 0.003 / wide);
+  return clamp(max(splits, 0.8 * net) * seen + 0.35 * smoothstep(0.75, 1.0, level), 0.0, 1.0);
+}
+
 void main() {
   ${shadowPassEarlyOut}
   if (isInnerSkin()) discard;
@@ -758,6 +828,13 @@ void main() {
   vec3 v = normalize(cameraPosition - vWorldPos);
   VehicleSurface pane = plainSurface(vec3(0.0), 0.0, 0.0, n);
   pane.f0 = TINTED_GLASS_F0;
+  if (vWound.y > 0.0) {
+    // Broken out, with a ragged edge of splinters left in the frame.
+    if (vWound.z > 0.35 + 0.5 * valueNoise(vLocalPos * 34.0)) discard;
+    float cracks = crackedGlass(vLocalPos, vLocalNormal, vWound.y);
+    pane.diffuse = vec3(0.55, 0.6, 0.58) * cracks;
+    pane.f0 *= 1.0 - 0.8 * cracks;
+  }
   vec3 reflection = shadeVehicle(pane, n, v, 1.0, sunShadowFor(n, vWorldPos), 1.0);
   gl_FragColor = vec4(overlay(reflection, CABIN_BRIGHTNESS * uSkyAmbient.g), TAG_CAR);
 }
@@ -794,6 +871,7 @@ const float LAMP_BRIGHTNESS = 0.05;
 
 void main() {
   ${shadowPassEarlyOut}
+  if (vWound.y > 0.3 + 0.3 * valueNoise(vLocalPos * 40.0)) discard;
   vec3 n = surfaceNormal();
   vec3 v = normalize(cameraPosition - vWorldPos);
   VehicleSurface cover = plainSurface(vec3(0.0), 0.0, 0.0, n);
@@ -893,8 +971,10 @@ void main() {
   float lampAccess = 1.0;
   vec3 emission = vec3(0.0);
   float brake = uLights.x;
-  float frontLamps = uLampHealth.x;
-  float rearLamps = uLampHealth.y;
+  // A lamp goes out where the metal around it is crushed, so one of a pair may live on.
+  float whole = 1.0 - smoothstep(0.25, 0.5, vWound.y);
+  float frontLamps = uLampHealth.x * whole;
+  float rearLamps = uLampHealth.y * whole;
 #ifndef WHEEL
   occlusion = groundOcclusion(vLocalPos.y);
 #endif
@@ -1018,11 +1098,23 @@ void main() {
     }
   }
 
+  bool lamp = part >= ${PART.LAMP} && part <= ${PART.HEADLIGHT_HOUSING} || part == ${PART.THIRD_BRAKE_LIGHT};
+  if (lamp) albedo *= mix(0.12, 1.0, whole);
+#ifndef WHEEL
+  // Scraped plastic turns grey.
+  if (vWound.x > 0.003) {
+    float scraped = scrapedThrough(vLocalPos, vLocalNormal, vWound.x);
+    albedo = mix(albedo, vec3(0.1), scraped);
+    metallic *= 1.0 - scraped;
+    roughness = mix(roughness, 0.8, scraped);
+  }
+#endif
   VehicleSurface surface = plainSurface(albedo, metallic, roughness, n);
   if (part == ${PART.SATIN_BLACK}) surface.layer = TRIM_SHEEN;
+  if (tornAway(vLocalPos)) surface = structure(vLocalPos, n);
   const float CARBON_COAT_ROUGHNESS = 0.05;
   float carbonCoatAlpha = specularAlpha(n, CARBON_COAT_ROUGHNESS);
-  if (part == ${PART.CARBON}) {
+  if (part == ${PART.CARBON} && !(vWound.z > 0.5 && vWound.z < 1.5)) {
     surface.f0 = vec3(0.02) * weave;
     surface.coat = 1.0;
     surface.coatRoughness = CARBON_COAT_ROUGHNESS;
@@ -1120,7 +1212,6 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     uFinish: { value: new THREE.Vector4() },
     uDecal: { value: null },
     uDecalEnabled: { value: 0 },
-    uDamage: { value: new THREE.Vector4() },
   };
   // The gaps between panels: matt, and without the stripes and the number, which break off there.
   const gapUniforms = {
@@ -1138,6 +1229,11 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
   const wheels = [];
   const wheelCompression = [0, 0, 0, 0];
   const wheelCamber = [0, 0, 0, 0];
+  const wheelToe = [0, 0, 0, 0];
+  const wheelShove = [0, 0, 0, 0];
+  // Metres a wheel has sunk because its tyre burst, and the wheel geometries that shows on.
+  const wheelSag = [0, 0, 0, 0];
+  const burstTyres = new Map();
   let steerAngle = 0;
   let rollDistance = 0;
   let livery = sanitizeLivery(DEFAULT_LIVERY);
@@ -1151,6 +1247,8 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       fragmentShader,
       defines,
       side: THREE.DoubleSide,
+      // What the shader reads from a mesh that carries no damage.
+      defaultAttributeValues: { aWound: [0, 0, 0] },
       ...options,
     });
 
@@ -1167,10 +1265,11 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     const roll = (rollDistance / wheels[0].radius) % (Math.PI * 2);
     wheels.forEach((wheel, i) => {
       // Turning right yaws the wheel toward -x, the car's right side.
-      wheel.pivot.rotation.y = wheel.isFront ? -steerAngle : 0;
+      wheel.pivot.rotation.y = (wheel.isFront ? -steerAngle : 0) + wheelToe[i];
       // Camber about the wheel's own forward axis, applied before the steer (Euler XYZ).
       wheel.pivot.rotation.z = wheelCamber[i];
-      wheel.pivot.position.y = wheel.restY + wheelCompression[i];
+      wheel.pivot.position.y = wheel.restY + wheelCompression[i] - wheelSag[i];
+      wheel.pivot.position.x = wheel.restX + wheelShove[i];
       wheel.spin.rotation.x = roll;
     });
     rollUniform.value = roll;
@@ -1192,7 +1291,6 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
   }
 
   function applyDamage() {
-    paintUniforms.uDamage.value.set(damage.front, damage.rear, damage.left, damage.right);
     // A lamp survives a moderate knock; a heavy one breaks it.
     const lampHealth = (level) => 1 - THREE.MathUtils.smoothstep(level, 0.55, 0.85);
     partUniforms.uLampHealth.value.set(lampHealth(damage.front), lampHealth(damage.rear));
@@ -1201,12 +1299,16 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     const levels = [damage.fl, damage.fr, damage.rl, damage.rr];
     wheels.forEach((wheel, i) => {
       const side = wheel.isLeft ? 1 : -1;
-      wheelCamber[i] = side * MAX_DAMAGE_CAMBER * THREE.MathUtils.smoothstep(levels[i], 0.3, 1);
+      const bent = THREE.MathUtils.smoothstep(levels[i], 0.3, 1);
+      wheelCamber[i] = side * MAX_DAMAGE_CAMBER * bent;
+      wheelToe[i] = side * MAX_DAMAGE_TOE * bent;
+      wheelShove[i] = -side * MAX_WHEEL_SHOVE * bent;
     });
     applyWheels();
   }
 
   let setModel = () => {};
+  let shownModel = 'gt3';
   function build(scene) {
     scene.updateMatrixWorld(true);
     const sourceMeshes = [];
@@ -1363,11 +1465,13 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
         // Another car may have been picked while this one downloaded.
         if (selectedModel !== name) return;
       }
+      shownModel = name;
       for (const mesh of stock) mesh.visible = !variants.has(name);
       for (const [key, shell] of variants) shell.visible = key === name;
       const selected = importedWheels.get(name) ?? stockWheels;
       for (const set of [stockWheels, ...importedWheels.values()]) for (const wheel of set) wheel.pivot.visible = set === selected;
       wheels.splice(0, wheels.length, ...selected);
+      mendTyres();
       applyDamage();
     };
 
@@ -1387,7 +1491,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       spin.add(mesh);
       pivot.add(spin);
       group.add(pivot);
-      return { pivot, spin, isFront: hub.z > 0, isLeft: hub.x > 0, restY: hub.y, radius };
+      return { pivot, spin, isFront: hub.z > 0, isLeft: hub.x > 0, restX: hub.x, restY: hub.y, radius };
     }
     for (const name of WHEEL_NAMES) {
       const { centre, geometries } = wheelParts.get(name);
@@ -1426,9 +1530,13 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
    * pitch radians (+ nose up), roll radians (+ right side down), heave metres (+ up).
    */
   function setBodyPose({ pitch = 0, roll = 0, heave = 0 } = {}) {
+    // The body leans onto a burst tyre.
+    const [fl, fr, rl, rr] = wheelSag;
+    const leanForward = (fl + fr - rl - rr) / (4 * WHEELBASE_HALF);
+    const leanRight = (fr + rr - fl - rl) / (4 * TRACK_HALF);
     // A positive x rotation tips +z (the nose) down; a positive z rotation lifts +x (the left).
-    bodyPivot.rotation.x = -clamp(finiteOr(pitch, 0), -MAX_BODY_ANGLE, MAX_BODY_ANGLE);
-    bodyPivot.rotation.z = clamp(finiteOr(roll, 0), -MAX_BODY_ANGLE, MAX_BODY_ANGLE);
+    bodyPivot.rotation.x = leanForward - clamp(finiteOr(pitch, 0), -MAX_BODY_ANGLE, MAX_BODY_ANGLE);
+    bodyPivot.rotation.z = leanRight + clamp(finiteOr(roll, 0), -MAX_BODY_ANGLE, MAX_BODY_ANGLE);
     bodyPivot.position.y = BODY_PIVOT_HEIGHT + clamp(finiteOr(heave, 0), -MAX_HEAVE, MAX_HEAVE);
   }
 
@@ -1450,6 +1558,53 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     applyDamage();
   }
 
+  /** Lets the air out of tyre i (FL, FR, RL, RR): the rubber collapses onto the rim, which sinks. */
+  function burstTyre(i) {
+    const wheel = wheels[i];
+    if (!wheel || wheelSag[i] > 0) return;
+    const mesh = wheel.spin.children[0];
+    const pristine = mesh.geometry;
+    const { position, aPart } = pristine.attributes;
+    const rubber = [];
+    for (let v = 0; v < position.count; v++) if (aPart.getX(v) === PART.TYRE) rubber.push([v, Math.hypot(position.getY(v), position.getZ(v))]);
+    const rim = rubber.reduce((least, [, radius]) => Math.min(least, radius), Infinity);
+    const flat = pristine.clone();
+    for (const [v, radius] of rubber) {
+      const scale = (rim + (radius - rim) * FLAT_TYRE) / radius;
+      flat.attributes.position.setY(v, position.getY(v) * scale).setZ(v, position.getZ(v) * scale);
+    }
+    mesh.geometry = flat;
+    burstTyres.set(mesh, pristine);
+    wheelSag[i] = (wheel.radius - rim) * (1 - FLAT_TYRE);
+    applyWheels();
+  }
+
+  function mendTyres() {
+    for (const [mesh, pristine] of burstTyres) {
+      mesh.geometry.dispose();
+      mesh.geometry = pristine;
+    }
+    burstTyres.clear();
+    wheelSag.fill(0);
+  }
+
+  /** The meshes of the body that are showing, whichever car it is. */
+  function bodyMeshes() {
+    const meshes = [];
+    body.traverseVisible((object) => object.isMesh && meshes.push(object));
+    return meshes;
+  }
+
+  const looseMaterials = new Map();
+  /** The same look for a piece that has come off: it moves on its own, not with the car. */
+  function looseMaterial(material) {
+    if (!looseMaterials.has(material)) {
+      const { name, uniforms, vertexShader, fragmentShader, defines, side, defaultAttributeValues } = material;
+      looseMaterials.set(material, new THREE.ShaderMaterial({ name: `${name}Loose`, uniforms, vertexShader, fragmentShader, defines: { ...defines, LOOSE: 1 }, side, defaultAttributeValues }));
+    }
+    return looseMaterials.get(material);
+  }
+
   /** Points every material at the reflection probe; see setEnvironment(). */
   function setEnvMap(cubeTexture, probe) {
     setEnvironment(envUniforms, cubeTexture, probe);
@@ -1464,8 +1619,18 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     setLights,
     setLivery,
     setModel: name => setModel(name),
+    /** Which car is on show; the one asked for may still be loading. */
+    get shownModel() {
+      return shownModel;
+    },
     getLivery: () => ({ ...livery }),
     setDamage,
+    body,
+    bodyMeshes,
+    looseMaterial,
+    burstTyre,
+    mendTyres,
+    wheels,
     setEnvMap,
   };
 }

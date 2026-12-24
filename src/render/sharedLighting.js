@@ -91,6 +91,8 @@ export const sharedUniforms = {
   uShadowFade: { value: 1 },
   uShadowTexel: { value: 1 / 2048 },
   uCarMatrixInv: { value: new THREE.Matrix4() },
+  // How much of the player's left and right headlamp still shines, 0..1.
+  uHeadlamps: { value: new THREE.Vector2(1, 1) },
   // Shade the land casts on itself and everything on it, beyond the reach of the shadow atlas:
   // per terrain grid node, the height above which the sun is visible and the penumbra width
   // (see terrainLight.js). Bounds: world x and z of the first node and the grid's span. Filled by
@@ -248,6 +250,7 @@ uniform vec2 uShadowTile;
 uniform float uShadowFade;
 uniform float uShadowTexel;
 uniform mat4 uCarMatrixInv;
+uniform vec2 uHeadlamps;
 uniform sampler2D uTerrainShadowMap;
 uniform float uTerrainShadowEnabled;
 uniform vec3 uTerrainShadowBounds;
@@ -445,13 +448,18 @@ vec3 applyFog(vec3 color, vec3 worldPos) {
 // What a pair of dipped beams throws on the road at their brightest, as irradiance over pi.
 const vec3 DIPPED_BEAM = vec3(1.6, 1.72, 1.86);
 
-// A car's dipped beams, 0..1, at a point in the car's own frame. The near field stays dim so
+// Any car's dipped beams, 0..1, at a point in the car's own frame. The near field stays dim so
 // the pavement in front of the bumper does not wash out.
-float headlightBeam(vec3 local) {
+float dippedBeam(vec3 local) {
   if (local.z < 1.0 || local.z > 110.0) return 0.0;
   float reach = smoothstep(1.0, 9.0, local.z) * (1.0 - smoothstep(48.0, 110.0, local.z));
   float spread = (abs(local.x) - 0.72) / (1.1 + 0.115 * local.z);
   return exp(-spread * spread) * reach / (1.0 + 0.0011 * local.z * local.z);
+}
+
+// The beams of the player's car, whose lamps a crash can break: each fills mostly its own side.
+float headlightBeam(vec3 local) {
+  return dippedBeam(local) * mix(uHeadlamps.y, uHeadlamps.x, smoothstep(-1.5, 1.5, local.x));
 }
 
 ${LAMP_COLOR_GLSL}

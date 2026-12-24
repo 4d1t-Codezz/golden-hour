@@ -5,6 +5,8 @@
 //   exhaust  boost flame position in car space, metres: the tips sit at -x and +x
 //   plate    rear number plate, metres and radians: its size [width, height], the middle of its face
 //            at [y, z], its lean (positive tips the top forward) and how deep its mount is
+//   mirror   what a side blow takes off: everything farther out than x, higher than y and between two z
+//   wing     rear wing, if a hard blow can take one off: everything higher than y and behind z
 //   credit   the model's source, shown in the credits
 // car.js draws each mesh by its role: 'paint', 'accent', the 'gap' and 'accent_gap' between panels of
 // each, 'glass', 'lens' or a PART name. GLBs from scripts/prepare-car.py are already in car space and
@@ -53,6 +55,7 @@ export const CAR_MODELS = Object.freeze({
     file: 'ferrari-488.glb',
     exhaust: [0.345, 0.35, -2.06],
     plate: { size: [0.45, 0.102], at: [0.533, -2.107], lean: -0.236 },
+    mirror: [0.88, 0.78, 0.4, 0.95],
     credit: {
       title: 'Ferrari 488GTB 2015',
       author: 'Jayakrishnan Marath',
@@ -65,6 +68,8 @@ export const CAR_MODELS = Object.freeze({
     label: '911 GT3 RS',
     exhaust: [0.125, 0.25, -2.26],
     plate: { size: [0.51, 0.116], at: [0.552, -2.285], depth: 0.038 },
+    mirror: [0.84, 0.88, 0.1, 0.65],
+    wing: [0.99, -1.75],
     credit: {
       title: 'Porsche 911 GT3 RS',
       author: 'musiss',
@@ -78,6 +83,7 @@ export const CAR_MODELS = Object.freeze({
     file: 'bmw-m4-g82.glb',
     exhaust: [0.335, 0.33, -2.48],
     plate: { size: US_PLATE, at: [0.797, -2.39], lean: 0.05 },
+    mirror: [0.85, 0.95, 0.15, 0.7],
     credit: {
       title: '2021 BMW M4 Competition',
       author: 'Ricy',
@@ -95,6 +101,8 @@ export const CAR_MODELS = Object.freeze({
     exhaust: [0.21, 0.49, -2.26],
     // It hangs from the lip under the exhausts, clear of the slats below.
     plate: { size: US_PLATE, at: [0.43, -2.164], depth: 0.09 },
+    mirror: [0.85, 0.78, 0.5, 0.9],
+    wing: [0.95, -1.75],
     credit: {
       title: 'Aventador SVJ Black-Ghost',
       author: 'SDC Performance, cleaned up by BlackCube',
@@ -108,6 +116,7 @@ export const CAR_MODELS = Object.freeze({
     file: 'mclaren-720s.glb',
     exhaust: [0.29, 0.75, -2.06],
     plate: { size: US_PLATE, at: [0.548, -2.131], lean: 0.2 },
+    mirror: [0.9, 0.86, 0.5, 0.9],
     credit: {
       title: 'McLaren 720S',
       author: 'def_someone',
@@ -121,6 +130,7 @@ export const CAR_MODELS = Object.freeze({
     file: 'mercedes-amg-one.glb',
     exhaust: [0.02, 0.36, -2.34],
     plate: { size: US_PLATE, at: [0.585, -2.24], lean: 0.267 },
+    mirror: [0.74, 0.75, 0.4, 0.8],
     credit: {
       title: 'Mercedes AMG Project ONE',
       author: 'hashikemu',
@@ -134,6 +144,8 @@ export const CAR_MODELS = Object.freeze({
     file: 'corvette-c8.glb',
     exhaust: [0.75, 0.3, -2.12],
     plate: { size: US_PLATE, at: [0.64, -2.223], lean: 0.331 },
+    mirror: [0.91, 0.78, 0.4, 0.8],
+    wing: [0.93, -2],
     credit: {
       title: 'Chevrolet Corvette',
       author: 'Waven',
