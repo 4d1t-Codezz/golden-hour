@@ -57,15 +57,15 @@ const DAY_ZENITH = [0.13, 0.25, 0.52];
 const DAY_UPPER_SKY = [0.24, 0.37, 0.64];
 // Light spilled into the night air by the city: cool from above, and warm from below, where it
 // comes off lamp-lit road.
-const CITY_SKY_GLOW = [0.026, 0.029, 0.038];
-const CITY_GROUND_GLOW = [0.0275, 0.0253, 0.0228];
+const CITY_SKY_GLOW = [0.019, 0.021, 0.0275];
+const CITY_GROUND_GLOW = [0.018, 0.0165, 0.0149];
 // Mean reflectance of asphalt, concrete and dry verge: what the ground throws back up.
 const GROUND_ALBEDO = [0.13, 0.12, 0.095];
 const DAY_HAZE = [0.4, 0.48, 0.6];
 const DUSK_HAZE = [0.24, 0.195, 0.165];
-const NIGHT_HAZE = [0.009, 0.011, 0.018];
+const NIGHT_HAZE = [0.004, 0.0045, 0.007];
 // Low cloud throws the lamp light of the city back down, onto surfaces and into the haze.
-const CITY_GLOW_FROM_CLOUD = [0.024, 0.02, 0.014];
+const CITY_GLOW_FROM_CLOUD = [0.0135, 0.011, 0.008];
 // Rain and mist fade the distance to the cloud near the horizon, which is darker than overhead.
 const OVERCAST_HORIZON = 0.75;
 // The noon sun stands this far off the vertical (x, z), about 55 degrees up: diagonal to most of

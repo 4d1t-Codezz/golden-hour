@@ -318,8 +318,8 @@ vec4 sampleClouds(vec3 dir) {
 const vec2 DOWNTOWN = vec2(3390.0, -420.0);
 const float DOME_RANGE = 5000.0;
 // Radiance of the lit haze at the horizon, and of the thin haze higher up, which scatters more blue.
-const vec3 LOW_CITY_GLOW = vec3(0.06, 0.047, 0.039);
-const vec3 HIGH_CITY_GLOW = vec3(0.0075, 0.0072, 0.0085);
+const vec3 LOW_CITY_GLOW = vec3(0.05, 0.034, 0.022);
+const vec3 HIGH_CITY_GLOW = vec3(0.0019, 0.0019, 0.0025);
 
 void main() {
   vec3 dir = normalize(vDirection);
@@ -389,7 +389,7 @@ void main() {
   float distanceSquared = dot(toDowntown, toDowntown);
   float cityAhead = dot(dir.xz, toDowntown) * inversesqrt(max(dot(dir.xz, dir.xz) * distanceSquared, 1.0));
   float dome = exp(3.0 * (cityAhead - 1.0)) / (1.0 + distanceSquared / (DOME_RANGE * DOME_RANGE));
-  color += (LOW_CITY_GLOW * exp(-elevation * 5.0) * (0.3 + dome) + HIGH_CITY_GLOW * exp(-elevation * 2.5) * (0.6 + dome)) * night;
+  color += (LOW_CITY_GLOW * exp(-elevation * 11.0) * (0.3 + dome) + HIGH_CITY_GLOW * exp(-elevation * 2.5) * (0.6 + dome)) * night;
   gl_FragColor = finalColor(color, TAG_WORLD);
   // Sub-LSB dither (varies per frame so TAA averages it away) prevents 8-bit gradient banding.
   float frame = floor(mod(uTime * 60.0, 64.0));

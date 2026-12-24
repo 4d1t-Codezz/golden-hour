@@ -31,6 +31,8 @@ const BURST_SEVERITY = 0.6;
 const SHATTERS = new Set(['glass', 'lens']);
 // What a car with both headlamps smashed still throws ahead, or the player could not drive on at night.
 const MIN_BEAM = 0.2;
+const HEADLAMPS = new Set([PART.LAMP, PART.HEADLIGHT_HOUSING, PART.DRL]);
+const TAIL_LAMPS = new Set([PART.TAIL_LIGHT, PART.BRAKE_LIGHT]);
 // How long a part drags along before it falls off, and the speed below which it holds on.
 const HANG_SECONDS = 5;
 const HANG_SPEED = 9;
@@ -239,10 +241,12 @@ export function createWreck({ carModel, sparks, groundAt, random = Math.random }
     for (let i = 0; i < Math.round(10 * Math.min(1, depth / 0.2)); i++) smoke.puff('dust', at, velocity.clone().multiplyScalar(0.4), 0.7, random);
   }
 
-  /** The beams on the road shine as far as the lamps in the nose survived. */
-  function dimHeadlamps(meshes) {
-    const level = (side) => MIN_BEAM + (1 - MIN_BEAM) * bodywork.wholeness(meshes, (part, x, z) => (part === PART.LAMP || part === PART.HEADLIGHT_HOUSING) && z > 1 && x * side > 0.2);
-    sharedUniforms.uHeadlamps.value.set(level(1), level(-1));
+  /** Lamps shine as far as they survived: the beams on the road, and what shows of the lamps themselves. */
+  function breakLamps(meshes) {
+    const [front, rear] = [[HEADLAMPS, 1], [TAIL_LAMPS, -1]].map(([parts, end]) =>
+      [1, -1].map((side) => bodywork.wholeness(meshes, (part, x, z) => parts.has(part) && z * end > 1 && x * side > 0.2)));
+    sharedUniforms.uHeadlamps.value.fromArray(front.map((whole) => MIN_BEAM + (1 - MIN_BEAM) * whole));
+    carModel.setLampsWhole({ front, rear });
   }
 
   /** Shows one contact of collision.step(). */
@@ -260,7 +264,7 @@ export function createWreck({ carModel, sparks, groundAt, random = Math.random }
       // The next hard blow finishes off what was only hanging on.
       if (strike.speed > BUMPER_SPEED) while (loose.length) letGo(loose.pop(), car, strike);
       breakParts(strike, car);
-      if (strike.side !== 'rear') dimHeadlamps(meshes);
+      breakLamps(meshes);
       scatter(strike, car, depth);
       bodywork.publish();
     } else if (sinceScratch > SCRATCH_SECONDS && (strike.slide > 1.5 || strike.speed > 0.5)) {
@@ -359,6 +363,7 @@ export function createWreck({ carModel, sparks, groundAt, random = Math.random }
       gone.clear();
       smoke.clear();
       sharedUniforms.uHeadlamps.value.set(1, 1);
+      carModel.setLampsWhole();
       smokeDue = 0;
       sinceBlow = sinceScratch = Infinity;
     },

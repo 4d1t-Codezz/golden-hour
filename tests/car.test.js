@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { CAR_MODEL_URL, TRACK_HALF, WHEELBASE_HALF, createCar, damageLevels, windowTransmission } from '../src/world/car.js';
+import { CAR_MODEL_URL, PART, TRACK_HALF, WHEELBASE_HALF, createCar, damageLevels, lampPlaces, windowTransmission } from '../src/world/car.js';
 import { DEFAULT_LIVERY, LIVERY_PRESETS } from '../src/game/livery.js';
 import { createDamage } from '../src/game/damage.js';
 import { LAYER } from '../src/render/sharedLighting.js';
@@ -319,4 +319,18 @@ test('GT3 RS stays centred with a level chase horizon under cornering load', asy
   assert.ok(peakG > .8, String(peakG));
   assert.ok(peakRoll < 1e-8, String(peakRoll));
   assert.ok(peakOffset < .15, String(peakOffset));
+});
+
+test('the lamps shine from the outer part of the lights on the left, and a car without lights has none', () => {
+  const light = (part, corners) =>
+    new THREE.BufferGeometry()
+      .setAttribute('position', new THREE.Float32BufferAttribute(corners.flat(), 3))
+      .setAttribute('aPart', new THREE.Float32BufferAttribute(corners.map(() => part), 1));
+  // A light bar across the whole tail, and one pair of running lights.
+  const bar = light(PART.TAIL_LIGHT, [[-0.8, 0.8, -2.1], [0.8, 0.9, -2.1], [0.1, 0.8, -2.2]]);
+  const running = light(PART.DRL, [[0.5, 0.6, 1.9], [0.9, 0.7, 1.8], [-0.5, 0.6, 1.9], [-0.9, 0.7, 1.8]]);
+  const { front, rear } = lampPlaces([bar, running]);
+  assert.ok(front[0] > 0.7 && front[0] < 0.9 && front[2] > 1.8);
+  assert.ok(rear[0] > 0.5 && rear[0] <= 0.8 && rear[2] < -2.1);
+  assert.deepEqual(lampPlaces([light(PART.INTERIOR, [[0.5, 0.6, 1.9]])]), {});
 });

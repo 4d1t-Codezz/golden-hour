@@ -6,7 +6,7 @@ import { TUNNEL_GLSL, tunnelUniforms } from './tunnelGlsl.js';
 export const PASS = { MAIN: 0, MIRROR: 1, SHADOW: 2, PROBE: 3 };
 
 /** Object layers. Layer 0 is the main view; an object joins the others to appear in those passes. */
-export const LAYER = { MAIN: 0, MIRROR: 1, SHADOW_CASTER: 2, PROBE: 3 };
+export const LAYER = { MAIN: 0, MIRROR: 1, SHADOW_CASTER: 2, PROBE: 3, AIR: 4 };
 
 /** Alpha channel tag written by every material. TAA reprojects TAG_CAR pixels with the car's own motion. */
 export const TAG = { CAR: 0, WORLD: 1 };
@@ -449,13 +449,13 @@ vec3 applyFog(vec3 color, vec3 worldPos) {
 const vec3 DIPPED_BEAM = vec3(1.3, 1.4, 1.51);
 
 // Any car's dipped beams, 0..1, at a point in the car's own frame: on its own lane, spilling onto the ones
-// beside it, up to the cut-off 70 m ahead. The near field stays dim so the pavement in front of the
-// bumper does not wash out.
+// beside it, up to the cut-off 70 m ahead. Brightest a few metres ahead, from where it falls off with
+// distance; right in front of the bumper it stays dim, so that the pavement there does not wash out.
 float dippedBeam(vec3 local) {
   if (local.z < 1.0 || local.z > 70.0) return 0.0;
-  float reach = smoothstep(1.0, 9.0, local.z) * (1.0 - smoothstep(24.0, 70.0, local.z));
-  float spread = (abs(local.x) - 0.72) / (1.1 + 0.07 * local.z);
-  return exp(-spread * spread) * reach / (1.0 + 0.0018 * local.z * local.z);
+  float reach = smoothstep(1.0, 7.0, local.z) * (1.0 - smoothstep(24.0, 70.0, local.z));
+  float spread = (abs(local.x) - 0.72) / (0.9 + 0.055 * local.z);
+  return exp(-spread * spread) * reach / (1.0 + 0.005 * local.z * local.z);
 }
 
 // The beams of the player's car, whose lamps a crash can break: each fills mostly its own side.

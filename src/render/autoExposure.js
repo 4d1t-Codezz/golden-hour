@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { inverseToneCurve, sharedUniforms } from './sharedLighting.js';
 
 /**
@@ -19,6 +20,9 @@ export const AUTO_EXPOSURE = Object.freeze({
   strength: 0.45,
   minMultiplier: 0.6,
   maxMultiplier: 2.0,
+  // At night the eye does not open up at all: the road between two lamps should be dark, and was an
+  // even grey when it did.
+  nightMaxMultiplier: 1,
   // Exposed value of a white card held into the sun, at most. Without this limit dark facades around
   // the road opened the eye until silver paint in the sun turned white.
   sunlitWhite: 3.6,
@@ -96,6 +100,12 @@ function sunlitExposureLimit(sunlight) {
   return AUTO_EXPOSURE.sunlitWhite / Math.max(sunlight * daylight, 1e-9);
 }
 
+/** Highest multiplier at this time of day. */
+function openLimit() {
+  const { maxMultiplier, nightMaxMultiplier } = AUTO_EXPOSURE;
+  return THREE.MathUtils.lerp(maxMultiplier, nightMaxMultiplier, THREE.MathUtils.smoothstep(sharedUniforms.uNight.value, 0.8, 1));
+}
+
 /**
  * Smoothed adaptation state. measure() and measureKey() take readings (tagged with the epoch current when they
  * were requested); update() advances the eye once per frame and returns the multiplier.
@@ -131,7 +141,7 @@ export function createAutoExposure() {
       lastPosition = { x: position.x, y: position.y, z: position.z };
       if (sceneKey === null) return current ?? 1;
       const target = Math.log(
-        Math.min(autoExposureMultiplier(sceneKey, biasExposure), sunlitExposureLimit(sunlight) / biasExposure),
+        Math.min(autoExposureMultiplier(sceneKey, biasExposure), openLimit(), sunlitExposureLimit(sunlight) / biasExposure),
       );
       if (current === null || snapPending) {
         snapPending = false;

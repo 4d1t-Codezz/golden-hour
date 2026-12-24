@@ -278,7 +278,7 @@ void main() {
   if (finish != ${FINISH.LENS} && finish != ${FINISH.BOWL}) {
     // Bridges hang above the lamps' beams; what reaches them comes off the road and their own lights.
     if (vStation < 0.0) {
-      lit += color * streetLampColor(-1.0 - vStation) * 0.16 * uNight;
+      lit += color * streetLampColor(-1.0 - vStation) * 0.06 * uNight;
     } else if (vRoad.y > LAMP_HEIGHT - 0.5) {
       // Above the beams only what the bright road below throws back up arrives.
       lit += color * 0.12 * (0.5 - 0.5 * n.y) * streetLight(vec3(vRoad.x, 0.0, vRoad.z), vec3(0.0, 1.0, 0.0), 0.0) * openSky;
