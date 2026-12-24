@@ -22,7 +22,10 @@ export const COCKPIT_PART = Object.freeze({
   RED: 11, // start buttons and the like
   LIGHT: 12, // a line of light
   LED: 13, // a shift light, see shiftLight()
+  KEY: 14, // black plastic with a symbol that is lit at night, see lit()
 });
+/** The symbols on lit keys. */
+export const MARK = Object.freeze({ BAR: 0, RING: 1, ARROW: 2, LINES: 3 });
 const PART = COCKPIT_PART;
 /** What each face of the displays shows: instruments, the screen that also shows the music, the mirror. */
 export const DISPLAY = Object.freeze({ CLUSTER: 0, CENTRE: 1, MIRROR: 2 });
@@ -34,6 +37,8 @@ export const at = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
 export const tipped = (angle) => new THREE.Matrix4().makeRotationX(angle);
 /** `place` moved within its own frame. */
 export const moved = (place, x, y, z) => place.clone().multiply(at(x, y, z));
+/** `place` turned about its own upright axis; at a positive angle it looks further to the driver's right. */
+export const turned = (place, yaw) => place.clone().multiply(new THREE.Matrix4().makeRotationY(yaw));
 /** A circle's cosine or sine pushed toward a square's: the smaller the power, the squarer. */
 export const squared = (value, power) => Math.sign(value) * Math.abs(value) ** power;
 
@@ -114,11 +119,19 @@ export function dashboard({ fit, shape, viewer }, { band: bandPart = PART.LEATHE
 /** Where the instruments stand under their hood, facing the driver. */
 export const clusterPlace = ({ eye, dash }) => facing([eye[0], dash.y - 0.085, dash.z + 0.075], 0.3);
 
-/**
- * The hood over the instruments with its lining and the dark wall behind them. square: how its corners
- * turn, from 1 (an arch) toward 0 (a box).
- */
-export function hood({ fit, shape, viewer }, { cover = PART.LEATHER, lining = PART.SOFT, square = 0.645 } = {}) {
+/** Outlines of a hood from its left foot over the top to its right, in shares of half its width and of its height. */
+export const roundArch = (square) => (t) => [squared(Math.cos(t * Math.PI), square), squared(Math.sin(t * Math.PI), square)];
+/** The upper part of a hexagon. */
+export function hexagonArch(t) {
+  const corners = [[0, 1, 0], [6 / 32, 1, 0.5], [13 / 32, 0.7, 1], [19 / 32, -0.7, 1], [26 / 32, -1, 0.5], [1, -1, 0]];
+  const next = Math.max(corners.findIndex(([at]) => at >= t), 1);
+  const [[from, x0, y0], [to, x1, y1]] = [corners[next - 1], corners[next]];
+  const share = (t - from) / (to - from);
+  return [lerp(x0, x1, share), lerp(y0, y1, share)];
+}
+
+/** The hood over the instruments, shaped by `outline`, with its lining and the dark wall behind them. */
+export function hood({ fit, shape, viewer }, { cover = PART.LEATHER, lining = PART.SOFT, outline = roundArch(0.645) } = {}) {
   const { dash, eye } = fit;
   // Along the hood toward the driver and, round its lip, back in: z from the dashboard's edge, half
   // width, height over the dashboard's top.
@@ -132,8 +145,8 @@ export function hood({ fit, shape, viewer }, { cover = PART.LEATHER, lining = PA
   const arch = ([dz, half, rise]) => {
     const foot = dash.y - 0.12;
     const loop = range(33, (t) => {
-      const angle = t * Math.PI;
-      return [eye[0] + half * widen * squared(Math.cos(angle), square), foot + (dash.y + rise - foot) * squared(Math.sin(angle), square), dash.z + dz];
+      const [across, up] = outline(t);
+      return [eye[0] + half * widen * across, foot + (dash.y + rise - foot) * up, dash.z + dz];
     });
     const down = ([x, , z]) => [x, dash.y - 0.24, z + 0.03];
     return [down(loop[0]), ...loop, down(loop.at(-1))];
@@ -142,7 +155,7 @@ export function hood({ fit, shape, viewer }, { cover = PART.LEATHER, lining = PA
   return [
     sheet(stations.slice(0, LIP + 1).map(arch), cover, { viewer }),
     sheet(stations.slice(LIP).map(arch), lining, { viewer }),
-    stitches(seam, PART.STITCHING, vector(0, 1, 0)),
+    stitches(seam, PART.STITCHING, ({ x, y }) => vector(x - eye[0], y - dash.y + 0.12, 0)),
     plate(rectangle(0.36 * widen, 0.26, 0.02), { depth: 0.002, bevel: 0.001, reach: 0.13 }, PART.HOLLOW, facing([eye[0], dash.y - 0.09, dash.z + 0.1], 0.1)),
   ];
 }
@@ -176,6 +189,13 @@ export function onBand(shape, x, drop = 0.1) {
   const yaw = Math.atan2(shape.edge(x + 0.02) - shape.edge(x - 0.02), 0.04);
   return facing([x, shape.top(x) - drop, shape.edge(x) + 0.019], 0, -yaw);
 }
+
+/** A line of metal along the front of the dashboard, `drop` below its top, on both sides of the instruments. */
+export const trimLine = ({ fit, shape }, drop, part = PART.METAL, [a, b] = [0.0016, 0.0014]) => [-1, 1].map((side) => {
+  const from = fit.eye[0] + side * (shape.hood + 0.012);
+  return sweep(range(side < 0 ? 40 : 12, (t) => lerp(from, side * shape.half, t)).map((x) => vector(x, shape.top(x) - drop, shape.edge(x) + 0.018)),
+    () => oval(a, b, 6), part, vector(0, 0, -1));
+});
 
 /**
  * A flat face with round corners, marked with what it shows. area: the part of the picture on it, as [x, y,
@@ -292,6 +312,14 @@ export const key = (width, height, part, place) =>
 /** A round key or knob, `height` deep. */
 export const roundKey = (radius, part, place, height = 0.006) =>
   plate(disc(radius, 18), { depth: height, bevel: 0.0012, reach: radius }, part, place);
+
+/** A key or knob with a symbol in its middle that is lit at night. The shader reads which from the uv. */
+export function lit(mark, plastic) {
+  const { uv, aPart } = plastic.attributes;
+  for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) + mark);
+  aPart.array.fill(PART.KEY);
+  return plastic;
+}
 
 /** One of the lamps that light up one by one toward the redline; share: 0 for the first, 1 for the last. */
 export function shiftLight(share, place) {

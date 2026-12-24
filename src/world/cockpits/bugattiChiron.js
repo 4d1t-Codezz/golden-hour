@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { DIM, FACE, WHITE, background, readoutAt, write } from '../cockpitDisplays.js';
+import { DIM, FACE, WHITE, background, dialOn, drawScale, fillDisc, readoutAt, write } from '../cockpitDisplays.js';
 import {
-  COCKPIT_PART as PART, DISPLAY, RIM, at, clusterPlace, dashboard, displayFace, facing, hood, hub, moved, onBand, paddle, range, rim, roundKey, roundedSection,
-  slatVent, spoke, vector,
+  COCKPIT_PART as PART, DISPLAY, MARK, RIM, at, clusterPlace, dashboard, displayFace, facing, hood, hub, lit, moved, onBand, paddle, range, rim, roundArch, roundKey, roundedSection,
+  slatVent, spoke, turned, vector,
 } from '../cockpitParts.js';
 import { disc, oval, plate, rectangle, sweep } from '../cockpitShapes.js';
 
@@ -17,8 +17,6 @@ const SCREEN = Object.freeze({ width: 0.09, height: 0.084 });
 const LEFT_WIDTH = (SCREEN.width / SCREEN.height) * FACE.height;
 const REV_BAR = Object.freeze([0.03, 0.78, LEFT_WIDTH / FACE.width - 0.06, 0.1]);
 const BLUE = '#5aa9ea';
-
-const turned = (place, yaw) => place.clone().multiply(new THREE.Matrix4().makeRotationY(yaw));
 
 function instrumentPlaces(fit) {
   const middle = clusterPlace(fit);
@@ -87,7 +85,7 @@ function steeringWheel({ wheel }) {
         plate(disc(0.0165), { depth: 0.014, bevel: 0.002, hole: 0.003 }, PART.METAL, blue),
         roundKey(0.0135, PART.ACCENT, blue, 0.008),
         plate(disc(0.0125), { depth: 0.012, bevel: 0.002, crown: 0.001, reach: 0.0125 }, PART.METAL, at(side * 0.092, -0.03, 0.013)),
-        roundKey(0.0062, PART.SOFT, at(side * 0.079, 0.013, 0.0072)),
+        lit(MARK.RING, roundKey(0.0062, PART.SOFT, at(side * 0.079, 0.013, 0.0072))),
         paddle(side, PART.METAL, 0.9),
       ];
     }),
@@ -103,7 +101,7 @@ function interior(space) {
   const vents = [[shape.half - 0.075, 0.105], [0.112, 0.1], [-0.12, 0.115], [0.09 - shape.half, 0.13]];
   return {
     cabin: [
-      ...dashboard(space, { band: PART.SECOND, lower: PART.SECOND }), ...hood(space, { square: 0.8 }), ...instruments(fit), ...spine(space),
+      ...dashboard(space, { band: PART.SECOND, lower: PART.SECOND }), ...hood(space, { outline: roundArch(0.8) }), ...instruments(fit), ...spine(space),
       ...vents.flatMap(([x, width]) => slatVent(onBand(shape, x, 0.09), width, 0.034, { slats: 2 })),
     ],
     wheel: steeringWheel(fit),
@@ -116,30 +114,13 @@ function interior(space) {
 }
 
 function drawSpeedometer(ctx) {
-  const [x, y, radius] = [DIAL.at[0] * FACE.width, (1 - DIAL.at[1]) * FACE.height, DIAL.share * FACE.height];
-  const [from, to] = DIAL.sweep;
-  ctx.fillStyle = '#0b0c0f';
-  ctx.beginPath();
-  ctx.arc(x, y, radius, 0, Math.PI * 2);
-  ctx.fill();
-  for (let mph = 0; mph <= LAST_MPH; mph += 5) {
-    const angle = -(from + ((to - from) * mph) / LAST_MPH);
-    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
-    const major = mph % 50 === 0 || mph === LAST_MPH;
-    ctx.strokeStyle = mph === LAST_MPH ? BLUE : WHITE;
-    ctx.lineWidth = major ? 6 : 2.5;
-    const inner = radius - (major ? 36 : mph % 10 === 0 ? 26 : 18);
-    ctx.beginPath();
-    ctx.moveTo(x + cos * (radius - 8), y + sin * (radius - 8));
-    ctx.lineTo(x + cos * inner, y + sin * inner);
-    ctx.stroke();
-    if (mph % 50 === 0) write(ctx, String(mph), x + cos * (radius - 66), y + sin * (radius - 62), 38, WHITE, { weight: 600 });
-  }
+  const { x, y, radius } = dialOn(DIAL);
+  fillDisc(ctx, x, y, radius, '#0b0c0f');
+  drawScale(ctx, DIAL, {
+    end: LAST_MPH, steps: [5, 10, 50], figure: String, size: 38, colorAt: (mph) => (mph === LAST_MPH ? BLUE : WHITE),
+  });
   write(ctx, 'mph', x, y - radius * 0.32, 24, DIM);
-  ctx.fillStyle = '#c9ced4';
-  ctx.beginPath();
-  ctx.arc(x, y, 20, 0, Math.PI * 2);
-  ctx.fill();
+  fillDisc(ctx, x, y, 20, '#c9ced4');
 }
 
 /** The left screen: revs over the speed in figures. */
@@ -176,7 +157,7 @@ export default Object.freeze({
     dash: { y: 0.9, z: 0.6, hood: 0.195 },
     wheel: { at: [0.803, 0.4], radius: 0.178, lean: 0.4 },
     trim: 'SECOND',
-    colors: { leather: '#19181a', second: '#8a4b26', stitching: '#c98a55', accent: '#3f8fd6' },
+    colors: { leather: '#19181a', second: '#8a4b26', stitching: '#c98a55', accent: '#3f8fd6', light: '#5f86b8' },
   },
   interior,
   face: {

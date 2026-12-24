@@ -7,7 +7,7 @@ import { speedInUnits } from '../ui/format.js';
 import { WEAVE_GLSL } from './car.js';
 import { FACE, createCockpitDisplays, songBar } from './cockpitDisplays.js';
 import { buildCockpit } from './cockpitGeometry.js';
-import { COCKPIT_PART as PART, DISPLAY, wheelPlace } from './cockpitParts.js';
+import { COCKPIT_PART as PART, DISPLAY, MARK, wheelPlace } from './cockpitParts.js';
 import { COCKPITS } from './cockpits/index.js';
 
 const PANE_COUNT = 3;
@@ -46,8 +46,11 @@ uniform mat4 uBody;
 uniform vec3 uEye;
 // The windscreen and the side windows, each as its own plane and its four edges looking inward.
 uniform vec4 uPanes[${PANE_COUNT * PLANES_PER_PANE}];
-// Middle of the instruments and the way they face, and the light they throw into the cabin.
-uniform vec3 uGlowAt, uGlowDir, uGlowColor;
+// Middle of the instruments and of the middle screen, the way each shines, and the light it throws into the cabin.
+uniform vec3 uGlowAt[2], uGlowDir[2], uGlowColor;
+// The light that some cars have under the trim of doors and dashboard, and the height it shines down from.
+uniform vec3 uAmbient;
+uniform float uAmbientFrom;
 varying float vPart;
 varying vec2 vUv;
 varying vec3 vCabinPos;
@@ -76,6 +79,9 @@ float opening(vec3 from, vec3 along, float softness) {
 // dark still make out the wheel and its keys.
 const float BOUNCE = 0.08;
 const float NIGHT_BOUNCE = 0.3;
+// What the screens' light does by way of the driver and the wheel: it reaches what lies beside and behind
+// them. Far more than is measured, as eyes used to the dark see it.
+const float SPILL = 28.0;
 
 vec3 cabinLight(VehicleSurface s, vec3 n) {
   mat3 toWorld = mat3(uBody);
@@ -110,12 +116,17 @@ vec3 cabinLight(VehicleSurface s, vec3 n) {
       color += lampLight(s, worldNormal, worldView, toLamp, uStreetLamps[i].color, uStreetLamps[i].at.w * weight * opening(vCabinPos, along, 0.03));
     }
   }
-  // The instruments are an area light a hand wide.
-  vec3 toGlow = uGlowAt - vCabinPos;
-  float away = length(toGlow);
-  toGlow /= away;
-  float glow = max(dot(uGlowDir, -toGlow), 0.0) / (away * away + 0.02);
-  color += directLight(s, n, v, toGlow, 0.2) * uGlowColor * glow;
+  // Each screen is an area light a hand wide.
+  for (int i = 0; i < 2; i++) {
+    vec3 toGlow = uGlowAt[i] - vCabinPos;
+    float away = length(toGlow);
+    toGlow /= away;
+    vec3 glow = uGlowColor / (away * away + 0.02);
+    color += directLight(s, n, v, toGlow, 0.2) * glow * max(dot(uGlowDir[i], -toGlow), 0.0);
+    color += s.diffuse * glow * SPILL * uNight * (0.65 + 0.35 * dot(n, toGlow));
+  }
+  float below = uAmbientFrom - vCabinPos.y;
+  color += s.diffuse * uAmbient * uNight * smoothstep(-0.004, 0.012, below) * exp(-max(below, 0.0) / 0.07);
   return color;
 }
 `;
@@ -129,6 +140,18 @@ uniform float uBrightness;
 uniform float uLeds;
 const vec3 LINE_OF_LIGHT = vec3(0.62, 0.74, 0.9);
 const vec3 SHIFT_LIGHT = vec3(1.0, 0.05, 0.03);
+const vec3 SYMBOL = vec3(0.86, 0.9, 1.0);
+
+// A symbol a few millimetres across in the middle of a key: 1 on its lines. at: metres from the middle.
+float symbol(int mark, vec2 at, float pixel) {
+  const float LINE = 0.00045;
+  vec2 off = abs(at);
+  float away = mark == ${MARK.RING} ? abs(length(at) - 0.0022)
+    : mark == ${MARK.ARROW} ? max(abs(at.x + off.y - 0.0012), off.y - 0.0022)
+    : mark == ${MARK.LINES} ? max(abs(off.y - 0.0013), off.x - 0.0022)
+    : max(off.y, off.x - 0.0026);
+  return 1.0 - smoothstep(LINE, LINE + max(pixel, 0.0002), away);
+}
 
 vec2 hash22(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
@@ -238,6 +261,12 @@ void main() {
     albedo = vec3(0.01);
     roughness = 0.2;
     emitted = uLeds > vUv.x + 0.001 ? SHIFT_LIGHT : vec3(0.0);
+  } else if (part == ${PART.KEY}) {
+    float mark = floor(vUv.x + 0.5);
+    float line = symbol(int(mark), vec2(vUv.x - mark, vUv.y), pixel);
+    albedo = mix(vec3(0.021), vec3(0.45), line);
+    roughness = 0.6;
+    emitted = SYMBOL * 0.35 * line * uNight;
   }
 
   VehicleSurface surface = plainSurface(albedo, metallic, roughness, n);
@@ -353,6 +382,8 @@ const DAY_BRIGHTNESS = 0.85;
 const NIGHT_BRIGHTNESS = 0.5;
 // Light the instruments throw into the cabin for their brightness on screen: mean picture level times area.
 const GLOW = 0.0016;
+// The same for the light under the trim.
+const AMBIENT = 3.2;
 // Share of the redline at which the first shift light comes on, and the last.
 const SHIFT_LIGHTS = Object.freeze([0.74, 0.98]);
 
@@ -371,15 +402,18 @@ export function createCockpit({ bodyMatrix, rearTexture = null }) {
   let car = COCKPITS.gt3;
   let dialRpm = 1;
   let song = null;
+  const ambient = new THREE.Color();
 
   const shared = {
     ...env,
     uBody: { value: bodyMatrix },
     uEye: { value: new THREE.Vector3() },
     uPanes: { value: Array.from({ length: PANE_COUNT * PLANES_PER_PANE }, () => new THREE.Vector4()) },
-    uGlowAt: { value: new THREE.Vector3() },
-    uGlowDir: { value: new THREE.Vector3(0, 0, -1) },
+    uGlowAt: { value: [new THREE.Vector3(), new THREE.Vector3()] },
+    uGlowDir: { value: [new THREE.Vector3(), new THREE.Vector3()] },
     uGlowColor: { value: new THREE.Color() },
+    uAmbient: { value: new THREE.Color() },
+    uAmbientFrom: { value: 0 },
     uAccent: { value: new THREE.Color() },
     uBrightness: { value: DAY_BRIGHTNESS },
   };
@@ -472,12 +506,17 @@ export function createCockpit({ bodyMatrix, rearTexture = null }) {
       atRest.copy(wheelPlace(fit));
       turnWheel(0);
 
-      const { leather, second = leather, stitching, accent } = fit.colors;
+      const { leather, second = leather, stitching, accent, light = '#000000' } = fit.colors;
       cabinUniforms.uLeather.value.set(leather);
       cabinUniforms.uSecond.value.set(second);
       cabinUniforms.uStitching.value.set(stitching);
       shared.uAccent.value.set(accent);
-      shared.uGlowAt.value.set(fit.eye[0], fit.dash.y - 0.085, fit.dash.z + 0.07);
+      parts.screenLights.forEach(({ at, toward }, i) => {
+        shared.uGlowAt.value[i].copy(at);
+        shared.uGlowDir.value[i].copy(toward);
+      });
+      ambient.set(light);
+      shared.uAmbientFrom.value = fit.dash.y - 0.15;
       dialRpm = car.dialRpm ?? dialRpmFor(redline);
       displayUniforms.uRedline.value = redline / dialRpm;
       displayUniforms.uSongBar.value.set(...songBar(car.centre));
@@ -504,6 +543,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null }) {
       const brightness = DAY_BRIGHTNESS + (NIGHT_BRIGHTNESS - DAY_BRIGHTNESS) * night;
       shared.uBrightness.value = brightness;
       shared.uGlowColor.value.set(0xffffff).lerp(shared.uAccent.value, 0.4).multiplyScalar((GLOW * brightness) / exposure);
+      shared.uAmbient.value.copy(ambient).multiplyScalar((AMBIENT * brightness) / exposure);
     },
     setEnvMap(texture, probe) {
       setEnvironment(env, texture, probe);

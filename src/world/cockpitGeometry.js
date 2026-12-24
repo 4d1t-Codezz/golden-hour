@@ -222,6 +222,20 @@ function bakeOpenness(geometry, panes, blocked, place = new THREE.Matrix4()) {
   return geometry;
 }
 
+/** Where the light of the instruments and of the middle screen comes from, and the way it shines: [{ at, toward }]. */
+function lightsOf(displays) {
+  return [DISPLAY.CLUSTER, DISPLAY.CENTRE].map((shows) => {
+    const box = new THREE.Box3();
+    const toward = vector(0, 0, 0);
+    for (const { attributes: { position, normal, aPart } } of displays) {
+      if (aPart.getX(0) !== shows) continue;
+      box.union(new THREE.Box3().setFromBufferAttribute(position));
+      toward.add(vector(normal.getX(0), normal.getY(0), normal.getZ(0)));
+    }
+    return { at: box.getCenter(vector(0, 0, 0)), toward: toward.normalize() };
+  });
+}
+
 /** What a car of cockpits/ makes: geometries for the cabin, the wheel (in its own frame) and the displays, and its window panes. */
 export function buildCockpit({ fit: carFit, interior }) {
   const fit = withHeadroom(carFit);
@@ -234,6 +248,7 @@ export function buildCockpit({ fit: carFit, interior }) {
   const surroundings = [doorTop(fit, -1, viewer), doorTop(fit, 1, viewer), pillarsAndRoof(fit, viewer), mirrorBody(fit), column(fit)];
   return {
     panes,
+    screenLights: lightsOf(displays),
     cabin: bakeOpenness(merge([...cabin, ...surroundings.flat()]), panes, blocked),
     wheel: bakeOpenness(merge(wheel), panes, blocked, wheelPlace(fit)),
     displays: bakeOpenness(merge([...displays, mirror]), panes, blocked),

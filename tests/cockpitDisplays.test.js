@@ -48,6 +48,16 @@ test('every car draws its instruments, its own page and a song', () => {
   }
 });
 
+test('a long title takes two lines before it is cut', () => {
+  const { displays } = setUp();
+  displays.setSong({ ...SONG, title: 'Long Way Down The Coast' });
+  assert.deepEqual(drawn.slice(0, 2), ['Long Way Down The', 'Coast']);
+  drawn.length = 0;
+  displays.setSong({ ...SONG, title: 'Long Way Down The Coast And All The Way Back Up Again' });
+  assert.match(drawn[1], /…$/);
+  assert.equal(drawn[2], SONG.artist);
+});
+
 test('the readout is only drawn again when the speed or the gear changes', () => {
   const { displays } = setUp('m4');
   assert.equal(displays.show({ speed: '61', gear: '3' }), true);

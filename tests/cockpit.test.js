@@ -180,6 +180,18 @@ test('every cockpit has instruments, a mirror, and a screen that shows the music
   }
 });
 
+test('the light of each screen starts at the screen and shines at the driver', () => {
+  for (const name of names) {
+    const { eye, dash } = COCKPITS[name].fit;
+    const { screenLights } = buildCockpit(COCKPITS[name]);
+    assert.equal(screenLights.length, 2, name);
+    for (const { at, toward } of screenLights) {
+      assert.ok(Math.abs(at.y - dash.y) < 0.3 && Math.abs(at.z - dash.z) < 0.25, `${name}: ${at.toArray()}`);
+      assert.ok(toward.dot(new THREE.Vector3(...eye).sub(at).normalize()) > 0.6, `${name}: it faces the driver`);
+    }
+  }
+});
+
 test('the cockpit starts hidden, draws in three calls and turns its wheel with the steering', () => {
   const cockpit = createCockpit({ bodyMatrix: new THREE.Matrix4() });
   assert.equal(cockpit.group.visible, false);
