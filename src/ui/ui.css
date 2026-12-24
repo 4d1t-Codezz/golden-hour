@@ -1622,9 +1622,10 @@ body:has(.ui[data-mode='driving']) .map-credit {
 .load-photos figure:nth-child(3) { animation-delay: 8.5s; }
 .load-photos figure:nth-child(4) { animation-delay: 13.5s; }
 .load-photos figure:nth-child(5) { animation-delay: 18.5s; }
+/* A photo leaves only once the next one is fully in, so the change never dips to black. */
 @keyframes load-photo {
   0% { opacity: 0; }
-  5%, 20% { opacity: 1; }
+  2.5%, 22.5% { opacity: 1; }
   25%, 100% { opacity: 0; }
 }
 .load-photos img {
@@ -1638,7 +1639,7 @@ body:has(.ui[data-mode='driving']) .map-credit {
   from { transform: scale(1.02); }
   25%, to { transform: scale(1.09); }
 }
-.load-photos::after {
+.load-photos figure::after {
   content: '';
   position: absolute;
   inset: 0;
