@@ -56,7 +56,7 @@ export default Object.freeze({
     belt: [0.77, 0.83, 0.88],
     mirror: 0.01,
     dash: { y: 0.855, z: 0.55 },
-    wheel: { at: [0.734, 0.4], radius: 0.18, lean: 0.239 },
+    wheel: { at: [0.734, 0.4], radius: 0.18, lean: 0.239, held: 0.08 },
     trim: 'METAL',
     colors: { leather: '#38383b', second: '#5c1012', stitching: '#c9322f', accent: ACCENT, light: '#b0473c' },
   },

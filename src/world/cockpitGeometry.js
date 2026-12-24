@@ -66,9 +66,12 @@ function pillarsAndRoof(fit, viewer) {
     };
     parts.push(sweep(line.getPoints(44), section, PART.LINING, (point) => inside.clone().sub(point)));
 
+    // The visor lies along the falling edge of the roof, just clear of the lining: a level one cuts through it.
     const visor = roofEdge(fit.screen, side * topSide[0] * 0.55);
+    const [outer, inner] = [0.85, 0.25].map((share) => roofEdge(fit.screen, topSide[0] * share));
+    const fall = new THREE.Matrix4().makeRotationZ(side * Math.atan2(inner.y - outer.y, outer.x - inner.x));
     parts.push(plate(rectangle(topSide[0] * 0.72, 0.11, 0.018), { depth: 0.012, bevel: 0.005, crown: 0.001, reach: 0.055 }, PART.LINING,
-      facing([visor.x, visor.y + 0.002, visor.z - 0.09]).multiply(tipped(Math.PI / 2 - 0.22))));
+      facing([visor.x, visor.y - 0.012, visor.z - 0.09]).multiply(fall).multiply(tipped(Math.PI / 2 - 0.1))));
   }
   const across = range(25, (t) => roofEdge(fit.screen, lerp(topSide[0], -topSide[0], t) * 1.01));
   parts.push(
