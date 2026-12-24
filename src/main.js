@@ -22,16 +22,19 @@ import { createParkedCars } from './world/parkedCars.js';
 import {createHouston} from './world/houston.js';
 import { FREEWAY_TUNNELS } from './world/freewayTunnels.js';
 import { BODY_PIVOT_HEIGHT, TRACK_HALF, WHEELBASE_HALF, createCar } from './world/car.js';
+import { CAR_MODELS } from './world/carModels.js';
+import { createCockpit } from './world/cockpit.js';
 import { createShadowAtlas } from './render/shadows.js';
 import { PROBE_FACES_PER_FRAME_BY_TIER, PROBE_SIZE_BY_TIER, createReflectionProbe } from './render/probe.js';
 import { nearestLamps, rateLamps } from './render/nightLights.js';
 import { createRun, loadRuns, rankRuns, saveRuns } from './game/run.js';
 import { createPlanarMirror, mirrorScale } from './render/mirror.js';
+import { createRearView } from './render/rearView.js';
 import { createFullscreen } from './render/fullscreen.js';
 import { createTAA } from './render/taa.js';
 import { createPost } from './render/post.js';
 import { BOOST_LOOKS, boostLookFrom, createBoostEnvelope } from './render/boostLooks.js';
-import { createGlassPanel } from './render/glassPanel.js';
+import { createGlassLayer } from './render/glassLayer.js';
 import { createMusicPlayer } from './music/musicPlayer.js';
 import { createGpuTimer } from './render/gpuTimer.js';
 import { createSparks } from './render/sparks.js';
@@ -44,6 +47,10 @@ import { createCarAudio } from './audio/carAudio.js';
 import { createAudioStateTracker } from './audio/audioState.js';
 
 const CAMERA_NEAR = 0.25;
+// The roof lining and the pillar are closer than that to the driver's eyes.
+const CABIN_NEAR = 0.15;
+// Share of the boost's screen effect that is left behind the windscreen.
+const CABIN_BOOST = 0.35;
 const CAMERA_FAR = 8000;
 const MAX_PIXEL_RATIO = 2;
 // The probe floats at roughly the car's mid-height so the bonnet reflects the horizon level.
@@ -249,9 +256,7 @@ async function main() {
     post.setBoostLook(boostLook !== BOOST_LOOKS.current && reducedMotion.matches ? BOOST_LOOKS.still : boostLook);
   applyBoostLook();
   reducedMotion.addEventListener('change', applyBoostLook);
-  const glassPanel = createGlassPanel(renderer, fullscreen);
-  // One of its own, so that the small card does not go on copying a menu-sized piece of the picture.
-  const menuGlassPanel = createGlassPanel(renderer, fullscreen);
+  const glassLayer = createGlassLayer(renderer, fullscreen);
   const gpuTimer = createGpuTimer(renderer);
 
   const camera = new THREE.PerspectiveCamera(ui.settings.fov, 1, CAMERA_NEAR, CAMERA_FAR);
@@ -289,7 +294,10 @@ async function main() {
   async function selectCar(model) {
     await carModel.setModel(model);
     // Another car may have been picked while this one loaded.
-    if (ui.model === model) setVehicleSpec(car, carSpec(model));
+    if (ui.model !== model) return;
+    const spec = carSpec(model);
+    setVehicleSpec(car, spec);
+    cockpit.setCar(model, { label: CAR_MODELS[model].label, redline: spec.redline });
   }
   let traffic=createTraffic(track,startS,true,session);
   const fleet = await createFleet(probe, track);
@@ -383,6 +391,22 @@ async function main() {
   const bodyFrame = new THREE.Matrix4();
   const bodyFrameInverse = new THREE.Matrix4();
   const bodyFramePrevious = new THREE.Matrix4();
+  const rearView = createRearView(renderer);
+  const cockpit = createCockpit({ bodyMatrix: bodyFrame, rearTexture: rearView.texture });
+  cockpit.setEnvMap(probe.texture, probe);
+  const driverEye = new THREE.Vector3();
+  let seated = false;
+
+  /** Prepares car and camera for the view from the driver's seat, or from outside. */
+  function setSeated(next) {
+    if (next === seated) return;
+    seated = next;
+    ui.setSeated(next);
+    cockpit.group.visible = next;
+    carModel.setInside(next);
+    camera.near = next ? CABIN_NEAR : CAMERA_NEAR;
+    taa.reset();
+  }
 
   function placeCar() {
     const forwardX = Math.sin(car.heading);
@@ -424,7 +448,7 @@ async function main() {
   }
 
   function carPose() {
-    return { x: car.x, y: carModel.group.position.y, z: car.z, heading: car.heading, matrix: bodyFrame, vehicle: car };
+    return { x: car.x, y: carModel.group.position.y, z: car.z, heading: car.heading, matrix: bodyFrame, eye: cockpit.eye(), vehicle: car };
   }
 
   function probePosition() {
@@ -493,7 +517,8 @@ async function main() {
 
   // Anything that invalidates the converged image restarts the parked accumulation.
   let invalidated = true;
-  let drawnGlass = [null, null];
+  let glass = [];
+  const glassLight = new THREE.Vector3();
 
   function setTier(key) {
     if (!QUALITY_TIERS[key]) return;
@@ -501,6 +526,7 @@ async function main() {
     dynamicScale = null;
     if (probe.setSize(PROBE_SIZE_BY_TIER[key])) {
       carModel.setEnvMap(probe.texture, probe);
+      cockpit.setEnvMap(probe.texture, probe);
       fleet.setEnvMap(probe.texture, probe);
       parkedCars.setEnvMap(probe.texture, probe);
       probe.renderAll(scene, probePosition());
@@ -577,6 +603,8 @@ async function main() {
     if (settings.quality !== tierKey) setTier(settings.quality);
     motionBlurAmount = settings.motionBlur ? 1 : 0;
     chase.setBaseFov(settings.fov);
+    // On unless switched off: settings saved before there was a switch do not have it.
+    chase.setLean(settings.steerLean !== false);
     audio.setVolume({ master: settings.masterVolume, engine: settings.engineVolume, effects: settings.effectsVolume, menu: settings.menuVolume });
     invalidated = true;
   }
@@ -675,7 +703,7 @@ async function main() {
 
   function cycleCamera() {
     const name = chase.cycleMode();
-    ui.toast(({chase: 'Chase', far: 'Wide chase', hood: 'Hood', bumper: 'Bumper'})[name]);
+    ui.toast(({chase: 'Chase', far: 'Wide chase', cockpit: 'Cockpit', hood: 'Hood', bumper: 'Bumper'})[name]);
     invalidated = true;
   }
 
@@ -732,7 +760,8 @@ async function main() {
     let scrapeSpeed = 0;
     const previousPass = traffic.lastPass;
     const moving = traffic.update(dt, car, rooms?.active ? rooms.seconds() : null);
-    fleet.update([...moving, ...friends], camera);
+    // The rear-view mirror shows the cars behind the camera too.
+    fleet.update([...moving, ...friends], seated ? null : camera);
     run.update(dt, car.speed, traffic.score());
     for (const impact of collision.step(car, dt, moving.filter(vehicle => vehicle.kind === 'traffic'))) {
       endRun();
@@ -813,8 +842,10 @@ async function main() {
     if (!paused) {
       simulate(dt);
       chase.update(carPose(), dt);
+      setSeated(chase.modeName() === 'cockpit');
     } else if (isShowcase()) {
       showcaseTime += dt;
+      setSeated(false);
       applyShowcaseCamera();
     }
     if (paused && isShowcase() !== showcaseShown) {
@@ -828,9 +859,9 @@ async function main() {
     const daylight = 1 - tunnel.tunnelFactorAt(x, y, z);
     sharedUniforms.uExposure.value = handSetExposure * post.autoExposure.update(dt, camera.position, handSetExposure, daylight);
 
-    const glass = [ui.menuGlass, ui.musicGlass];
-    if (glass.some((panel, i) => panel !== drawnGlass[i])) {
-      drawnGlass = glass;
+    const nextGlass = ui.updateGlass(dt);
+    if (nextGlass !== glass) {
+      glass = nextGlass;
       invalidated = true;
     }
 
@@ -908,6 +939,11 @@ async function main() {
       );
       const probeFaces = PROBE_FACES_PER_FRAME_BY_TIER[tierKey];
       measurePass(`probe ${probeFaces}x face`, `${probe.getSize()}²`, () => probe.update(scene, probePosition(), probeFaces));
+      if (seated) {
+        driverEye.copy(camera.position).applyMatrix4(bodyFrameInverse);
+        cockpit.update(car, driverEye, sharedUniforms.uNight.value, sharedUniforms.uExposure.value);
+        measurePass('rear mirror', rearView.size, () => rearView.update(scene, bodyFrame));
+      }
       if (size.mirrorScale > 0) {
         measurePass('mirror', `${Math.round(size.renderWidth * size.mirrorScale)}x${Math.round(size.renderHeight * size.mirrorScale)}`, () =>
           // Reflect about the road under the car: the track is not flat.
@@ -967,15 +1003,17 @@ async function main() {
         time: sharedUniforms.uTime.value,
         motionBlur: parked ? 0 : motionBlurAmount,
         grain: GRAIN_AMOUNT,
-        boost: parked ? 0 : boostEffect.level,
+        boost: parked ? 0 : boostEffect.level * (seated ? CABIN_BOOST : 1),
         boostKick: parked ? 0 : boostEffect.kick,
+        fromSeat: seated,
         rain: rainFall,
         rainRush: parked ? 0 : rainRush,
         meterSync: scriptedClock,
       }),
     );
-    menuGlassPanel.render(ui.menuGlass, size);
-    glassPanel.render(ui.musicGlass, size);
+    // The sun or moon glints on the rims: they turn a little with the view, but light comes from above.
+    glassLight.copy(sharedUniforms.uSunDir.value).transformDirection(camera.matrixWorldInverse).setY(0.9);
+    glassLayer.render(glass, size, glassLight, ui.shade);
     gpuTimer.end();
 
     if (parked) accumulated++;
@@ -1035,6 +1073,7 @@ async function main() {
 
   ui.setLoadingProgress(0.75, 'Loading car');
   await carModel.ready;
+  carModel.group.getObjectByName('carBody').add(cockpit.group);
   await selectCar(ui.model).catch(error => console.warn("Could not load saved car", error));
   // Prepare every shader now. One that first came into view while driving would freeze that frame:
   // the last line makes three.js do its first-use checks here too, which wait for the GPU.

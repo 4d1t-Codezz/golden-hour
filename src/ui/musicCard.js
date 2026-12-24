@@ -1,19 +1,9 @@
 import { MUSIC_SOURCES, songPosition } from '../music/musicPlayer.js';
 import { formatMinutes } from './format.js';
+import { icon } from './icons.js';
 import { button, el, segmented, slider } from './widgets.js';
 
-const ICONS = {
-  play: 'M7 4.6v14.8c0 .9 1 1.5 1.8 1l12-7.4c.7-.5.7-1.5 0-2l-12-7.4c-.8-.5-1.8.1-1.8 1z',
-  pause: 'M7 4h3.2c.5 0 .8.3.8.8v14.4c0 .5-.3.8-.8.8H7c-.5 0-.8-.3-.8-.8V4.8c0-.5.3-.8.8-.8zm6.8 0H17c.5 0 .8.3.8.8v14.4c0 .5-.3.8-.8.8h-3.2c-.5 0-.8-.3-.8-.8V4.8c0-.5.3-.8.8-.8z',
-  next: 'M3 6.3v11.4c0 .8.9 1.3 1.6.8l7.4-5v4.2c0 .8.9 1.3 1.6.8l8.3-5.7c.6-.4.6-1.2 0-1.6l-8.3-5.7c-.7-.5-1.6 0-1.6.8v4.2l-7.4-5C3.9 5 3 5.5 3 6.3z',
-  previous: 'M21 6.3v11.4c0 .8-.9 1.3-1.6.8l-7.4-5v4.2c0 .8-.9 1.3-1.6.8l-8.3-5.7c-.6-.4-.6-1.2 0-1.6l8.3-5.7c.7-.5 1.6 0 1.6.8v4.2l7.4-5c.7-.5 1.6 0 1.6.8z',
-  speaker: 'M3 9.6v4.8c0 .5.4.9.9.9h3.3l4.5 3.9c.6.5 1.5.1 1.5-.7V5.5c0-.8-.9-1.2-1.5-.7L7.2 8.7H3.9c-.5 0-.9.4-.9.9zm12.6-1.5a.9.9 0 0 1 1.3 0 5.5 5.5 0 0 1 0 7.8.9.9 0 0 1-1.3-1.3 3.7 3.7 0 0 0 0-5.2.9.9 0 0 1 0-1.3zm2.6-2.6a.9.9 0 0 1 1.3 0 9.2 9.2 0 0 1 0 13 .9.9 0 0 1-1.3-1.3 7.4 7.4 0 0 0 0-10.4.9.9 0 0 1 0-1.3z',
-  note: 'M9 17.5V6.2c0-.5.3-.9.8-1l8-1.7c.6-.1 1.2.3 1.2 1v10.7a2.9 2.9 0 1 1-1.8-2.7V8.3l-6.4 1.4v7.8A2.9 2.9 0 1 1 9 17.5z',
-};
-const icon = (name) => el('span', { class: 'ui-music-icon', 'aria-hidden': 'true', html: `<svg viewBox="0 0 24 24"><path d="${ICONS[name]}"/></svg>` });
-
 const SAFE_COVER = /^(https:|blob:|data:image\/)/;
-const CORNER = 26;
 const TINT_SIZE = 32;
 
 /** What to say, and what the button does, while there is no song to show. */
@@ -50,16 +40,12 @@ function paintTint(canvas, cover) {
   context.fillRect(0, 0, TINT_SIZE, TINT_SIZE);
 }
 
-/**
- * The now-playing card in the corner of the screen. The renderer draws the glass behind it
- * (render/glassPanel.js), at the place `glass` tells.
- */
+/** The now-playing card in the corner of the screen. */
 export function createMusicCard({ player, onSource, onToast }) {
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let state = player.state;
   let open = false;
   let songKey = null;
-  let rect = null;
 
   const tint = el('canvas', { class: 'ui-music-tint', width: TINT_SIZE, height: TINT_SIZE, 'aria-hidden': 'true' });
   const cover = el('img', { alt: '' });
@@ -216,21 +202,11 @@ export function createMusicCard({ player, onSource, onToast }) {
     songKey = key;
   }
 
-  function measure() {
-    const { x, y, width, height } = element.getBoundingClientRect();
-    rect = width ? { x, y, width, height, radius: CORNER } : null;
-  }
-  new ResizeObserver(measure).observe(element);
-  addEventListener('resize', measure);
   setOpen(false);
   player.subscribe(render);
 
   return {
     element,
-    /** The card's place on the page in CSS pixels, a new object after each change; null while hidden. */
-    get glass() {
-      return rect;
-    },
     close: () => setOpen(false),
   };
 }

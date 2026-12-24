@@ -468,7 +468,7 @@ export async function createFleet(probe, track) {
         float contact = 1.-smoothstep(.04,.24,length(wheel*vec2(1.1,1.8)));
         float shadow = .58*body + .22*contact;
         vec2 tail = vec2((abs(point.x)-.68)/.46, (point.y+2.65)/(1.1+uWetness));
-        float red = exp(-dot(tail,tail))*(.26*uNight+.3*brakeLevel);
+        float red = exp(-dot(tail,tail))*(.12*uNight+.16*brakeLevel);
         float alpha = shadow + red;
         vec3 color = vec3(.005,.006,.009)*shadow + vec3(.84,.014,.006)*red;
         gl_FragColor = vec4(color / max(.001, alpha), alpha);

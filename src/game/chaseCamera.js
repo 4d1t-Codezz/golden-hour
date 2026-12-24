@@ -1,7 +1,12 @@
 import * as THREE from 'three';
+import { createLean } from './cameraLean.js';
+import { createDriverHead, driverFov } from './driverView.js';
 
 // Follow modes trail the car on a spring; rigid modes are bolted to the body (positions in the
-// car's local frame: +z forward, +y up). fovBoost is the extra vertical FOV (degrees) at top speed.
+// car's local frame: +z forward, +y up). fovBoost is the extra vertical FOV (degrees) at top speed,
+// lean how far the view may tip into a bend (radians). The cockpit view sits where the car's driver
+// does (carPose.eye); restingFov turns the player's FOV setting into its own, and calm is the share of
+// the jolts and the boost's effects that reaches a driver strapped into the seat.
 export const CAMERA_MODES = [
   {
     name: 'chase',
@@ -14,6 +19,7 @@ export const CAMERA_MODES = [
     speedDistance: 0.58,
     fovBoost: 6,
     shake: 0.15,
+    lean: 0.05,
   },
   {
     name: 'far',
@@ -26,9 +32,11 @@ export const CAMERA_MODES = [
     speedDistance: 1.6,
     fovBoost: 8,
     shake: 0.15,
+    lean: 0.035,
   },
-  { name: 'hood', rigid: true, local: [0, 1.12, 0.8], lookLocal: [0, 0.95, 20.8], fovBoost: 10, shake: 0.6 },
-  { name: 'bumper', rigid: true, local: [0, 0.62, 2.45], lookLocal: [0, 0.62, 22.45], fovBoost: 10, shake: 1 },
+  { name: 'cockpit', driver: true, restingFov: driverFov, fovBoost: 2, shake: 0.12, calm: 0.3, lean: 0.018 },
+  { name: 'hood', rigid: true, local: [0, 1.12, 0.8], lookLocal: [0, 0.95, 20.8], fovBoost: 10, shake: 0.6, lean: 0.045 },
+  { name: 'bumper', rigid: true, local: [0, 0.62, 2.45], lookLocal: [0, 0.62, 22.45], fovBoost: 10, shake: 1, lean: 0.045 },
 ];
 
 // Keeps the camera clear of the ground; the near plane is 0.25 m so this needs a margin.
@@ -95,15 +103,17 @@ function verticalFovFor(horizontal, aspect) {
  * otherwise the car would fill the frame and the road ahead would be cut off at the sides.
  */
 export function fovFor(baseFov, mode, speed, longG = 0, aspect = Infinity, boosting = false) {
-  const base = aspect > 0 ? Math.max(baseFov, verticalFovFor(MIN_HORIZONTAL_FOV, aspect)) : baseFov;
+  const resting = mode.restingFov ? mode.restingFov(baseFov) : baseFov;
+  const base = aspect > 0 ? Math.max(resting, verticalFovFor(MIN_HORIZONTAL_FOV, aspect)) : resting;
   return base + mode.fovBoost * smoothstep(12, TOP_SPEED, Math.abs(speed)) + 0.35 * Math.min(1, Math.max(0, longG)) +
-    (boosting ? BOOST_FOV : 0);
+    (boosting ? BOOST_FOV * (mode.calm ?? 1) : 0);
 }
 
 /**
  * Camera for the car: spring-damped follow views that lag a little under acceleration and look into
- * corners, plus hood and bumper views. Pass the vehicle state as `carPose.vehicle` for speed-based
- * FOV, distance and shake; without it the camera still follows the pose.
+ * corners, plus views from the driver's seat, the hood and the bumper. Pass the vehicle state as
+ * `carPose.vehicle` for speed-based FOV, distance and shake; without it the camera still follows the
+ * pose.
  */
 export function createChaseCamera(camera, heightAt) {
   let modeIndex = 0;
@@ -114,6 +124,10 @@ export function createChaseCamera(camera, heightAt) {
   let shakeTime = 0;
   let impactShake = 0;
   let lastImpactCount = 0;
+  let leans = false;
+  const lean = createLean();
+  const driverHead = createDriverHead();
+  const driverTurn = new THREE.Euler(0, 0, 0, 'YXZ');
 
   let followY = 0;
   let followYVelocity = 0;
@@ -139,6 +153,12 @@ export function createChaseCamera(camera, heightAt) {
   /** The resting FOV (degrees) from the settings; speed effects widen it from there. */
   function setBaseFov(degrees) {
     if (Number.isFinite(degrees) && degrees > 0) baseFov = degrees;
+  }
+
+  /** Whether the view leans into bends. */
+  function setLean(on) {
+    if (on !== leans) lean.reset();
+    leans = on;
   }
 
   function cycleMode() {
@@ -271,6 +291,17 @@ export function createChaseCamera(camera, heightAt) {
     camera.lookAt(lookTarget);
   }
 
+  function updateDriver(carPose, vehicle, dt) {
+    const { eye, matrix, heading } = carPose;
+    // How far the body's nose and its left side point up.
+    const [, leftY, , , , , , , , noseY] = matrix.elements;
+    if (!initialised) driverHead.reset();
+    const view = driverHead.update(vehicle ?? {}, Math.asin(noseY), Math.asin(leftY), dt);
+    camera.position.set(eye[0] + view.x, eye[1], eye[2] + view.z).applyMatrix4(matrix);
+    // The car looks along +z, a camera along -z.
+    camera.quaternion.setFromEuler(driverTurn.set(view.pitch, heading + view.yaw + Math.PI, -view.roll));
+  }
+
   function applyShake(mode, vehicle, speed, dt) {
     if (vehicle && vehicle.impactCount !== lastImpactCount) {
       if (initialised) impactShake += Math.min(1, (vehicle.impactSpeed || 0) / IMPACT_FULL_SPEED);
@@ -281,21 +312,24 @@ export function createChaseCamera(camera, heightAt) {
 
     const slip = vehicle?.wheelSlip ? Math.max(...vehicle.wheelSlip) : 0;
     const speedFactor = Math.min(1, speed / TOP_SPEED);
+    const calm = mode.calm ?? 1;
+    const impact = IMPACT_SHAKE * impactShake * calm;
     const amplitude =
       mode.shake * (ROAD_SHAKE * speedFactor * speedFactor + SLIP_SHAKE * slip * Math.min(1, speed / 10)) +
-      IMPACT_SHAKE * impactShake +
-      (vehicle?.boostActive ? BOOST_SHAKE : 0);
+      impact +
+      (vehicle?.boostActive ? BOOST_SHAKE * calm : 0);
     // No shake at a standstill: the parked view must be perfectly still to accumulate.
     if (amplitude < 1e-6) return;
     shakeTime += dt;
     camera.rotateX(shakeNoise(shakeTime, 1) * amplitude);
     camera.rotateOnWorldAxis(UP, shakeNoise(shakeTime, 2) * amplitude * 0.5);
-    if (impactShake > 0) camera.rotateZ(shakeNoise(shakeTime, 3) * IMPACT_SHAKE * impactShake * 0.6);
+    if (impactShake > 0) camera.rotateZ(shakeNoise(shakeTime, 3) * impact * 0.6);
   }
 
   /**
-   * `carPose` holds x, y, z, heading, the car group's world matrix (for the rigid views) and
-   * optionally `vehicle`, the vehicle.js state. Sets camera.fov: call updateProjectionMatrix after.
+   * `carPose` holds x, y, z, heading, the car body's world matrix (for the views from the car), the
+   * driver's eye in it (for the cockpit view) and optionally `vehicle`, the vehicle.js state. Sets
+   * camera.fov: call updateProjectionMatrix after.
    */
   function update(carPose, dt) {
     const mode = CAMERA_MODES[modeIndex];
@@ -303,8 +337,10 @@ export function createChaseCamera(camera, heightAt) {
     trackCarMotion(carPose, vehicle, dt);
     const speed = vehicle ? Math.hypot(vehicle.speed || 0, vehicle.lateralSpeed || 0) : Math.hypot(carVelocity.x, carVelocity.z);
 
-    if (mode.rigid) updateRigid(mode, carPose);
+    if (mode.driver) updateDriver(carPose, vehicle, dt);
+    else if (mode.rigid) updateRigid(mode, carPose);
     else updateFollow(mode, carPose, vehicle, speed, dt);
+    if (leans && vehicle) camera.rotateZ(-lean.update(vehicle, dt) * mode.lean);
     applyShake(mode, vehicle, speed, dt);
 
     const targetFov = fovFor(baseFov, mode, speed, vehicle ? vehicle.longG : 0, camera.aspect, Boolean(vehicle?.boostActive));
@@ -319,5 +355,5 @@ export function createChaseCamera(camera, heightAt) {
   const jolt = (amount) => {
     impactShake = Math.min(1.5, impactShake + amount);
   };
-  return { update, jolt, cycleMode, snap, setBaseFov, modeName: () => CAMERA_MODES[modeIndex].name };
+  return { update, jolt, cycleMode, snap, setBaseFov, setLean, modeName: () => CAMERA_MODES[modeIndex].name };
 }

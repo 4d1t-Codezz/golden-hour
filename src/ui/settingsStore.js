@@ -13,6 +13,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // Matches the long lens main.js has always used.
   fov: 42,
   units: 'mph',
+  // The view and the car lean into the corners.
+  steerLean: true,
   masterVolume: 0.8,
   engineVolume: 1,
   effectsVolume: 0.85,
@@ -44,6 +46,7 @@ export function sanitizeSettings(input) {
     motionBlur: bool(source.motionBlur, d.motionBlur),
     fov: fov(source.fov),
     units: UNITS.includes(source.units) ? source.units : d.units,
+    steerLean: bool(source.steerLean, d.steerLean),
     masterVolume: unit(source.masterVolume, d.masterVolume),
     engineVolume: unit(source.engineVolume, d.engineVolume),
     effectsVolume: unit(source.effectsVolume, d.effectsVolume),

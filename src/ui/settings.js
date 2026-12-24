@@ -26,6 +26,7 @@ export function createSettingsPanel({ settings, musicSources, onChange }) {
       onInput: (value) => onChange('fov', value),
       label: 'Camera field of view',
     }),
+    steerLean: toggle(settings.steerLean, (value) => onChange('steerLean', value), 'Lean into corners'),
     masterVolume: volume('masterVolume', 'Master volume'),
     engineVolume: volume('engineVolume', 'Engine volume'),
     effectsVolume: volume('effectsVolume', 'Effects volume'),
@@ -49,6 +50,7 @@ export function createSettingsPanel({ settings, musicSources, onChange }) {
       row('Field of view', controls.fov.element),
       row('Performance stats', controls.showStats.element, 'F3'),
     ),
+    group('Driving', row('Lean into corners', controls.steerLean.element, 'The view tilts as you steer')),
     group(
       'Sound',
       row('Master', controls.masterVolume.element),

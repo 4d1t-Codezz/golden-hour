@@ -6,6 +6,7 @@ import { buildFreewaySides } from '../src/world/freewayStructures.js';
 import { tunnelNear } from '../src/world/freewayTunnels.js';
 import { planSigns } from '../src/world/highwaySigns.js';
 import { planMasts } from '../src/world/masts.js';
+import { STREET_LAMPS } from '../src/render/nightLights.js';
 import { exitWidthAt } from '../src/world/houstonExits.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
 import { ARCH_STREETS, buildFlyovers, buildOverpass } from '../src/world/overpasses.js';
@@ -94,13 +95,27 @@ test('every street lamp shines from a lens on a post, over our lanes and over th
   }
   const lensAt = (lamp) => [-1, 0, 1].some((dx) => [-1, 0, 1].some((dz) => corners.get(cell(lamp.x + dx, lamp.z + dz))?.some((corner) => corner.distanceTo(lamp) < 0.6)));
   for (const [{ positions }, over] of [[lamps, (lateral, s) => Math.abs(lateral) < HALF_ROAD + exitWidthAt(s)], [oncomingLamps, (lateral) => lateral > ONCOMING[0] && lateral < -HALF_ROAD]]) {
-    assert.ok(positions.length > 1000);
+    // A lamp on the median every second post.
+    assert.ok(positions.length / 3 > 0.8 * (track.length / STREET_LAMPS.spacing / 2));
     for (let i = 0; i < positions.length; i += 3) {
       const lamp = new THREE.Vector3(...positions.slice(i, i + 3));
       const { s, lateral } = track.project(lamp.x, lamp.z);
       assert.ok(over(lateral, s), `a lamp ${lateral.toFixed(1)} m from the middle at ${s.toFixed(0)}`);
       assert.ok(lensAt(lamp), `no lens for the lamp at ${s.toFixed(0)}`);
     }
+  }
+});
+
+test('street lamps hang over our lanes from the median and from the right by turns', () => {
+  const { positions } = buildFreewaySides(track, createRoadsideKit(), []).lamps;
+  const places = [];
+  for (let i = 0; i < positions.length; i += 3) places.push(track.project(positions[i], positions[i + 2]));
+  for (const [i, { s, lateral }] of places.entries()) {
+    const next = places[i + 1];
+    // Tunnels interrupt the row.
+    if (!next || next.s - s > 1.5 * STREET_LAMPS.spacing) continue;
+    assert.ok(Math.abs(next.s - s - STREET_LAMPS.spacing) < 0.5, `${(next.s - s).toFixed(1)} m to the next lamp at ${s.toFixed(0)}`);
+    assert.ok(lateral * next.lateral < 0, `two lamps on one side at ${s.toFixed(0)}`);
   }
 });
 

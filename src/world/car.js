@@ -6,6 +6,7 @@ import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
 import { DEFAULT_LIVERY, finishParams, roundelColor, sanitizeLivery } from '../game/livery.js';
 import { CAR_MODELS, carModelOrDefault } from './carModels.js';
+import { COCKPIT_FITS, aheadOfCabin } from './cockpitFits.js';
 
 // Car space: origin on the ground midway between the axles, +y up, +z forward, +x is the car's
 // LEFT side (so the right-hand side is -x, matching vehicle.js where positive steer turns right).
@@ -814,7 +815,7 @@ const LENS_BLENDING = {
 };
 
 // Weaves drawn by place on the car, so the models need neither textures nor texture coordinates.
-const WEAVE_GLSL = /* glsl */ `
+export const WEAVE_GLSL = /* glsl */ `
 // Where a point lies on a cloth or a mesh, metres: it is laid on from the side the surface faces.
 vec2 onCloth(vec3 p, vec3 normal) {
   vec3 facing = abs(normal);
@@ -1074,6 +1075,23 @@ function splitByWheel(geometry) {
 
 const wheelName = (centre) => `wheel${centre.z > 0 ? 'Front' : 'Rear'}${centre.x > 0 ? 'Left' : 'Right'}`;
 
+/** The triangles of a body mesh that lie ahead of the cabin; `holdsCabin` if its parts include the cabin's own. */
+function seenFromSeat(geometry, fit, holdsCabin) {
+  const { position, aPart } = geometry.attributes;
+  const index = geometry.index.array;
+  const isAhead = aheadOfCabin(fit);
+  const seen = Array.from({ length: position.count }, (_, i) =>
+    isAhead(position.getX(i), position.getY(i), position.getZ(i)) &&
+    !(holdsCabin && aPart.getX(i) >= PART.INTERIOR && aPart.getX(i) <= PART.CAGE));
+  const kept = [];
+  for (let i = 0; i < index.length; i += 3) {
+    if (seen[index[i]] && seen[index[i + 1]] && seen[index[i + 2]]) kept.push(index[i], index[i + 1], index[i + 2]);
+  }
+  const ahead = new THREE.BufferGeometry().setIndex(kept);
+  for (const [name, attribute] of Object.entries(geometry.attributes)) ahead.setAttribute(name, attribute);
+  return ahead;
+}
+
 const STRIPE_MODE = { none: 0, center: 1, twin: 2, side: 3, hood: 4 };
 // A gap between two panels is dark, but its painted walls still show the car's colour.
 const GAP_BRIGHTNESS = 1 / 3;
@@ -1206,6 +1224,8 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     applyWheels();
   }
 
+  let inside = false;
+  let applyInside = () => {};
   let setModel = () => {};
   function build(scene) {
     scene.updateMatrixWorld(true);
@@ -1368,7 +1388,23 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       const selected = importedWheels.get(name) ?? stockWheels;
       for (const set of [stockWheels, ...importedWheels.values()]) for (const wheel of set) wheel.pivot.visible = set === selected;
       wheels.splice(0, wheels.length, ...selected);
+      applyInside();
       applyDamage();
+    };
+
+    // From the driver's seat only what lies ahead of the cabin is drawn: the same vertices, but fewer
+    // triangles, picked when a car is first seen from there.
+    const views = new Map();
+    applyInside = () => {
+      const fit = COCKPIT_FITS[selectedModel ?? 'gt3'];
+      for (const mesh of variants.get(selectedModel)?.children ?? stock) {
+        if (inside && !views.has(mesh)) {
+          views.set(mesh, { outside: mesh.geometry, ahead: seenFromSeat(mesh.geometry, fit, mesh.material === trimMaterial) });
+        }
+        if (views.has(mesh)) mesh.geometry = inside ? views.get(mesh).ahead : views.get(mesh).outside;
+        mesh.visible = !(inside && mesh.material === glassMaterial);
+      }
+      for (const wheel of wheels) wheel.pivot.visible = !inside;
     };
 
     // Wheels. pivot (steers, at the hub) -> spin (rolls) -> one merged mesh in hub space.
@@ -1396,6 +1432,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     wheels.push(...stockWheels);
 
     group.traverse((object) => object.layers.enable(LAYER.MIRROR));
+    applyInside();
     applyDamage();
   }
 
@@ -1432,6 +1469,13 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     bodyPivot.position.y = BODY_PIVOT_HEIGHT + clamp(finiteOr(heave, 0), -MAX_HEAVE, MAX_HEAVE);
   }
 
+  /** Leaves out what stands between the driver's eyes and the road, for a camera in the seat. */
+  function setInside(next) {
+    if (next === inside) return;
+    inside = next;
+    applyInside();
+  }
+
   /** Lamp levels 0..1: brake lights (incl. the third one), reversing lights, headlights. */
   function setLights({ brake = 0, reverse = 0, headlights = 0 } = {}) {
     partUniforms.uLights.value.set(unit(brake), unit(reverse), unit(headlights));
@@ -1461,6 +1505,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     setWheels,
     setWheelCompression,
     setBodyPose,
+    setInside,
     setLights,
     setLivery,
     setModel: name => setModel(name),
