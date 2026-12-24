@@ -200,6 +200,24 @@ test('the road fills the picture: little roof above it, the instruments below, t
   }
 });
 
+test('no road shows through a modelled cabin below its windows', () => {
+  for (const name of Object.keys(modelledCabins)) {
+    const { fit } = COCKPITS[name];
+    const { cabin, displays } = build(name);
+    const solid = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+    const inside = [cabin, displays].map((geometry) => new THREE.Mesh(geometry, solid));
+    const eye = new THREE.Vector3(...fit.eye);
+    // Down to the floor on both sides, ahead of the driver: where the head's own movement still looks.
+    for (let across = -40; across <= 40; across += 4) {
+      for (let down = 27; down <= 42; down += 3) {
+        const toward = new THREE.Vector3(0, 0, 1).applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(down), THREE.MathUtils.degToRad(across), 0, 'YXZ'));
+        const [hit] = new THREE.Raycaster(eye, toward).intersectObjects(inside);
+        assert.ok(hit, `${name}: open at ${across} degrees across, ${down} down`);
+      }
+    }
+  }
+});
+
 test('light reaches the top of the dashboard but not the depths below it', () => {
   const { fit } = COCKPITS.svj;
   const { cabin } = build('svj');
