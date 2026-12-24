@@ -53,7 +53,7 @@ const panelJoints = (surface) => ({ [SURFACE.BRICK]: 0.4, [SURFACE.RED_BRICK]: 0
 /** A wall like that of `record` without windows, in the cladding given if any. */
 export function blankRecord(record, cladding = {}) {
   const walls = { ...record, ...cladding };
-  return { ...walls, presence: 0, joints: panelJoints(walls.surface) };
+  return { ...walls, presence: 0, inlayShare: 0, joints: panelJoints(walls.surface) };
 }
 
 /** Another cladding for the parts of a building that stand forward, near enough in tone to belong to it. */
@@ -190,6 +190,7 @@ export const LOOKS = {
         warmth: random.between(0.6, 0.85),
         blinds: 0.6,
         curtains: true,
+        joints: walls.surface === SURFACE.BRICK ? 0 : 0.5,
         soil: 0.45,
       },
     };
@@ -219,7 +220,7 @@ export const LOOKS = {
         warmth: random.between(0.6, 0.8),
         blinds: 0.75,
         curtains: true,
-        joints: 0,
+        joints: 0.6,
         soil: 0.35,
       },
     };
@@ -334,6 +335,39 @@ export const LOOKS = {
   },
 };
 
+/** Colours of wall lamps, on the scale of `warmth`: white LEDs, and the sodium lamps they have not replaced yet. */
+const LAMP_COLOURS = [0.3, 0.4, 0.5, 0.95];
+
+/** Lamps between the windows of every few bays, if there is room for them. */
+const pierLamps = (random, { bay, record }, height, bays, power) => (record.opening[0] * bay > 0.4
+  ? { lampHeight: height, lampEvery: -random.pick(bays), lampWarmth: random.pick(LAMP_COLOURS), lampPower: power }
+  : {});
+
+/** Floodlights along a ledge at `height` that shine up every pier. */
+const floodlights = (random, height) => ({ lampHeight: -height, lampEvery: -1, lampWarmth: random.between(0.45, 0.8), lampPower: random.between(0.35, 0.7) });
+
+/** Another finish between the windows: in columns for `share` 1, in bands for -1. */
+function inlay(random, { wall }, share) {
+  const tones = [...PRECAST, ...PANELS, ...RENDER, ...BRICKS].filter((tone) => { const step = contrast(tone, wall); return step > 1.25 && step < 2.8; });
+  return { inlay: random.pick(tones), inlayShare: share };
+}
+
+/**
+ * What an owner adds to a building of this look once it stands: lamps on its walls, and a second
+ * finish between its windows. Record options that go over those of the look.
+ */
+const DRESSINGS = {
+  warehouse: (random) => ({ lampHeight: random.between(4.3, 5.4), lampEvery: random.between(12, 17), lampWarmth: random.pick(LAMP_COLOURS) }),
+  retail: (random) => ({ lampHeight: 3, lampEvery: random.between(9, 13), lampWarmth: random.pick(LAMP_COLOURS), lampPower: 0.8 }),
+  apartments: (random, look) => ({ ...pierLamps(random, look, 2.6, [2, 3], 0.45), ...(random.chance(0.45) && inlay(random, look.record, 1)) }),
+  lowOffice: (random, look) => ({ ...pierLamps(random, look, 2.9, [2, 3, 4], 0.6), ...(random.chance(0.5) && look.record.opening[0] > 0.1 && inlay(random, look.record, random.pick([-1, 1]))) }),
+  hotel: (random, look) => ({ ...(random.chance(0.6) && floodlights(random, look.base + 0.15)), ...(random.chance(0.6) && inlay(random, look.record, 1)) }),
+  punched: (random, look) => ({ ...(random.chance(0.35) && floodlights(random, look.base + 0.15)), ...(random.chance(0.5) && inlay(random, look.record, random.pick([-1, 1, 1]))) }),
+  house: (random, look) => (random.chance(0.6) ? pierLamps(random, look, 2.3, [4, 5], 0.3) : {}),
+};
+
+export const dressing = (name, look, random) => DRESSINGS[name]?.(random, look) ?? {};
+
 /** The glazed ground floor of an office or hotel: tall panes, a bright lobby. */
 export function lobbyRecord(random, record) {
   return {
@@ -353,7 +387,12 @@ export function lobbyRecord(random, record) {
     warmth: random.between(0.35, 0.75),
     blinds: 0.12,
     soil: 0.3,
-    scale: 0.35,
+    scale: 0.08,
+    // Lamps on the piers of most of them.
+    lampHeight: record.seed % 5 < 3 ? 2.7 : 0,
+    lampEvery: -1,
+    lampWarmth: 0.55,
+    lampPower: 0.3,
   };
 }
 
@@ -371,6 +410,7 @@ export function stairRecord(random, record) {
     roomDepth: 3,
     lit: 0.92,
     blinds: 0,
+    lampHeight: 0,
   };
 }
 
@@ -388,6 +428,7 @@ export function shopFrontRecord(random, record) {
     warmth: random.between(0.15, 0.6),
     blinds: 0.2,
     scale: 0.9,
+    lampHeight: 0,
   };
 }
 
@@ -405,6 +446,10 @@ export function dockRecord(random, record) {
     frameWidth: 0.12,
     frame: [0.07, 0.07, 0.07],
     joints: 0,
+    // Between the doors, for whoever loads at night.
+    lampHeight: record.lampHeight && 3.4,
+    lampEvery: -1,
+    lampPower: 0.8,
   };
 }
 

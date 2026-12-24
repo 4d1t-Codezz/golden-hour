@@ -1,5 +1,5 @@
 import { FINISH } from './facadeRecords.js';
-import { FLAT_ROOF, HEDGE, LOOKS, LOUVRE_WALL, METAL_TRIM, lobbyRecord, plainRecord } from './facadeLooks.js';
+import { FLAT_ROOF, HEDGE, LOOKS, LOUVRE_WALL, METAL_TRIM, dressing, lobbyRecord, plainRecord } from './facadeLooks.js';
 import { SURFACE } from './facadeSurfaces.js';
 import { blockWalls } from './cityBlocks.js';
 import { loadingDocks, shopFronts } from './cityStores.js';
@@ -25,7 +25,8 @@ export const buildingRecords = (add) => ({ trim: add(METAL_TRIM), roof: add(FLAT
 export function raiseBuilding(site, { geometry, detail, add, shared }) {
   const random = sceneryRandom(site.seed * 7919 + 17);
   const look = LOOKS[site.look](random);
-  const record = { ...look.record, seed: site.seed % 997 };
+  const record = { ...look.record, ...dressing(site.look, look, sceneryRandom(site.seed * 131 + 7)), seed: site.seed % 997 };
+  if (record.lampHeight > 0) record.lampHeight = Math.min(record.lampHeight, site.height - 0.7);
   let plain;
   const build = {
     site, random, look, record, geometry, add,
@@ -61,6 +62,8 @@ function flatTop(build, ring, y, height) {
 const COOLING_UNIT = { spacing: 11, most: 5 };
 /** Machine rooms are no longer than this, however large the roof. */
 const PLANT_ROOM = [12, 9];
+/** Blocks lower than this have stairs rather than lifts. */
+const LIFT_FROM = 15;
 
 /** Stair heads and plant rooms, set back from the edge but tall enough to show, and cooling units. */
 function rooftopPlant(build, ring, y) {
@@ -83,12 +86,28 @@ function rooftopPlant(build, ring, y) {
     }
   }
   if (site.near && (look.shops || look.docks)) return top;
+  if (edge && y > LIFT_FROM && lengthOf(edge) > 24) liftHouse(edge);
   const [width, depth] = [bounds.width, bounds.depth].map((size, i) => Math.min(PLANT_ROOM[i], size * random.between(0.2, 0.42)));
   const u = random.between(-0.26, 0.26) * bounds.width;
   const v = random.between(-0.2, 0.2) * bounds.depth;
   const centre = [bounds.centre[0] + bounds.along[0] * u - bounds.along[1] * v, bounds.centre[1] + bounds.along[1] * u + bounds.along[0] * v];
   stand(centre, bounds.along, width, depth, random.between(2.2, 4.4));
   return top;
+
+  /** The head of the lifts: near enough to the front to show from the freeway, with aerials on it. */
+  function liftHouse(front) {
+    const own = sceneryRandom(site.seed * 53 + 11);
+    const [across, deep, rise] = [own.between(8, 13), own.between(5, 6.5), own.between(4.4, 5.6)];
+    const at = lengthOf(front) * own.between(0.25, 0.75);
+    const before = top;
+    stand(alongEdge(front, at, -(1.6 + deep / 2)), directionOf(front), across, deep, rise);
+    if (top === before) return;
+    const lid = top;
+    for (let aerial = own.pick([0, 2, 3, 4]); aerial > 0; aerial--) {
+      const foot = alongEdge(front, at + own.between(-0.45, 0.45) * across, -own.between(2, deep + 1));
+      box(build, foot, directionOf(front), 0.12, 0.12, lid, lid + own.between(1.8, 5), build.trim);
+    }
+  }
 }
 
 function raiseHouse(build) {
