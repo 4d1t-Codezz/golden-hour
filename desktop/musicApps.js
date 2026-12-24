@@ -115,6 +115,12 @@ export function createMusicApps(script = runScript, memory = { load: () => ({}),
   const control = async (key, action, argument = 0) =>
     JSON.parse(await script(['-l', 'JavaScript', '-e', CONTROL_SCRIPT, MUSIC_APPS[key].id, action, String(argument)]));
 
+  /** Whether the app still has the volume the game gave it, now or in a game that could not let go. */
+  function isTurnedDown(key, volume) {
+    if (!held[key] || !isSame(volume, held[key].told)) return false;
+    return borrowed.has(key) || held[key].told !== held[key].own;
+  }
+
   async function turnTo(key, card) {
     const told = Math.round(card * APP_SHARE);
     const state = await control(key, 'volume', told);
@@ -142,7 +148,7 @@ export function createMusicApps(script = runScript, memory = { load: () => ({}),
       return state;
     }
     const volume = percent(state.volume);
-    if (action !== 'volume' && !(held[key] && isSame(volume, held[key].told))) {
+    if (action !== 'volume' && !isTurnedDown(key, volume)) {
       // Its owner's choice in the app counts as it is; only a volume from before the game is turned down.
       if (borrowed.has(key)) hold(key, { card: percent(volume / APP_SHARE / 100), told: volume, own: volume });
       else state = await turnTo(key, volume);

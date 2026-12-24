@@ -186,6 +186,22 @@ test('a game that ended without giving the volume back does so the next time, in
   assert.deepEqual(memory.load(), {});
 });
 
+test('a volume its owner set during a game that could not let go is turned down like any other in the next', async () => {
+  const { volume, start, close, open } = volumeOf(80, fakeMemory());
+  const send = start();
+  await send('spotify', 'read');
+  volume.set(100);
+  await send('spotify', 'read');
+  close();
+  await send('spotify', 'release');
+  open();
+  const next = start();
+  await next('spotify', 'read');
+  assert.equal(volume.get(), turnedDown(100));
+  await next('spotify', 'release');
+  assert.equal(volume.get(), 100);
+});
+
 test('an app the game never spoke to is not touched when the game ends', async () => {
   const calls = [];
   await createMusicApps(async (args) => calls.push(args))('spotify', 'release');
