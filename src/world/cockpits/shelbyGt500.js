@@ -11,6 +11,8 @@ import { oval, plate, rectangle, sweep } from '../cockpitShapes.js';
 
 const CLUSTER = Object.freeze({ width: 0.276, height: (0.276 * FACE.height) / FACE.width });
 const SCREEN = Object.freeze({ width: 0.182, height: 0.103 });
+// The driver's right hand covers this much of the screen's left edge, in metres.
+const HIDDEN = 0.028;
 // Top, middle and lower part of the tower, metres above its middle.
 const TOWER = Object.freeze({ vents: 0.122, screen: 0.034, radio: -0.044, climate: -0.078, toggles: -0.112 });
 const BAR = Object.freeze([0.05, 0.835, 0.9, 0.1]);
@@ -100,8 +102,9 @@ function drawInstruments(ctx, { redline, dialRpm }) {
 /** The middle screen without a song: the gauges a Shelby adds, under the navigation. */
 function drawGauges(ctx, { width, height }) {
   background(ctx, { width, height });
+  const left = (width * HIDDEN) / SCREEN.width;
   [['BOOST', '12 psi'], ['OIL', '212°'], ['AIR', '68°'], ['FUEL', '¾']].forEach(([label, value], i) => {
-    const x = width * (0.14 + 0.24 * i);
+    const x = left + (width - left) * (0.125 + 0.25 * i);
     write(ctx, label, x, height - 36, 15, DIM, { weight: 600 });
     write(ctx, value, x, height - 17, 20, WHITE, { weight: 600 });
   });
@@ -127,5 +130,5 @@ export default Object.freeze({
     speed: { at: readoutAt(230 / FACE.width, 0.47, 0.4) },
     gear: { at: readoutAt(0.5, 0.48, 0.42) },
   },
-  centre: { ...SCREEN, navigation: ({ width, height }) => [10, 10, width - 20, height - 60], draw: drawGauges },
+  centre: { ...SCREEN, hidden: HIDDEN, navigation: ({ width, height }) => [(width * HIDDEN) / SCREEN.width, 10, width * (1 - HIDDEN / SCREEN.width) - 10, height - 60], draw: drawGauges },
 });
