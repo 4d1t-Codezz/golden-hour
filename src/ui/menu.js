@@ -96,7 +96,7 @@ const carCredits = () =>
   Object.values(CAR_MODELS).filter(({ credit }) => credit).flatMap(({ label, credit, wheelCredit }) => [
     el('dt', { text: label }),
     creditLine(credit),
-    ...(wheelCredit ? [el('dt', { text: `${label}, steering wheel` }), creditLine(wheelCredit)] : []),
+    ...(wheelCredit ? [el('dt', { text: `${label}, ${wheelCredit.parts ?? 'steering wheel'}` }), creditLine(wheelCredit)] : []),
   ]);
 
 /** Names the source of the car on show, on the title screen and in the garage. */

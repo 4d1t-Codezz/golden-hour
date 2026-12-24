@@ -9,7 +9,8 @@
 //   wing     rear wing, if a hard blow can take one off: everything higher than y and behind z
 //   printed  true for a racing car in its team's livery, which the garage cannot repaint
 //   credit   the model's source, shown in the credits
-//   wheelCredit  the source of the steering wheel in the cockpit, if it is not the car's own
+//   wheelCredit  the source of the steering wheel in the cockpit, if it is not the car's own;
+//                its parts say what else comes from there
 // car.js draws each mesh by its role: 'paint', 'accent', the 'gap' and 'accent_gap' between panels of
 // each, 'glass', 'lens' or a PART name; 'printed-' before a name of its own, or a wheel's part, draws its picture. GLBs from scripts/prepare-car.py are already in car space and
 // name every material after its role. The others say how to get there: roles(material, node) reads the
@@ -211,7 +212,8 @@ export const CAR_MODELS = Object.freeze({
       author: 'Hari',
       url: 'https://sketchfab.com/3d-models/2019-chevrolet-corvette-c8-stingray-790c40ccff6843eab0b7b4bd18421ff8',
       licence: CC_BY,
-      changes: 'Only its steering wheel, with new materials, rounded.',
+      parts: 'steering wheel and interior',
+      changes: 'Only its steering wheel and interior, with new materials.',
     },
   },
   rb22: {

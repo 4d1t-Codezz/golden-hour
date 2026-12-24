@@ -278,8 +278,8 @@ function buildOpenCockpit(fit, interior, { wheel }) {
  * What a car of cockpits/ makes: geometries for the cabin, the wheel (in its own frame) and the displays, and
  * its window panes. The sign on the wheel is among the displays, whose picture it shares, as the wheel stands at rest.
  * modelled: the car's wheel from a file, as readWheel() returns it, for a car that names one.
- * modelledCabin: the same for its cabin, from readCabin(). It takes the place of all that is built around the
- * displays; interior() then says where those are, the mirror included.
+ * modelledCabin: the same for its cabin, from readCabin(). It takes the place of the doors, pillars and roof that
+ * are built otherwise. The mirror is built too, unless interior() has a face for one.
  */
 export function buildCockpit({ fit: carFit, interior, badge: sign }, modelled = null, modelledCabin = null) {
   if (carFit.open) return buildOpenCockpit(carFit, interior, modelled);
@@ -291,13 +291,16 @@ export function buildCockpit({ fit: carFit, interior, badge: sign }, modelled = 
   const { cabin = [], wheel = [], displays } = interior({ fit, shape, viewer });
   // A modelled wheel has its own sign, as a picture or as a part of itself, unless the car names one.
   const signs = [modelled?.badge ?? (sign || !modelled ? badge(sign) : null)].filter(Boolean);
-  const surroundings = () => [doorTop(fit, -1, viewer), doorTop(fit, 1, viewer), pillarsAndRoof(fit, viewer), mirrorBody(fit), column(fit)];
-  const mirror = () => displayFace({ ...MIRROR, radius: 0.022, shows: DISPLAY.MIRROR }, moved(mirrorPlace(fit), 0, 0, 0.0006));
+  const surroundings = () => [doorTop(fit, -1, viewer), doorTop(fit, 1, viewer), pillarsAndRoof(fit, viewer), column(fit)].flat();
+  const hasMirror = displays.some(({ attributes: { aPart } }) => aPart.getX(0) === DISPLAY.MIRROR);
+  const mirror = hasMirror ? [] : [displayFace({ ...MIRROR, radius: 0.022, shows: DISPLAY.MIRROR }, moved(mirrorPlace(fit), 0, 0, 0.0006))];
+  const built = [...cabin, ...(modelledCabin ? [] : surroundings()), ...(hasMirror ? [] : [mirrorBody(fit)].flat())];
+  const light = (geometries, place) => bakeOpenness(merge(geometries), panes, blocked, place);
   return {
     panes,
     screenLights: lightsOf(displays),
-    cabin: modelledCabin ?? bakeOpenness(merge([...cabin, ...surroundings().flat()]), panes, blocked),
-    wheel: bakeOpenness(merge(modelled ? [modelled.wheel, ...wheel] : wheel), panes, blocked, wheelPlace(fit)),
-    displays: bakeOpenness(merge([...displays, ...(modelledCabin ? [] : [mirror()]), ...signs.map((geometry) => geometry.clone().applyMatrix4(wheelPlace(fit)))]), panes, blocked),
+    cabin: built.length === 0 ? modelledCabin : merge([modelledCabin, light(built)].filter(Boolean)),
+    wheel: light(modelled ? [modelled.wheel, ...wheel] : wheel, wheelPlace(fit)),
+    displays: light([...displays, ...mirror, ...signs.map((geometry) => geometry.clone().applyMatrix4(wheelPlace(fit)))]),
   };
 }
