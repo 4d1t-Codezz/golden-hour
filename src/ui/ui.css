@@ -316,6 +316,10 @@ body {
   font-weight: 500;
   color: var(--ui-muted);
 }
+.ui-button.is-primary .ui-button-hint {
+  color: inherit;
+  opacity: 0.7;
+}
 .ui-button.is-primary {
   background: var(--ui-accent);
   color: var(--ui-accent-ink);
@@ -968,6 +972,9 @@ body {
 }
 .ui-zone:not([data-tone='ok']) {
   fill: var(--tone);
+}
+.ui-zone.is-wheel[data-tone='ok'] {
+  fill: rgba(255, 255, 255, 0.28);
 }
 .ui-silhouette.is-hud:not(.is-damaged) {
   display: none;
@@ -1774,6 +1781,9 @@ body:has(.ui[data-mode='driving']) .map-credit {
   }
 }
 @media (max-height: 500px) {
+  .ui-hints {
+    display: none;
+  }
   .ui-hud-times {
     display: none;
   }
@@ -1823,6 +1833,9 @@ body:has(.ui[data-mode='driving']) .map-credit {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   white-space: pre;
+}
+.lite-status:empty {
+  display: none;
 }
 .lite .ui-drive-tools {
   position: absolute;

@@ -219,7 +219,7 @@ export function createUI(options = {}) {
 
   // ---- Screens -----------------------------------------------------------------------------
   const screens = {};
-  /** By screen, its pieces of glass: on the way to another screen each turns into the one of the same role. */
+  /** By screen, its pieces of glass. On the way to another screen the panel turns into the next panel. */
   const parts = {};
   function screen(name, className, ...children) {
     const node = el('section', { class: `ui-screen ${className}`, 'data-screen': name, 'aria-hidden': 'true' }, ...children);
@@ -231,8 +231,8 @@ export function createUI(options = {}) {
     };
     const { panel, primary, secondary } = parts[name];
     glass.add(panel, { density: 1, flows: true, hides: false });
-    if (primary) glass.add(primary, { group: 'actions', tint: ACCENT_TINT, flows: true, hides: false, presses: true });
-    if (secondary) glass.add(secondary, { group: 'actions', density: 0.5, flows: true, hides: false, presses: true });
+    if (primary) glass.add(primary, { group: 'actions', tint: ACCENT_TINT, hides: false, presses: true });
+    if (secondary) glass.add(secondary, { group: 'actions', density: 0.5, hides: false, presses: true });
     root.append(node);
     return node;
   }
@@ -482,7 +482,12 @@ export function createUI(options = {}) {
     change();
     // Deeper screens come from the right and leave to the right.
     root.dataset.way = stack.depth < depth ? 'back' : 'forward';
-    for (const role of ['panel', 'primary', 'secondary']) glass.replace(parts[before]?.[role] ?? null, parts[stack.top]?.[role] ?? null);
+    glass.replace(parts[before]?.panel ?? null, parts[stack.top]?.panel ?? null);
+    // The buttons stay where they are: gliding, they would cross the text of the panels.
+    for (const role of ['primary', 'secondary']) {
+      if (before && parts[before][role]) glass.show(parts[before][role], false);
+      if (stack.top && parts[stack.top][role]) glass.show(parts[stack.top][role], true);
+    }
     if (stack.top === 'garage' && before !== 'garage') garagePanel.enter();
     render();
   }
