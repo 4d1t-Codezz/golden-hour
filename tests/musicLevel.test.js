@@ -6,6 +6,7 @@ import { APP_SHARE } from '../desktop/musicApps.js';
 import { targetLoudness } from '../scripts/levelEngines.mjs';
 import { createCarAudio } from '../src/audio/carAudio.js';
 import { createFileSource } from '../src/music/fileSource.js';
+import { DEFAULT_SETTINGS } from '../src/ui/settingsStore.js';
 import { FakeAudioContext, gainToSpeakers, installFakeAudio } from './fakeAudioContext.js';
 
 before(installFakeAudio);
@@ -15,6 +16,8 @@ const db = (gain) => 20 * Math.log10(gain);
 const LIMITER_MAKEUP_DB = 1.7;
 // LUFS of about the loudest masters there are.
 const LOUD_SONG = -9;
+// The master volume a new player has, which createCarAudio also starts with.
+const { masterVolume } = DEFAULT_SETTINGS;
 /** How far (LU) the engine alone has to be in front, by revs (0 idle .. 1 redline) and load. */
 const DRIVING = [
   { name: 'idling', revs: 0, load: 0, lead: 1 },
@@ -34,7 +37,7 @@ async function engineGain() {
 function ownSongGain(slider) {
   const audio = Object.assign(new EventTarget(), { volume: 1 });
   let shown;
-  const source = createFileSource({ library: {}, audio, changed: (state) => (shown = state) });
+  const source = createFileSource({ library: {}, audio, masterVolume, changed: (state) => (shown = state) });
   source.send('volume', slider);
   assert.equal(shown.status, 'empty');
   return db(audio.volume);

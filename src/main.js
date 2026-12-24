@@ -570,6 +570,7 @@ async function main() {
     motionBlurAmount = settings.motionBlur ? 1 : 0;
     chase.setBaseFov(settings.fov);
     audio.setVolume({ master: settings.masterVolume, engine: settings.engineVolume, effects: settings.effectsVolume, menu: settings.menuVolume });
+    music.setMasterVolume(settings.masterVolume);
     invalidated = true;
   }
 
