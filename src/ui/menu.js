@@ -84,11 +84,15 @@ const keyCaps = (keys) => keys.map((key) => el('kbd', { text: key }));
 
 const externalLink = (href, text) => el('a', { href, target: '_blank', rel: 'noopener', text });
 
-/** The sources of the garage's borrowed car models, as entries for the credits list. */
+const creditLine = ({ title, author, url, licence, changes }) =>
+  el('dd', {}, externalLink(url, title), ` by ${author}. ${changes} `, externalLink(LICENCE_URLS[licence], licence));
+
+/** The sources of the garage's borrowed car models and steering wheels, as entries for the credits list. */
 const carCredits = () =>
-  Object.values(CAR_MODELS).filter(({ credit }) => credit).flatMap(({ label, credit }) => [
+  Object.values(CAR_MODELS).filter(({ credit }) => credit).flatMap(({ label, credit, wheelCredit }) => [
     el('dt', { text: label }),
-    el('dd', {}, externalLink(credit.url, credit.title), ` by ${credit.author}. ${credit.changes} `, externalLink(LICENCE_URLS[credit.licence], credit.licence)),
+    creditLine(credit),
+    ...(wheelCredit ? [el('dt', { text: `${label}, steering wheel` }), creditLine(wheelCredit)] : []),
   ]);
 
 /** Names the source of the car on show, on the title screen and in the garage. */

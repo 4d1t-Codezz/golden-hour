@@ -50,9 +50,11 @@ test('every car in the garage has a name and flames, and every borrowed model is
   }
   for (const [id, { file, credit }] of [['gt3', CAR_MODELS.gt3], ...downloaded]) {
     if (file) assert.ok(existsSync(assetPath(file)), `${id} ${file}`);
-    assert.ok(credit.title && credit.author && credit.changes, id);
-    assert.match(credit.url, /^https:\/\/sketchfab\.com\/3d-models\//, id);
-    assert.ok(LICENCE_URLS[credit.licence], `${id} licence ${credit.licence}`);
+    for (const { title, author, changes, url, licence } of [credit, CAR_MODELS[id].wheelCredit ?? []].flat()) {
+      assert.ok(title && author && changes, id);
+      assert.match(url, /^https:\/\/sketchfab\.com\/3d-models\//, id);
+      assert.ok(LICENCE_URLS[licence], `${id} licence ${licence}`);
+    }
   }
 });
 
