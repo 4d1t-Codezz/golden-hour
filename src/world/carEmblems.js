@@ -201,6 +201,15 @@ function pagani(ctx) {
   ctx.fillText('PAGANI', 12, 12.2, 17);
 }
 
+/** The car's name, as a racing car carries no badge. */
+function redBull(ctx) {
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f4f5f7';
+  ctx.font = '700 6.4px "Helvetica Neue", Arial, sans-serif';
+  ctx.fillText('RB22', 12, 12.2, 20);
+}
+
 /** The painter of each garage car's sign. */
 export const EMBLEMS = {
   gt3: porsche,
@@ -212,6 +221,7 @@ export const EMBLEMS = {
   c8: corvette,
   488: ferrari,
   huayra: pagani,
+  rb22: redBull,
 };
 
 /** Paints the sign of a garage car, filling a transparent square canvas of `size` pixels. */

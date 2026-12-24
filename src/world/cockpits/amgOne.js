@@ -119,6 +119,7 @@ export default Object.freeze({
     screen: { base: [0.77, 1.13], baseSide: [0.68, 0.77, 0.72], top: [1.025, 0.6], topSide: [0.53, 0.975, 0.48] },
     belt: [0.725, 0.76, 0.76],
     mirror: 0.01,
+    wipers: 'single',
     dash: { y: 0.785, z: 0.56, hood: 0 },
     wheel: { at: [0.66, 0.44], radius: 0.172, lean: 0.36 },
     trim: 'CARBON',

@@ -259,6 +259,31 @@ export const ENGINE_LAYOUTS = Object.freeze({
     motors: { hzPerSpeed: 42, level: 0.02 },
     levels: ENGINE_LEVELS.v6Hybrid,
   },
+
+  // The same kind of engine without a road car's silencers: one open pipe, straight-cut gears that howl
+  // along with it, and overrun that crackles into every corner.
+  v6Formula: {
+    ...FLAT_SIX,
+    idleRpm: 4000,
+    banks: 'LRLRLR',
+    intervals: [90, 150],
+    offsets: [0, 1, -1, 1.5, 0.5, -1],
+    bankLevel: [1, 0.95],
+    pipes: { leftHeader: 0.37, rightHeader: 0.42, collector: 0.8, intakeRunner: 0.16 },
+    muffler: { closed: 3200, opening: 7600, body: 150 },
+    softness: 1.1,
+    turbulence: 0.85,
+    rasp: { frequency: 3200, amount: 1.1 },
+    airbox: 700,
+    roughness: 1.2,
+    mechanical: 1.1,
+    overrun: 1.3,
+    crack: { from: 6500, full: 11500 },
+    gearWhine: { order: 23, level: 2.6 },
+    turbo: { whistle: [5000, 11000], level: 0.014, blowOff: 0.15 },
+    motors: { hzPerSpeed: 48, level: 0.012 },
+    levels: ENGINE_LEVELS.v6Formula,
+  },
 });
 
 export const DEFAULT_LAYOUT = ENGINE_LAYOUTS.flatSix;

@@ -7,6 +7,7 @@ import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../rend
 import { DEFAULT_LIVERY, finishParams, roundelColor, sanitizeLivery } from '../game/livery.js';
 import { CAR_MODELS, carModelOrDefault } from './carModels.js';
 import { aheadOfCabin } from './cockpitFits.js';
+import { createDoorMirrors } from './doorMirrors.js';
 import { COCKPITS } from './cockpits/index.js';
 import { createVehicleLamps } from './vehicleLamps.js';
 
@@ -760,21 +761,25 @@ void main() {
 }
 `;
 
-// Textured panels under a clear coat: the carbon-fibre weave and the bonnet crest.
+// Panels with a picture: the carbon-fibre weave and the bonnet crest, and a racing car's printed livery,
+// whose decals are cut out by the picture's alpha.
 const TEXTURED_FRAGMENT_SHADER = /* glsl */ `
 ${LIGHTING_GLSL}
 ${CAR_COMMON_GLSL}
 uniform sampler2D uMap;
 uniform float uRoughness;
+uniform float uCoat;
 
 void main() {
   ${shadowPassEarlyOut}
+  vec4 print = texture2D(uMap, vUv);
+  if (print.a < 0.5) discard;
   vec3 n = surfaceNormal();
   vec3 v = normalize(cameraPosition - vWorldPos);
   float shadow = sunShadowFor(n, vWorldPos);
   float occlusion = groundOcclusion(vLocalPos.y);
-  VehicleSurface surface = plainSurface(srgbToLinear(texture2D(uMap, vUv).rgb), 0.0, uRoughness, n);
-  surface.coat = 1.0;
+  VehicleSurface surface = plainSurface(srgbToLinear(print.rgb), 0.0, uRoughness, n);
+  surface.coat = uCoat;
   surface.coatRoughness = 0.04;
   surface.coatAlpha = specularAlpha(n, 0.04);
   if (tornAway(vLocalPos)) surface = structure(vLocalPos, n);
@@ -1160,6 +1165,10 @@ export function loadCarModel(url, onProgress = null) {
   return new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url, progress || undefined).then((gltf) => gltf.scene);
 }
 
+// How a printed part (see carModels.js) shines: racing cars wear matt film, not lacquer.
+const PRINT_ROUGHNESS = { TYRE: 0.8, RIM: 0.4 };
+const FILM = { roughness: 0.36, coat: 0.25 };
+
 // Roles (see carModels.js) that belong to the wheels rather than the body.
 const WHEEL_ROLES = new Set(['TYRE', 'RIM', 'RIM_CENTRE', 'DISC', 'CALIPER', 'BRAKE_SHIELD']);
 
@@ -1375,6 +1384,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
   }
 
   let inside = false;
+  const doorMirrors = createDoorMirrors();
   let applyInside = () => {};
   let setModel = () => {};
   let shownModel = 'gt3';
@@ -1450,13 +1460,26 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       // Carbon weave is satin under its coat; the enamel crest is glossy.
       const roughness = look === 'carbon' ? 0.4 : 0.2;
       return makeMaterial(look === 'carbon' ? 'carCarbon' : 'carCrest', TEXTURED_FRAGMENT_SHADER, {
-        uniforms: { uMap: { value: rawTexture(map) }, uRoughness: { value: roughness } },
+        uniforms: { uMap: { value: rawTexture(map) }, uRoughness: { value: roughness }, uCoat: { value: 1 } },
       });
     };
     for (const [id, entry] of bodyParts) {
       const mesh = new THREE.Mesh(mergeOrThrow(entry.geometries, id), materialFor(entry));
       mesh.name = `car_${entry.look}`;
       body.add(mesh);
+    }
+
+    const printMaterials = new Map();
+    function printMaterial({ map, transparent: isDecal }, part) {
+      if (!printMaterials.has(map)) {
+        const [roughness, coat] = part in PRINT_ROUGHNESS ? [PRINT_ROUGHNESS[part], 0] : [FILM.roughness, FILM.coat];
+        printMaterials.set(map, makeMaterial('carPrint', TEXTURED_FRAGMENT_SHADER, {
+          uniforms: { uMap: { value: rawTexture(map) }, uRoughness: { value: roughness }, uCoat: { value: coat } },
+          // Decals lie on the paint, too close for the depth buffer to tell them apart.
+          ...(isDecal && { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 }),
+        }));
+      }
+      return printMaterials.get(map);
     }
 
     const stock = [...body.children];
@@ -1474,8 +1497,10 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       scene.updateMatrixWorld(true);
       const toCar = new THREE.Matrix4();
       if (entry.scale) toCar.makeScale(...entry.scale).multiply(new THREE.Matrix4().makeTranslation(...entry.shift));
-      const looks = { paint: [], gap: [], trim: [plateGeometry(entry.plate)], glass: [], lens: [] };
+      const looks = { paint: [], gap: [], trim: entry.plate ? [plateGeometry(entry.plate)] : [], glass: [], lens: [] };
+      const prints = [];
       const wheelPieces = new Map(WHEEL_NAMES.map((wheel) => [wheel, []]));
+      const wheelPrints = new Map(WHEEL_NAMES.map((wheel) => [wheel, []]));
       const tyres = new Map();
       scene.traverse((object) => {
         if (!object.isMesh) return;
@@ -1483,22 +1508,27 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
         const role = entry.roles ? entry.roles(material.toLowerCase(), object.parent.name) : material;
         if (role === null) return;
         const transform = toCar.clone().multiply(object.matrixWorld);
-        if (role === 'paint' || role === 'accent') {
+        const [, printed] = /^printed-(.+)$/.exec(role) ?? [];
+        if (printed && !WHEEL_ROLES.has(printed)) {
+          prints.push(new THREE.Mesh(bakeGeometry(object, transform, 0), printMaterial(object.material, printed)));
+        } else if (role === 'paint' || role === 'accent') {
           looks.paint.push(bakeGeometry(object, transform, role === 'accent' ? PAINT_PART.ACCENT : PAINT_PART.BODY));
         } else if (role === 'gap' || role === 'accent_gap') {
           looks.gap.push(bakeGeometry(object, transform, role === 'accent_gap' ? PAINT_PART.ACCENT : PAINT_PART.BODY));
         } else if (role === 'glass' || role === 'lens') {
           looks[role].push(bakeGeometry(object, transform, 0));
         } else {
-          if (!Object.hasOwn(PART, role)) throw new Error(`${entry.label}: unknown role ${role}`);
-          const geometry = bakeGeometry(object, transform, PART[role]);
-          if (!WHEEL_ROLES.has(role)) {
+          const part = printed ?? role;
+          if (!Object.hasOwn(PART, part)) throw new Error(`${entry.label}: unknown role ${role}`);
+          const geometry = bakeGeometry(object, transform, PART[part]);
+          if (!WHEEL_ROLES.has(part)) {
             looks.trim.push(geometry);
             return;
           }
           for (const [wheel, piece] of splitByWheel(geometry)) {
-            wheelPieces.get(wheel).push(piece);
-            if (role === 'TYRE') tyres.set(wheel, (tyres.get(wheel) ?? new THREE.Box3()).union(piece.boundingBox));
+            if (printed) wheelPrints.get(wheel).push(new THREE.Mesh(piece, printMaterial(object.material, printed)));
+            else wheelPieces.get(wheel).push(piece);
+            if (part === 'TYRE') tyres.set(wheel, (tyres.get(wheel) ?? new THREE.Box3()).union(piece.boundingBox));
           }
         }
       });
@@ -1512,6 +1542,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       for (const [look, geometries] of Object.entries(looks)) {
         if (geometries.length) shell.add(new THREE.Mesh(mergeOrThrow(geometries, `${name} ${look}`), materials[look]));
       }
+      if (prints.length) shell.add(...prints);
       shell.traverse((object) => object.layers.enable(LAYER.MIRROR));
       variants.set(name, shell);
       body.add(shell);
@@ -1521,9 +1552,12 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
         const tyre = tyres.get(wheel);
         const hub = tyre.getCenter(new THREE.Vector3());
         const pieces = wheelPieces.get(wheel).map((geometry) => geometry.translate(-hub.x, -hub.y, -hub.z));
+        for (const { geometry } of wheelPrints.get(wheel)) geometry.translate(-hub.x, -hub.y, -hub.z);
         // Some models float an axle a few centimetres; every tyre belongs on the road.
         hub.y = (tyre.max.y - tyre.min.y) / 2;
-        return addWheel(`${name}_${wheel}`, hub, mergeOrThrow(pieces, `${name} ${wheel}`), radius);
+        const added = addWheel(`${name}_${wheel}`, hub, mergeOrThrow(pieces, `${name} ${wheel}`), radius);
+        if (wheelPrints.get(wheel).length) added.spin.add(...wheelPrints.get(wheel));
+        return added;
       });
       for (const wheel of set) {
         wheel.pivot.visible = false;
@@ -1563,15 +1597,22 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     applyInside = () => {
       const { fit } = COCKPITS[shownModel];
       seatView.clear();
+      const showMirrors = (geometry) => {
+        doorMirrors.fit(geometry, PART.MIRROR_GLASS, fit.eye);
+        seatView.add(doorMirrors.mesh);
+      };
       for (const mesh of shownBody) {
-        mesh.visible = !inside;
-        if (!inside || mesh.material === glassMaterial) continue;
+        // The driver of an open car sees all of it.
+        mesh.visible = !inside || Boolean(fit.open);
+        if (inside && fit.open && mesh.material === trimMaterial) showMirrors(mesh.geometry);
+        if (mesh.visible || mesh.material === glassMaterial) continue;
         if (!aheadOf.has(mesh.geometry)) aheadOf.set(mesh.geometry, seenFromSeat(mesh.geometry, fit, mesh.material === trimMaterial));
         const view = new THREE.Mesh(aheadOf.get(mesh.geometry), mesh.material);
         view.layers.mask = mesh.layers.mask;
         seatView.add(view);
+        if (mesh.material === trimMaterial) showMirrors(view.geometry);
       }
-      for (const wheel of wheels) wheel.pivot.visible = !inside;
+      for (const wheel of wheels) wheel.pivot.visible = !inside || Boolean(fit.open);
     };
 
     // Wheels. pivot (steers, at the hub) -> spin (rolls) -> one merged mesh in hub space.
@@ -1670,7 +1711,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
   function burstTyre(i) {
     const wheel = wheels[i];
     if (!wheel || wheelSag[i] > 0) return;
-    const mesh = wheel.spin.children[0];
+    const mesh = wheel.spin.children.find(({ geometry }) => geometry.attributes.aPart.array.includes(PART.TYRE));
     const pristine = mesh.geometry;
     const { position, aPart } = pristine.attributes;
     const rubber = [];
@@ -1746,5 +1787,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     mendTyres,
     wheels,
     setEnvMap,
+    /** The picture of the road behind (rearView.js) that the door mirrors show the driver. */
+    setRearView: doorMirrors.setRearView,
   };
 }

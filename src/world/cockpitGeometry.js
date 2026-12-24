@@ -37,13 +37,13 @@ function doorTop(fit, side, viewer) {
 const HEADROOM = 0.045;
 
 /** A fit with that headroom. */
-function withHeadroom(fit) {
+export function withHeadroom(fit) {
   const { top: [topY, topZ], topSide: [sideX, sideY, sideZ] } = fit.screen;
   return { ...fit, screen: { ...fit.screen, top: [topY + HEADROOM, topZ], topSide: [sideX, sideY + HEADROOM, sideZ] } };
 }
 
 /** The windscreen's upper edge at x. */
-function roofEdge({ top, topSide }, x) {
+export function roofEdge({ top, topSide }, x) {
   const share = Math.min(Math.abs(x) / topSide[0], 1) ** 2.2;
   return vector(x, lerp(top[0], topSide[1], share), lerp(top[1], topSide[2], share));
 }
@@ -241,6 +241,39 @@ function lightsOf(displays) {
   });
 }
 
+/** For a car without a roof: the sky all around, as panes that rays to every side but the ground pass. */
+function openPanes() {
+  const FAR = 60;
+  const ABOVE = 3;
+  const wall = (z) => [[FAR, -FAR, z], [FAR, FAR, z], [-FAR, FAR, z], [-FAR, -FAR, z]];
+  return [[[FAR, ABOVE, FAR], [FAR, ABOVE, -FAR], [-FAR, ABOVE, -FAR], [-FAR, ABOVE, FAR]], wall(FAR), wall(-FAR)]
+    .map((corners) => panePlanes(corners.map((corner) => vector(...corner))));
+}
+
+/**
+ * The cockpit of a car that is open to the sky (fit.open): its own body stays in view all around, and only the
+ * modelled wheel, with the instruments on it, and what interior() adds are drawn here.
+ */
+function buildOpenCockpit(fit, interior, { wheel }) {
+  const { edge: [side, height, front] } = fit.open;
+  const panes = openPanes();
+  // Light comes in over the edge of the tub alone.
+  const blocked = (p, d) => {
+    if (p.y > height) return false;
+    if (d.y <= 0) return true;
+    const travel = (height - p.y) / d.y;
+    return Math.abs(p.x + d.x * travel - fit.eye[0]) > side || p.z + d.z * travel > front;
+  };
+  const { cabin, displays } = interior({ fit });
+  return {
+    panes,
+    screenLights: lightsOf(displays),
+    cabin: bakeOpenness(merge(cabin), panes, blocked),
+    wheel: bakeOpenness(wheel, panes, blocked, wheelPlace(fit)),
+    displays: bakeOpenness(merge(displays), panes, blocked),
+  };
+}
+
 /**
  * What a car of cockpits/ makes: geometries for the cabin, the wheel (in its own frame) and the displays, and
  * its window panes. The sign on the wheel is among the displays, whose picture it shares, as the wheel stands at rest.
@@ -249,6 +282,7 @@ function lightsOf(displays) {
  * are built otherwise. The mirror is built too, unless interior() has a face for one.
  */
 export function buildCockpit({ fit: carFit, interior, badge: sign }, modelled = null, modelledCabin = null) {
+  if (carFit.open) return buildOpenCockpit(carFit, interior, modelled);
   const fit = withHeadroom(carFit);
   const viewer = vector(...fit.eye);
   const shape = dashShape(fit);

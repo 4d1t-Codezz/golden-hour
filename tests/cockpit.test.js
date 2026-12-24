@@ -31,6 +31,9 @@ const stock = await loadModel(new URL('../assets/car/porsche_911_gt3_rs.glb', im
 const car = createCar({ model: Promise.resolve(stock), loadModel });
 await car.ready;
 const names = Object.keys(CAR_MODELS);
+// All but the racing cars without a roof, whose own body is the cockpit.
+const roofed = names.filter((name) => !COCKPITS[name].fit.open);
+const open = names.filter((name) => COCKPITS[name].fit.open);
 
 const modelled = {};
 for (const [name, { wheel }] of Object.entries(COCKPITS)) if (wheel) modelled[name] = readWheel(await loadModel(cockpitFileUrl(wheel)));
@@ -61,7 +64,7 @@ test('every garage car has a cockpit', () => {
 });
 
 test('each cockpit stands where the car\'s own glass is', async () => {
-  for (const name of names) {
+  for (const name of roofed) {
     await car.setModel(name);
     const { box } = drawn().carGlass;
     const { eye, screen, belt } = COCKPITS[name].fit;
@@ -73,7 +76,7 @@ test('each cockpit stands where the car\'s own glass is', async () => {
 });
 
 test('from the seat the bonnet stays, and the cabin, glass and wheels go', async () => {
-  for (const name of names) {
+  for (const name of roofed) {
     await car.setModel(name);
     const outside = drawn();
     car.setInside(true);
@@ -90,6 +93,44 @@ test('from the seat the bonnet stays, and the cabin, glass and wheels go', async
   }
 });
 
+test('in an open car the driver sees all of the car, wheels included, and the road in its mirrors', async () => {
+  for (const name of open) {
+    await car.setModel(name);
+    const outside = drawn();
+    car.setInside(true);
+    const { doorMirrors, ...inside } = drawn();
+    assert.deepEqual(inside, outside, name);
+    assert.ok(doorMirrors.triangles > 0 && doorMirrors.box.min.x < -0.5 && doorMirrors.box.max.x > 0.5, `${name}: both mirrors`);
+    car.setInside(false);
+    assert.deepEqual(drawn(), outside, name);
+  }
+});
+
+test('in an open car nothing but its own body is around the driver, who has the wheel below the eyes', async () => {
+  for (const name of open) {
+    await car.setModel(name);
+    car.group.updateMatrixWorld(true);
+    const { fit } = COCKPITS[name];
+    const eye = new THREE.Vector3(...fit.eye);
+    const body = [];
+    car.group.traverseVisible((object) => object.isMesh && body.push(object));
+    // The halo's one pillar stands in the middle: past it on both sides the road is free.
+    for (const across of [-0.12, 0.12]) {
+      const toRoad = new THREE.Vector3(across, -0.03, 1).normalize();
+      const [hit] = new THREE.Raycaster(eye, toRoad, 0, 1.6).intersectObjects(body, false);
+      assert.equal(hit?.object.material.name, undefined, `${name}: the road at ${across}`);
+    }
+    const { cabin, wheel, displays, panes } = build(name);
+    const triangles = [cabin, wheel, displays].reduce((sum, { index }) => sum + index.count / 3, 0);
+    assert.ok(triangles < 60000, `${name}: ${triangles} triangles`);
+    assert.ok(leavesThrough(panes, eye, new THREE.Vector3(0.9, 0.3, 0.1).normalize()), `${name}: sky beside the driver`);
+    wheel.computeBoundingBox();
+    assert.ok(fit.wheel.at[0] + wheel.boundingBox.max.y < fit.eye[1] - 0.05, `${name}: the road shows over the wheel`);
+    const { aPart, position } = displays.attributes;
+    for (let i = 0; i < position.count; i++) assert.ok(position.getY(i) < fit.eye[1] - 0.03, `${name}: display ${aPart.getX(i)} below the eyes`);
+  }
+});
+
 test('a car picked while sitting inside is seen from inside too', async () => {
   await car.setModel('c8');
   car.setInside(true);
@@ -101,7 +142,7 @@ test('a car picked while sitting inside is seen from inside too', async () => {
 });
 
 test('each cockpit is sound, within budget, and leaves the driver a clear view of the road', () => {
-  for (const name of names) {
+  for (const name of roofed) {
     const fit = COCKPITS[name].fit;
     const { cabin, wheel, displays, panes } = build(name);
     const triangles = [cabin, wheel, displays].reduce((sum, { index }) => sum + index.count / 3, 0);
@@ -130,7 +171,7 @@ test('the road fills the picture: little roof above it, the instruments below, t
   const { pitch } = createDriverHead().update({}, 0, 0, 1 / 60);
   const halfHeight = Math.tan(THREE.MathUtils.degToRad(driverFov(42) / 2));
   const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-  for (const name of names) {
+  for (const name of roofed) {
     const fit = COCKPITS[name].fit;
     const { cabin, wheel, displays } = build(name);
     const wheelMesh = new THREE.Mesh(wheel, material);
@@ -182,7 +223,7 @@ test('every cockpit has instruments, a mirror, and shows navigation and music in
   for (const name of names) {
     const { attributes: { aPart, position, uv }, index } = build(name).displays;
     const shows = new Set(aPart.array);
-    assert.ok([DISPLAY.CLUSTER, DISPLAY.CENTRE, DISPLAY.MIRROR].every((kind) => shows.has(kind)), name);
+    assert.ok([DISPLAY.CLUSTER, DISPLAY.CENTRE, ...(COCKPITS[name].fit.open ? [] : [DISPLAY.MIRROR])].every((kind) => shows.has(kind)), name);
     const { width, height } = COCKPITS[name].centre;
     const [a, b] = [new THREE.Vector3(), new THREE.Vector3()];
     let highest = 0;
@@ -228,27 +269,30 @@ test('the sign lies on the hub in front of the driver, all of it in the picture'
 
 test('the light of each screen starts at the screen and shines at the driver', () => {
   for (const name of names) {
-    const { eye, dash } = COCKPITS[name].fit;
+    const { eye, dash, wheel: { at: [y, z] } } = COCKPITS[name].fit;
+    const near = dash ?? { y, z };
     const { screenLights } = build(name);
     assert.equal(screenLights.length, 2, name);
     for (const { at, toward } of screenLights) {
-      assert.ok(Math.abs(at.y - dash.y) < 0.3 && Math.abs(at.z - dash.z) < 0.25, `${name}: ${at.toArray()}`);
+      assert.ok(Math.abs(at.y - near.y) < 0.3 && Math.abs(at.z - near.z) < 0.25, `${name}: ${at.toArray()}`);
       assert.ok(toward.dot(new THREE.Vector3(...eye).sub(at).normalize()) > 0.6, `${name}: it faces the driver`);
     }
   }
 });
 
 test('a modelled wheel is as large as the real one and faces the driver', () => {
-  const diameters = { m4: 0.37, chiron: 0.36, huayra: 0.35, c8: 0.36, gt3: 0.36, svj: 0.36, '720s': 0.36 };
+  const diameters = { m4: 0.37, chiron: 0.36, huayra: 0.35, c8: 0.36, gt3: 0.36, svj: 0.36, '720s': 0.36, rb22: 0.268 };
   assert.deepEqual(Object.keys(modelled).sort(), Object.keys(diameters).sort());
-  for (const [name, { wheel, badge, picture }] of Object.entries(modelled)) {
+  for (const [name, { wheel, badge, picture, print }] of Object.entries(modelled)) {
     wheel.computeBoundingBox();
     const { min, max } = wheel.boundingBox;
     assert.ok(Math.abs(max.x - min.x - diameters[name]) < 0.004, `${name}: ${max.x - min.x} wide`);
-    assert.ok(Math.abs(max.x + min.x) < 0.002 && Math.abs(max.y - diameters[name] / 2) < 0.002, `${name}: turns about its middle`);
+    assert.ok(Math.abs(max.x + min.x) < 0.002 && Math.abs(COCKPITS[name].fit.open ? max.y + min.y : max.y - diameters[name] / 2) < 0.002, `${name}: turns about its middle`);
     const { normal, position, aPart } = wheel.attributes;
     // A sign that is part of the hub is on the driver's side of the rim; the test above covers the others.
-    if (!COCKPITS[name].badge) {
+    // What a racing car's wheel says is printed on it.
+    if (COCKPITS[name].fit.open) assert.ok(print, name);
+    else if (!COCKPITS[name].badge) {
       const depths = badge ? Array.from({ length: badge.attributes.position.count }, (_, i) => badge.attributes.position.getZ(i))
         : Array.from({ length: position.count }, (_, i) => i).filter((i) => aPart.getX(i) === COCKPIT_PART.SIGN).map((i) => position.getZ(i));
       assert.ok(depths.length > 0 && Math.min(...depths) > 0, `${name}: the driver sees its front`);
@@ -282,13 +326,14 @@ test('a car with two dials has a needle for the speed and one for the revs, and 
   assert.deepEqual(uDial.value.map(({ z }) => z > 0), [true, false]);
 });
 
-test('the cockpit starts hidden, draws in three calls and turns its wheel with the steering', async () => {
+test('the cockpit starts hidden, draws in seven calls and turns its wheel with the steering', async () => {
   const cockpit = createCockpit({ bodyMatrix: new THREE.Matrix4(), loadModel });
   assert.equal(cockpit.group.visible, false);
   await cockpit.load('c8');
   cockpit.setCar('c8', { label: 'Corvette C8', redline: carSpec('c8').redline });
   assert.deepEqual(cockpit.eye(), COCKPITS.c8.fit.eye);
-  assert.equal(cockpit.group.children.length, 3);
+  // The cabin, the wheel, the displays, and the driver's two hands and two forearms.
+  assert.equal(cockpit.group.children.length, 7);
 
   const wheel = cockpit.group.getObjectByName('cockpitWheel');
   const topOfRim = (steerAngle) => {

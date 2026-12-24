@@ -4,7 +4,8 @@
 
 The output stands in the game's car space (metres, ground at y 0, origin midway between the axles,
 nose toward +z) and holds one mesh per role. A role is how src/world/car.js draws a surface:
-'paint', 'accent', 'gap', 'accent_gap', 'glass', 'lens' or a PART name. The source's textures and materials are dropped.
+'paint', 'accent', 'gap', 'accent_gap', 'glass', 'lens' or a PART name. The source's textures and materials are dropped,
+except in roles that start with 'printed-': those keep their colour picture and its coordinates, for a racing car's livery.
 Sources and licences are listed in src/world/carModels.js.
 
 A steering wheel comes from the same source as its car and goes to assets/cockpit. It is seen from the seat:
@@ -430,6 +431,32 @@ CARS = {
                    'DARK_CHROME:lamps': 1500, 'DARK_CHROME:cabin': 2000, 'HEADLIGHT_HOUSING': 1500, 'INTERIOR': 7000, 'SEAT': 4000,
                    'glass': 3000, 'lens': 2000},
     },
+    'red-bull-rb22': {
+        'wheelbase': 3.4,
+        'roles': [
+            (r'/redbull_paint', 'printed-body'),
+            (r'/redbull_decals', 'printed-decals'),
+            (r'/redbull_number', 'printed-number'),
+            (r'/redbull_detail', 'printed-detail'),
+            (r'/generics2', 'printed-fittings'),
+            (r'/redbull_wheel_hub', 'printed-RIM'),
+            (r'/sidewall', 'printed-TYRE'),
+            (r'/redbull_carbon', 'CARBON'),
+            (r'/discs', 'DISC'),
+            # One picture holds the lamp at the tail, those on the wing and bits of the cockpit.
+            (r'/rear_light', front_or_rear('SATIN_BLACK', 'BRAKE_LIGHT', 1.5)),
+            (r'/(glass|redbull_mirror)', 'MIRROR_GLASS'),
+            (r'/(redbull_steeringwheel|sw_decals|gp21_lcd|clearled|kers_blue)', None),
+            (r'/gp21_cinture', 'SEAT'),
+            (r'/chrome', 'DARK_CHROME'),
+            # The camera over the airbox: black on a team's first car.
+            (r'/redbull_color', 'GLOSS_BLACK'),
+            (r'/black_s', 'SATIN_BLACK'),
+        ],
+        # Prints lie on the paint, which has to go on under them; the wheels turn.
+        'kept': {'printed-decals', 'printed-number', 'printed-RIM', 'printed-TYRE'},
+        'budget': {'CARBON': 70000, 'printed-detail': 19000, 'printed-RIM': 13000, 'printed-TYRE': 11000, 'SEAT': 4500},
+    },
 }
 # The M4 again, for traffic, where it is drawn many times over (src/world/fleet.js). Its windows are opaque.
 # The panels, the roof and the glass keep the source's own faces: simplified one by one, their shared
@@ -512,9 +539,12 @@ def mclaren_wheel_metal(p, low, high):
 #             it, in the source's scene. What reaches out of it belongs to the car.
 #   right, up, toward  the driver's directions in the source's scene (glTF: y up), or in the node's own axes
 #   diameter  of the real wheel, metres
+#   low       lower than it is wide, and turned about its middle: others are round at the top
 #   roles     as for a car; a function gets places in the wheel's own frame. ':hub' marks a surface that stays
 #             as coarse as it is: rounded off, it would rise over the sign on it
 #   inside_out  parts of the source show the driver their inner side: turn those
+#             'PICTURE' keeps the textures, and 'LED' makes shift lights, which come on from left to right
+#   pictures  as for a cabin
 #   budget    as for a car, for a source that is fine enough not to need rounding off
 WHEELS = {
     'bmw-m4-wheel': {
@@ -590,6 +620,19 @@ WHEELS = {
             (r'silver', mclaren_wheel_metal),
             (r'', None),
         ],
+    },
+    # It stands in its car. The places of its GLOSS are those of the screen, for the car's module.
+    'red-bull-rb22-wheel': {
+        'right': (-1, 0, 0), 'up': (0, 1, 0), 'toward': (0, 0, -1), 'diameter': .268, 'low': True,
+        'roles': [
+            (r'redbull_steeringwheel|sw_decals', 'PICTURE'),
+            (r'gp21_lcd', 'GLOSS'),
+            (r'clearled', 'LED'),
+            (r'kers_blue', 'LIGHT'),
+            (r'', None),
+        ],
+        'pictures': {},
+        'budget': {'PICTURE': 19300},
     },
 }
 
@@ -770,12 +813,33 @@ def keep_faces(mesh, wanted):
     bm.free()
 
 
+def is_tyre(role):
+    return role.removeprefix('printed-') == 'TYRE'
+
+
+def print_of(material, role):
+    """A material that holds only the picture of another one, and the shape it cuts out."""
+    picture = next(node.image for node in material.node_tree.nodes if node.type == 'TEX_IMAGE' and any(
+        link.to_socket.name == 'Base Color' for link in node.outputs['Color'].links))
+    printed = bpy.data.materials.new(role)
+    printed.use_nodes = True
+    tree = printed.node_tree
+    node = tree.nodes.new('ShaderNodeTexImage')
+    node.image = picture
+    shader = next(node for node in tree.nodes if node.type == 'BSDF_PRINCIPLED')
+    tree.links.new(node.outputs['Color'], shader.inputs['Base Color'])
+    if material.surface_render_method == 'BLENDED':
+        tree.links.new(node.outputs['Alpha'], shader.inputs['Alpha'])
+    return printed
+
+
 def join(meshes, role, keep_layers=False):
     """One object of all the meshes; keep_layers: with the coordinates for its texture."""
     objects = []
+    printed = print_of(meshes[0].materials[0], role) if role.startswith('printed-') else None
     for mesh in meshes:
-        while len(mesh.uv_layers) > (1 if keep_layers else 0):
-            mesh.uv_layers.remove(mesh.uv_layers[0])
+        while len(mesh.uv_layers) > (1 if keep_layers or printed else 0):
+            mesh.uv_layers.remove(mesh.uv_layers[-1 if printed else 0])
         for colour in list(mesh.color_attributes):
             mesh.color_attributes.remove(colour)
         mesh.materials.clear()
@@ -789,7 +853,7 @@ def join(meshes, role, keep_layers=False):
     joined = bpy.context.view_layer.objects.active
     joined.name = role
     joined.data.materials.clear()
-    joined.data.materials.append(bpy.data.materials.get(role) or bpy.data.materials.new(role))
+    joined.data.materials.append(printed or bpy.data.materials.get(role) or bpy.data.materials.new(role))
     return joined
 
 
@@ -814,7 +878,7 @@ def load(source, car):
             found.append((role, bake(obj, turn @ obj.matrix_world)))
     for obj in list(bpy.context.scene.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
-    place = to_car_space([v.co for role, mesh in found if role == 'TYRE' for v in mesh.vertices], car['wheelbase'])
+    place = to_car_space([v.co for role, mesh in found if not callable(role) and is_tyre(role) for v in mesh.vertices], car['wheelbase'])
     meshes = {}
     for role, mesh in found:
         mesh.transform(place)
@@ -1482,6 +1546,17 @@ def grain_coordinates(mesh):
             layer.data[loop].uv = mesh.vertices[v].co[first], mesh.vertices[v].co[second]
 
 
+def light_order(mesh):
+    """Where in the row each of the shift lights is: 0 at the driver's left, 1 at the right."""
+    boxes = loose_parts(mesh)
+    middles = [(boxes[polygon.index][0].x + boxes[polygon.index][1].x) / 2 for polygon in mesh.polygons]
+    first, last = min(middles), max(middles)
+    layer = mesh.uv_layers.new(name='order')
+    for polygon, middle in zip(mesh.polygons, middles):
+        for loop in polygon.loop_indices:
+            layer.data[loop].uv = (middle - first) / (last - first), 0
+
+
 def load_wheel(source, wheel):
     """The meshes of a steering wheel in its own frame, joined by role."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1512,7 +1587,7 @@ def load_wheel(source, wheel):
     points = [v.co for _, mesh in found for v in mesh.vertices]
     low, high = bounds(points)
     radius = (high.x - low.x) / 2
-    middle = Vector(((low.x + high.x) / 2, high.y - radius, 0))
+    middle = Vector(((low.x + high.x) / 2, (low.y + high.y) / 2 if wheel.get('low') else high.y - radius, 0))
     rim = [p.z for p in points if (p - middle).to_2d().length > .9 * radius]
     middle.z = (min(rim) + max(rim)) / 2
     place = Matrix.Scale(wheel['diameter'] / 2 / radius, 4) @ Matrix.Translation(-middle)
@@ -1522,6 +1597,7 @@ def load_wheel(source, wheel):
         for role, piece in split(mesh, role) if callable(role) else [(role, mesh)]:
             meshes.setdefault(role, []).append(piece)
     badge = meshes.pop('BADGE', None)
+    pictures = [(mesh, mesh.materials[0]) for mesh in meshes.pop('PICTURE', [])]
     for obj in list(bpy.context.scene.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
     parts = {role: join(pieces, role) for role, pieces in meshes.items()}
@@ -1532,8 +1608,10 @@ def load_wheel(source, wheel):
         curve_edges([obj for role, obj in parts.items() if not role.endswith(':hub')])
     for name in [name for name in parts if ':' in name]:
         rename(parts, name, name.split(':')[0])
-    for obj in parts.values():
-        grain_coordinates(obj.data)
+    for role, obj in parts.items():
+        (light_order if role == 'LED' else grain_coordinates)(obj.data)
+    if pictures:
+        parts['PICTURE'] = in_one_picture(pictures, wheel['pictures'])
     if badge:
         sign = parts['BADGE'] = bpy.data.objects.new('BADGE', badge[0])
         bpy.context.scene.collection.objects.link(sign)
@@ -1674,12 +1752,11 @@ def in_one_picture(pictures, sizes):
         x, shelf = x + image.size[0], max(shelf, image.size[1])
     height = 2 ** math.ceil(math.log2(y + shelf))
     pixels = np.zeros((height, width, 4), np.float32)
-    pixels[..., 3] = 1
     for image, (x, y) in places.items():
         across, up = image.size
         own = np.empty(across * up * 4, np.float32)
         image.pixels.foreach_get(own)
-        pixels[y:y + up, x:x + across, :3] = own.reshape(up, across, 4)[..., :3]
+        pixels[y:y + up, x:x + across] = own.reshape(up, across, 4)
         for mesh in images[image]:
             layer = mesh.uv_layers.active
             layer.name = 'picture'
@@ -1698,7 +1775,11 @@ def in_one_picture(pictures, sizes):
     material = bpy.data.materials.new('PICTURE')
     texture = material.node_tree.nodes.new('ShaderNodeTexImage')
     texture.image = atlas
-    material.node_tree.links.new(texture.outputs['Color'], material.node_tree.nodes['Principled BSDF'].inputs['Base Color'])
+    shader = material.node_tree.nodes['Principled BSDF']
+    material.node_tree.links.new(texture.outputs['Color'], shader.inputs['Base Color'])
+    if any(image.depth == 32 for image in images):
+        # Decals, whose clear parts the game cuts out.
+        material.node_tree.links.new(texture.outputs['Alpha'], shader.inputs['Alpha'])
     return join([mesh for mesh, _ in pictures], 'PICTURE', keep_layers=True)
 
 
@@ -1734,7 +1815,7 @@ def export(parts, output, y_up=True, openness=False):
         obj.data.validate()
     bpy.ops.export_scene.gltf(filepath=str(Path(output).resolve()), export_format='GLB', export_animations=False,
                               export_vertex_color='ACTIVE' if openness else 'NONE', export_meshopt_compression_enable=openness,
-                              export_image_format='JPEG' if openness else 'AUTO', export_image_quality=85, export_extras=False, export_yup=y_up)
+                              export_image_format='JPEG' if openness else 'WEBP', export_image_quality=85, export_extras=False, export_yup=y_up)
 
 
 def main():
@@ -1755,7 +1836,7 @@ def main():
         fill_gaps(parts['gap'].data)
     if car.get('lathe'):
         lathe_tyres(parts['TYRE'])
-    cull_hidden(parts, set() if car.get('dark_glass') else SEE_THROUGH_ROLES)
+    cull_hidden(parts, set() if car.get('dark_glass') else SEE_THROUGH_ROLES | car.get('kept', set()))
     if car.get('curved'):
         curve_edges([obj for role, obj in parts.items() if role not in {'TYRE', 'INTERIOR', 'SEAT', 'BADGE'}])
     for role, obj in parts.items():
@@ -1791,7 +1872,7 @@ def main():
 
     low, high = bounds(v.co for obj in parts.values() for v in obj.data.vertices)
     print(f'size: length {high.y - low.y:.3f}, width {high.x - low.x:.3f}, height {high.z - low.z:.3f}, nose {-low.y:.3f}')
-    for (left, front), (a, b) in hubs([v.co for v in parts['TYRE'].data.vertices]).items():
+    for (left, front), (a, b) in hubs([v.co for role, obj in parts.items() if is_tyre(role) for v in obj.data.vertices]).items():
         print(f'{"front" if front else "rear"} {"left" if left else "right"} tyre: x {a.x:.3f}..{b.x:.3f}, radius {(b.z - a.z) / 2:.3f}, ground {a.z:.3f}')
     for role, obj in sorted(parts.items()):
         print(f'{role}: {triangles(obj.data)} triangles')
