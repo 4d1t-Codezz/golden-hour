@@ -93,6 +93,7 @@ def koenigsegg_brakes(p, low, high):
 
 # Car space here is Blender's: metres, nose toward -y, z up, the car's left at +x. Each car:
 #   wheelbase  real wheelbase in metres; it sets the scale
+#   heading    degrees to turn the source so that its nose points along -y
 #   roles      (pattern, role) pairs tried in order on "parent/object/material", lower case. None
 #              drops the mesh, a splitter divides it. 'gap' is for the channels between panels,
 #              'CLOSED_GAP' for those to fill with paint. A name after a colon gives some of a role's meshes a budget of their own:
@@ -318,6 +319,47 @@ CARS = {
                    'SATIN_BLACK': 16000, 'GLOSS_BLACK': 20000, 'DARK_CHROME:strip': 1000,
                    'INTERIOR': 12000, 'SEAT': 10000, 'BADGE': 2500},
     },
+    'bugatti-chiron': {
+        'wheelbase': 2.711,
+        'heading': -90,
+        'lathe': True,
+        'curved': True,
+        'seams': 'gap',
+        'roles': [
+            (r'/seats$', 'SEAT'),
+            (r'^(interior|steering-wheel)/|^door.*/interior', 'INTERIOR'),
+            (r'/tire$', 'TYRE'),
+            (r'/rims$', 'RIM'),
+            (r'/caliper$', 'CALIPER'),
+            (r'/brake_rotor$', 'DISC'),
+            (r'/body$', 'paint'),
+            # Most of these cars are ordered in two colours, with the C-line between them.
+            (r'/darker_parts$', 'accent'),
+            (r'/windshield$', 'glass'),
+            # The indicators under the mirrors.
+            (r'^door.*/(glass|turning_lights)', None),
+            (r'/mirror$', 'MIRROR_GLASS'),
+            # The oval in the horseshoe is red enamel.
+            (r'/logo$', 'REFLECTOR_RED'),
+            (r'^engine/.*/silver$|/steel$|/tail-light_holder$', 'DARK_CHROME'),
+            # The C-line and the frame of the horseshoe: LAMP is the game's bright metal.
+            (r'/silver$|/headlights(-light)?$|/reverse-light', 'LAMP'),
+            (r'/headlights-lights$', 'DRL'),
+            (r'/headlight-1$', 'HEADLIGHT_HOUSING'),
+            (r'/turning_lights', front_or_rear('HEADLIGHT_HOUSING', 'REFLECTOR_RED')),
+            (r'^headlight/.*glass$|/tail-light-glass', 'lens'),
+            (r'/tail-light-light$', 'TAIL_LIGHT'),
+            (r'/tail-light-insides$', 'REFLECTOR_RED'),
+            (r'/brake-lights$', 'BRAKE_LIGHT'),
+            # The wipers have it too.
+            (r'/exhaust$', front_or_rear('SATIN_BLACK', 'EXHAUST')),
+            (r'/carbon$', 'CARBON'),
+            # The horseshoe, the intakes beside it and the panel across the tail.
+            (r'/vents-texture$', 'MESH'),
+            (r'', 'SATIN_BLACK'),
+        ],
+        'budget': {'RIM': 28000, 'DISC': 9000, 'CALIPER': 8000},
+    },
 }
 # The M4 again, for traffic, where it is drawn many times over (src/world/fleet.js). Its windows are opaque.
 # The panels, the roof and the glass keep the source's own faces: simplified one by one, their shared
@@ -451,12 +493,13 @@ def load(source, car):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=str(source))
     bpy.context.view_layer.update()
+    turn = Matrix.Rotation(math.radians(car.get('heading', 0)), 4, 'Z')
     found = []
     for obj in [obj for obj in bpy.context.scene.objects if obj.type == 'MESH']:
         material = obj.active_material.name if obj.active_material else ''
         role = role_of(f'{obj.parent.name if obj.parent else ""}/{obj.name}/{material}'.lower(), car['roles'])
         if role is not None and role not in car.get('without', ()):
-            found.append((role, bake(obj, obj.matrix_world)))
+            found.append((role, bake(obj, turn @ obj.matrix_world)))
     for obj in list(bpy.context.scene.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
     place = to_car_space([v.co for role, mesh in found if role == 'TYRE' for v in mesh.vertices], car['wheelbase'])
