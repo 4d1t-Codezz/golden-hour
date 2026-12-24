@@ -492,7 +492,7 @@ void main() {
       vec3 lamp = lampColor(clamp(mix(hue, warmth, roomFade), 0.0, 1.0));
       // Shops keep theirs on all day.
       float switchedOn = mix(rWear.w > 0.0 ? 0.4 : 0.1, 1.0, lampsOn());
-      power = on * bright * switchedOn * (0.95 + 0.55 * duskHour());
+      power = on * bright * switchedOn * (0.84 + 0.6 * duskHour());
       // Open parking decks have no glass and far weaker lamps than rooms do; shops light their goods, not the window.
       if (rGlass.a == 0.0) power *= 0.3;
       else if (rWear.w > 0.0) power *= 0.62;
