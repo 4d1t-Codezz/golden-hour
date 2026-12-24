@@ -235,7 +235,7 @@ test('the light of each screen starts at the screen and shines at the driver', (
 });
 
 test('a modelled wheel is as large as the real one and faces the driver', () => {
-  const diameters = { m4: 0.37, chiron: 0.36, huayra: 0.35, c8: 0.36 };
+  const diameters = { m4: 0.37, chiron: 0.36, huayra: 0.35, c8: 0.36, gt3: 0.36 };
   assert.deepEqual(Object.keys(modelled).sort(), Object.keys(diameters).sort());
   for (const [name, { wheel, badge, picture }] of Object.entries(modelled)) {
     wheel.computeBoundingBox();
@@ -254,7 +254,7 @@ test('a modelled wheel is as large as the real one and faces the driver', () => 
     assert.ok(toward > normal.count * 0.1, name);
     assert.equal(Boolean(badge), Boolean(picture), name);
   }
-  for (const name of ['m4', 'c8']) assert.ok(modelled[name].badge, `${name}: the sign is a picture`);
+  for (const name of ['m4', 'c8', 'gt3']) assert.ok(modelled[name].badge, `${name}: the sign is a picture`);
 });
 
 const GUIDE = createNavigation(createHoustonTrack()).guide({ x: 0, z: 0, heading: 0 });

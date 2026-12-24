@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { DIM, FACE, RED, WHITE, background, dialOn, drawScale, drawTyres, fillDisc, readoutAt, write } from '../cockpitDisplays.js';
 import {
-  COCKPIT_PART as PART, DISPLAY, MARK, RIM, at, clusterPlace, dashboard, displayFace, facing, hood, hub, key, lit, moved, onBand, paddle, range, rim,
-  roundArch, roundKey, slatVent, spoke, trimLine, turned,
+  COCKPIT_PART as PART, DISPLAY, MARK, at, clusterPlace, dashboard, displayFace, facing, hood, key, lit, moved, onBand, paddle, range, roundArch,
+  roundKey, slatVent, trimLine, turned,
 } from '../cockpitParts.js';
 import { disc, plate, rectangle } from '../cockpitShapes.js';
 
 // Porsche 911 GT3 RS (992): a needle for the revs in the middle, a flat screen on either side of it, and
-// a dashboard drawn as straight lines from door to door with a wide screen in it. The wheel is suede,
-// with a yellow mark at its top and a knob for each of four driving modes.
+// a dashboard drawn as straight lines from door to door with a wide screen in it. The rim is bare
+// carbon at its top and bottom.
 
 const DIAL = Object.freeze({ radius: 0.058, at: [0.797, 0.5], share: 0.5, sweep: [(Math.PI * 5) / 4, -Math.PI / 4] });
 const LAST_RPM = 10000;
@@ -48,29 +48,6 @@ function middle(space) {
   ];
 }
 
-function steeringWheel({ wheel }) {
-  const { place, parts } = rim({ radius: wheel.radius, outline: RIM.round, cover: PART.SUEDE });
-  const knob = (x, y, turn) => {
-    const base = at(x, y, 0.0085);
-    return [
-      plate(disc(0.0142), { depth: 0.012, bevel: 0.0016, hole: 0.0026 }, PART.METAL, base),
-      lit(MARK.ARROW, roundKey(0.0115, PART.SOFT, moved(base, 0, 0, 0.004).multiply(new THREE.Matrix4().makeRotationZ(turn)), 0.01)),
-    ];
-  };
-  return [
-    ...parts,
-    ...spoke(place(-0.06), 0.034, 0.02, PART.GLOSS), ...spoke(place(Math.PI + 0.06), 0.034, 0.02, PART.GLOSS),
-    ...[-0.16, 0.16].flatMap((off) => spoke(place(off - Math.PI / 2), 0.012, 0.01, PART.METAL)),
-    ...hub(),
-    ...knob(-0.085, -0.0165, 0.6), ...knob(-0.1185, -0.0105, 1.9), ...knob(0.085, -0.0165, 2.6), ...knob(0.1185, -0.0105, 1.2),
-    ...[-1, 1].flatMap((side) => [
-      lit(MARK.LINES, key(0.02, 0.011, PART.SOFT, at(side * 0.083, 0.0145, 0.0055))),
-      lit(side < 0 ? MARK.RING : MARK.BAR, key(0.02, 0.011, PART.SOFT, at(side * 0.107, 0.0165, 0.0048))),
-      paddle(side, PART.CARBON, 0.95),
-    ]),
-  ];
-}
-
 /** interior(space) of cockpits/index.js. */
 function interior(space) {
   const { fit, shape } = space;
@@ -87,7 +64,8 @@ function interior(space) {
       lit(MARK.BAR, roundKey(0.017, PART.SOFT, moved(start, 0, 0, 0.014), 0.014)),
       ...slatVent(onBand(shape, 0.12 - shape.half), 0.17, 0.038, { slats: 2, frame: PART.SOFT }),
     ],
-    wheel: steeringWheel(fit),
+    // The modelled wheel has none.
+    wheel: [-1, 1].map((side) => paddle(side, PART.CARBON, 0.95)),
     displays: [
       displayFace({ ...SIDE, radius: 0.01, shows: DISPLAY.CLUSTER, area: side(0) }, left),
       displayFace({ width: 2 * radius, height: 2 * radius, radius, shows: DISPLAY.CLUSTER, area: [dialX - dialWidth / 2, dialY - share, dialWidth, 2 * share] }, dial),
@@ -108,12 +86,12 @@ function drawRevs(ctx, { redline }) {
   fillDisc(ctx, x, y, 24, '#1a1b1d');
 }
 
-/** The left screen: the gear, and what the four knobs are set to. */
+/** The left screen: the gear, and how the car is set up. The rim hides its outer edge. */
 function drawModes(ctx) {
-  write(ctx, 'TRACK', 72, SIDE_HEIGHT - 28, 25, YELLOW, { weight: 600 });
+  write(ctx, 'TRACK', 112, SIDE_HEIGHT - 28, 25, YELLOW, { weight: 600 });
   [['PASM', '+2'], ['DIFF', '+1'], ['TC', '4'], ['ESC', 'on']].forEach(([label, value], i) => {
     const y = 66 + 46 * i;
-    write(ctx, label, 148, y, 25, DIM, { align: 'left' });
+    write(ctx, label, 176, y, 25, DIM, { align: 'left' });
     write(ctx, value, 288, y, 28, WHITE, { weight: 600, align: 'right' });
   });
 }
@@ -134,21 +112,22 @@ export default Object.freeze({
     belt: [0.72, 0.945, 0.955],
     mirror: 0.01,
     dash: { y: 0.965, z: 0.44, hood: 0.2 },
-    wheel: { at: [0.865, 0.215], radius: 0.18, lean: 0.4 },
+    wheel: { at: [0.874, 0.215], radius: 0.18, lean: 0.4 },
     trim: 'CARBON',
     colors: { leather: '#151517', stitching: '#b3b6ba', accent: YELLOW, light: '#8d949c' },
   },
   interior,
+  wheel: 'porsche-911-wheel.glb',
   dialRpm: LAST_RPM,
   face: {
     draw(ctx, car) {
       drawModes(ctx);
-      drawTyres(ctx, SIDE_WIDTH * 1.5, SIDE_HEIGHT * 0.54, 0.85, { tyre: YELLOW, pressures: [29, 29, 30, 30] });
+      drawTyres(ctx, SIDE_WIDTH * 1.4, SIDE_HEIGHT * 0.54, 0.85, { tyre: YELLOW, pressures: [29, 29, 30, 30] });
       drawRevs(ctx, car);
     },
     needle: { at: DIAL.at, radius: DIAL.share, sweep: DIAL.sweep, shows: 'revs', from: 0.1, to: 0.86, width: 0.022, color: YELLOW, hasBand: false },
     speed: { at: readoutAt(DIAL.at[0], 0.235, 0.2) },
-    gear: { at: readoutAt(72 / FACE.width, 0.72, 0.38) },
+    gear: { at: readoutAt(120 / FACE.width, 0.72, 0.32) },
   },
   centre: { ...SCREEN, hidden: 0.012, navigation: ({ width, height }) => [122, 12, width - 134, height - 24], draw: drawMenu },
 });
