@@ -8,6 +8,7 @@ import {
   ONCOMING_LAMPS,
   STREET_LAMPS,
   addLamps,
+  lampHangs,
   lampList,
   nearestLamps,
   rateLamps,
@@ -113,7 +114,23 @@ test('shaders and scripts give every lamp the same colour', () => {
 
 const everyLamp = [];
 for (let station = 0; station < track.length - STREET_LAMPS.spacing / 2; station += STREET_LAMPS.spacing)
-  for (const row of Object.values(LAMP_ROW)) everyLamp.push({ station, row });
+  for (const row of Object.values(LAMP_ROW)) if (lampHangs(station, row)) everyLamp.push({ station, row });
+
+const shaderHangs = new Function('station', 'row', `const int = Math.trunc, round = Math.round; ${shaderBody('lampHangs', 'float station, int row')}`);
+
+test('one side of the road has a lamp at a time, and no light comes from where none hangs', () => {
+  for (let station = 0; station < 40 * STREET_LAMPS.spacing; station += STREET_LAMPS.spacing) {
+    const hang = (row) => lampHangs(station, row);
+    assert.notEqual(hang(LAMP_ROW.LEFT), hang(LAMP_ROW.RIGHT), `at ${station}`);
+    // Both arms of a median post carry a lamp.
+    assert.equal(hang(LAMP_ROW.LEFT), hang(LAMP_ROW.ONCOMING), `at ${station}`);
+    assert.notEqual(hang(LAMP_ROW.LEFT), lampHangs(station + STREET_LAMPS.spacing, LAMP_ROW.LEFT), `at ${station}`);
+    for (const row of Object.values(LAMP_ROW)) {
+      assert.equal(shaderHangs(station + 0.004, row), hang(row), `at ${station}`);
+      if (!hang(row)) assert.deepEqual(streetLamp(station, row), [0, 0, 0]);
+    }
+  }
+});
 
 test('shaders and scripts agree on how old every lamp is, from anywhere near it', () => {
   // What the GLSL makes of the draws, with the constants written into it.
@@ -130,7 +147,7 @@ test('shaders and scripts agree on how old every lamp is, from anywhere near it'
 test('lamps differ a little, a few are dead, and together they light the road as before', () => {
   const shares = everyLamp.map(({ station, row }) => luminance(streetLamp(station, row)) / luminance(streetLampColor(station)));
   const dead = shares.filter((share) => share === 0).length;
-  assert.ok(dead > 8 && dead < 60, `${dead} dead of ${shares.length}`);
+  assert.ok(dead > 4 && dead < 30, `${dead} dead of ${shares.length}`);
   const alive = shares.filter(Boolean);
   assert.ok(Math.min(...alive) > 0.8 && Math.max(...alive) < 1.2);
   assert.ok(new Set(alive.map((share) => share.toFixed(3))).size > 200);
