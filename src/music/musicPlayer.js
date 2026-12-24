@@ -26,6 +26,7 @@ export function createMusicPlayer({
   const sources = {};
   let selected = null;
   let state = OFF;
+  let masterVolume = 1;
 
   function publish(next) {
     state = next;
@@ -40,7 +41,7 @@ export function createMusicPlayer({
     };
     return (sources[key] ??= MUSIC_SOURCES[key].isApp
       ? createAppSource({ desktop, app: key, changed })
-      : createFileSource({ library, audio, changed }));
+      : createFileSource({ library, audio, changed, masterVolume }));
   }
 
   function select(key) {
@@ -79,6 +80,11 @@ export function createMusicPlayer({
       const position = Math.min(state.duration, Math.max(0, seconds));
       publish({ ...state, position, at: now() }); // The app's own answer takes a moment.
       source(selected).send('seek', position);
+    },
+    /** The volume of the whole game, which the own songs follow. A music app only follows its own. */
+    setMasterVolume(volume) {
+      masterVolume = volume;
+      sources.files?.setMasterVolume(volume);
     },
     setVolume: (volume) => selected && source(selected).send('volume', Math.min(1, Math.max(0, volume))),
   };

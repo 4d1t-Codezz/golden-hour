@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { MUSIC_APPS, controlMusicApp, coverFromScriptOutput, createMusicApps } from '../desktop/musicApps.js';
+import { APP_SHARE, MUSIC_APPS, controlMusicApp, coverFromScriptOutput, createMusicApps } from '../desktop/musicApps.js';
 
 /** A stand-in for a scriptable music app, as macOS's script host presents one. */
 function fakeApp({ running = true, state = 'playing', duration = 200_000 } = {}) {
@@ -69,7 +69,7 @@ test('only known apps and actions reach macOS', async () => {
   await send('spotify', 'seek', '1"; do shell script "x');
   await send('spotify', 'seek', 90.5);
   assert.deepEqual(calls.map((args) => args.slice(-3)), [
-    [SPOTIFY, 'volume', '0'], [SPOTIFY, 'volume', '100'], [SPOTIFY, 'seek', '0'], [SPOTIFY, 'seek', '90.5'],
+    [SPOTIFY, 'volume', '0'], [SPOTIFY, 'volume', '15'], [SPOTIFY, 'seek', '0'], [SPOTIFY, 'seek', '90.5'],
   ]);
 });
 
@@ -99,6 +99,122 @@ test('fetches an Apple Music cover once per song', async () => {
 test('ignores covers that are not pictures', () => {
   assert.equal(coverFromScriptOutput('missing value'), null);
   assert.equal(coverFromScriptOutput('«data tdta00112233»'), null);
+});
+
+// ---- The app's volume: the game borrows it and gives it back ----
+
+// The apps take whole percents only.
+const turnedDown = (volume) => Math.round(volume * APP_SHARE);
+
+/** The bridge to one music app whose volume (percent) can be watched and changed by its owner. */
+function volumeOf(percent, memory) {
+  const app = fakeApp();
+  app.soundVolume = percent;
+  const volume = { get: () => app.soundVolume(), set: (next) => (app.soundVolume = next) };
+  let running = true;
+  app.running = () => running;
+  const script = async (args) => JSON.stringify(controlMusicApp(() => app, args.slice(-3)));
+  return { volume, close: () => (running = false), open: () => (running = true), start: () => createMusicApps(script, memory) };
+}
+/** Remembers like the file on the disk: a copy. */
+function fakeMemory() {
+  let saved = '{}';
+  return { load: () => JSON.parse(saved), save: (held) => (saved = JSON.stringify(held)) };
+}
+
+test('music in an app steps behind the car, and the card still shows the volume its owner chose', async () => {
+  const { volume, start } = volumeOf(80);
+  const send = start();
+  assert.equal((await send('spotify', 'read')).volume, 0.8);
+  assert.equal(volume.get(), turnedDown(80));
+  assert.equal((await send('spotify', 'next')).volume, 0.8);
+  assert.equal(volume.get(), turnedDown(80), 'once, not again with every song');
+  assert.equal((await send('spotify', 'volume', 1)).volume, 1);
+  assert.equal(volume.get(), turnedDown(100), 'the full slider is still behind the car');
+});
+
+test('the app gets its volume back after the game, or what the slider said', async () => {
+  const { volume, start } = volumeOf(80);
+  const send = start();
+  await send('spotify', 'read');
+  await send('spotify', 'release');
+  assert.equal(volume.get(), 80);
+  await send('spotify', 'read');
+  assert.equal(volume.get(), turnedDown(80), 'and is borrowed again when the music comes back');
+  await send('spotify', 'volume', 0.6);
+  await send('spotify', 'release');
+  assert.equal(volume.get(), 60);
+});
+
+test('a volume changed in the app itself stays as its owner set it', async () => {
+  const { volume, start } = volumeOf(80);
+  const send = start();
+  await send('spotify', 'read');
+  volume.set(100);
+  assert.equal((await send('spotify', 'read')).volume, 1);
+  assert.equal(volume.get(), 100);
+  volume.set(10);
+  assert.equal((await send('spotify', 'read')).volume, Math.round(10 / APP_SHARE) / 100);
+  await send('spotify', 'release');
+  assert.equal(volume.get(), 10);
+});
+
+test('an app that rounds the volume it is given by one is not taken for its owner', async () => {
+  const { volume, start } = volumeOf(80);
+  const send = start();
+  await send('spotify', 'read');
+  volume.set(turnedDown(80) - 1);
+  assert.equal((await send('spotify', 'read')).volume, 0.8);
+  await send('spotify', 'release');
+  assert.equal(volume.get(), 80);
+});
+
+test('a game that ended without giving the volume back does so the next time, instead of taking more', async () => {
+  const memory = fakeMemory();
+  const { volume, start, close, open } = volumeOf(80, memory);
+  await start()('spotify', 'read');
+  const next = start();
+  assert.equal((await next('spotify', 'read')).volume, 0.8);
+  assert.equal(volume.get(), turnedDown(80));
+  close();
+  await next('spotify', 'release');
+  open();
+  const last = start();
+  await last('spotify', 'read');
+  await last('spotify', 'release');
+  assert.equal(volume.get(), 80);
+  assert.deepEqual(memory.load(), {});
+});
+
+test('a volume its owner set during a game that could not let go is turned down like any other in the next', async () => {
+  const { volume, start, close, open } = volumeOf(80, fakeMemory());
+  const send = start();
+  await send('spotify', 'read');
+  volume.set(100);
+  await send('spotify', 'read');
+  close();
+  await send('spotify', 'release');
+  open();
+  const next = start();
+  await next('spotify', 'read');
+  assert.equal(volume.get(), turnedDown(100));
+  await next('spotify', 'release');
+  assert.equal(volume.get(), 100);
+});
+
+test('an app the game never spoke to is not touched when the game ends', async () => {
+  const calls = [];
+  await createMusicApps(async (args) => calls.push(args))('spotify', 'release');
+  assert.equal(calls.length, 0);
+});
+
+test('a volume that is still on its way is not taken for its owner changing it', async () => {
+  const { volume, start } = volumeOf(80);
+  const send = start();
+  await send('spotify', 'read');
+  await Promise.all([send('spotify', 'volume', 0.4), send('spotify', 'read'), send('spotify', 'volume', 0.6)]);
+  assert.equal((await send('spotify', 'read')).volume, 0.6);
+  assert.equal(volume.get(), turnedDown(60));
 });
 
 test('the Mac app says why it wants to control the music app, and ships the bridge', () => {

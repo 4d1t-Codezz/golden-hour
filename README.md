@@ -136,9 +136,9 @@ Press a controller button after opening the page so the browser can detect it. C
 
 ## Music
 
-The glass card in the top right corner shows the song, its artist and its cover, with previous, play and next. Click the cover to move around in the song, to set the volume and to choose where the music comes from. The game's own sound steps back a little while a song plays.
+The glass card in the top right corner shows the song, its artist and its cover, with previous, play and next. Click the cover to move around in the song, to set the volume and to choose where the music comes from. The music stays behind the car: at the full slider even a loud song plays quieter than the idling engine.
 
-- **Spotify and Apple Music (Mac app):** the game shows and controls the app that is already on your Mac. There is no login and no account link; only the cover picture is fetched, from Spotify's image server. The first time, macOS asks whether Golden Hour may control Spotify: choose **Allow**. If you refused, turn it on in System Settings › Privacy & Security › Automation. macOS may ask again after an update of the game.
+- **Spotify and Apple Music (Mac app):** the game shows and controls the app that is already on your Mac. There is no login and no account link; only the cover picture is fetched, from Spotify's image server. The first time, macOS asks whether Golden Hour may control Spotify: choose **Allow**. If you refused, turn it on in System Settings › Privacy & Security › Automation. macOS may ask again after an update of the game. The game turns the app down so that you hear the car, and gives it its volume back when you quit or switch the music off. If you change the volume in the app itself while you play, the game leaves it as it is.
 - **My songs (everywhere):** choose music files from your computer. They play in random order and stay on your device.
 
 ## Rendering and assets

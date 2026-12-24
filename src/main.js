@@ -258,7 +258,6 @@ async function main() {
 
   // ---- Car audio: browsers only allow an AudioContext to start from a user gesture ----------
   const audio = createCarAudio({ tunnels: FREEWAY_TUNNELS, overpasses: world.crossings, lapLength: track.length });
-  music.subscribe(({ playing }) => audio.setMusicPlaying(Boolean(playing)));
   const audioState = createAudioStateTracker();
   // The desktop app may play at any time. A controller does not count as a click, so with one alone
   // waiting for a click would leave the game silent there.
@@ -599,6 +598,7 @@ async function main() {
     // On unless switched off: settings saved before there was a switch do not have it.
     chase.setLean(settings.steerLean !== false);
     audio.setVolume({ master: settings.masterVolume, engine: settings.engineVolume, effects: settings.effectsVolume, menu: settings.menuVolume });
+    music.setMasterVolume(settings.masterVolume);
     invalidated = true;
   }
 
