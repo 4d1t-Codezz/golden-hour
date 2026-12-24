@@ -81,7 +81,9 @@ const float BOUNCE = 0.08;
 const float NIGHT_BOUNCE = 0.3;
 // What the screens' light does by way of the driver and the wheel: it reaches what lies beside and behind
 // them. Far more than is measured, as eyes used to the dark see it.
-const float SPILL = 28.0;
+const float SPILL = 38.0;
+// Metres over which it fades, so that it stays near them and leaves the pale roof dark.
+const float SPILL_REACH = 0.2;
 
 vec3 cabinLight(VehicleSurface s, vec3 n) {
   mat3 toWorld = mat3(uBody);
@@ -123,7 +125,7 @@ vec3 cabinLight(VehicleSurface s, vec3 n) {
     toGlow /= away;
     vec3 glow = uGlowColor / (away * away + 0.02);
     color += directLight(s, n, v, toGlow, 0.2) * glow * max(dot(uGlowDir[i], -toGlow), 0.0);
-    color += s.diffuse * glow * SPILL * uNight * (0.65 + 0.35 * dot(n, toGlow));
+    color += s.diffuse * glow * SPILL * exp(-away / SPILL_REACH) * uNight * (0.65 + 0.35 * dot(n, toGlow));
   }
   float below = uAmbientFrom - vCabinPos.y;
   color += s.diffuse * uAmbient * uNight * smoothstep(-0.004, 0.012, below) * exp(-max(below, 0.0) / 0.07);

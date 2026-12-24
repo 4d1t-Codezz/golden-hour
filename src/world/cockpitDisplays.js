@@ -200,7 +200,7 @@ function drawSong(ctx, centre, { title, artist, playing }, cover) {
   const { width, height } = centreUnits(centre);
   const margin = 18;
   const beside = width > height * 1.6;
-  const scale = beside ? 2 : 1.2;
+  const scale = beside ? Math.min(height / 140, 2) : 1.2;
   const foot = 44;
   const largest = beside ? height - foot - margin : Math.min(width - 2 * margin, height - foot - 46 * scale - margin);
   const textWidth = width - (beside ? 3 * margin + largest : 2 * margin);
