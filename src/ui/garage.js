@@ -65,6 +65,8 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
     name.textContent = CAR_MODELS[model].label;
     figures.replaceChildren(...carFigures(CAR_SPECS[model]).map((figure) =>
       el('div', {}, el('dt', { text: figure.name }), el('dd', {}, figure.value, el('small', { text: figure.unit })))));
+    editor.hidden = Boolean(CAR_MODELS[model].printed);
+    teamNote.hidden = !editor.hidden;
     bringIntoView('smooth');
   }
 
@@ -151,7 +153,9 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
   const undoButton = button('Undo', () => {
     if (isChanged()) replace(before[model]);
   });
-  const element = el(
+  // A racing car wears its team's colours: there is nothing to paint.
+  const teamNote = group('Livery', el('p', { class: 'ui-note', text: 'This car keeps its team livery.' }));
+  const editor = el(
     'div',
     { class: 'ui-garage' },
     group(
@@ -180,6 +184,7 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
       row('Window tint', controls.windowTint.element),
     ),
   );
+  const element = el('div', {}, teamNote, editor);
 
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const isChanged = () => !same(livery, before[model]);

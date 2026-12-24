@@ -45,5 +45,6 @@ export const COCKPITS = Object.freeze({
   amgone: amgOne,
   chiron: bugattiChiron,
   huayra: paganiHuayra,
+  rb22: amgOne,
   c8: corvetteC8,
 });

@@ -96,7 +96,9 @@ test('every downloaded car stands on its own four wheels, lit and glazed', async
     const box = new THREE.Box3();
     for (const mesh of shown(car.group)) box.expandByObject(mesh);
     const size = box.getSize(new THREE.Vector3());
-    assert.ok(size.z > 4.3 && size.z < 5.1, `${id} length ${size.z}`);
+    // A Formula One car is longer and has neither headlights nor windows.
+    const racing = model.printed;
+    assert.ok(size.z > 4.3 && size.z < (racing ? 5.5 : 5.1), `${id} length ${size.z}`);
     assert.ok(size.x > 1.8 && size.x < 2.3, `${id} width ${size.x}`);
     assert.ok(size.y > 1.05 && size.y < 1.6, `${id} height ${size.y}`);
     assert.ok(box.min.y > -0.02, `${id} reaches ${box.min.y} below the road`);
@@ -108,22 +110,22 @@ test('every downloaded car stands on its own four wheels, lit and glazed', async
       assert.ok(pivot.position.y > 0.3 && pivot.position.y < 0.4, `${id} ${name} hub height ${pivot.position.y}`);
       assert.equal(pivot.position.z > 0, name.includes('Front'));
       assert.equal(pivot.position.x > 0, name.includes('Left'));
-      assert.ok(Math.abs(pivot.position.z) > 1.2 && Math.abs(pivot.position.z) < 1.45, `${id} ${name} axle ${pivot.position.z}`);
+      assert.ok(Math.abs(pivot.position.z) > 1.2 && Math.abs(pivot.position.z) < (racing ? 1.75 : 1.45), `${id} ${name} axle ${pivot.position.z}`);
     }
     assert.ok(!car.group.getObjectByName('wheelFrontLeft').visible, `${id} hides the 911's wheels`);
-    assert.ok(materialOf('carPaint') && materialOf('carTrim') && materialOf('carGlass'), id);
+    for (const look of racing ? ['carPrint', 'carTrim'] : ['carPaint', 'carTrim', 'carGlass']) assert.ok(materialOf(look), `${id} ${look}`);
     const parts = new Set(materialOf('carTrim').geometry.attributes.aPart.array);
     // PART.TAIL_LIGHT and PART.DRL; the SVJ has no separate PART.BRAKE_LIGHT.
-    for (const lamp of model.roles ? [8, 10] : [8, 9, 10]) assert.ok(parts.has(lamp), `${id} lacks lamp ${lamp}`);
+    for (const lamp of racing ? [9] : model.roles ? [8, 10] : [8, 9, 10]) assert.ok(parts.has(lamp), `${id} lacks lamp ${lamp}`);
   }
 });
 
-test('every car wears one rear number plate, readable from behind and in front of its panel', async () => {
+test('every road car wears one rear number plate, readable from behind and in front of its panel', async () => {
   const { car } = await loadGarage();
   const PLATE = 22;
   const back = new THREE.Vector3(0, 0, -1);
   const [a, b, c, normal] = Array.from({ length: 4 }, () => new THREE.Vector3());
-  for (const id of Object.keys(CAR_MODELS)) {
+  for (const id of Object.keys(CAR_MODELS).filter((name) => !CAR_MODELS[name].printed)) {
     await car.setModel(id);
     car.group.updateMatrixWorld(true);
     const face = new THREE.Box3();

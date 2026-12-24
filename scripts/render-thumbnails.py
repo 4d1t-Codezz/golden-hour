@@ -36,6 +36,9 @@ def linear(hex_colour):
 
 
 def dress(material, livery):
+    # A printed part (see prepare-car.py) shows its own picture.
+    if material.name.startswith('printed-'):
+        return
     look = next(look for pattern, look in LOOKS if re.search(pattern, re.sub(r'^twixer_992_', '', material.name.lower())))
     coat = 0
     if look in ('paint', 'accent'):
