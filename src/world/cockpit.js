@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { REAR_VIEW } from '../render/rearView.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
-import { dialRpmFor, instrumentReading, steeringWheelAngle } from '../game/driverView.js';
+import { createSteeringWheel, dialRpmFor, instrumentReading } from '../game/driverView.js';
 import { songPosition } from '../music/musicPlayer.js';
 import { BRANCH_POINTS, MAP_BEHIND, ROUTE_POINTS, ROUTE_STEP } from '../game/navigation.js';
 import { formatDistance, speedInUnits } from '../ui/format.js';
@@ -605,6 +605,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
   const atRest = new THREE.Matrix4();
   const fromRest = new THREE.Matrix4();
 
+  const steering = createSteeringWheel();
   function turnWheel(angle) {
     // Clockwise as the driver sees it, for a right turn.
     wheel.matrix.multiplyMatrices(atRest, turn.makeRotationZ(-angle));
@@ -671,6 +672,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
       parts.panes.flat().forEach((plane, i) => shared.uPanes.value[i].copy(plane));
       atRest.copy(wheelPlace(fit));
       fromRest.copy(atRest).invert();
+      steering.reset();
       turnWheel(0);
       hands.setCar(fit);
 
@@ -710,7 +712,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
      */
     update(vehicle, eye, night, exposure, { road, next, map }, units, dt = 0) {
       shared.uEye.value.copy(eye);
-      const wheelAngle = steeringWheelAngle(vehicle.steerAngle);
+      const wheelAngle = steering.update(vehicle, dt);
       turnWheel(wheelAngle);
       hands.update(vehicle, wheelAngle, dt);
       const reading = instrumentReading(vehicle, dialRpm);

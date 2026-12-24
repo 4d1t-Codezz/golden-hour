@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDriverHead, createSeat, dialRpmFor, driverFov, instrumentReading, steeringWheelAngle } from '../src/game/driverView.js';
+import { createDriverHead, createSeat, createSteeringWheel, dialRpmFor, driverFov, instrumentReading, steeringWheelAngle } from '../src/game/driverView.js';
 
 const FRAME = 1 / 60;
 const sameView = (a, b) => Object.keys(b).every((key) => a[key] === b[key]);
@@ -49,6 +49,29 @@ test('at rest the view stands perfectly still, and after a reset it starts there
   settle(head, { yawRate: 0.3, latG: 1 });
   head.reset();
   assert.ok(sameView(head.update({}, 0, 0, FRAME), rest));
+});
+
+/** Turns a wheel for so many seconds; returns its angle after each frame. */
+const turnFor = (wheel, steerAngle, speed, seconds) =>
+  Array.from({ length: Math.round(seconds * 60) }, () => wheel.update({ steerAngle, speed }, 1 / 60));
+const quickest = (angles) => Math.max(...angles.slice(1).map((angle, i) => Math.abs(angle - angles[i]) * 60));
+
+test('the steering wheel is turned by hands: never in a jerk, neither in nor back', () => {
+  const wheel = createSteeringWheel();
+  const wound = turnFor(wheel, 0.147, 45, 1.2);
+  const back = turnFor(wheel, 0, 45, 1.2);
+  // A quick driver turns a wheel by about a turn a second.
+  assert.ok(quickest([0, ...wound]) < 2 * Math.PI, `winds on at ${quickest(wound)} rad/s`);
+  assert.ok(quickest([wound.at(-1), ...back]) < 2 * Math.PI, `lets go at ${quickest(back)} rad/s`);
+  const firstStep = Math.max(wound[0], wound.at(-1) - back[0]) * 60;
+  assert.ok(firstStep < 0.5 * quickest(wound), 'it gathers speed instead of starting with it');
+  assert.ok(wound.every((angle) => angle <= wound.at(-1) + 0.01) && back.every((angle) => angle > -0.01), 'without swinging past');
+  assert.ok(Math.abs(back.at(-1)) < 0.01, 'and it comes back to the middle');
+});
+
+test('the faster the car, the less its driver turns the wheel for the same bend of the front wheels', () => {
+  const [parked, fast] = [0, 45].map((speed) => turnFor(createSteeringWheel(), 0.1, speed, 2).at(-1));
+  assert.ok(parked > 1.2 && fast < parked * 0.65 && fast > 0.3, `${parked} and ${fast}`);
 });
 
 test('the steering wheel turns with the front wheels, up to its lock', () => {

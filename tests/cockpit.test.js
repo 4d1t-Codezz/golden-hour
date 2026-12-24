@@ -357,8 +357,9 @@ test('the cockpit starts hidden, draws in seven calls and turns its wheel with t
   assert.equal(cockpit.group.children.length, 7);
 
   const wheel = cockpit.group.getObjectByName('cockpitWheel');
+  // Hands take their time: a second later the wheel is there.
   const topOfRim = (steerAngle) => {
-    cockpit.update({ steerAngle, speed: 0, gear: 1, rpm: 900 }, new THREE.Vector3(...COCKPITS.c8.fit.eye), 0, 1, GUIDE, 'mph');
+    cockpit.update({ steerAngle, speed: 0, gear: 1, rpm: 900 }, new THREE.Vector3(...COCKPITS.c8.fit.eye), 0, 1, GUIDE, 'mph', 1);
     return new THREE.Vector3(0, 0.15, 0).applyMatrix4(wheel.matrix).x;
   };
   const straight = topOfRim(0);

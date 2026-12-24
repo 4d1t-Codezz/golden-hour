@@ -31,7 +31,11 @@ const PAD_ACTIONS = [
 // Keyboard steering is digital: it ramps toward full lock, slower at speed, and recentres faster.
 const KEY_STEER_RATE = 7.8;
 const KEY_STEER_SPEED_REFERENCE = 32;
-const KEY_STEER_RETURN_RATE = 11;
+const KEY_STEER_RETURN_RATE = 6;
+// The last of the way back to the centre goes slower (1/s of what is left), never slower than so much
+// per second: arriving at full speed felt like a jerk.
+const KEY_STEER_SETTLE = 14;
+const KEY_STEER_SETTLE_MIN = 0.6;
 // A key press still takes a moment of pedal travel, which keeps a 520 hp car from snapping.
 const KEY_THROTTLE_RISE = 6;
 const KEY_THROTTLE_FALL = 10;
@@ -113,7 +117,10 @@ export function filterControls(previous, raw, dt, speed = 0) {
     // rate, like letting the wheel unwind; winding on lock is slower at speed.
     const switchingSide = previous.steer !== 0 && Math.sign(raw.steer) !== Math.sign(previous.steer);
     const towardCentre = switchingSide || Math.abs(raw.steer) < Math.abs(previous.steer);
-    const rate = towardCentre ? KEY_STEER_RETURN_RATE : KEY_STEER_RATE / (1 + Math.abs(speed) / KEY_STEER_SPEED_REFERENCE);
+    const unwinding = raw.steer === 0
+      ? Math.min(KEY_STEER_RETURN_RATE, Math.max(KEY_STEER_SETTLE_MIN, KEY_STEER_SETTLE * Math.abs(previous.steer)))
+      : KEY_STEER_RETURN_RATE;
+    const rate = towardCentre ? unwinding : KEY_STEER_RATE / (1 + Math.abs(speed) / KEY_STEER_SPEED_REFERENCE);
     steer = previous.steer + clamp(raw.steer - previous.steer, -rate * step, rate * step);
   }
   return {

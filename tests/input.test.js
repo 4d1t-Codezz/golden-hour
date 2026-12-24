@@ -74,6 +74,22 @@ test('keyboard steering ramps in, more slowly at speed, and recentres faster', (
   assert.ok(1 - released.steer > fast.steer, 'unwinding is quicker than winding on');
 });
 
+test('a released key lets the wheel run back to the middle and settle there, instead of snapping', () => {
+  const centre = { throttle: 0, brake: 0, steer: 0, handbrake: false, analogSteer: false };
+  let state = { throttle: 0, brake: 0, steer: 1 };
+  const steps = [];
+  for (let i = 0; i < 60; i++) {
+    const next = filterControls(state, centre, 1 / 60, 45);
+    steps.push(state.steer - next.steer);
+    state = next;
+  }
+  assert.ok(Math.max(...steps) < 0.11, 'no jerk');
+  const lastMoves = steps.filter((step) => step > 0).slice(-4);
+  assert.ok(lastMoves.every((step) => step < 0.04), 'it slows down before the middle');
+  assert.equal(state.steer, 0);
+  assert.ok(steps.findIndex((step) => step === 0) < 0.5 * 60, 'but it is back within half a second');
+});
+
 test('keyboard pedals take a short ramp; analogue stick is lightly smoothed', () => {
   const floor = { throttle: 1, brake: 0, steer: 0, handbrake: false, analogSteer: false };
   const first = filterControls({ throttle: 0, brake: 0, steer: 0 }, floor, 1 / 60);

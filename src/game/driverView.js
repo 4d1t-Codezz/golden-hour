@@ -135,6 +135,40 @@ const LOCK = 2.5 * Math.PI;
 /** How far the steering wheel is turned (radians, + right) for the front wheels' angle. */
 export const steeringWheelAngle = (steerAngle) => clamp(steerAngle * STEERING_RATIO, -LOCK, LOCK);
 
+// At this speed (m/s) the driver turns the wheel half as far for the same angle of the front wheels: keys
+// know only full lock, which on a freeway would throw the wheel a third of a turn at every lane change.
+const CALM_SPEED = 45;
+// The wheel follows like a weight on a spring that does not swing (rad/s), as fast as hands can turn it.
+const WHEEL_FOLLOW = 13;
+const MAX_WHEEL_RATE = 5.5;
+const WHEEL_STEP = 1 / 120;
+
+/** The steering wheel in the driver's hands: update() returns how far it is turned (radians, + right). */
+export function createSteeringWheel() {
+  let angle = 0;
+  let rate = 0;
+  return {
+    /** Lets go of the wheel, for a new car or place. */
+    reset() {
+      angle = rate = 0;
+    },
+    update({ steerAngle, speed = 0 }, dt) {
+      const target = steeringWheelAngle(steerAngle) / (1 + Math.abs(speed) / CALM_SPEED);
+      const steps = Math.ceil(dt / WHEEL_STEP);
+      for (let i = 0; i < steps; i++) {
+        const step = dt / steps;
+        rate = clamp(rate + (WHEEL_FOLLOW ** 2 * (target - angle) - 2 * WHEEL_FOLLOW * rate) * step, -MAX_WHEEL_RATE, MAX_WHEEL_RATE);
+        angle += rate * step;
+      }
+      if (Math.abs(target - angle) < REST && Math.abs(rate) < 1e-5) {
+        angle = target;
+        rate = 0;
+      }
+      return angle;
+    },
+  };
+}
+
 /** A car with a single forward gear has nothing to count: it drives in D. */
 export const gearLabel = (gear, gears) => (gear === -1 ? 'R' : gear === 0 ? 'N' : gears === 1 ? 'D' : String(gear));
 
