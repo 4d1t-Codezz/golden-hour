@@ -570,6 +570,8 @@ async function main() {
     if (settings.quality !== tierKey) setTier(settings.quality);
     motionBlurAmount = settings.motionBlur ? 1 : 0;
     chase.setBaseFov(settings.fov);
+    // On unless switched off: settings saved before there was a switch do not have it.
+    chase.setLean(settings.steerLean !== false);
     audio.setVolume({ master: settings.masterVolume, engine: settings.engineVolume, effects: settings.effectsVolume, menu: settings.menuVolume });
     invalidated = true;
   }

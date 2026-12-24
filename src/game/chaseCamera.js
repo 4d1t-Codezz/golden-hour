@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { createLean } from './cameraLean.js';
 
 // Follow modes trail the car on a spring; rigid modes are bolted to the body (positions in the
-// car's local frame: +z forward, +y up). fovBoost is the extra vertical FOV (degrees) at top speed.
+// car's local frame: +z forward, +y up). fovBoost is the extra vertical FOV (degrees) at top speed,
+// lean how far the view may tip into a bend (radians).
 export const CAMERA_MODES = [
   {
     name: 'chase',
@@ -14,6 +16,7 @@ export const CAMERA_MODES = [
     speedDistance: 0.58,
     fovBoost: 6,
     shake: 0.15,
+    lean: 0.05,
   },
   {
     name: 'far',
@@ -26,9 +29,10 @@ export const CAMERA_MODES = [
     speedDistance: 1.6,
     fovBoost: 8,
     shake: 0.15,
+    lean: 0.035,
   },
-  { name: 'hood', rigid: true, local: [0, 1.12, 0.8], lookLocal: [0, 0.95, 20.8], fovBoost: 10, shake: 0.6 },
-  { name: 'bumper', rigid: true, local: [0, 0.62, 2.45], lookLocal: [0, 0.62, 22.45], fovBoost: 10, shake: 1 },
+  { name: 'hood', rigid: true, local: [0, 1.12, 0.8], lookLocal: [0, 0.95, 20.8], fovBoost: 10, shake: 0.6, lean: 0.045 },
+  { name: 'bumper', rigid: true, local: [0, 0.62, 2.45], lookLocal: [0, 0.62, 22.45], fovBoost: 10, shake: 1, lean: 0.045 },
 ];
 
 // Keeps the camera clear of the ground; the near plane is 0.25 m so this needs a margin.
@@ -114,6 +118,8 @@ export function createChaseCamera(camera, heightAt) {
   let shakeTime = 0;
   let impactShake = 0;
   let lastImpactCount = 0;
+  let leans = false;
+  const lean = createLean();
 
   let followY = 0;
   let followYVelocity = 0;
@@ -139,6 +145,12 @@ export function createChaseCamera(camera, heightAt) {
   /** The resting FOV (degrees) from the settings; speed effects widen it from there. */
   function setBaseFov(degrees) {
     if (Number.isFinite(degrees) && degrees > 0) baseFov = degrees;
+  }
+
+  /** Whether the view leans into bends. */
+  function setLean(on) {
+    if (on !== leans) lean.reset();
+    leans = on;
   }
 
   function cycleMode() {
@@ -305,6 +317,7 @@ export function createChaseCamera(camera, heightAt) {
 
     if (mode.rigid) updateRigid(mode, carPose);
     else updateFollow(mode, carPose, vehicle, speed, dt);
+    if (leans && vehicle) camera.rotateZ(-lean.update(vehicle, dt) * mode.lean);
     applyShake(mode, vehicle, speed, dt);
 
     const targetFov = fovFor(baseFov, mode, speed, vehicle ? vehicle.longG : 0, camera.aspect, Boolean(vehicle?.boostActive));
@@ -319,5 +332,5 @@ export function createChaseCamera(camera, heightAt) {
   const jolt = (amount) => {
     impactShake = Math.min(1.5, impactShake + amount);
   };
-  return { update, jolt, cycleMode, snap, setBaseFov, modeName: () => CAMERA_MODES[modeIndex].name };
+  return { update, jolt, cycleMode, snap, setBaseFov, setLean, modeName: () => CAMERA_MODES[modeIndex].name };
 }
