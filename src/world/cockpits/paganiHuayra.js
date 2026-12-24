@@ -75,7 +75,7 @@ export default Object.freeze({
     mirror: 0.06,
     wipers: 'single',
     dash: { y: 0.87, z: 0.67, hood: 0.18 },
-    wheel: { at: [0.735, 0.55], radius: 0.175, lean: 0.3 },
+    wheel: { at: [0.735, 0.55], radius: 0.175, lean: 0.3, held: 0.08 },
     trim: 'CARBON',
     colors: { leather: '#8a7458', second: '#cdb294', stitching: '#d9bd92', accent: BLUE, light: '#a08a68' },
   },
