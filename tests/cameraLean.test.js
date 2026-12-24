@@ -35,7 +35,7 @@ function rollAfter(vehicle, { mode = 0, lean = true } = {}) {
   const chase = createChaseCamera(camera, () => 0);
   chase.setLean(lean);
   for (let i = 0; i < mode; i++) chase.cycleMode();
-  for (let i = 0; i < 90; i++) chase.update({ x: 0, y: 0, z: 0, heading: 0, matrix: new THREE.Matrix4(), vehicle }, FRAME);
+  for (let i = 0; i < 90; i++) chase.update({ x: 0, y: 0, z: 0, heading: 0, matrix: new THREE.Matrix4(), eye: [0.37, 1.1, -0.2], vehicle }, FRAME);
   return -Math.asin(new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion).y);
 }
 

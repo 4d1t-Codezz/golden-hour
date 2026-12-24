@@ -79,8 +79,14 @@ test('the onboard camera hears a darker, quieter exhaust and more of the engine 
   assert.equal(perspectiveMix('no such camera'), chase);
 });
 
+test('in the driver\'s seat the wind and the road are quieter than out on the hood', () => {
+  const [cockpit, hood] = [perspectiveMix('cockpit'), perspectiveMix('hood')];
+  assert.ok(cockpit.wind < hood.wind && cockpit.road < hood.road);
+  assert.ok(cockpit.exhaustCutoff < hood.exhaustCutoff && cockpit.boomDb >= hood.boomDb);
+});
+
 test('onboard a front-engined car the engine bay leads and the tailpipes are far behind', () => {
-  for (const view of ['hood', 'bumper']) {
+  for (const view of ['cockpit', 'hood', 'bumper']) {
     const behind = perspectiveMix(view);
     const ahead = perspectiveMix(view, true);
     assert.ok(ahead.bay > behind.bay && ahead.exhaust < behind.exhaust, view);

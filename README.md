@@ -84,7 +84,7 @@ Rooms support six drivers including the host. The host chooses the weather and t
 
 ## Cars and handling
 
-The garage offers the GT3 RS, BMW M4 Competition, Aventador SVJ, 720S, AMG Project ONE, Corvette C8 and Ferrari 488 GTB. They share one simulation of drivetrain, tyres and suspension. Each has its own weight, engine, gearing, tyres, aerodynamics and sound, set in `src/game/carSpecs.js` and `src/audio/engineLayouts.js`. `node scripts/roadTest.mjs` compares them with published figures. Each starts in its own factory paint, and the garage saves a livery per car. Choose a car from the garage list. The car and its paint save by themselves; **Undo** brings back the paint the car had when you opened the garage. The chase camera follows the car's heading with limited lateral movement. The 3D game includes synthesised engine audio and collision damage reports.
+The garage offers the GT3 RS, BMW M4 Competition, Aventador SVJ, 720S, AMG Project ONE, Corvette C8 and Ferrari 488 GTB. They share one simulation of drivetrain, tyres and suspension. Each has its own weight, engine, gearing, tyres, aerodynamics and sound, set in `src/game/carSpecs.js` and `src/audio/engineLayouts.js`. `node scripts/roadTest.mjs` compares them with published figures. Each starts in its own factory paint, and the garage saves a livery per car. Choose a car from the garage list. The car and its paint save by themselves; **Undo** brings back the paint the car had when you opened the garage. The chase camera follows the car's heading with limited lateral movement. The cockpit camera looks over a dashboard with live instruments, a steering wheel that turns and a working rear-view mirror; one cockpit is fitted to each car's own windscreen (`src/world/cockpitFits.js`). The 3D game includes synthesised engine audio and collision damage reports.
 
 The first launch after an update opens **What’s new**. The same notes are under **Help**. Update the version and notes in `src/ui/release.js` for each release.
 
@@ -118,7 +118,7 @@ To publish installers, set the same version in `package.json` and `src/ui/releas
 | Rejoin the track at 20 mph and repair the car | R | B |
 
 | Boost | Shift | RB / R1 |
-| Change camera | C | Y |
+| Change camera: chase, wide chase, cockpit, hood, bumper | C | Y |
 | Pause / resume | Esc | Start |
 | Damage report | Tab | View / Select |
 | Menus: move, select, back | Arrows or Tab, Enter, Esc | D-pad or left stick, A, B |
