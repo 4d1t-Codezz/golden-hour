@@ -1,0 +1,169 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { carSpec } from '../src/game/carSpecs.js';
+import { createCar } from '../src/world/car.js';
+import { CAR_MODELS } from '../src/world/carModels.js';
+import { createCockpit } from '../src/world/cockpit.js';
+import { createCockpitDisplays } from '../src/world/cockpitDisplays.js';
+import { COCKPIT_FITS } from '../src/world/cockpitFits.js';
+import { DISPLAY, buildCockpit, leavesThrough } from '../src/world/cockpitGeometry.js';
+
+// GLTFLoader decodes embedded images with createImageBitmap, which Node lacks.
+globalThis.self ??= globalThis;
+globalThis.createImageBitmap ??= async () => ({ width: 1, height: 1, close() {} });
+
+async function loadModel(url) {
+  const { buffer, byteOffset, byteLength } = readFileSync(new URL(url));
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  return (await loader.parseAsync(buffer.slice(byteOffset, byteOffset + byteLength), '')).scene;
+}
+
+const stock = await loadModel(new URL('../assets/car/porsche_911_gt3_rs.glb', import.meta.url));
+const car = createCar({ model: Promise.resolve(stock), loadModel });
+await car.ready;
+const names = Object.keys(CAR_MODELS);
+
+/** What is drawn of the car: { triangles, box } per material name. */
+function drawn() {
+  const looks = {};
+  const visit = (object) => {
+    if (!object.visible) return;
+    if (object.isMesh) {
+      const { index, attributes: { position } } = object.geometry;
+      const look = (looks[object.material.name] ??= { triangles: 0, box: new THREE.Box3() });
+      look.triangles += index.count / 3;
+      const corner = new THREE.Vector3();
+      for (const i of index.array) look.box.expandByPoint(corner.fromBufferAttribute(position, i));
+    }
+    object.children.forEach(visit);
+  };
+  visit(car.group);
+  return looks;
+}
+
+test('every garage car has a cockpit', () => {
+  assert.deepEqual(Object.keys(COCKPIT_FITS).sort(), [...names].sort());
+});
+
+test('each cockpit stands where the car\'s own glass is', async () => {
+  for (const name of names) {
+    await car.setModel(name);
+    const { box } = drawn().carGlass;
+    const { eye, screen, belt } = COCKPIT_FITS[name];
+    assert.ok(eye[0] > 0.3 && eye[0] < belt[0] - 0.2, `${name}: the driver sits on the left, inside the door`);
+    assert.ok(eye[1] < screen.topSide[1] + 0.03 && eye[1] > screen.base[0] + 0.1, `${name}: the eyes are level with the windscreen`);
+    assert.ok(box.max.y > screen.top[0] - 0.06, `${name}: the glass reaches the roof edge`);
+    assert.ok(Math.abs(box.max.z - screen.base[1]) < 0.45, `${name}: the dashboard ends where the glass does (${box.max.z})`);
+  }
+});
+
+test('from the seat the bonnet stays, and the cabin, glass and wheels go', async () => {
+  for (const name of names) {
+    await car.setModel(name);
+    const outside = drawn();
+    car.setInside(true);
+    const inside = drawn();
+    assert.ok(inside.carPaint.triangles > 0, `${name}: some bonnet is left`);
+    assert.ok(inside.carPaint.triangles < outside.carPaint.triangles * 0.75, `${name}: the tail is left out`);
+    assert.equal(inside.carGlass, undefined, `${name}: no tinted glass before the eyes`);
+    assert.equal(inside.carWheel, undefined, name);
+    const { eye, belt } = COCKPIT_FITS[name];
+    assert.ok(inside.carPaint.box.min.z > eye[2], `${name}: nothing beside or behind the driver`);
+    assert.ok(belt[0] > eye[0]);
+    car.setInside(false);
+    assert.deepEqual(drawn(), outside, `${name}: outside, everything is back`);
+  }
+});
+
+test('a car picked while sitting inside is seen from inside too', async () => {
+  await car.setModel('c8');
+  car.setInside(true);
+  await car.setModel('m4');
+  assert.equal(drawn().carGlass, undefined);
+  car.setInside(false);
+  await car.setModel('c8');
+  assert.ok(drawn().carGlass.triangles > 0);
+});
+
+test('each cockpit is sound, within budget, and leaves the driver a clear view of the road', () => {
+  for (const name of names) {
+    const fit = COCKPIT_FITS[name];
+    const { cabin, wheel, displays, panes } = buildCockpit(fit);
+    const triangles = [cabin, wheel, displays].reduce((sum, { index }) => sum + index.count / 3, 0);
+    assert.ok(triangles < 60000, `${name}: ${triangles} triangles`);
+    for (const geometry of [cabin, wheel, displays]) {
+      for (const [attribute, { array }] of Object.entries(geometry.attributes)) {
+        assert.ok(array.every(Number.isFinite), `${name}: ${attribute} has a number in every place`);
+      }
+      const { normal } = geometry.attributes;
+      const length = new THREE.Vector3();
+      for (let i = 0; i < normal.count; i++) assert.ok(length.fromBufferAttribute(normal, i).length() > 0.9, `${name}: normal ${i}`);
+    }
+    // Straight ahead, a little below the horizon and into the bends on either side.
+    const eye = new THREE.Vector3(...fit.eye);
+    const cabinMesh = new THREE.Mesh(cabin, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    for (const [across, down] of [[0, 0], [0, -0.03], [-0.3, 0], [0.15, 0]]) {
+      const toRoad = new THREE.Vector3(across, down, 1).normalize();
+      assert.ok(leavesThrough(panes, eye, toRoad), `${name}: ${across}, ${down} goes through the glass`);
+      assert.equal(new THREE.Raycaster(eye, toRoad).intersectObject(cabinMesh).length, 0, `${name}: nothing stands at ${across}, ${down}`);
+    }
+  }
+});
+
+test('light reaches the top of the dashboard but not the depths below it', () => {
+  const fit = COCKPIT_FITS.m4;
+  const { cabin } = buildCockpit(fit);
+  const { position, normal, aOpen } = cabin.attributes;
+  const mean = (matches) => {
+    let [sum, count] = [0, 0];
+    for (let i = 0; i < position.count; i++) {
+      if (!matches(position.getX(i), position.getY(i), position.getZ(i), normal.getY(i))) continue;
+      sum += aOpen.getW(i);
+      count++;
+    }
+    return sum / count;
+  };
+  const top = mean((x, y, z, up) => x < 0 && up > 0.8 && y > fit.dash.y - 0.03 && y < fit.dash.y + 0.01 && z > fit.dash.z + 0.03);
+  const foot = mean((x, y) => y < fit.dash.y - 0.3);
+  assert.ok(top > 0.4, `top ${top}`);
+  assert.ok(foot < top / 3, `foot ${foot}`);
+});
+
+test('every cockpit has instruments and a mirror, and a middle screen where the fit asks for one', () => {
+  for (const name of names) {
+    const shows = new Set(buildCockpit(COCKPIT_FITS[name]).displays.attributes.aPart.array);
+    assert.ok(shows.has(DISPLAY.CLUSTER) && shows.has(DISPLAY.MIRROR), name);
+    assert.equal(shows.has(DISPLAY.CENTRE), COCKPIT_FITS[name].screen2 !== 'none', name);
+  }
+});
+
+test('the readout is only drawn again when the speed or the gear changes', () => {
+  const displays = createCockpitDisplays();
+  displays.setCar({ label: 'M4', redline: 7200, dialRpm: 8000, cluster: 'bar', accent: '#fff' });
+  assert.equal(displays.show({ speed: '61', gear: '3', revs: 0.5 }), true);
+  assert.equal(displays.show({ speed: '61', gear: '3', revs: 0.6 }), false);
+  assert.equal(displays.show({ speed: '62', gear: '3', revs: 0.6 }), true);
+  assert.equal(displays.show({ speed: '62', gear: '4', revs: 0.4 }), true);
+});
+
+test('the cockpit starts hidden, draws in three calls and turns its wheel with the steering', () => {
+  const cockpit = createCockpit({ bodyMatrix: new THREE.Matrix4() });
+  assert.equal(cockpit.group.visible, false);
+  cockpit.setCar('c8', { label: 'Corvette C8', redline: carSpec('c8').redline });
+  assert.deepEqual(cockpit.eye(), COCKPIT_FITS.c8.eye);
+  assert.equal(cockpit.group.children.length, 3);
+
+  const wheel = cockpit.group.getObjectByName('cockpitWheel');
+  const topOfRim = (steerAngle) => {
+    cockpit.update({ steerAngle, speed: 0, gear: 1, rpm: 900 }, new THREE.Vector3(...COCKPIT_FITS.c8.eye), 0, 1);
+    return new THREE.Vector3(0, 0.15, 0).applyMatrix4(wheel.matrix).x;
+  };
+  const straight = topOfRim(0);
+  // The car's left is +x.
+  assert.ok(topOfRim(0.05) < straight - 0.02, 'steering right turns the top of the wheel to the right');
+  assert.ok(topOfRim(-0.05) > straight + 0.02);
+});
