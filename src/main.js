@@ -398,6 +398,7 @@ async function main() {
   const rearView = createRearView(renderer);
   const cockpit = createCockpit({ bodyMatrix: bodyFrame, rearTexture: rearView.texture });
   cockpit.setEnvMap(probe.texture, probe);
+  carModel.setRearView(rearView.texture);
   music.subscribe(cockpit.setMusic);
   const navigation = createNavigation(track);
   const driverEye = new THREE.Vector3();

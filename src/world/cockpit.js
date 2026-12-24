@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
+import { REAR_VIEW } from '../render/rearView.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
 import { dialRpmFor, instrumentReading, steeringWheelAngle } from '../game/driverView.js';
 import { songPosition } from '../music/musicPlayer.js';
@@ -427,7 +428,7 @@ vec3 rearView(vec2 uv) {
   vec2 fromMiddle = abs(uv - vec2(0.5, 0.53)) * 2.0;
   vec2 corner = max(fromMiddle - vec2(0.72, 0.4), 0.0) / vec2(0.2, 0.42);
   float window = 1.0 - smoothstep(0.9, 1.02, length(corner));
-  return texture(uRear, vec2(1.0 - uv.x, uv.y)).rgb * mix(0.03, 0.8, window);
+  return texture(uRear, vec2(1.0 - uv.x, 0.5 + (uv.y - 0.5) * ${REAR_VIEW.insideShare.toFixed(4)})).rgb * mix(0.03, 0.8, window);
 }
 
 // The maker's sign: enamel fields between lines of metal, cut out along its own outline.
