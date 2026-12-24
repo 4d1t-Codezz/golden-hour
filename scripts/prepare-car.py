@@ -126,8 +126,9 @@ def supra_white_lamps(p, low, high):
         # The reversing light, innermost of the four round lamps.
         return 'LAMP'
     if high.x - low.x < .3:
-        return 'DRL'
-    return 'HEADLIGHT_HOUSING' if high.y > -1.81 else 'lens'
+        # The two round reflectors shine, not the small bulb of the parking light beside them.
+        return 'DRL' if high.x - low.x > .05 else 'DARK_CHROME'
+    return 'DARK_CHROME' if high.y > -1.81 else 'lens'
 
 
 def supra_red_lamps(p, low, high):
@@ -144,8 +145,6 @@ def supra_amber_lamps(p, low, high):
 
 
 def supra_metal(p, low, high):
-    if high.y < -1.6:
-        return 'HEADLIGHT_HOUSING'
     if low.z > .8:
         return 'MIRROR_GLASS' if min(abs(low.x), abs(high.x)) > .7 else 'INTERIOR' if p.y < 1.5 else 'GLOSS_BLACK'
     return 'EXHAUST' if low.y > 2 else 'DARK_CHROME'

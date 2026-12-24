@@ -26,7 +26,7 @@ const ORANGE = '#ff5a1f';
 const NEEDLE = Object.freeze({ sweep: SWEEP, from: 0.08, to: 0.83, width: 0.02, color: ORANGE, hasBand: false });
 const SCREEN = Object.freeze({ width: 0.168, height: 0.092 });
 /** Metres at the left of the screen that lie behind the driver's hand. */
-const HIDDEN = 0.018;
+const HIDDEN = 0.024;
 /** The wide hood: where its middle is and half its width. */
 const HOOD = Object.freeze({ x: 0.285, half: 0.365 });
 
@@ -134,9 +134,9 @@ export default Object.freeze({
     belt: [0.752, 0.857, 0.882],
     mirror: 0.01,
     dash: { y: 0.891, z: 0.18, hood: 0.3 },
-    wheel: { at: [0.793, 0], radius: 0.185, lean: 0.4 },
+    wheel: { at: [0.793, 0], radius: 0.185, lean: 0.4, held: 0 },
     trim: 'SOFT',
-    colors: { leather: '#17171a', stitching: '#1f1f22', accent: '#ff8b2e' },
+    colors: { leather: '#38383b', stitching: '#4a4a4e', accent: '#ff8b2e' },
   },
   interior,
   wheel: 'toyota-supra-wheel.glb',
