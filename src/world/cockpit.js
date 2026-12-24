@@ -170,10 +170,8 @@ void main() {
 
   vec3 albedo = vec3(0.021, 0.021, 0.022) * mix(0.75, 1.0, crease);
   float metallic = 0.0;
-  // The grain hides most of the surface's own sheen: smoother, the dashboard, seen at a low angle, turned
-  // nearly as bright as the road whenever a street lamp came toward it.
-  float roughness = 0.8;
-  float sheen = 0.3;
+  float roughness = 0.62;
+  float sheen = 0.55;
   if (part == ${PART.LEATHER}) {
     albedo = uLeather * mix(0.6, 1.0, crease);
     roughness = 0.5;
