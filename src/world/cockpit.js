@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
 import { dialRpmFor, instrumentReading, steeringWheelAngle } from '../game/driverView.js';
+import { songPosition } from '../music/musicPlayer.js';
+import { speedInUnits } from '../ui/format.js';
 import { WEAVE_GLSL } from './car.js';
-import { CLUSTER_LAYOUT, createCockpitDisplays } from './cockpitDisplays.js';
-import { COCKPIT_FITS } from './cockpitFits.js';
-import { CENTRE_SCREENS, COCKPIT_PART as PART, DISPLAY, buildCockpit, wheelPlace } from './cockpitGeometry.js';
+import { FACE, createCockpitDisplays, songBar } from './cockpitDisplays.js';
+import { buildCockpit } from './cockpitGeometry.js';
+import { COCKPIT_PART as PART, DISPLAY, wheelPlace } from './cockpitParts.js';
+import { COCKPITS } from './cockpits/index.js';
 
 const PANE_COUNT = 3;
 const PLANES_PER_PANE = 5;
@@ -118,7 +121,12 @@ vec3 cabinLight(VehicleSurface s, vec3 n) {
 const CABIN_FRAGMENT_SHADER = /* glsl */ `
 ${CABIN_GLSL}
 ${WEAVE_GLSL}
-uniform vec3 uLeather, uStitching, uAccent;
+uniform vec3 uLeather, uSecond, uStitching, uAccent;
+uniform float uBrightness;
+// How far up the shift lights are lit.
+uniform float uLeds;
+const vec3 LINE_OF_LIGHT = vec3(0.62, 0.74, 0.9);
+const vec3 SHIFT_LIGHT = vec3(1.0, 0.05, 0.03);
 
 vec2 hash22(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
@@ -161,8 +169,9 @@ void main() {
   float pixel = length(fwidth(vCabinPos));
 
   // Grain, metres across and deep. Computed for every material, as derivatives need.
-  float size = part == ${PART.LEATHER} ? 0.0024 : 0.0013;
-  float depth = part == ${PART.LEATHER} ? 0.00016 : part == ${PART.SOFT} ? 0.00007 : 0.0;
+  bool isLeather = part == ${PART.LEATHER} || part == ${PART.SECOND};
+  float size = isLeather ? 0.0024 : 0.0013;
+  float depth = isLeather ? 0.00016 : part == ${PART.SOFT} ? 0.00007 : 0.0;
   float grainSeen = 1.0 - smoothstep(0.2, 0.55, pixel / size);
   float grain = depth > 0.0 && grainSeen > 0.0 ? pebbles(vUv / size) : 1.0;
   n = raised(n, grain * depth * grainSeen);
@@ -174,8 +183,9 @@ void main() {
   // nearly as bright as the road whenever a street lamp came toward it.
   float roughness = 0.8;
   float sheen = 0.3;
-  if (part == ${PART.LEATHER}) {
-    albedo = uLeather * mix(0.6, 1.0, crease);
+  vec3 emitted = vec3(0.0);
+  if (isLeather) {
+    albedo = (part == ${PART.SECOND} ? uSecond : uLeather) * mix(0.6, 1.0, crease);
     roughness = 0.5;
     sheen = 0.8;
   } else if (part == ${PART.SUEDE}) {
@@ -215,6 +225,17 @@ void main() {
     albedo = uAccent;
     roughness = 0.35;
     sheen = 1.0;
+  } else if (part == ${PART.RED}) {
+    albedo = vec3(0.5, 0.012, 0.01);
+    roughness = 0.3;
+    sheen = 1.0;
+  } else if (part == ${PART.LIGHT}) {
+    albedo = vec3(0.3);
+    emitted = LINE_OF_LIGHT;
+  } else if (part == ${PART.LED}) {
+    albedo = vec3(0.01);
+    roughness = 0.2;
+    emitted = uLeds > vUv.x + 0.001 ? SHIFT_LIGHT : vec3(0.0);
   }
 
   VehicleSurface surface = plainSurface(albedo, metallic, roughness, n);
@@ -228,53 +249,78 @@ void main() {
     surface.coatRoughness = COAT_ROUGHNESS;
     surface.coatAlpha = coatAlpha;
   }
-  gl_FragColor = finalColor(cabinLight(surface, n), TAG_CAR);
+  gl_FragColor = finalColor(cabinLight(surface, n) + emitted * uBrightness / uExposure, TAG_CAR);
 }
 `;
 
 const DISPLAY_FRAGMENT_SHADER = /* glsl */ `
 ${CABIN_GLSL}
 uniform sampler2D uFace, uCentre, uReadout, uRear;
-// Where the readout lies on the face: x, y, width, height.
-uniform vec4 uReadoutArea;
-uniform float uRevs, uRedline, uIsDial;
-// Dial: middle x and y, radius, all in heights of the face. Bar: x, y, width, height.
-uniform vec3 uDial;
-uniform vec2 uSweep;
-uniform vec4 uBar;
+// Where the readouts lie on the face, and the rev bar: x, y, width, height.
+uniform vec4 uSpeedArea, uGearArea, uBar;
+uniform float uRevs, uRedline;
+// The needle: middle x and y, and radius in heights of the face; angles of its ends; the share of the
+// radius it starts and ends at; width; how far it has turned, 0..1; whether a band fills up behind it.
+uniform vec3 uDial, uNeedleColor;
+uniform vec2 uSweep, uNeedleSpan;
+uniform float uNeedleWidth, uNeedle, uHasBand;
+// The bar of the song on the middle screen, and how far it has got, 0..1.
+uniform vec4 uSongBar;
+uniform float uSongPlace;
 uniform vec3 uAccent;
 uniform float uBrightness;
-const float FACE_ASPECT = 1024.0 / 416.0;
+const float FACE_ASPECT = ${(FACE.width / FACE.height).toFixed(5)};
 const vec3 WARNING = vec3(1.0, 0.045, 0.03);
+
+// 1 inside the area, and where in it, 0..1 each way.
+float within(vec4 area, vec2 uv, out vec2 at) {
+  at = (uv - area.xy) / area.zw;
+  vec2 inside = step(vec2(0.0), at) * step(at, vec2(1.0));
+  return inside.x * inside.y;
+}
+
+// The picture of the readouts has two rows, the speed above the gear.
+vec3 withReadout(vec3 color, vec4 area, float row, vec2 uv) {
+  vec2 at;
+  float inside = within(area, uv, at);
+  vec4 readout = texture(uReadout, vec2(clamp(at.x, 0.0, 1.0), 0.5 * (row + clamp(at.y, 0.01, 0.99))), texelBias());
+  return mix(color, srgbToLinear(readout.rgb), readout.a * inside);
+}
 
 vec3 cluster(vec2 uv) {
   vec3 color = srgbToLinear(texture(uFace, uv, texelBias()).rgb);
-  vec2 inReadout = (uv - uReadoutArea.xy) / uReadoutArea.zw;
-  vec4 readout = texture(uReadout, clamp(inReadout, 0.0, 1.0), texelBias());
-  if (all(greaterThan(inReadout, vec2(0.0))) && all(lessThan(inReadout, vec2(1.0)))) color = mix(color, srgbToLinear(readout.rgb), readout.a);
+  color = withReadout(color, uSpeedArea, 1.0, uv);
+  color = withReadout(color, uGearArea, 0.0, uv);
   vec3 lit = uRevs > uRedline ? WARNING : uAccent;
-  if (uIsDial > 0.5) {
+  if (uDial.z > 0.0) {
     vec2 at = (uv - uDial.xy) * vec2(FACE_ASPECT, 1.0);
     float r = length(at);
     float blur = fwidth(r);
-    float turn = uSweep.x - atan(at.y, at.x);
-    turn = mod(turn, 6.2831853) / (uSweep.x - uSweep.y);
-    // A band that fills up to the needle, and the needle itself, clear of the figures in the middle.
+    float turn = mod(uSweep.x - atan(at.y, at.x), 6.2831853) / (uSweep.x - uSweep.y);
     float band = smoothstep(uDial.z * 0.9 - blur, uDial.z * 0.9, r) * smoothstep(uDial.z + blur, uDial.z, r);
-    color += lit * 0.55 * band * step(turn, uRevs);
-    float angle = mix(uSweep.x, uSweep.y, uRevs);
+    color += lit * 0.55 * band * step(turn, uNeedle) * uHasBand;
+    float angle = mix(uSweep.x, uSweep.y, uNeedle);
     vec2 needle = vec2(cos(angle), sin(angle));
     float beside = abs(at.x * needle.y - at.y * needle.x);
-    float along = dot(at, needle);
-    float shape = smoothstep(0.009 + blur, 0.009 - blur, beside) * smoothstep(uDial.z * 0.62, uDial.z * 0.66, along) * smoothstep(uDial.z, uDial.z * 0.98, along);
-    color = mix(color, vec3(1.0, 0.09, 0.04), shape);
-  } else {
-    vec2 at = (uv - uBar.xy) / uBar.zw;
-    float inside = step(0.0, at.x) * step(at.x, uRevs) * step(0.0, at.y) * step(at.y, 1.0);
+    float along = dot(at, needle) / uDial.z;
+    float shape = smoothstep(0.5 * uNeedleWidth + blur, 0.5 * uNeedleWidth - blur, beside)
+      * smoothstep(uNeedleSpan.x, uNeedleSpan.x + 0.04, along) * smoothstep(uNeedleSpan.y, uNeedleSpan.y - 0.02, along);
+    color = mix(color, uNeedleColor, shape);
+  }
+  if (uBar.z > 0.0) {
+    vec2 at;
+    float inside = within(uBar, uv, at) * step(at.x, uRevs);
     float segments = smoothstep(0.44, 0.38, abs(fract(at.x * 48.0) - 0.5));
     color = mix(color, (at.x > uRedline ? WARNING : lit) * (0.45 + 0.55 * at.x), inside * segments);
   }
   return color;
+}
+
+vec3 centre(vec2 uv) {
+  vec3 color = srgbToLinear(texture(uCentre, uv, texelBias()).rgb);
+  vec2 at;
+  float played = within(uSongBar, uv, at) * step(at.x, uSongPlace);
+  return mix(color, vec3(0.8), played);
 }
 
 // The mirror shows the road behind through the rear window; around it lies the dark cabin.
@@ -295,7 +341,7 @@ void main() {
   }
   // Coated against reflections.
   glass.layer = 0.35;
-  vec3 image = shows == ${DISPLAY.CLUSTER} ? cluster(vUv) : srgbToLinear(texture(uCentre, vUv, texelBias()).rgb);
+  vec3 image = shows == ${DISPLAY.CLUSTER} ? cluster(vUv) : centre(vUv);
   // The screens dim and brighten with the surroundings, so they look alike by day and night.
   gl_FragColor = finalColor(cabinLight(glass, n) + image * uBrightness / uExposure, TAG_CAR);
 }
@@ -305,6 +351,8 @@ const DAY_BRIGHTNESS = 0.85;
 const NIGHT_BRIGHTNESS = 0.5;
 // Light the instruments throw into the cabin for their brightness on screen: mean picture level times area.
 const GLOW = 0.0016;
+// Share of the redline at which the first shift light comes on, and the last.
+const SHIFT_LIGHTS = Object.freeze([0.74, 0.98]);
 
 /**
  * What the driver sees of the car from the seat. `group` belongs in the car's body frame, whose world
@@ -318,8 +366,9 @@ export function createCockpit({ bodyMatrix, rearTexture = null }) {
   const env = createEnvironmentUniforms();
   const built = new Map();
   // Until setCar() is called.
-  let fit = COCKPIT_FITS.gt3;
+  let car = COCKPITS.gt3;
   let dialRpm = 1;
+  let song = null;
 
   const shared = {
     ...env,
@@ -330,22 +379,35 @@ export function createCockpit({ bodyMatrix, rearTexture = null }) {
     uGlowDir: { value: new THREE.Vector3(0, 0, -1) },
     uGlowColor: { value: new THREE.Color() },
     uAccent: { value: new THREE.Color() },
+    uBrightness: { value: DAY_BRIGHTNESS },
   };
-  const cabinUniforms = { ...shared, uLeather: { value: new THREE.Color() }, uStitching: { value: new THREE.Color() } };
+  const cabinUniforms = {
+    ...shared,
+    uLeather: { value: new THREE.Color() },
+    uSecond: { value: new THREE.Color() },
+    uStitching: { value: new THREE.Color() },
+    uLeds: { value: 0 },
+  };
   const displayUniforms = {
     ...shared,
     uFace: { value: displays.textures.face },
     uCentre: { value: displays.textures.centre },
     uReadout: { value: displays.textures.readout },
     uRear: { value: rearTexture },
-    uReadoutArea: { value: new THREE.Vector4() },
+    uSpeedArea: { value: new THREE.Vector4() },
+    uGearArea: { value: new THREE.Vector4() },
+    uBar: { value: new THREE.Vector4() },
     uRevs: { value: 0 },
     uRedline: { value: 1 },
-    uIsDial: { value: 1 },
-    uDial: { value: new THREE.Vector3(...CLUSTER_LAYOUT.dial.dial) },
-    uSweep: { value: new THREE.Vector2(...CLUSTER_LAYOUT.dial.sweep) },
-    uBar: { value: new THREE.Vector4(...CLUSTER_LAYOUT.bar.bar) },
-    uBrightness: { value: DAY_BRIGHTNESS },
+    uDial: { value: new THREE.Vector3() },
+    uSweep: { value: new THREE.Vector2() },
+    uNeedleSpan: { value: new THREE.Vector2() },
+    uNeedleWidth: { value: 0 },
+    uNeedleColor: { value: new THREE.Color() },
+    uNeedle: { value: 0 },
+    uHasBand: { value: 0 },
+    uSongBar: { value: new THREE.Vector4() },
+    uSongPlace: { value: 0 },
   };
 
   function part(name, uniforms, fragmentShader) {
@@ -375,14 +437,31 @@ export function createCockpit({ bodyMatrix, rearTexture = null }) {
     wheel.material.uniforms.uInCar.value.copy(wheel.matrix);
   }
 
+  /** Where the moving parts of a car's instruments lie, for the shader. */
+  function fitFace({ speed, gear, needle, bar }) {
+    const u = displayUniforms;
+    u.uSpeedArea.value.set(...speed.at);
+    u.uGearArea.value.set(...gear.at);
+    u.uBar.value.set(...(bar ?? [0, 0, 0, 0]));
+    // A radius of 0 stands for no needle.
+    u.uDial.value.set(...(needle ? [...needle.at, needle.radius] : [0, 0, 0]));
+    if (!needle) return;
+    u.uSweep.value.set(...needle.sweep);
+    u.uNeedleSpan.value.set(needle.from, needle.to);
+    u.uNeedleWidth.value = needle.width;
+    u.uNeedleColor.value.set(needle.color);
+    u.uHasBand.value = needle.hasBand ? 1 : 0;
+  }
+
   return {
     group,
     /** The driver's eye in the car, for chaseCamera.js. */
-    eye: () => fit.eye,
+    eye: () => car.fit.eye,
     /** Fits the cockpit to a garage car. */
     setCar(name, { label, redline }) {
-      fit = COCKPIT_FITS[name];
-      if (!built.has(name)) built.set(name, buildCockpit(fit));
+      car = COCKPITS[name];
+      const { fit } = car;
+      if (!built.has(name)) built.set(name, buildCockpit(car));
       const parts = built.get(name);
       cabin.geometry = parts.cabin;
       wheel.geometry = parts.wheel;
@@ -391,16 +470,22 @@ export function createCockpit({ bodyMatrix, rearTexture = null }) {
       atRest.copy(wheelPlace(fit));
       turnWheel(0);
 
-      const { leather, stitching, accent } = fit.colors;
+      const { leather, second = leather, stitching, accent } = fit.colors;
       cabinUniforms.uLeather.value.set(leather);
+      cabinUniforms.uSecond.value.set(second);
       cabinUniforms.uStitching.value.set(stitching);
       shared.uAccent.value.set(accent);
       shared.uGlowAt.value.set(fit.eye[0], fit.dash.y - 0.085, fit.dash.z + 0.07);
-      dialRpm = dialRpmFor(redline);
-      displayUniforms.uIsDial.value = fit.cluster === 'dial' ? 1 : 0;
-      displayUniforms.uReadoutArea.value.set(...CLUSTER_LAYOUT[fit.cluster].readout);
+      dialRpm = car.dialRpm ?? dialRpmFor(redline);
       displayUniforms.uRedline.value = redline / dialRpm;
-      displays.setCar({ label, redline, dialRpm, cluster: fit.cluster, accent, centre: CENTRE_SCREENS[fit.screen2] });
+      displayUniforms.uSongBar.value.set(...songBar(car.centre));
+      fitFace(car.face);
+      displays.setCar({ face: car.face, centre: car.centre, label, redline, dialRpm, accent });
+    },
+    /** The state of the music player (musicPlayer.js): a song shows on the car's middle screen. */
+    setMusic(state) {
+      song = state.status === 'ready' ? state : null;
+      displays.setSong(song);
     },
     /** vehicle: the vehicle.js state; eye: the camera's place in car space; night: 0..1; exposure: uExposure. */
     update(vehicle, eye, night, exposure) {
@@ -409,8 +494,13 @@ export function createCockpit({ bodyMatrix, rearTexture = null }) {
       const reading = instrumentReading(vehicle, dialRpm);
       displays.show(reading);
       displayUniforms.uRevs.value = reading.revs;
+      const { needle } = car.face;
+      displayUniforms.uNeedle.value = needle?.shows === 'mph' ? Math.min(Math.abs(speedInUnits(vehicle.speed, 'mph')) / needle.end, 1) : reading.revs;
+      displayUniforms.uSongPlace.value = song?.duration ? songPosition(song, performance.now()) / song.duration : 0;
+      const [first, last] = SHIFT_LIGHTS;
+      cabinUniforms.uLeds.value = (reading.revs / displayUniforms.uRedline.value - first) / (last - first);
       const brightness = DAY_BRIGHTNESS + (NIGHT_BRIGHTNESS - DAY_BRIGHTNESS) * night;
-      displayUniforms.uBrightness.value = brightness;
+      shared.uBrightness.value = brightness;
       shared.uGlowColor.value.set(0xffffff).lerp(shared.uAccent.value, 0.4).multiplyScalar((GLOW * brightness) / exposure);
     },
     setEnvMap(texture, probe) {

@@ -164,6 +164,7 @@ export function createUI(options = {}) {
   hud.setTier(settings.quality);
   hud.setStatsVisible(settings.showStats);
   let hudWanted = true;
+  let isSeated = false;
   const toasts = el('div', { class: 'ui-toasts', role: 'status', 'aria-live': 'polite' });
   root.append(toasts);
   const toolbar = el('div', {class: 'ui-drive-tools'},
@@ -428,7 +429,9 @@ export function createUI(options = {}) {
     for (const control of toolbar.children) glass.show(control, driving && hudWanted);
     for (const control of pedals.querySelectorAll('button')) glass.show(control, driving);
     hud.setVisible(driving && hudWanted);
-    glass.show(musicCard.element, mode !== 'loading' && hudWanted && (active === null || MUSIC_SCREENS.has(active) || matchMedia(WIDE_PAGE).matches));
+    // From the driver's seat the song shows on the dashboard.
+    const onDashboard = isSeated && driving && active === null;
+    glass.show(musicCard.element, !onDashboard && mode !== 'loading' && hudWanted && (active === null || MUSIC_SCREENS.has(active) || matchMedia(WIDE_PAGE).matches));
   }
 
   function render() {
@@ -898,7 +901,12 @@ export function createUI(options = {}) {
     /** Moves the glass on by `dt` seconds; returns what to draw behind the page (see glass.js), a new array after each change. */
     updateGlass: (dt) => glass.update(dt),
     /** From the driver's seat the car's own instruments tell speed, gear and revs. */
-    setSeated: (seated) => root.classList.toggle('is-seated', seated),
+    setSeated(seated) {
+      isSeated = seated;
+      if (seated) musicCard.close();
+      root.classList.toggle('is-seated', seated);
+      showOverlay();
+    },
     /** How dark to draw the picture behind the glass, 0..1. */
     get shade() {
       return glass.shade;

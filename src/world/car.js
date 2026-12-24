@@ -6,7 +6,8 @@ import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
 import { DEFAULT_LIVERY, finishParams, roundelColor, sanitizeLivery } from '../game/livery.js';
 import { CAR_MODELS, carModelOrDefault } from './carModels.js';
-import { COCKPIT_FITS, aheadOfCabin } from './cockpitFits.js';
+import { aheadOfCabin } from './cockpitFits.js';
+import { COCKPITS } from './cockpits/index.js';
 
 // Car space: origin on the ground midway between the axles, +y up, +z forward, +x is the car's
 // LEFT side (so the right-hand side is -x, matching vehicle.js where positive steer turns right).
@@ -1396,7 +1397,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     // triangles, picked when a car is first seen from there.
     const views = new Map();
     applyInside = () => {
-      const fit = COCKPIT_FITS[selectedModel ?? 'gt3'];
+      const { fit } = COCKPITS[selectedModel ?? 'gt3'];
       for (const mesh of variants.get(selectedModel)?.children ?? stock) {
         if (inside && !views.has(mesh)) {
           views.set(mesh, { outside: mesh.geometry, ahead: seenFromSeat(mesh.geometry, fit, mesh.material === trimMaterial) });

@@ -1,9 +1,9 @@
+import { safeCover } from '../music/cover.js';
 import { MUSIC_SOURCES, songPosition } from '../music/musicPlayer.js';
 import { formatMinutes } from './format.js';
 import { icon } from './icons.js';
 import { button, el, segmented, slider } from './widgets.js';
 
-const SAFE_COVER = /^(https:|blob:|data:image\/)/;
 const TINT_SIZE = 32;
 
 /** What to say, and what the button does, while there is no song to show. */
@@ -123,7 +123,7 @@ export function createMusicCard({ player, onSource, onToast }) {
   }
 
   function setCover(url) {
-    const safe = SAFE_COVER.test(url ?? '') ? url : '';
+    const safe = safeCover(url) ?? '';
     if (cover.getAttribute('src') === safe) return;
     cover.hidden = tint.hidden = !safe;
     if (safe) cover.src = safe;

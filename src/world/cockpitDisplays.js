@@ -1,26 +1,29 @@
 import * as THREE from 'three';
+import { safeCover } from '../music/cover.js';
 
-// What the cockpit's screens show. The faces are drawn once per car; while driving only the small
-// readout with speed and gear is drawn again, and only when one of them changes. The revs move in the
+// What the cockpit's screens show, and the drawing tools the cars' own faces (cockpits/*.js) share. The
+// pictures are drawn once per car; while driving only the small readouts with speed and gear are drawn
+// again, and only when one of them changes. Needle, rev bar and the place in the song move in the
 // shader (cockpit.js), so they cost no upload at all.
 
-const FACE = Object.freeze({ width: 1024, height: 416 });
+/** Size of the instruments' picture, pixels. A car may spread it over several faces. */
+export const FACE = Object.freeze({ width: 1024, height: 416 });
 const CENTRE = Object.freeze({ width: 640, height: 512 });
+// Speed above, gear below.
 const READOUT = Object.freeze({ width: 320, height: 256 });
+const READOUT_ASPECT = READOUT.width / (READOUT.height / 2);
+// The middle screens are drawn in units of this many to the metre, so letters are equally large on all.
+const UNITS_PER_METRE = 2720;
 const FONT = '"Helvetica Neue", Arial, sans-serif';
-const WHITE = '#f2f5f8';
-const DIM = '#7d8793';
-const RED = '#ff3b30';
+export const WHITE = '#f2f5f8';
+export const DIM = '#7d8793';
+export const RED = '#ff3b30';
 
-/**
- * Where the moving parts lie on the face, as shares of its width and height from the lower left.
- * readout: [x, y, width, height]. dial: middle x, y, radius as a share of the height, and the angles
- * (radians, counter-clockwise from the right) of no revs and full revs. bar: [x, y, width, height].
- */
-export const CLUSTER_LAYOUT = Object.freeze({
-  dial: { readout: [0.36, 0.2, 0.28, 0.55], dial: [0.5, 0.5, 0.455], sweep: [(Math.PI * 5) / 4, -Math.PI / 4] },
-  bar: { readout: [0.34, 0.09, 0.32, 0.6], bar: [0.05, 0.8, 0.9, 0.11] },
-});
+/** Where a readout lies on the face, from its middle and height: [x, y, width, height] in shares from the lower left. */
+export function readoutAt(x, y, height) {
+  const width = (height * READOUT_ASPECT * FACE.height) / FACE.width;
+  return [x - width / 2, y - height / 2, width, height];
+}
 
 function drawing({ width, height }) {
   if (typeof document === 'undefined') return null;
@@ -34,7 +37,7 @@ function drawing({ width, height }) {
   return { ctx: canvas.getContext('2d'), texture };
 }
 
-function write(ctx, text, x, y, size, color, { weight = 500, align = 'center' } = {}) {
+export function write(ctx, text, x, y, size, color, { weight = 500, align = 'center' } = {}) {
   ctx.font = `${weight} ${size}px ${FONT}`;
   ctx.textAlign = align;
   ctx.textBaseline = 'middle';
@@ -42,7 +45,7 @@ function write(ctx, text, x, y, size, color, { weight = 500, align = 'center' } 
   ctx.fillText(text, x, y);
 }
 
-function background(ctx, { width, height }) {
+export function background(ctx, { width, height }) {
   const shade = ctx.createLinearGradient(0, 0, 0, height);
   shade.addColorStop(0, '#0b0e12');
   shade.addColorStop(1, '#040507');
@@ -50,11 +53,7 @@ function background(ctx, { width, height }) {
   ctx.fillRect(0, 0, width, height);
 }
 
-// Upper end of the small gauges, clear of the figures of the rev counter.
-const DIAL_GAUGES = 150;
-const BAR_GAUGES = 206;
-
-function gauge(ctx, x, top, label, value, share, color) {
+export function gauge(ctx, x, top, label, value, share, color) {
   const height = 130;
   ctx.lineWidth = 9;
   ctx.lineCap = 'round';
@@ -69,145 +68,156 @@ function gauge(ctx, x, top, label, value, share, color) {
   write(ctx, value, x, top - 34, 30, WHITE);
 }
 
-function drawDial(ctx, { redline, dialRpm, accent }) {
-  const { dial: [cx, cy, share], sweep: [from, to] } = CLUSTER_LAYOUT.dial;
-  const [x, y, radius] = [cx * FACE.width, (1 - cy) * FACE.height, share * FACE.height];
-  const angleOf = (rpm) => -(from + (to - from) * (rpm / dialRpm));
-  const arc = (r, start, end, width, color) => {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.lineCap = 'butt';
-    ctx.beginPath();
-    ctx.arc(x, y, r, angleOf(start), angleOf(end));
-    ctx.stroke();
-  };
-  arc(radius - 3, 0, dialRpm, 4, accent);
-  arc(radius - 14, redline, dialRpm, 16, RED);
-  for (let rpm = 0; rpm <= dialRpm; rpm += 250) {
-    const major = rpm % 1000 === 0;
-    const angle = angleOf(rpm);
-    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
-    ctx.strokeStyle = rpm >= redline ? RED : WHITE;
-    ctx.lineWidth = major ? 5 : 2;
-    ctx.beginPath();
-    ctx.moveTo(x + cos * (radius - 8), y + sin * (radius - 8));
-    ctx.lineTo(x + cos * (radius - (major ? 30 : 19)), y + sin * (radius - (major ? 30 : 19)));
-    ctx.stroke();
-    if (major) write(ctx, String(rpm / 1000), x + cos * (radius - 52), y + sin * (radius - 52), 32, rpm >= redline ? RED : WHITE, { weight: 600 });
-  }
-  write(ctx, 'rpm ×1000', x, y + radius * 0.8, 20, DIM);
-  gauge(ctx, FACE.width * 0.09, DIAL_GAUGES, 'FUEL', '¾', 0.75, accent);
-  gauge(ctx, FACE.width * 0.18, DIAL_GAUGES, 'OIL', '98°', 0.55, accent);
-  gauge(ctx, FACE.width * 0.82, DIAL_GAUGES, 'WATER', '90°', 0.5, accent);
-  gauge(ctx, FACE.width * 0.91, DIAL_GAUGES, 'BAR', '5.2', 0.65, accent);
+/** `text` cut to `width` at the font that is set. */
+function fitted(ctx, text, width) {
+  if (ctx.measureText(text).width <= width) return text;
+  let length = text.length;
+  while (length > 1 && ctx.measureText(`${text.slice(0, length).trimEnd()}…`).width > width) length--;
+  return `${text.slice(0, length).trimEnd()}…`;
 }
 
-function drawBar(ctx, { redline, dialRpm, accent }) {
-  const [left, bottom, width, height] = CLUSTER_LAYOUT.bar.bar;
-  const [x, y, w, h] = [left * FACE.width, (1 - bottom - height) * FACE.height, width * FACE.width, height * FACE.height];
-  ctx.fillStyle = '#151a20';
-  ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = '#4a1512';
-  ctx.fillRect(x + (w * redline) / dialRpm, y, w * (1 - redline / dialRpm), h);
-  for (let rpm = 0; rpm <= dialRpm; rpm += 1000) {
-    const at = x + (w * rpm) / dialRpm;
-    ctx.fillStyle = rpm >= redline ? RED : WHITE;
-    ctx.fillRect(at - 1.5, y + h + 5, 3, 10);
-    write(ctx, String(rpm / 1000), at, y + h + 32, 26, rpm >= redline ? RED : WHITE, { weight: 600 });
-  }
-  gauge(ctx, FACE.width * 0.1, BAR_GAUGES, 'FUEL', '¾', 0.75, accent);
-  gauge(ctx, FACE.width * 0.21, BAR_GAUGES, 'OIL', '98°', 0.55, accent);
-  gauge(ctx, FACE.width * 0.79, BAR_GAUGES, 'WATER', '90°', 0.5, accent);
-  gauge(ctx, FACE.width * 0.9, BAR_GAUGES, 'BAR', '5.2', 0.65, accent);
+/** Size of a middle screen in its drawing units. */
+export const centreUnits = ({ width, height }) => ({ width: width * UNITS_PER_METRE, height: height * UNITS_PER_METRE });
+
+/** Where the song's bar runs on a middle screen: [x, y, width, height] in shares from the lower left. */
+export function songBar(centre) {
+  const { width, height } = centreUnits(centre);
+  const MARGIN = 18;
+  return [MARGIN / width, (MARGIN + 2) / height, 1 - (2 * MARGIN) / width, 6 / height];
 }
 
-/** The middle screen: the car from above with its tyre pressures. centre: the screen's size in metres. */
-function drawCentre(ctx, { label, accent, centre }) {
-  // Laid out in the screen's own proportions, whatever the picture's.
-  const width = centre.width > centre.height ? 640 : 400;
-  const height = (width * centre.height) / centre.width;
-  ctx.setTransform(CENTRE.width / width, 0, 0, CENTRE.height / height, 0, 0);
+/** The song: its words beside its picture on a wide screen, below it on a tall or small one. */
+function drawSong(ctx, centre, { title, artist, playing }, cover) {
+  const { width, height } = centreUnits(centre);
+  const margin = 18;
+  const beside = width > height * 1.6;
+  const scale = beside ? 2 : 1.2;
+  const foot = 44;
+  const side = beside ? height - foot - margin : Math.min(width - 2 * margin, height - foot - 46 * scale - margin);
   background(ctx, { width, height });
-  write(ctx, label, 24, 34, 28, WHITE, { weight: 600, align: 'left' });
-  write(ctx, 'psi', width - 24, 34, 22, DIM, { align: 'right' });
-  ctx.fillStyle = accent;
-  ctx.fillRect(24, 58, width - 48, 3);
-  const size = Math.min((height - 90) / 372, 1);
-  const [x, y] = [width / 2, (height + 62) / 2];
-  const outline = (scale) => {
+  if (cover) {
+    ctx.drawImage(cover, margin, margin, side, side);
+  } else {
+    // A note, where there is no picture to show.
+    ctx.fillStyle = '#1b2129';
+    ctx.fillRect(margin, margin, side, side);
+    ctx.fillStyle = ctx.strokeStyle = DIM;
+    ctx.lineWidth = side * 0.05;
     ctx.beginPath();
-    ctx.moveTo(x - 46 * scale, y - 168 * scale);
-    ctx.bezierCurveTo(x - 20 * scale, y - 186 * scale, x + 20 * scale, y - 186 * scale, x + 46 * scale, y - 168 * scale);
-    ctx.bezierCurveTo(x + 84 * scale, y - 140 * scale, x + 70 * scale, y - 50 * scale, x + 74 * scale, y);
-    ctx.bezierCurveTo(x + 92 * scale, y + 70 * scale, x + 84 * scale, y + 140 * scale, x + 64 * scale, y + 168 * scale);
-    ctx.bezierCurveTo(x + 30 * scale, y + 178 * scale, x - 30 * scale, y + 178 * scale, x - 64 * scale, y + 168 * scale);
-    ctx.bezierCurveTo(x - 84 * scale, y + 140 * scale, x - 92 * scale, y + 70 * scale, x - 74 * scale, y);
-    ctx.bezierCurveTo(x - 70 * scale, y - 50 * scale, x - 84 * scale, y - 140 * scale, x - 46 * scale, y - 168 * scale);
-    ctx.closePath();
-  };
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = '#aab4bf';
-  outline(size);
-  ctx.fillStyle = '#141a21';
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#06080a';
-  ctx.beginPath();
-  ctx.ellipse(x, y + 14 * size, 48 * size, 86 * size, 0, 0, Math.PI * 2);
-  ctx.fill();
-  for (const [side, end, pressure] of [[-1, -1, 32], [1, -1, 32], [-1, 1, 34], [1, 1, 34]]) {
-    ctx.fillStyle = accent;
-    const [tyreX, tyreY] = [x + side * 84 * size, y + end * 104 * size];
-    ctx.fillRect(tyreX - 7 * size, tyreY - 28 * size, 14 * size, 56 * size);
-    write(ctx, String(pressure), tyreX + side * 56, tyreY, 44, WHITE, { weight: 600 });
+    ctx.ellipse(margin + side * 0.42, margin + side * 0.7, side * 0.12, side * 0.09, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(margin + side * 0.52, margin + side * 0.68);
+    ctx.lineTo(margin + side * 0.52, margin + side * 0.24);
+    ctx.lineTo(margin + side * 0.68, margin + side * 0.34);
+    ctx.stroke();
   }
-}
-
-/** Speed, unit and gear between the gauges; `cluster` tells how they are arranged. */
-function drawReadout(ctx, cluster, { speed, gear }) {
-  const { width, height } = READOUT;
-  ctx.clearRect(0, 0, width, height);
-  // The gear leads in a dial, the speed on a flat screen.
-  const [large, small] = cluster === 'dial' ? [gear, speed] : [speed, gear];
-  write(ctx, large, width / 2, height * 0.36, 156, WHITE, { weight: 600 });
-  write(ctx, small, width / 2, height * 0.8, 72, WHITE, { weight: 600 });
-  write(ctx, cluster === 'dial' ? 'mph' : 'gear', width / 2 + 68, height * 0.82, 26, DIM, { align: 'left' });
+  // A triangle while it plays, two bars while it stands still.
+  const [signX, signY, sign] = [2 * margin + side, margin + 4, beside ? 26 : 20];
+  ctx.fillStyle = WHITE;
+  if (playing) {
+    ctx.beginPath();
+    ctx.moveTo(signX, signY);
+    ctx.lineTo(signX + sign * 0.85, signY + sign / 2);
+    ctx.lineTo(signX, signY + sign);
+    ctx.fill();
+  } else {
+    ctx.fillRect(signX, signY, sign * 0.28, sign);
+    ctx.fillRect(signX + sign * 0.5, signY, sign * 0.28, sign);
+  }
+  const x = beside ? signX : margin;
+  const y = beside ? margin + side * 0.5 : margin + side + 8 + 12 * scale;
+  for (const [line, down, size, weight, color] of [[title, 0, 21 * scale, 600, WHITE], [artist, 23 * scale, 17 * scale, 500, '#b4bdc7']]) {
+    ctx.font = `${weight} ${size}px ${FONT}`;
+    write(ctx, fitted(ctx, line ?? '', width - x - margin), x, y + down, size, color, { weight, align: 'left' });
+  }
+  const [barX, barY, barWidth, barHeight] = songBar(centre);
+  ctx.fillStyle = '#2b333d';
+  ctx.fillRect(barX * width, (1 - barY - barHeight) * height, barWidth * width, barHeight * height);
 }
 
 /**
- * The screens of one cockpit. `textures` holds the faces and the readout (null where there is no
- * canvas, as in tests); setCar() draws a car's faces (centre: size of its middle screen, if it has
- * one); show() takes what instrumentReading() returns and tells whether the readout had to be drawn
- * again.
+ * Loads a song's picture for drawing. Asked for with crossOrigin, one from a server that does not allow
+ * it fails to load instead of tainting the canvas, which WebGL would then refuse with an exception.
  */
-export function createCockpitDisplays() {
+function loadCover(url, done) {
+  const image = new Image();
+  image.crossOrigin = 'anonymous';
+  image.onload = () => done(image);
+  image.onerror = () => done(null);
+  image.src = url;
+}
+
+/**
+ * The screens of one cockpit. `textures` holds their pictures (null where there is no canvas, as in
+ * tests). setCar() draws a car's screens: { face, centre } of its module and what they are drawn from,
+ * { label, redline, dialRpm, accent }. show() takes what instrumentReading() returns and tells whether a
+ * readout had to be drawn again. setSong() takes the state of the music player while there is a song,
+ * and null for the car's own page.
+ */
+export function createCockpitDisplays({ load = loadCover } = {}) {
   const face = drawing(FACE);
   const centre = drawing(CENTRE);
   const readout = drawing(READOUT);
-  let cluster = 'dial';
-  let shown = '';
+  let car = null;
+  let shown = {};
+  let song = null;
+  let cover = { url: null, image: null };
+
+  function drawReadout(row, text, color = WHITE) {
+    if (!readout) return;
+    const height = READOUT.height / 2;
+    readout.ctx.clearRect(0, row * height, READOUT.width, height);
+    write(readout.ctx, text, READOUT.width / 2, (row + 0.54) * height, 118, color, { weight: 600 });
+    readout.texture.needsUpdate = true;
+  }
+
+  function drawCentre() {
+    if (!centre || !car) return;
+    const units = centreUnits(car.centre);
+    centre.ctx.setTransform(CENTRE.width / units.width, 0, 0, CENTRE.height / units.height, 0, 0);
+    if (song) drawSong(centre.ctx, car.centre, song, cover.image);
+    else car.centre.draw(centre.ctx, units, car);
+    centre.texture.needsUpdate = true;
+  }
+
+  function setCover(url) {
+    if (url === cover.url) return;
+    cover = { url, image: null };
+    if (!url) return;
+    load(url, (image) => {
+      // Another song may have begun meanwhile.
+      if (!image || cover.url !== url) return;
+      cover.image = image;
+      drawCentre();
+    });
+  }
+
   return {
     textures: { face: face?.texture ?? null, centre: centre?.texture ?? null, readout: readout?.texture ?? null },
-    setCar(car) {
-      cluster = car.cluster;
-      shown = '';
-      if (!face) return;
-      background(face.ctx, FACE);
-      (cluster === 'dial' ? drawDial : drawBar)(face.ctx, car);
-      face.texture.needsUpdate = true;
-      if (!car.centre) return;
-      drawCentre(centre.ctx, car);
-      centre.texture.needsUpdate = true;
-    },
-    show(reading) {
-      const next = `${reading.speed} ${reading.gear}`;
-      if (next === shown) return false;
-      shown = next;
-      if (readout) {
-        drawReadout(readout.ctx, cluster, reading);
-        readout.texture.needsUpdate = true;
+    setCar(next) {
+      car = next;
+      shown = {};
+      if (face) {
+        background(face.ctx, FACE);
+        car.face.draw(face.ctx, car);
+        face.texture.needsUpdate = true;
       }
-      return true;
+      drawCentre();
+    },
+    show({ speed, gear }) {
+      const isNew = speed !== shown.speed || gear !== shown.gear;
+      if (speed !== shown.speed) drawReadout(0, speed, car.face.speed.color);
+      if (gear !== shown.gear) drawReadout(1, gear, car.face.gear.color);
+      shown = { speed, gear };
+      return isNew;
+    },
+    setSong(next) {
+      const before = `${song?.title}\n${song?.artist}\n${song?.playing}\n${cover.url}`;
+      song = next;
+      setCover(safeCover(next?.artwork));
+      // The player also reports volume and place, which are not drawn here.
+      if (before !== `${song?.title}\n${song?.artist}\n${song?.playing}\n${cover.url}`) drawCentre();
     },
   };
 }
