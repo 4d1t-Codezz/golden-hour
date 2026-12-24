@@ -4,13 +4,14 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { createDriverHead, driverFov } from '../src/game/driverView.js';
 import { carSpec } from '../src/game/carSpecs.js';
 import { createCar } from '../src/world/car.js';
 import { CAR_MODELS } from '../src/world/carModels.js';
 import { createCockpit } from '../src/world/cockpit.js';
 import { createCockpitDisplays } from '../src/world/cockpitDisplays.js';
 import { COCKPIT_FITS } from '../src/world/cockpitFits.js';
-import { DISPLAY, buildCockpit, leavesThrough } from '../src/world/cockpitGeometry.js';
+import { DISPLAY, buildCockpit, leavesThrough, wheelPlace } from '../src/world/cockpitGeometry.js';
 
 // GLTFLoader decodes embedded images with createImageBitmap, which Node lacks.
 globalThis.self ??= globalThis;
@@ -110,6 +111,39 @@ test('each cockpit is sound, within budget, and leaves the driver a clear view o
       const toRoad = new THREE.Vector3(across, down, 1).normalize();
       assert.ok(leavesThrough(panes, eye, toRoad), `${name}: ${across}, ${down} goes through the glass`);
       assert.equal(new THREE.Raycaster(eye, toRoad).intersectObject(cabinMesh).length, 0, `${name}: nothing stands at ${across}, ${down}`);
+    }
+  }
+});
+
+test('the road fills the picture: little roof above it, the instruments below, the mirror over the horizon', () => {
+  const { pitch } = createDriverHead().update({}, 0, 0, 1 / 60);
+  const halfHeight = Math.tan(THREE.MathUtils.degToRad(driverFov(42) / 2));
+  const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  for (const name of names) {
+    const fit = COCKPIT_FITS[name];
+    const { cabin, wheel, displays } = buildCockpit(fit);
+    const wheelMesh = new THREE.Mesh(wheel, material);
+    wheelMesh.applyMatrix4(wheelPlace(fit));
+    wheelMesh.updateMatrixWorld();
+    const eye = new THREE.Vector3(...fit.eye);
+    // Down the middle of the picture, as shares of its height from the top.
+    const isBlocked = (share) => {
+      const toward = new THREE.Vector3(0, (1 - 2 * share) * halfHeight, 1).applyEuler(new THREE.Euler(-pitch, 0, 0)).normalize();
+      return new THREE.Raycaster(eye, toward).intersectObjects([new THREE.Mesh(cabin, material), wheelMesh]).length > 0;
+    };
+    const shares = Array.from({ length: 67 }, (_, i) => i / 100);
+    const roof = shares.find((share) => !isBlocked(share));
+    const glass = shares.find((share) => share > roof && isBlocked(share)) - roof;
+    assert.ok(roof <= 0.13, `${name}: roof ${roof}`);
+    assert.ok(glass >= 0.4, `${name}: glass ${glass}`);
+
+    const { position, aPart } = displays.attributes;
+    const corner = new THREE.Vector3();
+    for (let i = 0; i < position.count; i++) {
+      corner.fromBufferAttribute(position, i).sub(eye);
+      const below = corner.y / corner.z;
+      if (aPart.getX(i) === DISPLAY.MIRROR) assert.ok(below > 0.05, `${name}: the mirror hangs over the road ahead`);
+      if (aPart.getX(i) === DISPLAY.CLUSTER) assert.ok(Math.atan(below) > pitch - Math.atan(halfHeight * 0.8), `${name}: the instruments are in the picture`);
     }
   }
 });
