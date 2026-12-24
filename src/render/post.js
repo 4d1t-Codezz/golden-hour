@@ -5,6 +5,7 @@ import { VOLUMETRIC, VOLUMETRIC_UPSAMPLE_GLSL, createVolumetricLight } from './v
 import { OCCLUSION, OCCLUSION_UPSAMPLE_GLSL, createAmbientOcclusion } from './ambientOcclusion.js';
 import { createAutoExposure } from './autoExposure.js';
 import { createExposureMeter } from './exposureMeter.js';
+import { BOOST_LOOKS, BOOST_LOOK_GLSL, createWarp, vanishingPoint } from './boostLooks.js';
 
 /**
  * Post chain, five fullscreen passes plus a tiny exposure meter:
@@ -324,6 +325,7 @@ vec3 boostWarp(vec3 col, float noise) {
   return col;
 }
 
+${BOOST_LOOK_GLSL}
 // Streaks of one rain layer on a grid whose x picks the streak and whose y runs along its fall:
 // each column carries drops at its own pace, and only some cells hold one.
 float rainStreaks(vec2 grid, float seed) {
@@ -362,7 +364,10 @@ void main() {
   vec4 source = texture(tColor, vUv);
   vec3 center = sharpen(source.rgb);
   vec3 col = motionBlur(center, cameraVelocity(source.a), noise);
-  if (uBoost > 0.001) col = boostWarp(col, noise);
+  if (uBoost > 0.001 && uBoostLook == 0) col = boostWarp(col, noise);
+  vec2 lightUv;
+  float bent;
+  col = boostLens(col, source.a, lightUv, bent);
 
   vec3 linearColor = pow(col, vec3(2.2));
 
@@ -374,10 +379,10 @@ void main() {
     // The car's own model already carries its creases.
     float share = (1.0 - 0.75 * direct) * mix(0.5, 1.0, step(0.25, source.a));
     float away = uPlanes.x * uPlanes.y / (uPlanes.y - depth * (uPlanes.y - uPlanes.x));
-    linearColor *= mix(1.0, contactLight(vUv, away), uOcclusion * share);
+    linearColor *= mix(1.0, contactLight(vUv, away), uOcclusion * share * (1.0 - bent));
   }
 
-  vec3 glow = decodeBloom(texture(tGlow, vUv).rgb);
+  vec3 glow = decodeBloom(texture(tGlow, lightUv).rgb);
   // Sunlight scattered by the air between the camera and the surface: the beams through the
   // canopy. Added before bloom so the brightest beams glow a little.
   if (uVolumetricColor.r > 0.0) {
@@ -393,15 +398,19 @@ void main() {
   vec3 shafts = sunShafts(noise, depth);
   linearColor += shafts * (1.0 - 0.6 * clamp(linearColor, 0.0, 1.0));
 
+  linearColor = boostLight(linearColor);
+
   vec3 graded = grade(linearColor);
 
   vec2 fromCenter = (vUv - 0.5) * vec2(uAspect, 1.0);
   float vignette = mix(1.0, smoothstep(1.25, 0.25, length(fromCenter)), VIGNETTE);
   graded *= vignette;
   // Boost: a pulsing cyan rim pulls the eye to the centre of the screen.
-  float rim = smoothstep(0.35, 1.05, length(fromCenter));
-  float pulse = 0.75 + 0.25 * sin(uTime * 22.0);
-  graded = mix(graded, graded * 0.55 + vec3(0.05, 0.32, 0.6) * pulse, rim * uBoost * 0.55);
+  if (uBoostLook == 0) {
+    float rim = smoothstep(0.35, 1.05, length(fromCenter));
+    float pulse = 0.75 + 0.25 * sin(uTime * 22.0);
+    graded = mix(graded, graded * 0.55 + vec3(0.05, 0.32, 0.6) * pulse, rim * uBoost * 0.55);
+  }
 
   vec3 display = pow(graded, vec3(1.0 / 2.2));
   // S-curve in display space for punch in the mid-tones.
@@ -487,6 +496,10 @@ export function createPost(renderer, fullscreen) {
     uMotionBlur: { value: 0 },
     uGrain: { value: 0 },
     uBoost: { value: 0 },
+    uBoostKick: { value: 0 },
+    uBoostLook: { value: BOOST_LOOKS.current },
+    uVanish: { value: new THREE.Vector2(0.5, 0.5) },
+    tWarp: { value: null },
     uNight: sharedUniforms.uNight,
     tVolumetric: { value: null },
     uVolumetricTexel: { value: new THREE.Vector2(1, 1) },
@@ -497,6 +510,9 @@ export function createPost(renderer, fullscreen) {
   };
   const volumetrics = createVolumetricLight(renderer, fullscreen);
   const occlusion = createAmbientOcclusion(renderer, fullscreen);
+
+  const warp = createWarp(renderer, fullscreen);
+  developUniforms.tWarp.value = warp.texture;
 
   const autoExposure = createAutoExposure();
   const exposureMeter = createExposureMeter(renderer, fullscreen, autoExposure);
@@ -518,6 +534,7 @@ export function createPost(renderer, fullscreen) {
     developUniforms.uDisplayTexel.value.set(1 / width, 1 / height);
     glowMaterial.uniforms.uBloomTexel.value.set(1 / quarterWidth, 1 / quarterHeight);
     developUniforms.uAspect.value = width / height;
+    warp.setSize(width, height);
     const volume = volumetrics.setSize(width, height);
     developUniforms.uVolumetricTexel.value.set(1 / volume.width, 1 / volume.height);
   }
@@ -555,7 +572,16 @@ export function createPost(renderer, fullscreen) {
     developUniforms.uTime.value = params.time;
     developUniforms.uMotionBlur.value = params.motionBlur;
     developUniforms.uGrain.value = params.grain;
-    developUniforms.uBoost.value = params.boost ?? 0;
+    const boost = params.boost ?? 0;
+    const kick = params.boostKick ?? 0;
+    developUniforms.uBoost.value = boost;
+    developUniforms.uBoostKick.value = kick;
+    if (boost > 0.001) {
+      vanishingPoint(params.camera, developUniforms.uVanish.value);
+      if (developUniforms.uBoostLook.value === BOOST_LOOKS.warp) {
+        warp.render(params.colorTexture, developUniforms.uVanish.value, boost, kick);
+      }
+    }
     developUniforms.uRain.value = params.rain ?? 0;
     developUniforms.uRainRush.value = params.rainRush ?? 0;
     fullscreen.render(renderer, developMaterial, null);
@@ -568,6 +594,10 @@ export function createPost(renderer, fullscreen) {
     /** 0 switches contact shading off, together with its cost. */
     setContactShading(strength) {
       developUniforms.uOcclusion.value = strength;
+    },
+    /** One of BOOST_LOOKS. */
+    setBoostLook(look) {
+      developUniforms.uBoostLook.value = look;
     },
   };
 }

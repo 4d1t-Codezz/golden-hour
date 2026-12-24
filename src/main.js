@@ -30,6 +30,7 @@ import { createPlanarMirror, mirrorScale } from './render/mirror.js';
 import { createFullscreen } from './render/fullscreen.js';
 import { createTAA } from './render/taa.js';
 import { createPost } from './render/post.js';
+import { BOOST_LOOKS, boostLookFrom, createBoostEnvelope } from './render/boostLooks.js';
 import { createGlassPanel } from './render/glassPanel.js';
 import { createMusicPlayer } from './music/musicPlayer.js';
 import { createGpuTimer } from './render/gpuTimer.js';
@@ -242,6 +243,12 @@ async function main() {
   const fullscreen = createFullscreen();
   const taa = createTAA(renderer, fullscreen);
   const post = createPost(renderer, fullscreen);
+  const boostLook = boostLookFrom(location.search);
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const applyBoostLook = () =>
+    post.setBoostLook(boostLook !== BOOST_LOOKS.current && reducedMotion.matches ? BOOST_LOOKS.still : boostLook);
+  applyBoostLook();
+  reducedMotion.addEventListener('change', applyBoostLook);
   const glassPanel = createGlassPanel(renderer, fullscreen);
   // One of its own, so that the small card does not go on copying a menu-sized piece of the picture.
   const menuGlassPanel = createGlassPanel(renderer, fullscreen);
@@ -310,7 +317,7 @@ async function main() {
   let tierKey = ui.settings.quality;
   let motionBlurAmount = 1;
   // Eases the boost screen effect in and out instead of snapping it on.
-  let boostEffect = 0;
+  const boostEffect = createBoostEnvelope();
   // Rain the camera sees (none under a tunnel roof) and how far it streams at the screen with speed.
   let rainFall = 0;
   let rainRush = 0;
@@ -752,7 +759,7 @@ async function main() {
     exhaust.update(car.boostActive, raceTime, ui.model);
     ui.setBoost(car.boostActive);
     audio.setBoost(car.boostActive);
-    boostEffect += ((car.boostActive ? 1 : 0) - boostEffect) * (1 - Math.exp(-(car.boostActive ? 9 : 5) * dt));
+    boostEffect.update(car.boostActive, dt);
 
     const tunnelFactor = tunnel.tunnelFactorAt(car.x, car.y + 1, car.z);
     rainFall = sharedUniforms.uRain.value * (1 - tunnelFactor);
@@ -960,7 +967,8 @@ async function main() {
         time: sharedUniforms.uTime.value,
         motionBlur: parked ? 0 : motionBlurAmount,
         grain: GRAIN_AMOUNT,
-        boost: parked ? 0 : boostEffect,
+        boost: parked ? 0 : boostEffect.level,
+        boostKick: parked ? 0 : boostEffect.kick,
         rain: rainFall,
         rainRush: parked ? 0 : rainRush,
         meterSync: scriptedClock,
