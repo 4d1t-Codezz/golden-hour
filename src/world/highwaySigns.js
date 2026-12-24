@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
-import { HOUSTON_EXITS, exitWidthAt } from './houstonExits.js';
+import { MAST } from './exitFurniture.js';
+import { EXIT_LENGTH, HOUSTON_EXITS, JUNCTION, RAMP, ROAD_EDGE, exitAt, exitWidthAt, frontageAt, rampAt } from './houstonExits.js';
 import { FREEWAY_TUNNELS, tunnelNear } from './freewayTunnels.js';
 import { buildGantry } from './freewayStructures.js';
 import { arrow, face, placard, shield, text } from './signPainting.js';
@@ -13,9 +14,6 @@ const detailOf = ([width]) => (width < 2 ? 180 : 72);
 const ATLAS_WIDTH = 2048;
 const MILE = 1609.34;
 
-const EXIT_NUMBERS = {
-  'San Felipe St': '9A', 'Washington Ave': '765B', 'Taylor St': '767A', Downtown: '768A', 'Gray Ave': '129B', 'Greenway Plaza': '126',
-};
 /** Streets whose bridges cross the freeway, in turn. */
 const STREETS = [
   'Memorial Dr', 'Woodway Dr', 'Post Oak Blvd', 'Westheimer Rd', 'Richmond Ave', 'Durham Dr', 'Shepherd Dr', 'Heights Blvd',
@@ -46,11 +44,11 @@ const pullThrough = (route, direction, city) => ({
   },
 });
 
-const exitGuide = (name, when) => ({
+const exitGuide = ({ name, number }, when) => ({
   size: [5.4, 3.35],
   draw(g) {
     face(g, 3.3, 0, 2.1, 0.68);
-    text(g, `EXIT ${EXIT_NUMBERS[name]}`, 4.35, 0.49, 0.38, { align: 'center', max: 1.85 });
+    text(g, `EXIT ${number}`, 4.35, 0.49, 0.38, { align: 'center', max: 1.85 });
     face(g, 0, 0.62, 5.4, 2.73);
     text(g, name, 0.35, 1.72, 0.76, { max: 4.7 });
     if (when) {
@@ -108,15 +106,100 @@ const mileMarker = (mile) => ({
   },
 });
 
-const exitSign = (name) => ({
+const exitSign = (number) => ({
   size: [1.7, 1.55],
   draw(g) {
     face(g, 0, 0, 1.7, 1.55);
     text(g, 'EXIT', 0.85, 0.5, 0.4, { align: 'center' });
-    text(g, EXIT_NUMBERS[name], 0.6, 1.2, 0.46, { align: 'center', max: 0.95 });
+    text(g, number, 0.6, 1.2, 0.46, { align: 'center', max: 0.95 });
     arrow(g, 1.42, 0.78, 0.46, 0.7);
   },
 });
+
+/** Yellow warning plates. */
+function warning(g, w, h) {
+  g.fillStyle = '#15140f';
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = '#f2b81c';
+  g.fillRect(0.03, 0.03, w - 0.06, h - 0.06);
+  g.fillStyle = '#15140f';
+}
+
+const rampSpeed = {
+  size: [1.22, 1.52],
+  draw(g) {
+    warning(g, 1.22, 1.52);
+    text(g, 'EXIT', 0.61, 0.42, 0.34, { align: 'center', max: 1, weight: 700 });
+    text(g, '40', 0.61, 1.08, 0.62, { align: 'center', weight: 700 });
+    text(g, 'MPH', 0.61, 1.39, 0.24, { align: 'center', weight: 700 });
+  },
+};
+
+/** A lane that joins from the right, on a diamond. */
+const merge = {
+  size: [1.72, 1.72],
+  draw(g) {
+    const diamond = (reach, color) => {
+      g.fillStyle = color;
+      g.beginPath();
+      for (const [x, y] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) g.lineTo(0.86 + x * reach, 0.86 + y * reach);
+      g.fill();
+    };
+    diamond(0.86, '#15140f');
+    diamond(0.8, '#f2b81c');
+    g.fillStyle = '#15140f';
+    arrow(g, 0.76, 0.3, 1.1, 0);
+    g.lineWidth = 0.13;
+    g.strokeStyle = '#15140f';
+    g.beginPath();
+    g.moveTo(1.12, 1.3);
+    g.quadraticCurveTo(1.1, 1.0, 0.8, 0.8);
+    g.stroke();
+  },
+};
+
+const oneWay = {
+  size: [0.92, 0.31],
+  draw(g) {
+    g.fillStyle = '#121212';
+    g.fillRect(0, 0, 0.92, 0.31);
+    g.fillStyle = '#eceae2';
+    g.beginPath();
+    for (const [x, y] of [[0.88, 0.155], [0.68, 0.03], [0.68, 0.09], [0.05, 0.09], [0.05, 0.22], [0.68, 0.22], [0.68, 0.28]]) g.lineTo(x, y);
+    g.fill();
+    g.fillStyle = '#121212';
+    text(g, 'ONE WAY', 0.36, 0.193, 0.1, { align: 'center', weight: 700 });
+  },
+};
+
+/** The way back to the freeway, on the frontage road. */
+const wayBack = (route, direction) => ({
+  size: [1.3, 2.1],
+  draw(g) {
+    face(g, 0, 0, 1.3, 2.1);
+    text(g, direction, 0.65, 0.34, 0.27, { align: 'center', max: 1.1 });
+    shield(g, route, 0.65, 0.44, 0.92);
+    arrow(g, 0.65, 1.47, 0.5, -0.8);
+  },
+});
+
+/** Three lamps in a black housing with a yellow edge; the frontage road has green. */
+const trafficLight = {
+  size: [0.5, 1.3],
+  glows: true,
+  draw(g) {
+    g.fillStyle = '#c99a12';
+    g.fillRect(0, 0, 0.5, 1.3);
+    g.fillStyle = '#080808';
+    g.fillRect(0.05, 0.05, 0.4, 1.2);
+    ['#2a0705', '#2a1b04', '#25ff9c'].forEach((lamp, i) => {
+      g.fillStyle = lamp;
+      g.beginPath();
+      g.arc(0.25, 0.25 + i * 0.4, 0.15, 0, 2 * Math.PI);
+      g.fill();
+    });
+  },
+};
 
 const streetName = (name) => ({
   size: [3.7, 0.62],
@@ -126,7 +209,37 @@ const streetName = (name) => ({
   },
 });
 
-/** Everything that stands beside or over the road: { key, sign, s, lateral, y } with y the middle. */
+/** Metres past the start of an exit at which the last sign bridge stands over the lane that leaves. */
+const EXIT_ONLY = RAMP.PAINT - 70;
+
+/** Signs of an exit beyond those over the freeway; `ground` where they stand on that instead of beside the freeway. */
+function planExitSigns({ start, name, number, street }, route, direction) {
+  const at = (along, lateral, y, key, sign, rest) => ({ key, sign, s: start + along, lateral, y, ...rest });
+  const onRamp = { posts: 2, ground: true };
+  const post = { posts: 1, ground: true };
+  const gore = RAMP.NOSE + 14;
+  const [inner, outer] = [ROAD_EDGE + 0.6, rampAt(start + gore).left - 0.6];
+  const right = (along) => rampAt(start + along).right;
+  const near = (along) => frontageAt(start + along)[0];
+  const far = (along) => frontageAt(start + along)[1];
+  const mast = JUNCTION + MAST.past;
+  const over = { over: true, ground: true };
+  return [
+    at(gore, (inner + outer) / 2, 2.5, `gore ${name}`, exitSign(number), { posts: 2 }),
+    at(RAMP.NOSE + 22, right(RAMP.NOSE + 22) + 1.6, 2.3, 'ramp speed', rampSpeed, post),
+    at(EXIT_LENGTH - RAMP.PAINT - 130, 12.6, 2.7, 'merge', merge, { posts: 1 }),
+    at(RAMP.JOIN + 60, far(RAMP.JOIN + 60) + 2.6, 2.4, `back ${route} ${direction}`, wayBack(route, direction), onRamp),
+    at(EXIT_LENGTH - RAMP.JOIN - 45, far(EXIT_LENGTH - RAMP.JOIN - 45) + 2.6, 2.4, 'limit 45', speedLimit('45'), post),
+    at(mast + 0.3, far(mast) + 1.6, 2.6, 'one way', oneWay, post),
+    ...[-1.2, 2.4, 6.4].map((lane) => at(mast, near(mast) + lane, MAST.arm - 0.55, 'traffic light', trafficLight, over)),
+    at(mast, far(mast) - 0.3, MAST.arm + 0.55, street, streetName(street), over),
+  ];
+}
+
+/**
+ * Everything that stands beside or over the road: { key, sign, s, lateral, y } with y the middle above the
+ * freeway, or above the ground where it stands with `ground`. `over` hangs from an arm.
+ */
 export function planSigns(track, crossings) {
   const signs = [];
   const gantries = new Map();
@@ -150,16 +263,16 @@ export function planSigns(track, crossings) {
     overhead(s, `${route} ${city}`, pullThrough(route, direction, city), lateral);
   };
 
-  for (const { start, name } of HOUSTON_EXITS) {
-    for (const [distance, when] of [[MILE, '1 MILE'], [MILE / 2, '1/2 MILE'], [-40, '']]) {
+  for (const exit of HOUSTON_EXITS) {
+    const { start, name } = exit;
+    for (const [distance, when] of [[MILE, '1 MILE'], [MILE / 2, '1/2 MILE'], [-EXIT_ONLY, '']]) {
       const s = gantryAt(start - distance);
       if (s === null) continue;
-      overhead(s, `${name} ${when}`, exitGuide(name, when), when ? 6 : 8.4);
+      overhead(s, `${name} ${when}`, exitGuide(exit, when), when ? 6 : 11.1);
       addPullThrough(s, -2.6);
     }
-    // The ramp runs right beside the through lanes, so its sign stands beyond it instead of in the gore.
-    const split = start + 230;
-    signs.push({ key: `split ${name}`, sign: exitSign(name), s: split, lateral: 12.3 + exitWidthAt(split), y: 2.1, posts: 2 });
+    const route = routeAt(start + EXIT_LENGTH);
+    signs.push(...planExitSigns(exit, route, ROUTES[route][0][0]));
   }
   // Fill the long gaps, so a sign bridge comes past about every kilometre; every other one of these
   // carries a message board.
@@ -174,7 +287,7 @@ export function planSigns(track, crossings) {
   }
   for (const { start } of FREEWAY_TUNNELS) signs.push({ key: 'tunnel', sign: tunnelNotice, s: start - 1.7, lateral: 0, y: 8.6 });
   for (let s = 620; s < track.length; s += 2350) {
-    if (!clear(s) || exitWidthAt(s) > 0) continue;
+    if (!clear(s) || exitAt(s)) continue;
     signs.push({ key: 'limit', sign: speedLimit('65'), s, lateral: 12.1, y: 2.75, posts: 1 });
   }
   for (let mile = 1; mile * MILE < track.length; mile++) {
@@ -249,15 +362,14 @@ void main() {
   gl_FragColor = finalColor(applyFog(color, vWorld), TAG_WORLD);
 }`;
 
-/** Sign bridges, roadside signs and the street names on the bridges. */
-export function buildSigns(track, kit, crossings, bridgeSigns) {
-  const { signs, gantries } = planSigns(track, crossings);
+/** Sign bridges and roadside signs as planned by planSigns(), and the street names on the bridges. */
+export function buildSigns(track, kit, { signs, gantries }, bridgeSigns) {
   for (const [s, right] of gantries) buildGantry(track, kit, s, right);
 
-  const placed = signs.map(({ key, sign, s, lateral, y, posts }) => {
+  const placed = signs.map(({ key, sign, s, lateral, y, posts, ground, over }) => {
     const pose = track.lanePose(s, lateral);
-    const middle = { x: pose.x, y: track.roadHeightAt(s) + y, z: pose.z, heading: pose.heading };
-    if (y > 5) {
+    const middle = { x: pose.x, y: (ground ? track.groundHeightAt(s, lateral) : track.roadHeightAt(s)) + y, z: pose.z, heading: pose.heading };
+    if (y > 5 && !over) {
       // Hung on the near face of the truss.
       middle.x -= Math.sin(pose.heading) * 0.66;
       middle.z -= Math.cos(pose.heading) * 0.66;
