@@ -41,16 +41,16 @@ export function levelAt(distance, current = 0) {
 // Vertices whose normals differ by more than about 30 degrees are the two sides of an edge.
 const SAME_FACING = 0.86;
 
-/** One number for each cell and part; good for 8000 cells either way, or 20 m of the finest copy. */
+/** One number for each cell and part (below 256); good for 8000 cells either way, or 20 m of the finest copy. */
 function cellKey(x, y, z, part) {
-  return ((Math.round(x) + 8192) * 16384 + Math.round(y) + 8192) * 16384 * 32 + (Math.round(z) + 8192) * 32 + part;
+  return ((Math.round(x) + 8192) * 16384 + Math.round(y) + 8192) * 16384 * 256 + (Math.round(z) + 8192) * 256 + part;
 }
 
 /**
  * An indexed copy in which the vertices inside a cell (`cell` metres wide) have become one, and the
  * triangles that collapsed are gone. Nothing moves farther than across a cell.
  *
- * Vertices of different parts (`role`), or of a wheel and the body (`axle`), are never joined, so
+ * Vertices of different parts (`role`), or of a wheel, the body and optional parts (`axle`), are never joined, so
  * colours stay apart and wheels still turn. Both sides of an edge move together and keep their own
  * normals: no gaps, and hard edges stay hard.
  */
@@ -63,7 +63,7 @@ export function coarsen(geometry, cell) {
   const places = new Float64Array(position.count * 4);
   for (let i = 0; i < position.count; i++) {
     const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
-    const key = cellKey(x / cell, y / cell, z / cell, role.getX(i) * 2 + axle.getZ(i));
+    const key = cellKey(x / cell, y / cell, z / cell, role.getX(i) * 16 + axle.getZ(i));
     let place = placeByKey.get(key);
     if (place === undefined) placeByKey.set(key, (place = placeByKey.size));
     placeOf[i] = place;
@@ -114,5 +114,15 @@ export function coarsen(geometry, cell) {
     to.axle.setXYZ(i, axle.getX(corner), axle.getY(corner), axle.getZ(corner));
   });
   result.setIndex(index);
+  return result;
+}
+
+/** The geometry without its optional parts (see `option` in coachwork.js); its vertices are shared. */
+export function withoutOptions(geometry) {
+  const { position, axle } = geometry.attributes;
+  const result = new THREE.BufferGeometry();
+  for (const [name, attribute] of Object.entries(geometry.attributes)) result.setAttribute(name, attribute);
+  const corners = geometry.index?.array ?? Array.from({ length: position.count }, (_, i) => i);
+  result.setIndex(Array.from(corners).filter((_, i) => axle.getZ(corners[i - (i % 3)]) < 1.5));
   return result;
 }
