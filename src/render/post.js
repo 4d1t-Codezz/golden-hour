@@ -146,6 +146,8 @@ uniform float uMotionBlur;
 uniform float uGrain;
 uniform float uNight;
 uniform float uBoost;
+// 1 with the camera in the driver's seat.
+uniform float uFromSeat;
 uniform float uRain;
 uniform float uRainRush;
 varying vec2 vUv;
@@ -388,7 +390,9 @@ void main() {
   linearColor += glow * mix(DAY_BLOOM, NIGHT_BLOOM, uNight);
   // Raindrops only show where light catches them: against lamps and headlights at night. Against
   // a grey daytime sky they are faint.
-  if (uRain > 0.0) linearColor += rainfall(vUv) * uRain * (0.4 * mix(0.3, 1.0, uNight) * linearColor + 0.87 * glow + vec3(0.006, 0.007, 0.009));
+  // None falls inside the car.
+  bool dry = uFromSeat > 0.5 && source.a < 0.25;
+  if (uRain > 0.0 && !dry) linearColor += rainfall(vUv) * uRain * (0.4 * mix(0.3, 1.0, uNight) * linearColor + 0.87 * glow + vec3(0.006, 0.007, 0.009));
   // Shafts are light added by the air: screen-like so they lift dark areas more than bright ones.
   vec3 shafts = sunShafts(noise, depth);
   linearColor += shafts * (1.0 - 0.6 * clamp(linearColor, 0.0, 1.0));
@@ -435,6 +439,10 @@ function createQuarterTarget() {
     generateMipmaps: false,
   });
 }
+
+// From the driver's seat the exposure is metered on the road beyond the glass: with the dark cabin
+// around it the eye would open up until the road washes out. [x, y, width, height] of the frame.
+const WINDSCREEN = [0.26, 0.45, 0.7, 0.3];
 
 export function createPost(renderer, fullscreen) {
   // Ping-pong pair: bright -> A, blur H A -> B, blur V B -> A, develop reads A.
@@ -487,6 +495,7 @@ export function createPost(renderer, fullscreen) {
     uMotionBlur: { value: 0 },
     uGrain: { value: 0 },
     uBoost: { value: 0 },
+    uFromSeat: { value: 0 },
     uNight: sharedUniforms.uNight,
     tVolumetric: { value: null },
     uVolumetricTexel: { value: new THREE.Vector2(1, 1) },
@@ -530,7 +539,7 @@ export function createPost(renderer, fullscreen) {
     fullscreen.render(renderer, blurHorizontalMaterial, bloomB);
     fullscreen.render(renderer, blurVerticalMaterial, bloomA);
     fullscreen.render(renderer, glowMaterial, glow);
-    exposureMeter.measure(params.colorTexture, params.meterSync);
+    exposureMeter.measure(params.colorTexture, params.meterSync, params.fromSeat ? WINDSCREEN : undefined);
 
     // Moonlight is too faint to draw visible beams, so night skips the march.
     const beams = sharedUniforms.uNight.value < 0.99 ? sharedUniforms.uSunBeams.value : 0;
@@ -556,6 +565,7 @@ export function createPost(renderer, fullscreen) {
     developUniforms.uMotionBlur.value = params.motionBlur;
     developUniforms.uGrain.value = params.grain;
     developUniforms.uBoost.value = params.boost ?? 0;
+    developUniforms.uFromSeat.value = params.fromSeat ? 1 : 0;
     developUniforms.uRain.value = params.rain ?? 0;
     developUniforms.uRainRush.value = params.rainRush ?? 0;
     fullscreen.render(renderer, developMaterial, null);

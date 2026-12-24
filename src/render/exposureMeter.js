@@ -32,6 +32,8 @@ export function meterKeyFromCode(code) {
 const LUMINANCE_GLSL = /* glsl */ `
 uniform sampler2D tColor;
 uniform vec2 uBlockUv;
+// The part of the frame that is metered: lower left corner, width and height.
+uniform vec4 uWindow;
 varying vec2 vUv;
 
 void main() {
@@ -39,7 +41,7 @@ void main() {
   for (int y = 0; y < 4; y++) {
     for (int x = 0; x < 4; x++) {
       vec2 offset = (vec2(float(x), float(y)) + 0.5) / 4.0 - 0.5;
-      vec3 linearColor = pow(texture(tColor, vUv + offset * uBlockUv).rgb, vec3(2.2));
+      vec3 linearColor = pow(texture(tColor, uWindow.xy + (vUv + offset * uBlockUv) * uWindow.zw).rgb, vec3(2.2));
       sum += dot(linearColor, vec3(0.2126, 0.7152, 0.0722));
     }
   }
@@ -98,6 +100,8 @@ void main() {
 }
 `;
 
+const WHOLE_FRAME = [0, 0, 1, 1];
+
 function createTarget(width, height) {
   return new THREE.WebGLRenderTarget(width, height, {
     minFilter: THREE.NearestFilter,
@@ -114,7 +118,7 @@ export function createExposureMeter(renderer, fullscreen, eye) {
   const unused = createTarget(1, 1);
   const luminanceMaterial = createFullscreenMaterial({
     fragmentShader: LUMINANCE_GLSL,
-    uniforms: { tColor: { value: null }, uBlockUv: { value: new THREE.Vector2(1 / meterWidth, 1 / meterHeight) } },
+    uniforms: { tColor: { value: null }, uBlockUv: { value: new THREE.Vector2(1 / meterWidth, 1 / meterHeight) }, uWindow: { value: new THREE.Vector4() } },
   });
   const keyMaterial = createFullscreenMaterial({
     fragmentShader: KEY_GLSL,
@@ -141,12 +145,14 @@ export function createExposureMeter(renderer, fullscreen, eye) {
 
   /**
    * `sync` waits for the reading. Scripted (?debug) stepping runs many frames without ever
-   * yielding to the browser, so results that arrive by themselves never would.
+   * yielding to the browser, so results that arrive by themselves never would. `window` is the part of
+   * the frame that shows the scene ([x, y, width, height] from the lower left, 0..1).
    */
-  function measure(colorTexture, sync) {
+  function measure(colorTexture, sync, window = WHOLE_FRAME) {
     if (pendingEpoch !== null) collect();
     if (pendingEpoch !== null && !sync) return;
     luminanceMaterial.uniforms.tColor.value = colorTexture;
+    luminanceMaterial.uniforms.uWindow.value.fromArray(window);
     fullscreen.render(renderer, luminanceMaterial, luminance);
     if (sync) {
       renderer.readRenderTargetPixels(luminance, 0, 0, meterWidth, meterHeight, pixels);
