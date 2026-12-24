@@ -8,8 +8,11 @@ export const PASS = { MAIN: 0, MIRROR: 1, SHADOW: 2, PROBE: 3 };
 /** Object layers. Layer 0 is the main view; an object joins the others to appear in those passes. */
 export const LAYER = { MAIN: 0, MIRROR: 1, SHADOW_CASTER: 2, PROBE: 3, AIR: 4 };
 
-/** Alpha channel tag written by every material. TAA reprojects TAG_CAR pixels with the car's own motion. */
-export const TAG = { CAR: 0, WORLD: 1 };
+/**
+ * Alpha channel tag written by every material. TAA reprojects TAG_CAR pixels with the car's own motion.
+ * Up to 0.25 all is the car; its screens and mirrors stay readable from the seat (seatFocus.js).
+ */
+export const TAG = { CAR: 0, SCREEN: 0.125, WORLD: 1 };
 
 /**
  * Uniforms shared by every material. Materials spread these into their own uniforms object, so the
@@ -82,7 +85,7 @@ export const sharedUniforms = {
   uFogDensity: { value: 1 / 1950 },
   // Scene-linear multiplier before the tone curve (main pass only). Includes the ACES fit's
   // customary 1/0.6 pre-scale, which places scene mid-grey near display mid-grey.
-  uExposure: { value: 2.18 },
+  uExposure: { value: 1.85 },
   uShadowMap: { value: null },
   uShadowEnabled: { value: 0 },
   // Slot 0 holds the older shadow tile, slot 1 the newer; uShadowFade is the weight of the newer one.
@@ -223,6 +226,7 @@ export const LIGHTING_GLSL = /* glsl */ `
 #define PASS_SHADOW 2
 #define PASS_PROBE 3
 #define TAG_CAR 0.0
+#define TAG_SCREEN 0.125
 #define TAG_WORLD 1.0
 
 uniform int uPass;

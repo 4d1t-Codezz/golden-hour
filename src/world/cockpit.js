@@ -294,7 +294,7 @@ void main() {
     roughness = 0.35;
     sheen = 1.0;
   } else if (part == ${PART.RED}) {
-    albedo = vec3(0.5, 0.012, 0.01);
+    albedo = vec3(0.24, 0.008, 0.007);
     roughness = 0.3;
     sheen = 1.0;
   } else if (part == ${PART.LIGHT}) {
@@ -487,14 +487,14 @@ void main() {
   }
   VehicleSurface glass = plainSurface(vec3(0.004), 0.0, 0.12, n);
   if (shows == ${DISPLAY.MIRROR}) {
-    gl_FragColor = finalColor(rearView(vUv), TAG_CAR);
+    gl_FragColor = finalColor(rearView(vUv), TAG_SCREEN);
     return;
   }
   // Coated against reflections.
   glass.layer = 0.35;
   vec3 image = shows == ${DISPLAY.CLUSTER} ? cluster(vUv) : centre(vUv);
   // The screens dim and brighten with the surroundings, so they look alike by day and night.
-  gl_FragColor = finalColor(cabinLight(glass, n) + image * uBrightness / uExposure, TAG_CAR);
+  gl_FragColor = finalColor(cabinLight(glass, n) + image * uBrightness / uExposure, TAG_SCREEN);
 }
 `;
 

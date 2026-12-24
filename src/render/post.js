@@ -7,6 +7,7 @@ import { OCCLUSION, OCCLUSION_UPSAMPLE_GLSL, createAmbientOcclusion } from './am
 import { createAutoExposure } from './autoExposure.js';
 import { createExposureMeter } from './exposureMeter.js';
 import { BOOST_EDGES_GLSL, vanishingPoint } from './boostEdges.js';
+import { createSeatFocus } from './seatFocus.js';
 
 /**
  * Post chain, five fullscreen passes plus a tiny exposure meter:
@@ -17,6 +18,7 @@ import { BOOST_EDGES_GLSL, vanishingPoint } from './boostEdges.js';
  *      their many taps cost a sixteenth of what they would on the canvas
  *   5. develop to the canvas: motion blur, bloom, sun shafts, sharpening, grade, vignette, grain
  *   +  contact shading at a third of the render resolution (ambientOcclusion.js)
+ *   +  from the driver's seat: what is near the eyes goes out of focus (seatFocus.js)
  *   +  meter: the frame's luminance at 64x36, for the eye adaptation (exposureMeter.js)
  *
  * Input colours are already filmic tone-mapped by finalColor() and gamma-encoded 8-bit (alpha =
@@ -496,6 +498,8 @@ export function createPost(renderer, fullscreen) {
   const volumetrics = createVolumetricLight(renderer, fullscreen);
   const beamLight = new THREE.Color();
   const occlusion = createAmbientOcclusion(renderer, fullscreen);
+  const seatFocus = createSeatFocus(renderer, fullscreen);
+  const size = { width: 1, height: 1 };
 
   const autoExposure = createAutoExposure();
   const exposureMeter = createExposureMeter(renderer, fullscreen, autoExposure);
@@ -505,6 +509,7 @@ export function createPost(renderer, fullscreen) {
   function setSize(displayWidth, displayHeight) {
     const width = Math.max(1, Math.floor(displayWidth));
     const height = Math.max(1, Math.floor(displayHeight));
+    Object.assign(size, { width, height });
     const quarterWidth = Math.max(1, Math.floor(width / 4));
     const quarterHeight = Math.max(1, Math.floor(height / 4));
     bloomA.setSize(quarterWidth, quarterHeight);
@@ -552,7 +557,8 @@ export function createPost(renderer, fullscreen) {
       developUniforms.uPlanes.value.set(params.camera.near, params.camera.far);
     }
 
-    developUniforms.tColor.value = params.throughGlass?.({ color: params.colorTexture, bloom: bloomA.texture, glow: glow.texture }) ?? params.colorTexture;
+    const picture = params.throughGlass?.({ color: params.colorTexture, bloom: bloomA.texture, glow: glow.texture }) ?? params.colorTexture;
+    developUniforms.tColor.value = params.fromSeat ? seatFocus.render(picture, params.depthTexture, params.camera, size.width, size.height) : picture;
     developUniforms.tDepth.value = params.depthTexture;
     developUniforms.uInvViewProj.value.copy(params.invViewProj);
     developUniforms.uPrevViewProj.value.copy(params.prevViewProj);
