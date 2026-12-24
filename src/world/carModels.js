@@ -4,13 +4,16 @@
 //   file     GLB in assets/car, loaded when the car is first picked (the 911 is always loaded)
 //   exhaust  boost flame position in car space, metres: the tips sit at -x and +x
 //   onePipe  true if there is only the tip at +x
-//   plate    rear number plate, metres and radians: its size [width, height], the middle of its face
+//   plate    rear number plate, if it has one, metres and radians: its size [width, height], the middle of its face
 //            at [y, z], its lean (positive tips the top forward) and how deep its mount is
 //   mirror   what a side blow takes off: everything farther out than x, higher than y and between two z
 //   wing     rear wing, if a hard blow can take one off: everything higher than y and behind z
+//   printed  true for a racing car in its team's livery, which the garage cannot repaint
 //   credit   the model's source, shown in the credits
+//   wheelCredit  the source of the steering wheel in the cockpit, if it is not the car's own;
+//                its parts say what else comes from there
 // car.js draws each mesh by its role: 'paint', 'accent', the 'gap' and 'accent_gap' between panels of
-// each, 'glass', 'lens' or a PART name. GLBs from scripts/prepare-car.py are already in car space and
+// each, 'glass', 'lens' or a PART name; 'printed-' before a name of its own, or a wheel's part, draws its picture. GLBs from scripts/prepare-car.py are already in car space and
 // name every material after its role. The others say how to get there: roles(material, node) reads the
 // role from the model's own lower-case material name and node name (null leaves the mesh out), scale
 // and shift place it.
@@ -28,7 +31,7 @@ export const LICENCE_URLS = Object.freeze({
 const US_PLATE = [0.305, 0.152];
 
 function svjRole(material, node) {
-  if (/^(mirror|undercarriage)$/.test(material)) return null;
+  if (material === 'undercarriage') return null;
   if (/tires|hubcap|wheel_screw|brake_/.test(material) || /Wheels_|Brake_|Tires_/.test(node)) {
     if (/caliper|brake_2|brake_wire/.test(material)) return 'CALIPER';
     if (material.includes('tires')) return 'TYRE';
@@ -36,6 +39,7 @@ function svjRole(material, node) {
   }
   const exact = {
     body: 'paint',
+    mirror: 'MIRROR_GLASS',
     window_glass: 'glass',
     red_lights: 'TAIL_LIGHT',
     front_light: 'DRL',
@@ -78,6 +82,13 @@ export const CAR_MODELS = Object.freeze({
       licence: CC_BY,
       changes: 'New materials, a lower wing and a registration plate.',
     },
+    wheelCredit: {
+      title: '911 porsche Steering Wheel',
+      author: 'Rom.design',
+      url: 'https://sketchfab.com/3d-models/911-porsche-steering-wheel-6978746af2c6493abf7d90920dc51d20',
+      licence: CC_BY,
+      changes: 'New materials and paddles, simplified.',
+    },
   },
   m4: {
     label: 'M4 Competition',
@@ -111,6 +122,13 @@ export const CAR_MODELS = Object.freeze({
       licence: CC_BY_NC,
       changes: 'New materials and wheel rig.',
     },
+    wheelCredit: {
+      title: 'Lamborghini-Steering wheel',
+      author: 'integrart',
+      url: 'https://sketchfab.com/3d-models/lamborghini-steering-wheel-8ae26f1177f84bf3800e6b588d74b46a',
+      licence: CC_BY,
+      changes: 'New materials and paddles, simplified.',
+    },
   },
   '720s': {
     label: '720S',
@@ -124,6 +142,13 @@ export const CAR_MODELS = Object.freeze({
       url: 'https://sketchfab.com/3d-models/mclaren-720s-c22330a0fe1b415d878a3b55f64d41c1',
       licence: CC_BY_NC,
       changes: 'New materials, wheel rig and cabin, simplified.',
+    },
+    wheelCredit: {
+      title: 'McLaren Steering Wheel Set',
+      author: 'jsa201077',
+      url: 'https://sketchfab.com/3d-models/mclaren-steering-wheel-set-ebd2e0bbc690496f8b2e33d52b12c99e',
+      licence: CC_BY,
+      changes: 'New materials, paddles and sign, rounded.',
     },
   },
   amgone: {
@@ -182,6 +207,29 @@ export const CAR_MODELS = Object.freeze({
       url: 'https://sketchfab.com/3d-models/chevrolet-corvette-1069578531e441fd895f919487eaf4f3',
       licence: CC_BY,
       changes: 'New materials, wheel rig and cabin, simplified.',
+    },
+    wheelCredit: {
+      title: '2019 Chevrolet Corvette C8 Stingray',
+      author: 'Hari',
+      url: 'https://sketchfab.com/3d-models/2019-chevrolet-corvette-c8-stingray-790c40ccff6843eab0b7b4bd18421ff8',
+      licence: CC_BY,
+      parts: 'steering wheel and interior',
+      changes: 'Only its steering wheel and interior, with new materials.',
+    },
+  },
+  rb22: {
+    label: 'Red Bull RB22',
+    file: 'red-bull-rb22.glb',
+    exhaust: [0.01, 0.55, -2.3],
+    mirror: [0.5, 0.68, 0.5, 0.8],
+    wing: [0.6, -1.9],
+    printed: true,
+    credit: {
+      title: '2026 Redbull RB22',
+      author: 'Tyler_Dave',
+      url: 'https://sketchfab.com/3d-models/2026-redbull-rb22-0a3d24a58e0549d591a5a48c22eec383',
+      licence: CC_BY,
+      changes: 'New materials and wheel rig, simplified.',
     },
   },
   supra: {

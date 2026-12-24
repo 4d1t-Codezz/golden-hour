@@ -140,7 +140,6 @@ function drawBetween(ctx) {
   write(ctx, 'mph', middle, 180, 24, DIM);
   ctx.fillStyle = '#26303b';
   ctx.fillRect(middle - 70, 204, 140, 2);
-  write(ctx, 'GEAR', middle, 304, 20, BLUE, { weight: 600 });
 }
 
 /** The middle screen without a song: a line about the car, under the navigation. */
@@ -159,6 +158,7 @@ export default Object.freeze({
     screen: { base: [0.838, 1.378], baseSide: [0.62, 0.852, 1.02], top: [1.135, 0.61], topSide: [0.436, 1.135, 0.55] },
     belt: [0.67, 0.853, 0.9],
     mirror: 0.06,
+    wipers: 'single',
     dash: { y: 0.87, z: 0.67, hood: 0.18 },
     wheel: { at: [0.772, 0.47], radius: 0.175, lean: 0.4 },
     trim: 'CARBON',
@@ -178,7 +178,7 @@ export default Object.freeze({
       { ...NEEDLE, at: REV_DIAL.at, shows: 'revs' },
     ],
     speed: { at: readoutAt(0.5, 0.67, 0.2) },
-    gear: { at: readoutAt(0.5, 0.38, 0.24) },
+    gear: { at: readoutAt(0.5, 0.41, 0.24) },
   },
   centre: { width: SCREEN.width, height: SCREEN.height, navigation: ({ width, height }) => [12, 12, width - 24, height - 62], draw: drawState },
 });

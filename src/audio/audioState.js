@@ -18,6 +18,7 @@ export function createAudioStateTracker() {
      * env: { grip, tunnel? (0..1, how far a roof keeps the rain off), impact? (0..1, this frame's collision),
      *        scrape? (m/s the body slides along whatever it touches this frame),
      *        view? (camera mode name from chaseCamera.js),
+     *        wipers? (0..1, how fast they sweep over the glass in front of the driver),
      *        along? (metres along the freeway, for its joints, tunnels and bridges) }.
      */
     update(car, controls, env) {
@@ -46,6 +47,7 @@ export function createAudioStateTracker() {
         surface: env.surface ?? surfaceFromGrip(env.grip ?? 1),
         tunnel: finite(env.tunnel) ? env.tunnel : 0,
         rain: finite(env.rain) ? env.rain : 0,
+        wipers: finite(env.wipers) ? env.wipers : 0,
         impact: finite(env.impact) ? env.impact : 0,
         scrape: finite(env.scrape) ? Math.max(0, env.scrape) : 0,
         view: typeof env.view === 'string' ? env.view : 'chase',

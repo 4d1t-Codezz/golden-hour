@@ -59,8 +59,6 @@ const CORNER_HOLD_ACCEL = 0.45 * 9.81;
 const FULL_BOOST_PEDAL = 0.6;
 const SPOOL_DOWN_SECONDS = 0.7;
 
-// Brakes: more force than the tyres can take, so the ABS (axle grip limit) decides.
-const BRAKE_FORCE_PER_WEIGHT = 1.6;
 // A tyre that is also asked to steer keeps up to this share of its grip for that, so the car can
 // still be aimed past an obstacle with the brake pedal on the floor.
 const ABS_STEERING_RESERVE = 0.45;
@@ -590,7 +588,7 @@ function substep(car, pedals, mods, grip, env, h) {
   const tarmacGrip = clamp(finiteOr(env?.tarmacGrip, 1), 1, 1.15);
   const wetBraking = 1 - WET_BRAKING_LOSS * clamp(finiteOr(env?.wetness, 0), 0, 1);
   const surfaceScale = (0.25 + 0.75 * grip) * (1 + (tarmacGrip - 1) * grip ** 3);
-  const brakeForce = pedals.brake * (mass * GRAVITY * BRAKE_FORCE_PER_WEIGHT) * mods.brakeScale;
+  const brakeForce = pedals.brake * (mass * GRAVITY * spec.brakeForcePerWeight) * mods.brakeScale;
   const relaxationFade = smoothstep(RELAXATION_FADE_LOW, RELAXATION_FADE_HIGH, Math.abs(u));
 
   let forceX = 0;

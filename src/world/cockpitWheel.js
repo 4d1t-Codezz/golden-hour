@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { COCKPIT_PART as PART, DISPLAY } from './cockpitParts.js';
+import { asPrint } from './cockpitCabin.js';
 import { merge } from './cockpitShapes.js';
 
 // Steering wheels modelled after the real ones, in assets/cockpit (scripts/prepare-car.py makes them). Each
@@ -7,13 +8,18 @@ import { merge } from './cockpitShapes.js';
 
 const SIGN = 'BADGE';
 
-export const wheelUrl = (file) => new URL(`../../assets/cockpit/${file}`, import.meta.url).href;
+/** Where a file of assets/cockpit is, for loadCarModel(). */
+export const cockpitFileUrl = (file) => new URL(`../../assets/cockpit/${file}`, import.meta.url).href;
 
-/** What a loaded wheel (GLTF scene) consists of: { wheel, badge, picture }, both geometries in the wheel's own frame. */
+/**
+ * What a loaded wheel (GLTF scene) consists of: { wheel, badge, picture, print }: both geometries in the wheel's own
+ * frame, the picture of the badge, and the texture of its PICTURE parts.
+ */
 export function readWheel(scene) {
   const parts = [];
   let badge = null;
   let picture = null;
+  let print = null;
   scene.updateMatrixWorld(true);
   scene.traverse((object) => {
     if (!object.isMesh) return;
@@ -30,6 +36,7 @@ export function readWheel(scene) {
     geometry.applyMatrix4(object.matrixWorld);
     if (!isSign) {
       parts.push(geometry);
+      if (name === 'PICTURE') print = asPrint(map);
       return;
     }
     // glTF counts from the top of a picture, the displays from its bottom.
@@ -38,5 +45,5 @@ export function readWheel(scene) {
     badge = geometry;
     picture = map.image;
   });
-  return { wheel: merge(parts), badge, picture };
+  return { wheel: merge(parts), badge, picture, print };
 }

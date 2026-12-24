@@ -25,11 +25,13 @@ const LAST_MPH = 180;
 const ORANGE = '#ff5a1f';
 const NEEDLE = Object.freeze({ sweep: SWEEP, from: 0.08, to: 0.83, width: 0.02, color: ORANGE, hasBand: false });
 const SCREEN = Object.freeze({ width: 0.168, height: 0.092 });
+/** Metres at the left of the screen that lie behind the driver's hand. */
+const HIDDEN = 0.018;
 /** The wide hood: where its middle is and half its width. */
 const HOOD = Object.freeze({ x: 0.285, half: 0.365 });
 
 /** The panel under the round vent, turned to the driver. */
-const panelPlace = ({ fit: { dash }, shape }) => facing([0.034, dash.y - 0.122, shape.edge(0) - 0.05], 0.24, -0.42);
+const panelPlace = ({ fit: { dash }, shape }) => facing([0.024, dash.y - 0.122, shape.edge(0) - 0.05], 0.24, -0.42);
 const SCREEN_ABOVE = 0.026;
 
 function middlePanel(space) {
@@ -119,7 +121,7 @@ function drawInstruments(ctx, { redline, dialRpm }) {
 function drawState(ctx, { width, height }) {
   background(ctx, { width, height });
   [['BOOST', '0.8 bar'], ['OIL', '94°'], ['TRIP', '42 mi']].forEach(([label, value], i) => {
-    const x = width * (0.19 + 0.31 * i);
+    const x = width * (0.36 + 0.25 * i);
     write(ctx, label, x, height - 34, 15, DIM, { weight: 600 });
     write(ctx, value, x, height - 16, 20, WHITE, { weight: 600 });
   });
@@ -148,5 +150,5 @@ export default Object.freeze({
     speed: { at: readoutAt(SPEED_DIAL.at[0], 0.26, 0.14) },
     gear: { at: readoutAt(REV_DIAL.at[0], 0.23, 0.2) },
   },
-  centre: { ...SCREEN, navigation: ({ width, height }) => [0, 0, width, height - 50], draw: drawState },
+  centre: { ...SCREEN, hidden: HIDDEN, navigation: ({ width, height }) => [(width * HIDDEN) / SCREEN.width, 0, width * (1 - HIDDEN / SCREEN.width), height - 50], draw: drawState },
 });

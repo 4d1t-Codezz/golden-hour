@@ -201,6 +201,15 @@ function pagani(ctx) {
   ctx.fillText('PAGANI', 12, 12.2, 17);
 }
 
+/** The car's name, as a racing car carries no badge. */
+function redBull(ctx) {
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f4f5f7';
+  ctx.font = '700 6.4px "Helvetica Neue", Arial, sans-serif';
+  ctx.fillText('RB22', 12, 12.2, 20);
+}
+
 /** Three ovals: an upright and a lying one that overlap to a T within the large one. */
 function toyota(ctx) {
   ctx.strokeStyle = metal(ctx, '#ffffff', '#7e858d');
@@ -223,6 +232,7 @@ export const EMBLEMS = {
   c8: corvette,
   488: ferrari,
   huayra: pagani,
+  rb22: redBull,
   supra: toyota,
 };
 

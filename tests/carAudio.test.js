@@ -131,6 +131,20 @@ test('a tunnel roof keeps the rain off the car', async () => {
   assert.ok(rainIn(1) < open / 4);
 });
 
+test('rain drums on the glass and the wipers rush only for a driver in the cabin', async () => {
+  const { audio } = await drive();
+  const tracker = createAudioStateTracker();
+  const car = { rpm: 6000, maxRpm: 9500, gear: 4, speed: 40, wheelSlip: [0, 0, 0, 0] };
+  const [glass, rubber] = [1150, 520].map((band) => FakeAudioContext.latest.nodes.find((node) => node.kind === 'BiquadFilter' && node.frequency.value === band));
+  const heard = (env) => {
+    audio.update(tracker.update(car, { throttle: 1 }, { grip: 1, ...env }), FRAME);
+    return [glass, rubber].map(gainToSpeakers);
+  };
+  assert.ok(heard({ view: 'cockpit', rain: 1, wipers: 1 }).every((gain) => gain > 0));
+  assert.deepEqual(heard({ view: 'cockpit', rain: 0, wipers: 0 }), [0, 0]);
+  assert.deepEqual(heard({ view: 'chase', rain: 1, wipers: 1 }), [0, 0]);
+});
+
 test('a hard hit breaks glass, a light one only thumps', async () => {
   const ringing = async (impact) => {
     const { audio } = await drive();

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CAR_SPECS } from '../src/game/carSpecs.js';
+import { CAR_MODELS } from '../src/world/carModels.js';
 import { createVehicle, stepVehicle } from '../src/game/vehicle.js';
 import { filterControls } from '../src/game/input.js';
 
@@ -24,7 +25,9 @@ function stoppingDistance(spec, kmh, { throttle = 0, steer = 0, wetness = 0 } = 
 for (const [id, spec] of Object.entries(CAR_SPECS)) {
   test(`${id} stops hard and at once on the brake key`, () => {
     const fromHundred = stoppingDistance(spec, 100);
-    assert.ok(fromHundred > 26 && fromHundred < 34, `${fromHundred.toFixed(1)} m from 100 km/h`);
+    // Slicks and wings spare a racing car a third of the road.
+    const [least, most] = CAR_MODELS[id]?.printed ? [16, 22] : [26, 34];
+    assert.ok(fromHundred > least && fromHundred < most, `${fromHundred.toFixed(1)} m from 100 km/h`);
     // Twice the speed needs four times the road, less what the downforce adds up there.
     const fromTwoHundred = stoppingDistance(spec, 200);
     assert.ok(fromTwoHundred < 4 * fromHundred, `${fromTwoHundred.toFixed(0)} m from 200 km/h`);

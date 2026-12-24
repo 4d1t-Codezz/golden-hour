@@ -1,16 +1,20 @@
-"""Turn a downloaded car, or its steering wheel alone, into the GLB the game draws.
+"""Turn a downloaded car, or its steering wheel or cabin alone, into the GLB the game draws.
 
-    blender -b --factory-startup -P scripts/prepare-car.py -- <car or wheel> <source.glb> <output.glb>
+    blender -b --factory-startup -P scripts/prepare-car.py -- <car, wheel or cabin> <source.glb> <output.glb>
 
 The output stands in the game's car space (metres, ground at y 0, origin midway between the axles,
 nose toward +z) and holds one mesh per role. A role is how src/world/car.js draws a surface:
-'paint', 'accent', 'gap', 'accent_gap', 'glass', 'lens' or a PART name. The source's textures and materials are dropped.
+'paint', 'accent', 'gap', 'accent_gap', 'glass', 'lens' or a PART name. The source's textures and materials are dropped,
+except in roles that start with 'printed-': those keep their colour picture and its coordinates, for a racing car's livery.
 Sources and licences are listed in src/world/carModels.js.
 
 A steering wheel comes from the same source as its car and goes to assets/cockpit. It is seen from the seat:
 x to the driver's right, y up, z toward the driver, origin in the middle of the rim. Its roles are the names
 in COCKPIT_PART (src/world/cockpitParts.js), with metres as texture coordinates for the grain, and 'BADGE'
 for a sign that is a picture, the only one kept.
+
+A cabin goes there too and is what the driver sees from the seat, in car space, with the same roles and
+'PICTURE' for what keeps its texture. Its vertex colours say how much light from outside reaches a place.
 """
 import math
 import re
@@ -21,6 +25,7 @@ from pathlib import Path
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.geometry import barycentric_transform, convex_hull_2d, intersect_point_line
@@ -465,6 +470,32 @@ CARS = {
                    'DARK_CHROME:lamps': 1500, 'DARK_CHROME:cabin': 2000, 'HEADLIGHT_HOUSING': 1500, 'INTERIOR': 7000, 'SEAT': 4000,
                    'glass': 3000, 'lens': 2000},
     },
+    'red-bull-rb22': {
+        'wheelbase': 3.4,
+        'roles': [
+            (r'/redbull_paint', 'printed-body'),
+            (r'/redbull_decals', 'printed-decals'),
+            (r'/redbull_number', 'printed-number'),
+            (r'/redbull_detail', 'printed-detail'),
+            (r'/generics2', 'printed-fittings'),
+            (r'/redbull_wheel_hub', 'printed-RIM'),
+            (r'/sidewall', 'printed-TYRE'),
+            (r'/redbull_carbon', 'CARBON'),
+            (r'/discs', 'DISC'),
+            # One picture holds the lamp at the tail, those on the wing and bits of the cockpit.
+            (r'/rear_light', front_or_rear('SATIN_BLACK', 'BRAKE_LIGHT', 1.5)),
+            (r'/(glass|redbull_mirror)', 'MIRROR_GLASS'),
+            (r'/(redbull_steeringwheel|sw_decals|gp21_lcd|clearled|kers_blue)', None),
+            (r'/gp21_cinture', 'SEAT'),
+            (r'/chrome', 'DARK_CHROME'),
+            # The camera over the airbox: black on a team's first car.
+            (r'/redbull_color', 'GLOSS_BLACK'),
+            (r'/black_s', 'SATIN_BLACK'),
+        ],
+        # Prints lie on the paint, which has to go on under them; the wheels turn.
+        'kept': {'printed-decals', 'printed-number', 'printed-RIM', 'printed-TYRE'},
+        'budget': {'CARBON': 70000, 'printed-detail': 19000, 'printed-RIM': 13000, 'printed-TYRE': 11000, 'SEAT': 4500},
+    },
     'toyota-supra': {
         'wheelbase': 2.55,
         'heading': 180,
@@ -543,15 +574,40 @@ def pagani_wheel_carbon(p, low, high):
     return None if high.z < -.02 and high.x - low.x > .1 else 'CARBON'
 
 
+def corvette_wheel(p, low, high):
+    """Rim and hub are one surface; the cover under the sign and the pads on the spokes lie on it."""
+    if high.x - low.x > .2:
+        return 'LEATHER'
+    if abs(low.x + high.x) < .02:
+        return 'LEATHER:hub'
+    return 'GLOSS' if high.x - low.x > .06 else 'SOFT'
+
+
+def lamborghini_wheel_leather(p, low, high):
+    return 'SUEDE' if high.x - low.x > .3 else 'LEATHER'
+
+
+def mclaren_wheel_leather(p, low, high):
+    return 'SUEDE' if high.x - low.x > .3 else 'LEATHER:hub'
+
+
+def mclaren_wheel_metal(p, low, high):
+    """The round cover in the middle is black on the real one, or the sign on it could not be read."""
+    return 'METAL:hub' if high.x - low.x > .1 else 'GLOSS:hub'
+
+
 # How to read a steering wheel:
-#   node      its name in the source, or
+#   node      its name, in a source with more than the wheel, or
 #   around    for a wheel that is part of a larger mesh: the lowest and highest corner of the space that holds
 #             it, in the source's scene. What reaches out of it belongs to the car.
-#   right, up, toward  the driver's directions in the source's own axes (glTF: y up in the file as a whole,
-#             but a node may lie any way)
+#   right, up, toward  the driver's directions in the source's scene (glTF: y up), or in the node's own axes
 #   diameter  of the real wheel, metres
+#   low       lower than it is wide, and turned about its middle: others are round at the top
 #   roles     as for a car; a function gets places in the wheel's own frame. ':hub' marks a surface that stays
 #             as coarse as it is: rounded off, it would rise over the sign on it
+#   inside_out  parts of the source show the driver their inner side: turn those
+#             'PICTURE' keeps the textures, and 'LED' makes shift lights, which come on from left to right
+#   pictures  as for a cabin
 #   budget    as for a car, for a source that is fine enough not to need rounding off
 WHEELS = {
     'bmw-m4-wheel': {
@@ -586,6 +642,60 @@ WHEELS = {
             (r'', None),
         ],
         'budget': {'METAL': 6500, 'RED': 300, 'CARBON': 2400, 'LEATHER': 2200, 'SOFT': 1000},
+    },
+    # It stands in its car, 16.7 degrees from upright.
+    'corvette-c8-wheel': {
+        'right': (1, 0, 0), 'up': (0, .9579, -.2872), 'toward': (0, .2872, .9579), 'diameter': .36,
+        'roles': [
+            (r'steering wheel decals.*badge', 'BADGE'),
+            (r'steering wheel_interior aluminium', 'METAL'),
+            (r'steering wheel_interior', corvette_wheel),
+            (r'steering wheel_black', 'GLOSS'),
+            (r'', None),
+        ],
+    },
+    'porsche-911-wheel': {
+        'right': (-1, 0, 0), 'up': (0, 1, 0), 'toward': (0, 0, -1), 'diameter': .36, 'inside_out': True,
+        'roles': [
+            (r'/material\.010', 'BADGE'),
+            (r'/material\.00[49]', 'CARBON'),
+            (r'/material\.007', 'METAL'),
+            (r'/material\.006|/molette', 'SOFT'),
+            (r'/(sans_)?trou|/material\.008', 'LEATHER'),
+        ],
+        'budget': {'CARBON': 2600, 'METAL': 3600, 'SOFT': 3600, 'LEATHER': 4400},
+    },
+    'lamborghini-wheel': {
+        'right': (0, 0, -1), 'up': (0, 1, 0), 'toward': (1, 0, 0), 'diameter': .36,
+        'roles': [
+            (r'/leather', lamborghini_wheel_leather),
+            (r'/material\.00[13]', 'GLOSS'),
+            (r'/material\.002', 'RED'),
+            (r'/metalgoldenlogo', 'SIGN'),
+        ],
+        'budget': {'SUEDE': 5200, 'LEATHER': 2000, 'GLOSS': 1800, 'RED': 300, 'SIGN': 3400},
+    },
+    # It leans 13.1 degrees. Every surface is there twice, the second time inside out.
+    'mclaren-wheel': {
+        'right': (-1, 0, 0), 'up': (0, .974, .2263), 'toward': (0, .2263, -.974), 'diameter': .36,
+        'roles': [
+            (r'charcoal', mclaren_wheel_leather),
+            (r'silver', mclaren_wheel_metal),
+            (r'', None),
+        ],
+    },
+    # It stands in its car. The places of its GLOSS are those of the screen, for the car's module.
+    'red-bull-rb22-wheel': {
+        'right': (-1, 0, 0), 'up': (0, 1, 0), 'toward': (0, 0, -1), 'diameter': .268, 'low': True,
+        'roles': [
+            (r'redbull_steeringwheel|sw_decals', 'PICTURE'),
+            (r'gp21_lcd', 'GLOSS'),
+            (r'clearled', 'LED'),
+            (r'kers_blue', 'LIGHT'),
+            (r'', None),
+        ],
+        'pictures': {},
+        'budget': {'PICTURE': 19300},
     },
     # Leans 18.5 degrees; the stalks behind it stay with the column.
     'toyota-supra-wheel': {
@@ -641,6 +751,109 @@ CARS['tesla-model-3-traffic'] = {
     'panels': [('PLATE', -1, .152, .39, .542, 0), ('PLATE', 1, .152, .67, .822, 0)],
 }
 
+def in_cabin(role, half_width, front):
+    """Keeps what a cabin has of a material that the body wears too: within half_width and behind front (z in the game)."""
+    return lambda p, low, high: settle(role, p, low, high) if abs(p.x) < half_width and -p.y < front else None
+
+
+def seats_apart(role):
+    """Gives what lies behind the dashboard, where the driver hardly looks, a budget of its own."""
+    return lambda p, low, high: f'{role}:seats' if -p.y < .4 else role
+
+
+# The Huayra's steering wheel is spread over the materials of the whole cabin.
+def beside_huayra_wheel(role):
+    return lambda p, low, high: 'WHEEL' if .09 < low.x and high.x < .53 and .48 < low.z and high.z < .9 and .42 < -high.y and -low.y < .66 else settle(role, p, low, high)
+
+
+# Cabins for the view from the driver's seat, in the same car space as the bodies. Each names its source's
+#   wheelbase, heading  as for a car, and tyre: a pattern for its tyres, to tell where the car stands
+#   eye        the driver's eye, as `fit.eye` of the car in src/world/cockpits/ has it. What cannot be seen
+#              from there is left out, and what can is turned to face it.
+#   roles      as for a car, but the role is a COCKPIT_PART. 'WHEEL' drops the steering wheel, which has a file
+#              of its own, and 'GLASS' the windows, through which the light comes in; whatever else is
+#              dropped (None) still stands in the light's way. 'PICTURE' keeps the texture. 'SCREEN:name'
+#              is black glass whose place is printed, to be copied into the car's module.
+#   pictures   {image: longest side in pixels}, for textures that need less than they come with
+CABINS = {
+    'bmw-m4-cabin': {
+        'wheelbase': 2.857, 'tyre': r'/tire.*_75[12]$', 'eye': (.39, 1.158, -.26), 'curved': True,
+        'roles': [
+            (r'^steering wheel/', 'WHEEL'),
+            (r'/glass_|_door_.*#699', 'GLASS'),
+            (r'/dashboard_.*#699', 'SCREEN:centre'),
+            (r'/dashboard_.*#775', 'SCREEN:cluster'),
+            (r'/interior_mirror_.*#999', 'SCREEN:mirror'),
+            (r'#692', None),
+            (r'/body_', in_cabin('SOFT', .8, .75)),
+            (r'#850|/sunvisors_', 'SUEDE'),
+            (r'#849', 'SECOND'),
+            (r'#698', 'CARBON'),
+            (r'#(847|848|1001|1082|1824|1860|1046|1069)_', 'PICTURE'),
+            (r'#(700|695)_', 'METAL'),
+            (r'/(dashboard|driver_door|passenger_door|seats)_.*#706', 'LEATHER'),
+            (r'/(dashboard|driver_door|passenger_door|seats|interioralcntr|interior_mirror|object002|plds|box003)_', 'SOFT'),
+            (r'', None),
+        ],
+    },
+    'bugatti-chiron-cabin': {
+        'wheelbase': 2.711, 'heading': -90, 'tyre': r'/tire$', 'eye': (.39, 1, .13), 'curved': True,
+        'roles': [
+            (r'^steering-wheel/', 'WHEEL'),
+            (r'glass|window', 'GLASS'),
+            (r'^interior/.*/speedo', 'SCREEN:cluster'),
+            (r'^interior/.*/mirror', 'SCREEN:mirror'),
+            (r'^interior/.*/interior-light', 'LIGHT'),
+            (r'interior[ _]1[ _]darker', 'SUEDE'),
+            (r'interior[ _]3', 'LEATHER'),
+            (r'interior[ _][12]|/seats', 'SECOND'),
+            (r'^interior/.*/(silver|buttons)', 'METAL'),
+            (r'^interior/.*/carbon', 'CARBON'),
+            (r'^(interior|door-(left|right))/.*/plastic', in_cabin('SOFT', .8, 1.2)),
+            (r'^body/.*/darker', in_cabin('SOFT', .8, .95)),
+            (r'^interior/', 'SOFT'),
+            (r'', None),
+        ],
+    },
+    'pagani-huayra-cabin': {
+        'wheelbase': 2.795, 'tyre': r'/tread$', 'eye': (.31, 1.01, .1),
+        'roles': [
+            (r'glass', 'GLASS'),
+            (r'/side_mirror|/wheel$|pagani_brand', beside_huayra_wheel(None)),
+            (r'/leather_dark', beside_huayra_wheel(seats_apart('LEATHER'))),
+            (r'/(leather_light|fabric_blue)', beside_huayra_wheel(seats_apart('SECOND'))),
+            (r'/carbon_fib(er|re)', beside_huayra_wheel(in_cabin('CARBON', .67, 1.45))),
+            (r'/(interior_metal_shade|exhaust|material$)', beside_huayra_wheel(in_cabin('METAL', .67, 1.2))),
+            (r'/hazard|/red_button', beside_huayra_wheel(in_cabin('RED', .67, 1.2))),
+            (r'/(buttons_black|dark_interiro)', beside_huayra_wheel(in_cabin('SOFT', .67, 1.2))),
+            (r'', None),
+        ],
+        'budget': {'METAL': 28000, 'SECOND:seats': 12000, 'LEATHER:seats': 7000, 'CARBON': 16000, 'RED': 700},
+    },
+    'corvette-c8-cabin': {
+        'wheelbase': 2.722, 'heading': 180, 'tyre': r'tire_treads', 'eye': (.355, .962, 0),
+        'roles': [
+            (r'^steering wheel|^speedo needle', 'WHEEL'),
+            (r'glass|window|windshield', 'GLASS'),
+            (r'digitals_gauges', 'SCREEN:cluster'),
+            (r'digitals_interior display', 'SCREEN:centre'),
+            (r'^main chassis/.*/mirror', 'SCREEN:mirror'),
+            (r'body color|/mirror$|wiper|frunk|invisible|decals', None),
+            (r'stitches', 'STITCHING'),
+            (r'interior aluminium|^(left|right) door/.*/aluminium', 'METAL'),
+            (r'speakers', 'GRILLE'),
+            (r'carpet', 'SUEDE'),
+            (r'interior trim', 'LEATHER'),
+            (r'^(interior|roof|left door|right door).*_interior(_| buttons)|^seats', 'PICTURE'),
+            (r'painted black', 'GLOSS'),
+            (r'^(left|right) door/.*/(black|plastic)|^interior/', 'SOFT'),
+            (r'^main chassis/.*/(black|plastic)', in_cabin('SOFT', .62, .8)),
+            (r'', None),
+        ],
+        'pictures': {'Image_13': 512},
+    },
+}
+
 
 def role_of(key, rules):
     for pattern, role in rules:
@@ -668,11 +881,33 @@ def keep_faces(mesh, wanted):
     bm.free()
 
 
-def join(meshes, role):
+def is_tyre(role):
+    return role.removeprefix('printed-') == 'TYRE'
+
+
+def print_of(material, role):
+    """A material that holds only the picture of another one, and the shape it cuts out."""
+    picture = next(node.image for node in material.node_tree.nodes if node.type == 'TEX_IMAGE' and any(
+        link.to_socket.name == 'Base Color' for link in node.outputs['Color'].links))
+    printed = bpy.data.materials.new(role)
+    printed.use_nodes = True
+    tree = printed.node_tree
+    node = tree.nodes.new('ShaderNodeTexImage')
+    node.image = picture
+    shader = next(node for node in tree.nodes if node.type == 'BSDF_PRINCIPLED')
+    tree.links.new(node.outputs['Color'], shader.inputs['Base Color'])
+    if material.surface_render_method == 'BLENDED':
+        tree.links.new(node.outputs['Alpha'], shader.inputs['Alpha'])
+    return printed
+
+
+def join(meshes, role, keep_layers=False):
+    """One object of all the meshes; keep_layers: with the coordinates for its texture."""
     objects = []
+    printed = print_of(meshes[0].materials[0], role) if role.startswith('printed-') else None
     for mesh in meshes:
-        while len(mesh.uv_layers):
-            mesh.uv_layers.remove(mesh.uv_layers[0])
+        while len(mesh.uv_layers) > (1 if keep_layers or printed else 0):
+            mesh.uv_layers.remove(mesh.uv_layers[-1 if printed else 0])
         for colour in list(mesh.color_attributes):
             mesh.color_attributes.remove(colour)
         mesh.materials.clear()
@@ -686,7 +921,7 @@ def join(meshes, role):
     joined = bpy.context.view_layer.objects.active
     joined.name = role
     joined.data.materials.clear()
-    joined.data.materials.append(bpy.data.materials.get(role) or bpy.data.materials.new(role))
+    joined.data.materials.append(printed or bpy.data.materials.get(role) or bpy.data.materials.new(role))
     return joined
 
 
@@ -711,7 +946,7 @@ def load(source, car):
             found.append((role, bake(obj, turn @ obj.matrix_world)))
     for obj in list(bpy.context.scene.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
-    place = to_car_space([v.co for role, mesh in found if role == 'TYRE' for v in mesh.vertices], car['wheelbase'])
+    place = to_car_space([v.co for role, mesh in found if not callable(role) and is_tyre(role) for v in mesh.vertices], car['wheelbase'])
     meshes = {}
     for role, mesh in found:
         mesh.transform(place)
@@ -720,13 +955,30 @@ def load(source, car):
     return {role: join(pieces, role) for role, pieces in meshes.items()}
 
 
-def split(mesh, role_at):
+def split(mesh, role_at, keep_rest=False):
+    """The mesh by role; keep_rest: with the faces that have none."""
     boxes = loose_parts(mesh)
     roles = [role_at(polygon.center, *boxes[polygon.index]) for polygon in mesh.polygons]
-    for role in set(roles) - {None}:
+    for role in set(roles) if keep_rest else set(roles) - {None}:
         piece = mesh.copy()
         keep_faces(piece, lambda face: roles[face.index] == role)
         yield role, piece
+
+
+def turned_out(mesh):
+    """The mesh in up to two pieces, all of whose loose parts show their outside."""
+    boxes = loose_parts(mesh)
+    volumes = {}
+    for polygon, (low, high) in zip(mesh.polygons, boxes):
+        part = (*low, *high)
+        volumes[part] = volumes.get(part, 0) + (polygon.center - (low + high) / 2).dot(polygon.normal) * polygon.area
+    for inside_out in (False, True):
+        piece = mesh.copy()
+        keep_faces(piece, lambda face: (volumes[(*boxes[face.index][0], *boxes[face.index][1])] < 0) == inside_out)
+        if inside_out:
+            piece.flip_normals()
+        if piece.polygons:
+            yield piece
 
 
 def loose_parts(mesh):
@@ -914,11 +1166,15 @@ def close_gaps(parts, depth=.02):
 
 
 def surface_tree(objects):
+    return mesh_tree([obj.data for obj in objects])
+
+
+def mesh_tree(meshes):
     vertices, faces = [], []
-    for obj in objects:
+    for mesh in meshes:
         start = len(vertices)
-        vertices += [v.co.copy() for v in obj.data.vertices]
-        faces += [[start + i for i in polygon.vertices] for polygon in obj.data.polygons]
+        vertices += [v.co.copy() for v in mesh.vertices]
+        faces += [[start + i for i in polygon.vertices] for polygon in mesh.polygons]
     return BVHTree.FromPolygons(vertices, faces)
 
 
@@ -1358,6 +1614,17 @@ def grain_coordinates(mesh):
             layer.data[loop].uv = mesh.vertices[v].co[first], mesh.vertices[v].co[second]
 
 
+def light_order(mesh):
+    """Where in the row each of the shift lights is: 0 at the driver's left, 1 at the right."""
+    boxes = loose_parts(mesh)
+    middles = [(boxes[polygon.index][0].x + boxes[polygon.index][1].x) / 2 for polygon in mesh.polygons]
+    first, last = min(middles), max(middles)
+    layer = mesh.uv_layers.new(name='order')
+    for polygon, middle in zip(mesh.polygons, middles):
+        for loop in polygon.loop_indices:
+            layer.data[loop].uv = (middle - first) / (last - first), 0
+
+
 def load_wheel(source, wheel):
     """The meshes of a steering wheel in its own frame, joined by role."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1370,24 +1637,25 @@ def load_wheel(source, wheel):
     for obj in [obj for obj in bpy.context.scene.objects if obj.type == 'MESH']:
         if 'node' in wheel and not (obj.parent and obj.parent.name == wheel['node']):
             continue
-        role = role_of(obj.name.lower(), wheel['roles'])
+        role = role_of(f'{obj.name}/{obj.active_material.name}'.lower(), wheel['roles'])
         if role is None:
             continue
-        if 'around' in wheel:
-            mesh = bake(obj, obj.matrix_world)
-            (left, floor, back), (right, roof, front) = wheel['around']
-            lowest, highest = (left, -front, floor), (right, -back, roof)
-            boxes = loose_parts(mesh)
-            keep_faces(mesh, lambda face: all(lowest[i] < boxes[face.index][0][i] and boxes[face.index][1][i] < highest[i] for i in range(3)))
-            mesh.transform(into_frame)
-        else:
+        if 'node' in wheel:
             mesh = bake(obj, into_frame @ Matrix.Diagonal(obj.matrix_world.to_scale()).to_4x4())
-        if mesh.polygons:
-            found.append((role, mesh))
+        else:
+            mesh = bake(obj, obj.matrix_world)
+            if 'around' in wheel:
+                (left, floor, back), (right, roof, front) = wheel['around']
+                lowest, highest = (left, -front, floor), (right, -back, roof)
+                boxes = loose_parts(mesh)
+                keep_faces(mesh, lambda face: all(lowest[i] < boxes[face.index][0][i] and boxes[face.index][1][i] < highest[i] for i in range(3)))
+            mesh.transform(into_frame)
+        pieces = turned_out(mesh) if wheel.get('inside_out') else [mesh]
+        found += [(role, piece) for piece in pieces if piece.polygons]
     points = [v.co for _, mesh in found for v in mesh.vertices]
     low, high = bounds(points)
     radius = (high.x - low.x) / 2
-    middle = Vector(((low.x + high.x) / 2, high.y - radius, 0))
+    middle = Vector(((low.x + high.x) / 2, (low.y + high.y) / 2 if wheel.get('low') else high.y - radius, 0))
     rim = [p.z for p in points if (p - middle).to_2d().length > .9 * radius]
     middle.z = (min(rim) + max(rim)) / 2
     place = Matrix.Scale(wheel['diameter'] / 2 / radius, 4) @ Matrix.Translation(-middle)
@@ -1397,6 +1665,7 @@ def load_wheel(source, wheel):
         for role, piece in split(mesh, role) if callable(role) else [(role, mesh)]:
             meshes.setdefault(role, []).append(piece)
     badge = meshes.pop('BADGE', None)
+    pictures = [(mesh, mesh.materials[0]) for mesh in meshes.pop('PICTURE', [])]
     for obj in list(bpy.context.scene.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
     parts = {role: join(pieces, role) for role, pieces in meshes.items()}
@@ -1407,8 +1676,10 @@ def load_wheel(source, wheel):
         curve_edges([obj for role, obj in parts.items() if not role.endswith(':hub')])
     for name in [name for name in parts if ':' in name]:
         rename(parts, name, name.split(':')[0])
-    for obj in parts.values():
-        grain_coordinates(obj.data)
+    for role, obj in parts.items():
+        (light_order if role == 'LED' else grain_coordinates)(obj.data)
+    if pictures:
+        parts['PICTURE'] = in_one_picture(pictures, wheel['pictures'])
     if badge:
         sign = parts['BADGE'] = bpy.data.objects.new('BADGE', badge[0])
         bpy.context.scene.collection.objects.link(sign)
@@ -1420,22 +1691,209 @@ def load_wheel(source, wheel):
     return parts
 
 
-def export(parts, output, y_up=True):
-    """y_up: turn Blender's axes into glTF's; a wheel already has its own."""
+def load_cabin(source, cabin):
+    """The meshes of a cabin in car space, joined by role, each corner with the light that reaches it."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=str(source))
+    bpy.context.view_layer.update()
+    turn = Matrix.Rotation(math.radians(cabin.get('heading', 0)), 4, 'Z')
+    found, tyres = [], []
+    for obj in [obj for obj in bpy.context.scene.objects if obj.type == 'MESH']:
+        material = obj.active_material
+        key = f'{obj.parent.name if obj.parent else ""}/{obj.name}/{material.name if material else ""}'.lower()
+        mesh = bake(obj, turn @ obj.matrix_world)
+        if re.search(cabin['tyre'], key):
+            tyres += [v.co for v in mesh.vertices]
+        found.append((role_of(key, cabin['roles']), mesh, material))
+    place = to_car_space(tyres, cabin['wheelbase'])
+    for obj in list(bpy.context.scene.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+
+    pieces = []
+    for role, mesh, material in found:
+        mesh.transform(place)
+        pieces += [(piece_role, piece, material) for piece_role, piece in (split(mesh, role, keep_rest=True) if callable(role) else [(role, mesh)])]
+    solid = [(role, mesh, material) for role, mesh, material in pieces if role not in ('WHEEL', 'GLASS')]
+    tree = mesh_tree([mesh for _, mesh, _ in solid])
+    x, y, z = cabin['eye']
+    eye = Vector((x, -z, y))
+    meshes, pictures = {}, []
+    for role, mesh, material in solid:
+        if role and role.startswith('SCREEN:'):
+            for _, screen in split(mesh, lambda p, low, high: (*low, *high)):
+                print_place(role, screen)
+            # Dark glass around the picture that the game lays over it.
+            role = 'GLOSS'
+        if role:
+            for piece in seen_from_seat(mesh, tree, eye):
+                if role == 'PICTURE':
+                    pictures.append((piece, material))
+                else:
+                    meshes.setdefault(role, []).append(piece)
+    parts = {role: join(found, role) for role, found in meshes.items()}
+    for role, obj in parts.items():
+        if cabin.get('curved'):
+            curve_edges([obj])
+        keep_within(obj, cabin.get('budget', {}).get(role))
+    for name in [name for name in parts if ':' in name]:
+        rename(parts, name, name.split(':')[0])
+    for obj in parts.values():
+        grain_coordinates(obj.data)
+    if pictures:
+        parts['PICTURE'] = in_one_picture(pictures, cabin.get('pictures', {}))
+    for obj in parts.values():
+        record_openness(obj.data, tree)
+    return parts
+
+
+def print_place(role, mesh):
+    """Where a flat screen lies, in the game's axes."""
+    normal = sum((polygon.normal * polygon.area for polygon in mesh.polygons), Vector()).normalized()
+    if normal.y < 0:
+        normal.negate()
+    right = normal.cross(Vector((0, 0, 1))).normalized() * -1
+    up = normal.cross(right)
+    corners = [Vector((v.co.dot(right), v.co.dot(up), v.co.dot(normal))) for v in mesh.vertices]
+    low, high = bounds(corners)
+    middle = (low + high) / 2
+    at = right * middle.x + up * middle.y + normal * high.z
+    print(f'{role}: middle ({at.x:.4f}, {at.z:.4f}, {-at.y:.4f}), {high.x - low.x:.4f} by {high.y - low.y:.4f}, '
+          f'lean {math.asin(normal.z):.4f}, yaw {math.atan2(-normal.x, normal.y):.4f}')
+
+
+# How far the driver's head moves about, and how far to the side it looks.
+HEAD = [Vector(p) for p in ((0, 0, 0), (.07, 0, 0), (-.07, 0, 0), (0, -.06, .03), (0, .06, -.03))]
+WIDEST_LOOK = math.radians(115)
+
+
+def seen_from_seat(mesh, tree, eye):
+    """What the driver sees of a mesh, in up to two pieces: as modelled, and what was modelled facing away."""
+    facing = {}
+    for polygon in mesh.polygons:
+        corners = [mesh.vertices[v].co for v in polygon.vertices]
+        # Of a large face, a part may show.
+        steps = min(12, 1 + math.ceil(math.sqrt(polygon.area) / .04))
+        spots = [corners[0].lerp(corners[i].lerp(corners[i + 1], b / steps), a / steps).lerp(polygon.center, .1)
+                 for i in range(1, len(corners) - 1) for a in range(1, steps + 1) for b in range(steps + 1)]
+        toward = 0
+        for spot, head in product([polygon.center, *spots], HEAD):
+            ray = spot - eye - head
+            if ray.angle(Vector((0, -1, 0)), 0) > WIDEST_LOOK:
+                continue
+            if tree.ray_cast(eye + head, ray.normalized(), ray.length - .002)[0] is None:
+                toward = -polygon.normal.dot(ray.normalized()) or 1
+                break
+        if toward:
+            facing[polygon.index] = toward > 0
+    touched = {v for i in facing for v in mesh.polygons[i].vertices}
+    for polygon in mesh.polygons:
+        if polygon.index not in facing and any(v in touched for v in polygon.vertices):
+            facing[polygon.index] = polygon.normal.dot(eye - polygon.center) > 0
+    for faces_driver in (True, False):
+        piece = mesh.copy()
+        keep_faces(piece, lambda face: facing.get(face.index) == faces_driver)
+        if not faces_driver:
+            piece.flip_normals()
+        if piece.polygons:
+            yield piece
+
+
+def in_one_picture(pictures, sizes):
+    """Joins textured meshes and puts their textures into one image, side by side on shelves."""
+    images = {}
+    for mesh, material in pictures:
+        image = next(node.image for node in material.node_tree.nodes if node.type == 'TEX_IMAGE' and node.image)
+        images.setdefault(image, []).append(mesh)
+    for image in images:
+        limit = sizes.get(image.name)
+        if limit and max(image.size) > limit:
+            share = limit / max(image.size)
+            image.scale(round(image.size[0] * share), round(image.size[1] * share))
+    ordered = sorted(images, key=lambda image: -image.size[1])
+    width = max(2 ** math.ceil(math.log2(max(image.size[0] for image in ordered))),
+                2 ** math.ceil(math.log2(math.sqrt(sum(image.size[0] * image.size[1] for image in ordered)))))
+    places, x, y, shelf = {}, 0, 0, 0
+    for image in ordered:
+        if x + image.size[0] > width:
+            x, y, shelf = 0, y + shelf, 0
+        places[image] = x, y
+        x, shelf = x + image.size[0], max(shelf, image.size[1])
+    height = 2 ** math.ceil(math.log2(y + shelf))
+    pixels = np.zeros((height, width, 4), np.float32)
+    for image, (x, y) in places.items():
+        across, up = image.size
+        own = np.empty(across * up * 4, np.float32)
+        image.pixels.foreach_get(own)
+        pixels[y:y + up, x:x + across] = own.reshape(up, across, 4)
+        for mesh in images[image]:
+            layer = mesh.uv_layers.active
+            layer.name = 'picture'
+            for polygon in mesh.polygons:
+                corners = [layer.data[loop] for loop in polygon.loop_indices]
+                # Whole turns of a texture that repeats.
+                turns = [math.floor(sum(corner.uv[i] for corner in corners) / len(corners)) for i in (0, 1)]
+                for corner in corners:
+                    # Half a pixel in from the edge, to keep the neighbour out.
+                    u = min(max((corner.uv[0] - turns[0]) * across, .5), across - .5)
+                    v = min(max((corner.uv[1] - turns[1]) * up, .5), up - .5)
+                    corner.uv = (x + u) / width, (y + v) / height
+    atlas = bpy.data.images.new('picture', width, height)
+    atlas.pixels.foreach_set(pixels.ravel())
+    atlas.pack()
+    material = bpy.data.materials.new('PICTURE')
+    texture = material.node_tree.nodes.new('ShaderNodeTexImage')
+    texture.image = atlas
+    shader = material.node_tree.nodes['Principled BSDF']
+    material.node_tree.links.new(texture.outputs['Color'], shader.inputs['Base Color'])
+    if any(image.depth == 32 for image in images):
+        # Decals, whose clear parts the game cuts out.
+        material.node_tree.links.new(texture.outputs['Alpha'], shader.inputs['Alpha'])
+    return join([mesh for mesh, _ in pictures], 'PICTURE', keep_layers=True)
+
+
+# Spread over a hemisphere around z, denser near its pole, as a matt surface weighs the light.
+SKY_RAYS = [Vector((math.cos(i * 2.399963) * math.sqrt((i + .5) / 64), math.sin(i * 2.399963) * math.sqrt((i + .5) / 64), math.sqrt(1 - (i + .5) / 64)))
+            for i in range(64)]
+
+
+def record_openness(mesh, tree):
+    """
+    As a colour for each corner: in red, green and blue the mean direction (game axes, -1..1 as 0..1) in
+    which it sees out of the car, in alpha the share of the light in the open that arrives.
+    """
+    normals = [corner.vector.copy() for corner in mesh.corner_normals]
+    known, colours = {}, []
+    for loop, normal in zip(mesh.loops, normals):
+        key = loop.vertex_index, *(round(c, 2) for c in normal)
+        if key not in known:
+            turn = Vector((0, 0, 1)).rotation_difference(normal)
+            start = mesh.vertices[loop.vertex_index].co + normal * .004
+            out = [ray for ray in (turn @ ray for ray in SKY_RAYS) if ray.z > -.1 and tree.ray_cast(start, ray, 4)[0] is None]
+            mean = sum(out, Vector()).normalized() if out else normal
+            known[key] = mean.x * .5 + .5, mean.z * .5 + .5, -mean.y * .5 + .5, len(out) / len(SKY_RAYS)
+        colours += known[key]
+    layer = mesh.color_attributes.new('openness', 'FLOAT_COLOR', 'CORNER')
+    layer.data.foreach_set('color', colours)
+    mesh.color_attributes.active_color = layer
+
+
+def export(parts, output, y_up=True, openness=False):
+    """y_up: turn Blender's axes into glTF's; a wheel already has its own. openness: keep what record_openness() found."""
     for obj in parts.values():
         obj.data.validate()
     bpy.ops.export_scene.gltf(filepath=str(Path(output).resolve()), export_format='GLB', export_animations=False,
-                              export_vertex_color='NONE', export_extras=False, export_yup=y_up)
+                              export_vertex_color='ACTIVE' if openness else 'NONE', export_meshopt_compression_enable=openness,
+                              export_image_format='JPEG' if openness else 'WEBP', export_image_quality=85, export_extras=False, export_yup=y_up)
 
 
 def main():
     started = time.monotonic()
     name, source, output = sys.argv[sys.argv.index('--') + 1:]
-    if name in WHEELS:
-        parts = load_wheel(Path(source).resolve(), WHEELS[name])
+    if name in WHEELS or name in CABINS:
+        parts = load_wheel(Path(source).resolve(), WHEELS[name]) if name in WHEELS else load_cabin(Path(source).resolve(), CABINS[name])
         for role, obj in sorted(parts.items()):
             print(f'{role}: {triangles(obj.data)} triangles, {bounds(v.co for v in obj.data.vertices)}')
-        export(parts, output, y_up=False)
+        export(parts, output, y_up=name in CABINS, openness=name in CABINS)
         return
     car = CARS[name]
     parts = load(Path(source).resolve(), car)
@@ -1446,7 +1904,7 @@ def main():
         fill_gaps(parts['gap'].data)
     if car.get('lathe'):
         lathe_tyres(parts['TYRE'])
-    cull_hidden(parts, set() if car.get('dark_glass') else SEE_THROUGH_ROLES)
+    cull_hidden(parts, set() if car.get('dark_glass') else SEE_THROUGH_ROLES | car.get('kept', set()))
     if car.get('curved'):
         curve_edges([obj for role, obj in parts.items() if role not in {'TYRE', 'INTERIOR', 'SEAT', 'BADGE'}])
     for role, obj in parts.items():
@@ -1487,7 +1945,7 @@ def main():
 
     low, high = bounds(v.co for obj in parts.values() for v in obj.data.vertices)
     print(f'size: length {high.y - low.y:.3f}, width {high.x - low.x:.3f}, height {high.z - low.z:.3f}, nose {-low.y:.3f}')
-    for (left, front), (a, b) in hubs([v.co for v in parts['TYRE'].data.vertices]).items():
+    for (left, front), (a, b) in hubs([v.co for role, obj in parts.items() if is_tyre(role) for v in obj.data.vertices]).items():
         print(f'{"front" if front else "rear"} {"left" if left else "right"} tyre: x {a.x:.3f}..{b.x:.3f}, radius {(b.z - a.z) / 2:.3f}, ground {a.z:.3f}')
     for role, obj in sorted(parts.items()):
         print(f'{role}: {triangles(obj.data)} triangles')

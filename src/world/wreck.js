@@ -38,7 +38,7 @@ const TAIL_LAMPS = new Set([PART.TAIL_LIGHT, PART.BRAKE_LIGHT, PART.TAIL_BRAKE_L
 const HANG_SECONDS = 5;
 const HANG_SPEED = 9;
 const CABIN_PARTS = new Set([PART.INTERIOR, PART.SEAT, PART.CAGE]);
-const MATERIAL_KIND = { carPaint: 'paint', carGlass: 'glass', carLens: 'lens' };
+const MATERIAL_KIND = { carPaint: 'paint', carPrint: 'paint', carGlass: 'glass', carLens: 'lens' };
 
 const scratch = { at: new THREE.Vector3(), velocity: new THREE.Vector3(), quaternion: new THREE.Quaternion(), matrix: new THREE.Matrix4() };
 
@@ -223,7 +223,7 @@ export function createWreck({ carModel, sparks, groundAt, random = Math.random }
   function extentAlong(end) {
     let extent = 0;
     for (const mesh of carModel.bodyMeshes()) {
-      if (mesh.material.name !== 'carPaint') continue;
+      if (MATERIAL_KIND[mesh.material.name] !== 'paint') continue;
       const { array } = mesh.geometry.attributes.position;
       for (let i = 0; i < array.length; i += 3) extent = Math.max(extent, array[i + 2] * end);
     }
