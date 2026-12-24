@@ -121,6 +121,13 @@ test('the W16 hums an octave above a V8, over the uneven beat of its banks', () 
   assert.ok(beat > orderLevel(CAR_SPECS.chiron, 7.75) + 6, 'the banks beat underneath');
 });
 
+test('turbochargers make a V12 deeper: more of its two sixes, less of the howl', () => {
+  const overNote = (spec, order) => orderLevel(spec, order) - orderLevel(spec, 6);
+  const { svj, huayra } = CAR_SPECS;
+  assert.ok(overNote(huayra, 3) > overNote(svj, 3) + 2);
+  assert.ok(overNote(huayra, 18) < overNote(svj, 18) - 2);
+});
+
 test('in the same driving, every engine is as loud as the others', () => {
   // Idling, and then revs and loads between the ones the levels were measured at.
   const states = [[0, 0]];

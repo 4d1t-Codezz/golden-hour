@@ -23,6 +23,7 @@ export const COCKPIT_PART = Object.freeze({
   LIGHT: 12, // a line of light
   LED: 13, // a shift light, see shiftLight()
   KEY: 14, // black plastic with a symbol that is lit at night, see lit()
+  SIGN: 15, // the raised sign on a modelled wheel, in the same metal as badge()
 });
 /** The symbols on lit keys. */
 export const MARK = Object.freeze({ BAR: 0, RING: 1, ARROW: 2, LINES: 3 });

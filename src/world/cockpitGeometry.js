@@ -248,8 +248,8 @@ export function buildCockpit({ fit: carFit, interior, badge: sign }, modelled = 
   const panes = windowPanes(fit).map(panePlanes);
   const blocked = blockers(fit, shape);
   const { cabin, wheel, displays } = interior({ fit, shape, viewer });
-  // A sign that is not a picture is part of the modelled wheel itself.
-  const signs = modelled ? [modelled.badge].filter(Boolean) : [badge(sign)];
+  // A modelled wheel has its own sign, as a picture or as a part of itself, unless the car names one.
+  const signs = [modelled?.badge ?? (sign || !modelled ? badge(sign) : null)].filter(Boolean);
   const mirror = displayFace({ ...MIRROR, radius: 0.022, shows: DISPLAY.MIRROR }, moved(mirrorPlace(fit), 0, 0, 0.0006));
   const surroundings = [doorTop(fit, -1, viewer), doorTop(fit, 1, viewer), pillarsAndRoof(fit, viewer), mirrorBody(fit), column(fit)];
   return {

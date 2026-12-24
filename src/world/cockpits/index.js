@@ -5,6 +5,7 @@ import bugattiChiron from './bugattiChiron.js';
 import corvetteC8 from './corvetteC8.js';
 import ferrari488 from './ferrari488.js';
 import mclaren720s from './mclaren720s.js';
+import paganiHuayra from './paganiHuayra.js';
 import porsche911Gt3 from './porsche911Gt3.js';
 
 /**
@@ -20,6 +21,7 @@ import porsche911Gt3 from './porsche911Gt3.js';
  *             needle: { at: [x, y], radius (share of the height), sweep: [angle at 0, angle at the end],
  *                       from, to (its ends, shares of the radius), width (share of the height), color,
  *                       hasBand (fills up behind it), shows: 'revs' or 'mph', end (mph at the end) }
+ *             or a list of two such needles,
  *             bar: [x, y, width, height], which fills with the revs
  *   centre    the picture with the navigation and the music: { width, height } in metres as its face has
  *             them. The rest may be left out:
@@ -30,7 +32,7 @@ import porsche911Gt3 from './porsche911Gt3.js';
  *             apart: for screens too small for both, the metres at the top of the picture that belong to the
  *             navigation alone. The interior shows them on a face of their own; draw() gets the rest.
  *   wheel     file in assets/cockpit with the real wheel, sign included (cockpitWheel.js). interior() then makes
- *             none, and there is no badge.
+ *             none, and badge is only for a wheel that comes without a sign.
  *   badge     the maker's sign on the wheel, if not as badge() in cockpitParts.js has it: { width, height, at }
  *   dialRpm   where the rev counter ends, if not at dialRpmFor(redline)
  */
@@ -42,5 +44,6 @@ export const COCKPITS = Object.freeze({
   '720s': mclaren720s,
   amgone: amgOne,
   chiron: bugattiChiron,
+  huayra: paganiHuayra,
   c8: corvetteC8,
 });

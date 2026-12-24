@@ -91,6 +91,25 @@ def koenigsegg_lamps(p, low, high):
     return 'DRL' if high.y < -1.6 else 'TAIL_LIGHT' if low.y > 1.6 else 'INTERIOR'
 
 
+# Of the Huayra's "exhaust" metal only what lies in the tail belongs to it; the rest are fittings of the cabin.
+def huayra_metal(p, low, high):
+    if p.y < 1.2:
+        return 'DARK_CHROME:cabin'
+    if abs(p.x) > .67 or high.z - low.z < .1 and abs(p.x) > .2:
+        return 'DARK_CHROME:lamps'
+    return 'EXHAUST' if abs(p.x) < .16 and p.y > 1.9 else 'DARK_CHROME:pipes'
+
+
+# The flaps set into the big panels, whose thin edges fray when they share the panels' budget.
+def huayra_paint(p, low, high):
+    return 'paint:flaps' if high.x - low.x < .5 and .3 < high.y - low.y < 1 else 'paint'
+
+
+def huayra_carbon(p, low, high):
+    is_grille = low.y > 1.8 and abs(p.x) < .74 and high.x - low.x < .7 and high.z < .82
+    return 'SATIN_BLACK:grille' if is_grille else 'CARBON'
+
+
 def koenigsegg_brakes(p, low, high):
     is_disc = high.z - low.z > .3
     return 'CALIPER' if not is_disc and low.z + high.z > .72 else 'DISC'
@@ -104,6 +123,7 @@ def koenigsegg_brakes(p, low, high):
 #              'CLOSED_GAP' for those to fill with paint. A name after a colon gives some of a role's meshes a budget of their own:
 #              grille wires hardly simplify, so next to them everything else would be torn apart.
 #   budget     most triangles a role may keep; a role that is not listed keeps them all
+#   flat       {role: degrees}: first merge faces that bend less than this, which thins out wires without tearing them
 #   lathe      rebuild the tyres from their outline: modelled tread costs more triangles than the
 #              rest of the car and does not show in dark rubber
 #   cabin      for a model without an interior: where to build a simple one, in car-space metres
@@ -365,6 +385,47 @@ CARS = {
         ],
         'budget': {'RIM': 28000, 'DISC': 9000, 'CALIPER': 8000},
     },
+    'pagani-huayra': {
+        'wheelbase': 2.795,
+        'lathe': True,
+        'roles': [
+            # The maker's badges and signature.
+            (r'/(logo(_2)?|horacio_pagani|pagani_brand.*|indicator)$', None),
+            # The indicators inside the headlights, and the net on the floor.
+            (r'/(glass_orange|fabric_blue)$', lambda p, low, high: 'SEAT' if high.z > .3 and p.y > -.6 else None),
+            (r'/tread$', 'TYRE'),
+            (r'wheel.*/material$', 'RIM'),
+            (r'wheel.*/rim_blac_shade$', 'RIM_CENTRE'),
+            (r'/caliper_2k$', 'DISC'),
+            (r'/brake_caliper$', 'CALIPER'),
+            (r'/carbon_fuber_blue$', huayra_paint),
+            (r'/side_mirror_carbon$', 'paint'),
+            (r'/side_mirror$', 'MIRROR_GLASS'),
+            (r'/carbon_fiber$', huayra_carbon),
+            (r'/carbon_fiber_interipr\.00[23]$', 'CARBON:tail'),
+            (r'/carbon_fiber_interipr$', 'SATIN_BLACK:tub'),
+            (r'/carbon_black$', 'SATIN_BLACK:grille'),
+            (r'/exhaust$', huayra_metal),
+            (r'/interior_metal_shade$', front_or_rear('DARK_CHROME:lamps', 'DARK_CHROME:cabin', -1.5)),
+            (r'/eng9ne_logo$', 'DARK_CHROME:engine'),
+            (r'/glass$', lambda p, low, high: 'glass' if -1.45 < p.y < 1.45 else 'lens'),
+            (r'/glass_emission$', 'DRL'),
+            (r'/(reflector|carbon_white)$', 'HEADLIGHT_HOUSING'),
+            (r'/glass_red$', 'TAIL_LIGHT'),
+            (r'/tail_light_red$', 'BRAKE_LIGHT'),
+            (r'/rearreflector$', 'REFLECTOR_RED'),
+            (r'/black_shade_glass$', 'GLOSS_BLACK'),
+            (r'/(fence|rim_blac_shade|carbon_fiber\.001)$', 'SATIN_BLACK'),
+            (r'', 'INTERIOR'),
+        ],
+        'flat': {'SATIN_BLACK:grille': 50, 'SEAT': 30},
+        # Behind the four pipes, or bare metal of the engine bay shines through them.
+        'backing': [(.012, .1, .63, .82, 1.95)],
+        'budget': {'paint': 80000, 'CARBON': 12000, 'CARBON:tail': 4500, 'SATIN_BLACK:tub': 4000, 'SATIN_BLACK': 1500, 'GLOSS_BLACK': 2500,
+                   'RIM': 13500, 'RIM_CENTRE': 1600, 'DISC': 3000, 'EXHAUST': 2000, 'DARK_CHROME:pipes': 4500, 'DARK_CHROME:engine': 2000,
+                   'DARK_CHROME:lamps': 1500, 'DARK_CHROME:cabin': 2000, 'HEADLIGHT_HOUSING': 1500, 'INTERIOR': 7000, 'SEAT': 4000,
+                   'glass': 3000, 'lens': 2000},
+    },
 }
 # The M4 again, for traffic, where it is drawn many times over (src/world/fleet.js). Its windows are opaque.
 # The panels, the roof and the glass keep the source's own faces: simplified one by one, their shared
@@ -409,13 +470,26 @@ def bugatti_wheel_leather(p, low, high):
     return 'LEATHER:hub' if abs(low.x + high.x) < .01 and high.x - low.x < .15 else 'LEATHER'
 
 
+def bugatti_wheel_metal(p, low, high):
+    """The raised EB and the ring around it, apart from spokes and paddles."""
+    return 'SIGN' if abs(low.x + high.x) < .01 and abs(low.y + high.y) < .06 else 'METAL'
+
+
+def pagani_wheel_carbon(p, low, high):
+    """The cover of the column behind the wheel does not turn with it."""
+    return None if high.z < -.02 and high.x - low.x > .1 else 'CARBON'
+
+
 # How to read a steering wheel:
-#   node      its name in the source
+#   node      its name in the source, or
+#   around    for a wheel that is part of a larger mesh: the lowest and highest corner of the space that holds
+#             it, in the source's scene. What reaches out of it belongs to the car.
 #   right, up, toward  the driver's directions in the source's own axes (glTF: y up in the file as a whole,
 #             but a node may lie any way)
 #   diameter  of the real wheel, metres
 #   roles     as for a car; a function gets places in the wheel's own frame. ':hub' marks a surface that stays
 #             as coarse as it is: rounded off, it would rise over the sign on it
+#   budget    as for a car, for a source that is fine enough not to need rounding off
 WHEELS = {
     'bmw-m4-wheel': {
         'node': 'Steering Wheel', 'right': (1, 0, 0), 'up': (0, 1, 0), 'toward': (0, 0, 1), 'diameter': .37,
@@ -430,11 +504,25 @@ WHEELS = {
     'bugatti-chiron-wheel': {
         'node': 'Steering-wheel', 'right': (0, -1, 0), 'up': (0, 0, 1), 'toward': (-1, 0, 0), 'diameter': .36,
         'roles': [
-            (r'silver', 'METAL'),
+            (r'silver', bugatti_wheel_metal),
             (r'interior 1 darker', 'GLOSS'),
             (r'interior 1', bugatti_wheel_leather),
             (r'interior 3|plastic', 'SOFT'),
         ],
+    },
+    # It stands in its car, 16.4 degrees from upright.
+    'pagani-huayra-wheel': {
+        'around': ((.08, .48, .34), (.52, .9, .56)),
+        'right': (-1, 0, 0), 'up': (0, .9593, .2823), 'toward': (0, .2823, -.9593), 'diameter': .35,
+        'roles': [
+            (r'carbon fiber interipr_', pagani_wheel_carbon),
+            (r'leather dark|pagani brand', 'LEATHER'),
+            (r'_wheel_|exhaust|interior metal shade_', 'METAL'),
+            (r'buttons black', 'SOFT'),
+            (r'red button', 'RED'),
+            (r'', None),
+        ],
+        'budget': {'METAL': 6500, 'RED': 300, 'CARBON': 2400, 'LEATHER': 2200, 'SOFT': 1000},
     },
 }
 
@@ -1127,21 +1215,31 @@ def weld(mesh, distance=4e-5):
     bm.free()
 
 
-def simplify(obj, budget):
-    count = triangles(obj.data)
-    if not budget or count <= budget:
-        return
+def simplify(obj, reduce):
     original = obj.data.copy()
     if 'custom_normal' in obj.data.attributes:
         obj.data.attributes.remove(obj.data.attributes['custom_normal'])
     # glTF splits vertices at every hard edge; unwelded, each panel would tear along them.
     weld(obj.data)
     modifier = obj.modifiers.new('fewer', 'DECIMATE')
-    modifier.ratio = budget / count
+    reduce(modifier)
     select([obj])
     bpy.ops.object.modifier_apply(modifier=modifier.name)
     copy_normals(original, obj.data)
     bpy.data.meshes.remove(original)
+
+
+def keep_within(obj, budget):
+    count = triangles(obj.data)
+    if budget and count > budget:
+        simplify(obj, lambda modifier: setattr(modifier, 'ratio', budget / count))
+
+
+def merge_flat(obj, degrees):
+    def reduce(modifier):
+        modifier.decimate_type = 'DISSOLVE'
+        modifier.angle_limit = math.radians(degrees)
+    simplify(obj, reduce)
 
 
 def copy_normals(source, mesh, reach=.012):
@@ -1195,10 +1293,25 @@ def load_wheel(source, wheel):
     bpy.context.view_layer.update()
     # Blender turns glTF's (x, y, z) into (x, -z, y), within every mesh too.
     axes = [Vector((x, -z, y)) for x, y, z in (wheel['right'], wheel['up'], wheel['toward'])]
+    into_frame = Matrix(axes).to_4x4()
     found = []
-    for obj in [obj for obj in bpy.context.scene.objects if obj.type == 'MESH' and obj.parent and obj.parent.name == wheel['node']]:
-        stretch = Matrix.Diagonal(obj.matrix_world.to_scale()).to_4x4()
-        found.append((role_of(obj.name.lower(), wheel['roles']), bake(obj, Matrix(axes).to_4x4() @ stretch)))
+    for obj in [obj for obj in bpy.context.scene.objects if obj.type == 'MESH']:
+        if 'node' in wheel and not (obj.parent and obj.parent.name == wheel['node']):
+            continue
+        role = role_of(obj.name.lower(), wheel['roles'])
+        if role is None:
+            continue
+        if 'around' in wheel:
+            mesh = bake(obj, obj.matrix_world)
+            (left, floor, back), (right, roof, front) = wheel['around']
+            lowest, highest = (left, -front, floor), (right, -back, roof)
+            boxes = loose_parts(mesh)
+            keep_faces(mesh, lambda face: all(lowest[i] < boxes[face.index][0][i] and boxes[face.index][1][i] < highest[i] for i in range(3)))
+            mesh.transform(into_frame)
+        else:
+            mesh = bake(obj, into_frame @ Matrix.Diagonal(obj.matrix_world.to_scale()).to_4x4())
+        if mesh.polygons:
+            found.append((role, mesh))
     points = [v.co for _, mesh in found for v in mesh.vertices]
     low, high = bounds(points)
     radius = (high.x - low.x) / 2
@@ -1215,7 +1328,11 @@ def load_wheel(source, wheel):
     for obj in list(bpy.context.scene.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
     parts = {role: join(pieces, role) for role, pieces in meshes.items()}
-    curve_edges([obj for role, obj in parts.items() if not role.endswith(':hub')])
+    if 'budget' in wheel:
+        for role, obj in parts.items():
+            keep_within(obj, wheel['budget'].get(role))
+    else:
+        curve_edges([obj for role, obj in parts.items() if not role.endswith(':hub')])
     for name in [name for name in parts if ':' in name]:
         rename(parts, name, name.split(':')[0])
     for obj in parts.values():
@@ -1261,7 +1378,9 @@ def main():
     if car.get('curved'):
         curve_edges([obj for role, obj in parts.items() if role not in {'TYRE', 'INTERIOR', 'SEAT', 'BADGE'}])
     for role, obj in parts.items():
-        simplify(obj, car['budget'].get(role))
+        if role in car.get('flat', {}):
+            merge_flat(obj, car['flat'][role])
+        keep_within(obj, car['budget'].get(role))
     for name in [name for name in parts if ':' in name]:
         rename(parts, name, name.split(':')[0])
     if 'EXHAUST' in parts:
@@ -1274,7 +1393,7 @@ def main():
             merge(parts, 'SATIN_BLACK', panel)
     if 'cabin' in car:
         add_cabin(parts, **car['cabin'])
-        simplify(parts['INTERIOR'], car['budget'].get('INTERIOR'))
+        keep_within(parts['INTERIOR'], car['budget'].get('INTERIOR'))
         trim_lining(parts)
     if car.get('seams'):
         add_seams(parts, 'paint', car['seams'])

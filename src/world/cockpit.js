@@ -15,6 +15,8 @@ import { COCKPITS } from './cockpits/index.js';
 
 const PANE_COUNT = 3;
 const PLANES_PER_PANE = 5;
+// Most hands that a car's instruments have.
+const NEEDLES = 2;
 
 /** place: the matrix (GLSL) that puts a vertex where it belongs in its mesh. */
 const vertexShader = (place) => /* glsl */ `
@@ -91,6 +93,8 @@ const float NIGHT_BOUNCE = 0.3;
 const float SPILL = 38.0;
 // Metres over which it fades, so that it stays near them and leaves the pale roof dark.
 const float SPILL_REACH = 0.2;
+// Of the metal in the maker's sign.
+const float SIGN_METALLIC = 0.25;
 
 vec3 cabinLight(VehicleSurface s, vec3 n) {
   mat3 toWorld = mat3(uBody);
@@ -242,6 +246,12 @@ void main() {
     metallic = 1.0;
     roughness = 0.42;
     sheen = 1.0;
+  } else if (part == ${PART.SIGN}) {
+    // Hardly metallic: a mirror of the dark cabin would vanish at night.
+    albedo = vec3(0.6);
+    metallic = SIGN_METALLIC;
+    roughness = 0.3;
+    sheen = 1.0;
   } else if (part == ${PART.GLOSS}) {
     albedo = vec3(0.006);
     roughness = 0.16;
@@ -299,11 +309,11 @@ uniform sampler2D uFace, uCentre, uReadout, uRear;
 // Where the readouts lie on the face, and the rev bar: x, y, width, height.
 uniform vec4 uSpeedArea, uGearArea, uBar;
 uniform float uRevs, uRedline;
-// The needle: middle x and y, and radius in heights of the face; angles of its ends; the share of the
+// Each needle: middle x and y, and radius in heights of the face; angles of its ends; the share of the
 // radius it starts and ends at; width; how far it has turned, 0..1; whether a band fills up behind it.
-uniform vec3 uDial, uNeedleColor;
-uniform vec2 uSweep, uNeedleSpan;
-uniform float uNeedleWidth, uNeedle, uHasBand;
+uniform vec3 uDial[${NEEDLES}], uNeedleColor[${NEEDLES}];
+uniform vec2 uSweep[${NEEDLES}], uNeedleSpan[${NEEDLES}];
+uniform float uNeedleWidth[${NEEDLES}], uNeedle[${NEEDLES}], uHasBand[${NEEDLES}];
 // The bar of the song on the middle screen, and how far it has got, 0..1.
 uniform vec4 uSongBar;
 uniform float uSongPlace;
@@ -342,20 +352,22 @@ vec3 cluster(vec2 uv) {
   color = withReadout(color, uSpeedArea, 1.0, uv);
   color = withReadout(color, uGearArea, 0.0, uv);
   vec3 lit = uRevs > uRedline ? WARNING : uAccent;
-  if (uDial.z > 0.0) {
-    vec2 at = (uv - uDial.xy) * vec2(FACE_ASPECT, 1.0);
+  for (int i = 0; i < ${NEEDLES}; i++) {
+    // A radius of 0 stands for no needle.
+    if (uDial[i].z <= 0.0) continue;
+    vec2 at = (uv - uDial[i].xy) * vec2(FACE_ASPECT, 1.0);
     float r = length(at);
     float blur = fwidth(r);
-    float turn = mod(uSweep.x - atan(at.y, at.x), 6.2831853) / (uSweep.x - uSweep.y);
-    float band = smoothstep(uDial.z * 0.9 - blur, uDial.z * 0.9, r) * smoothstep(uDial.z + blur, uDial.z, r);
-    color += lit * 0.55 * band * step(turn, uNeedle) * uHasBand;
-    float angle = mix(uSweep.x, uSweep.y, uNeedle);
+    float turn = mod(uSweep[i].x - atan(at.y, at.x), 6.2831853) / (uSweep[i].x - uSweep[i].y);
+    float band = smoothstep(uDial[i].z * 0.9 - blur, uDial[i].z * 0.9, r) * smoothstep(uDial[i].z + blur, uDial[i].z, r);
+    color += lit * 0.55 * band * step(turn, uNeedle[i]) * uHasBand[i];
+    float angle = mix(uSweep[i].x, uSweep[i].y, uNeedle[i]);
     vec2 needle = vec2(cos(angle), sin(angle));
     float beside = abs(at.x * needle.y - at.y * needle.x);
-    float along = dot(at, needle) / uDial.z;
-    float shape = smoothstep(0.5 * uNeedleWidth + blur, 0.5 * uNeedleWidth - blur, beside)
-      * smoothstep(uNeedleSpan.x, uNeedleSpan.x + 0.04, along) * smoothstep(uNeedleSpan.y, uNeedleSpan.y - 0.02, along);
-    color = mix(color, uNeedleColor, shape);
+    float along = dot(at, needle) / uDial[i].z;
+    float shape = smoothstep(0.5 * uNeedleWidth[i] + blur, 0.5 * uNeedleWidth[i] - blur, beside)
+      * smoothstep(uNeedleSpan[i].x, uNeedleSpan[i].x + 0.04, along) * smoothstep(uNeedleSpan[i].y, uNeedleSpan[i].y - 0.02, along);
+    color = mix(color, uNeedleColor[i], shape);
   }
   if (uBar.z > 0.0) {
     vec2 at;
@@ -425,7 +437,7 @@ vec3 makersSign(vec3 n) {
   vec3 color = srgbToLinear(picture.rgb);
   float most = max(color.r, max(color.g, color.b));
   float isGrey = 1.0 - smoothstep(0.08, 0.3, most - min(color.r, min(color.g, color.b)));
-  VehicleSurface enamel = plainSurface(color, 0.25 * isGrey * smoothstep(0.25, 0.6, most), 0.3, n);
+  VehicleSurface enamel = plainSurface(color, SIGN_METALLIC * isGrey * smoothstep(0.25, 0.6, most), 0.3, n);
   return cabinLight(enamel, n);
 }
 
@@ -476,6 +488,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
   let car = COCKPITS.gt3;
   let dialRpm = 1;
   let song = null;
+  let needles = [];
   const ambient = new THREE.Color();
 
   const shared = {
@@ -498,6 +511,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     uStitching: { value: new THREE.Color() },
     uLeds: { value: 0 },
   };
+  const eachNeedle = (value) => Array.from({ length: NEEDLES }, value);
   const displayUniforms = {
     ...shared,
     uFace: { value: displays.textures.face },
@@ -509,13 +523,13 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     uBar: { value: new THREE.Vector4() },
     uRevs: { value: 0 },
     uRedline: { value: 1 },
-    uDial: { value: new THREE.Vector3() },
-    uSweep: { value: new THREE.Vector2() },
-    uNeedleSpan: { value: new THREE.Vector2() },
-    uNeedleWidth: { value: 0 },
-    uNeedleColor: { value: new THREE.Color() },
-    uNeedle: { value: 0 },
-    uHasBand: { value: 0 },
+    uDial: { value: eachNeedle(() => new THREE.Vector3()) },
+    uSweep: { value: eachNeedle(() => new THREE.Vector2()) },
+    uNeedleSpan: { value: eachNeedle(() => new THREE.Vector2()) },
+    uNeedleWidth: { value: eachNeedle(() => 0) },
+    uNeedleColor: { value: eachNeedle(() => new THREE.Color()) },
+    uNeedle: { value: eachNeedle(() => 0) },
+    uHasBand: { value: eachNeedle(() => 0) },
     uSongBar: { value: new THREE.Vector4() },
     uSongPlace: { value: 0 },
     uMap: { value: new THREE.Vector4() },
@@ -568,18 +582,20 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
 
   /** Where the moving parts of a car's instruments lie, for the shader. */
   function fitFace({ speed, gear, needle, bar }) {
+    needles = [needle ?? []].flat();
     const u = displayUniforms;
     u.uSpeedArea.value.set(...speed.at);
     u.uGearArea.value.set(...gear.at);
     u.uBar.value.set(...(bar ?? [0, 0, 0, 0]));
-    // A radius of 0 stands for no needle.
-    u.uDial.value.set(...(needle ? [...needle.at, needle.radius] : [0, 0, 0]));
-    if (!needle) return;
-    u.uSweep.value.set(...needle.sweep);
-    u.uNeedleSpan.value.set(needle.from, needle.to);
-    u.uNeedleWidth.value = needle.width;
-    u.uNeedleColor.value.set(needle.color);
-    u.uHasBand.value = needle.hasBand ? 1 : 0;
+    for (const dial of u.uDial.value) dial.set(0, 0, 0);
+    needles.forEach(({ at, radius, sweep, from, to, width, color, hasBand }, i) => {
+      u.uDial.value[i].set(...at, radius);
+      u.uSweep.value[i].set(...sweep);
+      u.uNeedleSpan.value[i].set(from, to);
+      u.uNeedleWidth.value[i] = width;
+      u.uNeedleColor.value[i].set(color);
+      u.uHasBand.value[i] = hasBand ? 1 : 0;
+    });
   }
 
   return {
@@ -642,8 +658,9 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
       displayUniforms.uBranch.value = map.branch;
       displayUniforms.uStreet.value = map.street;
       displayUniforms.uRevs.value = reading.revs;
-      const { needle } = car.face;
-      displayUniforms.uNeedle.value = needle?.shows === 'mph' ? Math.min(Math.abs(speedInUnits(vehicle.speed, 'mph')) / needle.end, 1) : reading.revs;
+      needles.forEach(({ shows, end }, i) => {
+        displayUniforms.uNeedle.value[i] = shows === 'mph' ? Math.min(Math.abs(speedInUnits(vehicle.speed, 'mph')) / end, 1) : reading.revs;
+      });
       displayUniforms.uSongPlace.value = song?.duration ? songPosition(song, performance.now()) / song.duration : 0;
       const [first, last] = SHIFT_LIGHTS;
       cabinUniforms.uLeds.value = (reading.revs / displayUniforms.uRedline.value - first) / (last - first);

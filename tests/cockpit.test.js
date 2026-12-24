@@ -199,8 +199,8 @@ test('every cockpit has instruments, a mirror, and shows navigation and music in
 test('the sign lies on the hub in front of the driver, all of it in the picture', () => {
   const { pitch } = createDriverHead().update({}, 0, 0, 1 / 60);
   const lowest = pitch - THREE.MathUtils.degToRad(driverFov(42) / 2);
-  // A modelled wheel has its sign where the real one has it.
-  for (const name of names.filter((name) => !modelled[name])) {
+  // Most modelled wheels bring their own sign, where the real one has it.
+  for (const name of names.filter((name) => !modelled[name] || COCKPITS[name].badge)) {
     const { fit } = COCKPITS[name];
     const { displays: { attributes: { aPart, position, uv } }, wheel } = build(name);
     assert.ok(aPart.array.includes(DISPLAY.BADGE), name);
@@ -235,7 +235,7 @@ test('the light of each screen starts at the screen and shines at the driver', (
 });
 
 test('a modelled wheel is as large as the real one and faces the driver', () => {
-  const diameters = { m4: 0.37, chiron: 0.36 };
+  const diameters = { m4: 0.37, chiron: 0.36, huayra: 0.35 };
   assert.deepEqual(Object.keys(modelled).sort(), Object.keys(diameters).sort());
   for (const [name, { wheel, badge, picture }] of Object.entries(modelled)) {
     wheel.computeBoundingBox();
@@ -254,6 +254,25 @@ test('a modelled wheel is as large as the real one and faces the driver', () => 
 });
 
 const GUIDE = createNavigation(createHoustonTrack()).guide({ x: 0, z: 0, heading: 0 });
+
+test('a car with two dials has a needle for the speed and one for the revs, and leaves none behind', async () => {
+  const cockpit = createCockpit({ bodyMatrix: new THREE.Matrix4(), loadModel });
+  const { uNeedle, uDial } = cockpit.group.getObjectByName('cockpitDisplays').material.uniforms;
+  const drive = (speed, rpm) => cockpit.update({ steerAngle: 0, speed, gear: 3, rpm }, new THREE.Vector3(), 0, 1, GUIDE, 'mph');
+  await cockpit.load('huayra');
+  cockpit.setCar('huayra', { label: 'Pagani Huayra', redline: carSpec('huayra').redline });
+  assert.ok(uDial.value.every(({ z }) => z > 0));
+  drive(0, 4000);
+  const [standing, revs] = uNeedle.value;
+  assert.equal(standing, 0);
+  assert.ok(revs > 0.3 && revs < 0.7, `half way up the scale: ${revs}`);
+  drive(50, 4000);
+  assert.ok(uNeedle.value[0] > 0.3);
+  assert.equal(uNeedle.value[1], revs);
+  await cockpit.load('chiron');
+  cockpit.setCar('chiron', { label: 'Bugatti Chiron', redline: carSpec('chiron').redline });
+  assert.deepEqual(uDial.value.map(({ z }) => z > 0), [true, false]);
+});
 
 test('the cockpit starts hidden, draws in three calls and turns its wheel with the steering', () => {
   const cockpit = createCockpit({ bodyMatrix: new THREE.Matrix4() });
