@@ -1362,6 +1362,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
   /** How much of the { front, rear } lamps survived a crash, each [left, right] and 0..1. */
   function setLampsWhole({ front = [1, 1], rear = [1, 1] } = {}) {
     lampsWhole = { front, rear };
+    applyLamps();
   }
   setLampsWhole();
   function applyLamps() {

@@ -284,6 +284,7 @@ async function main() {
   const start = track.lanePose(startS);
   const car = createVehicle(start.x, start.z, start.heading);
   let drivenModel = null;
+  const fitCockpit = (model) => cockpit.setCar(model, { label: CAR_MODELS[model].label, redline: carSpec(model).redline });
   /** Shows a garage car and gives the simulation, and through it the sound and HUD, its machinery. */
   async function selectCar(model) {
     await carModel.setModel(model);
@@ -291,7 +292,7 @@ async function main() {
     if (ui.model !== model) return;
     const spec = carSpec(model);
     setVehicleSpec(car, spec);
-    cockpit.setCar(model, { label: CAR_MODELS[model].label, redline: spec.redline });
+    fitCockpit(model);
     if (model === drivenModel) return;
     // The next car out of the garage is a sound one.
     drivenModel = model;
@@ -520,6 +521,10 @@ async function main() {
 
   // Anything that invalidates the converged image restarts the parked accumulation.
   let invalidated = true;
+  // The dashboard shows the song, so a parked view of it is drawn anew.
+  music.subscribe(() => {
+    if (seated) invalidated = true;
+  });
   let glass = [];
   const glassLight = new THREE.Vector3();
 
@@ -631,6 +636,8 @@ async function main() {
     damage.takeEvents();
     carModel.setDamage(damage.report());
     wreck.repair();
+    // The body stands up again on mended tyres, even while the game is paused.
+    placeCar();
     invalidated = true;
   }
 
@@ -646,6 +653,9 @@ async function main() {
     // A fresh start: back to the line with a clean car and no lap history.
     clearDamage();
     endRun();
+    car.boostActive = false;
+    exhaust.update(false, 0, ui.model);
+    boostEffect.update(false, 0, Infinity);
     traffic=createTraffic(track,startS,true,session);
     lapTimer.reset();
     raceTime = 0;
@@ -1087,7 +1097,10 @@ async function main() {
   wreck.prepare();
   carModel.body.add(cockpit.group);
   bodyPivot.add(carModel.lamps);
-  await selectCar(ui.model).catch(error => console.warn("Could not load saved car", error));
+  await selectCar(ui.model).catch((error) => {
+    console.warn('Could not load saved car', error);
+    fitCockpit(carModel.shownModel);
+  });
   // Prepare every shader now. One that first came into view while driving would freeze that frame:
   // the last line makes three.js do its first-use checks here too, which wait for the GPU.
   renderer.setRenderTarget(sceneTargets[0]);

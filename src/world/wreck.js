@@ -3,7 +3,7 @@ import { createDebris } from '../render/debris.js';
 import { createSmoke } from '../render/smoke.js';
 import { CAR_MODELS } from './carModels.js';
 import { reachesCabin } from './cockpitFits.js';
-import { sharedUniforms } from '../render/sharedLighting.js';
+import { LAYER, sharedUniforms } from '../render/sharedLighting.js';
 import { PART, TRACK_HALF, WHEELBASE_HALF } from './car.js';
 import { createBodyDamage, strikeFrom, DENT_SPEED } from './bodyDamage.js';
 
@@ -131,7 +131,7 @@ export function createWreck({ carModel, sparks, groundAt, random = Math.random }
     const part = assemble(pieces, (material) => material);
     for (const mesh of part.object.children) {
       mesh.userData.material = mesh.material;
-      mesh.layers.enableAll();
+      mesh.layers.enable(LAYER.MIRROR);
     }
     if (fate === 'off') {
       throwOff(part, car, strike);

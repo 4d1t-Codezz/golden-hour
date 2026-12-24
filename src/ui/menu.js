@@ -429,7 +429,7 @@ export function createUI(options = {}) {
     for (const control of pedals.querySelectorAll('button')) glass.show(control, driving);
     hud.setVisible(driving && hudWanted);
     // From the driver's seat the song shows on the dashboard.
-    const onDashboard = isSeated && driving && active === null;
+    const onDashboard = isSeated && driving && active === null && music.state.status === 'ready';
     glass.show(musicCard.element, !onDashboard && mode !== 'loading' && hudWanted && (active === null || MUSIC_SCREENS.has(active) || matchMedia(WIDE_PAGE).matches));
   }
 
@@ -554,6 +554,7 @@ export function createUI(options = {}) {
   }
 
   window.addEventListener('resize', showOverlay);
+  music.subscribe(showOverlay);
 
   // ---- Sounds and hints ------------------------------------------------------------------------
   const sound = (name) => call('onSound', name);

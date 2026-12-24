@@ -9,6 +9,7 @@ import { CAR_MODEL_URL, createCar } from '../src/world/car.js';
 import { CAR_MODELS } from '../src/world/carModels.js';
 import { createWreck } from '../src/world/wreck.js';
 import { crushDepth, DENT_SPEED, strikeFrom } from '../src/world/bodyDamage.js';
+import { LAYER } from '../src/render/sharedLighting.js';
 import { createDamage } from '../src/game/damage.js';
 
 globalThis.self ??= globalThis;
@@ -163,6 +164,20 @@ test('a crash from the driver\'s seat bends the whole car, not the view of it, a
   seated.carModel.setInside(true);
   seated.wreck.repair();
   assert.equal(seen()[0].geometry.attributes.position, paintOf(seated.carModel)[0].geometry.attributes.position);
+});
+
+test('a repair lights the lamps again at once, and torn parts stay out of the light in the air', async () => {
+  const { carModel, wreck, hit } = await wreckOf('gt3');
+  const glow = () => JSON.stringify(carModel.lamps.children.map(({ geometry }) => [geometry.instanceCount, ...Object.values(geometry.attributes).map(({ array }) => [...array.slice(0, 64)])]));
+  carModel.setLights({ headlights: 1 });
+  const whole = glow();
+  hit(front(20, 0.5));
+  hit(front(30, -0.5));
+  carModel.setLights({ headlights: 1 });
+  assert.notEqual(glow(), whole, 'broken lamps glow less');
+  for (const { object } of wreck.debris.pieces) object.traverse(({ layers }) => assert.equal(layers.isEnabled(LAYER.AIR), false));
+  wreck.repair();
+  assert.equal(glow(), whole);
 });
 
 test('parts that fly at the driver are not drawn inside the cabin', async () => {
