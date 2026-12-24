@@ -2,6 +2,8 @@ import * as THREE from 'three';
 
 /** Bays and storeys are stored as 16-bit shares of this many metres. */
 export const CELL_RANGE = 64;
+/** Steps a metre in which a wall's corners store how far below its top they are. */
+export const DROP_STEPS = 100;
 
 /** Quads of the city's surfaces, packed into 32 bytes a vertex. */
 export class FacadeGeometry {
@@ -32,6 +34,7 @@ export class FacadeGeometry {
     const { position, facing, cell, cellSize, record: records } = this.arrays;
     const width = Math.round((Math.min(cellWidth, CELL_RANGE) / CELL_RANGE) * 65535);
     const height = Math.round((Math.min(cellHeight, CELL_RANGE) / CELL_RANGE) * 65535);
+    const isUpright = Math.abs(normal[1]) < 0.5;
     for (let i = 0; i < 4; i++) {
       const vertex = this.quads * 4 + i;
       const [x, y, z, across, up] = corners[i];
@@ -44,6 +47,8 @@ export class FacadeGeometry {
       cellSize[vertex * 2] = width;
       cellSize[vertex * 2 + 1] = height;
       records[vertex * 2] = record;
+      // Rain and dirt run down from the top edge, which stands over the bottom corner two places on.
+      if (isUpright) records[vertex * 2 + 1] = Math.min(65535, Math.round(Math.max(0, corners[i % 2 + 2][1] - y) * DROP_STEPS));
     }
     this.quads++;
   }

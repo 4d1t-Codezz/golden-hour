@@ -4,7 +4,7 @@ import * as THREE from 'three';
 export const FINISH = Object.freeze({ FACADE: 0, PLAIN: 1, LOUVRE: 2, SIGN: 3, GLOW: 4, LOT: 5 });
 
 /** Texels per record. Must match readRecord() in facadeMaterial.js. */
-export const RECORD_TEXELS = 9;
+export const RECORD_TEXELS = 11;
 const RECORDS_PER_ROW = 128;
 const MOST_RECORDS = 65536;
 export const RECORD_TEXTURE_WIDTH = RECORDS_PER_ROW * RECORD_TEXELS;
@@ -56,6 +56,21 @@ const DEFAULTS = Object.freeze({
    * For a FACADE: the share of rooms that are stocked shops (0: ordinary rooms).
    */
   scale: 0,
+  /**
+   * Lamps on the wall: how high they hang in metres (0: none; negative: floodlights standing at that
+   * height that shine up the wall instead), how far apart in metres (negative: that many bays, on the
+   * piers between the windows), their colour like `warmth`, and their brightness.
+   */
+  lampHeight: 0,
+  lampEvery: 12,
+  lampWarmth: 0.4,
+  lampPower: 1,
+  /**
+   * Another finish on the wall between the windows, and how much of the wall's own it replaces:
+   * 1 joins the windows above each other into columns, -1 those beside each other into bands.
+   */
+  inlay: [0.3, 0.3, 0.3],
+  inlayShare: 0,
 });
 
 /** The city's facade descriptions, one row of texels each, looked up by the vertices' record number. */
@@ -83,6 +98,8 @@ export class FacadeRecords {
       // Negative for curtains.
       r.roomDepth, r.warmth, r.curtains ? -r.blinds : r.blinds, r.finish,
       r.joints, r.soil, r.glow, r.scale,
+      r.lampHeight, r.lampEvery, r.lampWarmth, r.lampPower,
+      ...r.inlay, r.inlayShare,
     );
     return id;
   }
