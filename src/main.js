@@ -33,6 +33,7 @@ import { createRearView } from './render/rearView.js';
 import { createFullscreen } from './render/fullscreen.js';
 import { createTAA } from './render/taa.js';
 import { createPost } from './render/post.js';
+import { createBoostEnvelope } from './render/boostEdges.js';
 import { createGlassLayer } from './render/glassLayer.js';
 import { createMusicPlayer } from './music/musicPlayer.js';
 import { createGpuTimer } from './render/gpuTimer.js';
@@ -48,8 +49,6 @@ import { createAudioStateTracker } from './audio/audioState.js';
 const CAMERA_NEAR = 0.25;
 // The roof lining and the pillar are closer than that to the driver's eyes.
 const CABIN_NEAR = 0.15;
-// Share of the boost's screen effect that is left behind the windscreen.
-const CABIN_BOOST = 0.35;
 const CAMERA_FAR = 8000;
 const MAX_PIXEL_RATIO = 2;
 // The probe floats at roughly the car's mid-height so the bonnet reflects the horizon level.
@@ -317,7 +316,8 @@ async function main() {
   let tierKey = ui.settings.quality;
   let motionBlurAmount = 1;
   // Eases the boost screen effect in and out instead of snapping it on.
-  let boostEffect = 0;
+  const boostEffect = createBoostEnvelope();
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   // Rain the camera sees (none under a tunnel roof) and how far it streams at the screen with speed.
   let rainFall = 0;
   let rainRush = 0;
@@ -779,9 +779,8 @@ async function main() {
     rollDistance += car.speed * dt;
     placeCar();
     exhaust.update(car.boostActive, raceTime, ui.model);
-    ui.setBoost(car.boostActive);
     audio.setBoost(car.boostActive);
-    boostEffect += ((car.boostActive ? 1 : 0) - boostEffect) * (1 - Math.exp(-(car.boostActive ? 9 : 5) * dt));
+    boostEffect.update(car.boostActive, car.speed, dt);
 
     const tunnelFactor = tunnel.tunnelFactorAt(car.x, car.y + 1, car.z);
     rainFall = sharedUniforms.uRain.value * (1 - tunnelFactor);
@@ -996,7 +995,7 @@ async function main() {
         time: sharedUniforms.uTime.value,
         motionBlur: parked ? 0 : motionBlurAmount,
         grain: GRAIN_AMOUNT,
-        boost: parked ? 0 : boostEffect * (seated ? CABIN_BOOST : 1),
+        boost: parked ? null : { ...boostEffect, still: reducedMotion.matches },
         fromSeat: seated,
         rain: rainFall,
         rainRush: parked ? 0 : rainRush,

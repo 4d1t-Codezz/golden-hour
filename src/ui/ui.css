@@ -1578,24 +1578,6 @@ body:has(.ui[data-mode='driving']) .map-credit {
   bottom: 3px;
 }
 
-/* ---- Boost ---------------------------------------------------------------------------------------- */
-.ui-boost-lines {
-  position: absolute;
-  inset: -12%;
-  opacity: 0;
-  background: repeating-conic-gradient(from 17deg at center, transparent 0deg 8.5deg, #c9ebff85 8.57deg 8.72deg, transparent 8.92deg 15deg);
-  mask-image: radial-gradient(ellipse at 50% 51%, transparent 0 63%, #0004 77%, #000 100%);
-  transition: opacity 180ms;
-}
-.ui[data-mode='driving'].is-boosting .ui-boost-lines {
-  opacity: 0.6;
-  animation: boost-sweep 0.22s infinite linear alternate;
-}
-@keyframes boost-sweep {
-  from { transform: scale(0.91) rotate(-1deg); }
-  to { transform: scale(1.14) rotate(1deg); }
-}
-
 /* ---- Loading: a still of the game with one pane of glass; the renderer does not run yet ------------ */
 .ui-loading {
   position: fixed;
@@ -1937,8 +1919,5 @@ body:has(.ui[data-mode='driving']) .map-credit {
   }
   .ui .ui-screen.is-active :is(.ui-panel > *, .ui-actions-bar > * > *) {
     animation: ui-appear 200ms !important;
-  }
-  .ui[data-mode='driving'].is-boosting .ui-boost-lines {
-    opacity: 0.15;
   }
 }
