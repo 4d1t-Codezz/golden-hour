@@ -58,6 +58,13 @@ test('a long title takes two lines before it is cut', () => {
   assert.equal(drawn[2], SONG.artist);
 });
 
+test('the song keeps clear of the part of a screen that lies behind the wheel', () => {
+  const size = { width: 0.286, height: 0.092 };
+  const [left, , width] = songBar({ ...size, hidden: 0.1 });
+  assert.ok(left > 0.1 / size.width);
+  assert.ok(Math.abs(left + width - (songBar(size)[0] + songBar(size)[2])) < 1e-9, 'it still ends at the right');
+});
+
 test('the readout is only drawn again when the speed or the gear changes', () => {
   const { displays } = setUp('m4');
   assert.equal(displays.show({ speed: '61', gear: '3' }), true);

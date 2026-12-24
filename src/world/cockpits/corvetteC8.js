@@ -1,4 +1,4 @@
-import { DIM, FACE, RED, WHITE, background, dialOn, drawMap, drawScale, drawTyres, readoutAt, write } from '../cockpitDisplays.js';
+import { DIM, RED, WHITE, background, dialOn, drawMap, drawScale, drawTyres, readoutAt, write } from '../cockpitDisplays.js';
 import {
   COCKPIT_PART as PART, DISPLAY, MARK, RIM, at, clusterPlace, dashboard, displayFace, emblem, facing, hood, hub, key, lit, moved, onBand, paddle, range, rim,
   roundArch, roundedSection, slatVent, spoke, trimLine, turned, vector,

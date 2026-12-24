@@ -22,7 +22,8 @@ import porsche911Gt3 from './porsche911Gt3.js';
  *                       hasBand (fills up behind it), shows: 'revs' or 'mph', end (mph at the end) }
  *             bar: [x, y, width, height], which fills with the revs
  *   centre    the screen that also shows the music: { width, height } in metres as its face has them, and
- *             draw(ctx, { width, height }, car) for its page without a song, in units of centreUnits()
+ *             draw(ctx, { width, height }, car) for its page without a song, in units of centreUnits();
+ *             hidden: metres at its left that lie behind the wheel, which the song leaves free
  *   dialRpm   where the rev counter ends, if not at dialRpmFor(redline)
  */
 export const COCKPITS = Object.freeze({

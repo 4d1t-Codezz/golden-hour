@@ -188,46 +188,53 @@ function setTitle(ctx, text, width, size) {
 /** Size of a middle screen in its drawing units. */
 export const centreUnits = ({ width, height }) => ({ width: width * UNITS_PER_METRE, height: height * UNITS_PER_METRE });
 
+/** How much of its left the wheel hides, in the same units. */
+const hiddenUnits = ({ hidden = 0 }) => hidden * UNITS_PER_METRE;
+
 /** Where the song's bar runs on a middle screen: [x, y, width, height] in shares from the lower left. */
 export function songBar(centre) {
   const { width, height } = centreUnits(centre);
   const MARGIN = 18;
-  return [MARGIN / width, (MARGIN + 2) / height, 1 - (2 * MARGIN) / width, 6 / height];
+  const left = hiddenUnits(centre) + MARGIN;
+  return [left / width, (MARGIN + 2) / height, 1 - (left + MARGIN) / width, 6 / height];
 }
 
 /** The song: its words beside its picture on a wide screen, below it on a tall or small one. */
 function drawSong(ctx, centre, { title, artist, playing }, cover) {
   const { width, height } = centreUnits(centre);
   const margin = 18;
+  const left = hiddenUnits(centre) + margin;
+  const free = width - left - margin;
   const beside = width > height * 1.6;
-  const scale = beside ? Math.min(height / 140, 2) : 1.2;
   const foot = 44;
-  const largest = beside ? height - foot - margin : Math.min(width - 2 * margin, height - foot - 46 * scale - margin);
-  const textWidth = width - (beside ? 3 * margin + largest : 2 * margin);
+  const square = height - foot - margin;
+  const textWidth = beside ? free - square - margin : free;
+  const scale = beside ? Math.min(height / 140, textWidth / 140, 2) : 1.2;
+  const largest = beside ? square : Math.min(free, square - 46 * scale);
   const heading = setTitle(ctx, title ?? '', textWidth, 21 * scale);
   const secondLine = (heading.lines.length - 1) * heading.size * 1.12;
   // Below the picture, a second line of the title takes its room from the picture.
-  const side = beside ? largest : Math.min(largest, height - foot - 46 * scale - margin - secondLine);
+  const side = beside ? largest : Math.min(largest, square - 46 * scale - secondLine);
   background(ctx, { width, height });
   if (cover) {
-    ctx.drawImage(cover, margin, margin, side, side);
+    ctx.drawImage(cover, left, margin, side, side);
   } else {
     // A note, where there is no picture to show.
     ctx.fillStyle = '#1b2129';
-    ctx.fillRect(margin, margin, side, side);
+    ctx.fillRect(left, margin, side, side);
     ctx.fillStyle = ctx.strokeStyle = DIM;
     ctx.lineWidth = side * 0.05;
     ctx.beginPath();
-    ctx.ellipse(margin + side * 0.42, margin + side * 0.7, side * 0.12, side * 0.09, -0.3, 0, Math.PI * 2);
+    ctx.ellipse(left + side * 0.42, margin + side * 0.7, side * 0.12, side * 0.09, -0.3, 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(margin + side * 0.52, margin + side * 0.68);
-    ctx.lineTo(margin + side * 0.52, margin + side * 0.24);
-    ctx.lineTo(margin + side * 0.68, margin + side * 0.34);
+    ctx.moveTo(left + side * 0.52, margin + side * 0.68);
+    ctx.lineTo(left + side * 0.52, margin + side * 0.24);
+    ctx.lineTo(left + side * 0.68, margin + side * 0.34);
     ctx.stroke();
   }
   // A triangle while it plays, two bars while it stands still.
-  const [signX, signY, sign] = [2 * margin + side, margin + 4, beside ? 26 : 20];
+  const [signX, signY, sign] = [left + side + margin, margin + 4, beside ? 26 : 20];
   ctx.fillStyle = WHITE;
   if (playing) {
     ctx.beginPath();
@@ -239,7 +246,7 @@ function drawSong(ctx, centre, { title, artist, playing }, cover) {
     ctx.fillRect(signX, signY, sign * 0.28, sign);
     ctx.fillRect(signX + sign * 0.5, signY, sign * 0.28, sign);
   }
-  const x = beside ? signX : margin;
+  const x = beside ? signX : left;
   const y = beside ? margin + side * 0.5 - secondLine / 2 : margin + side + 8 + 12 * scale;
   heading.lines.forEach((line, i) => write(ctx, line, x, y + i * secondLine, heading.size, WHITE, { weight: 600, align: 'left' }));
   ctx.font = `500 ${17 * scale}px ${FONT}`;
