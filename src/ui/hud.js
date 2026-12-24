@@ -1,11 +1,14 @@
 import { QUALITY_TIERS } from '../core/quality.js';
 import { el } from './widgets.js';
 import { createSilhouette } from './damagePanel.js';
+import { icon } from './icons.js';
 import { formatLapTime, runSummary, revFraction, sectionLabel, shiftLightLevel, speedInUnits, unitLabel } from './format.js';
 
 // Lap clock text refresh interval: hundredths flicker unreadably at 60 Hz anyway.
 const LAP_TEXT_INTERVAL_MS = 50;
 const STATS_INTERVAL_MS = 250;
+const RESULT_MS = 6000;
+const BRAKE_TINT = [0.82, 0.16, 0.1, 0.72];
 
 function formatCount(value) {
   if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
@@ -24,10 +27,11 @@ function textSetter(node) {
 }
 
 /**
- * Driving HUD (bottom-right cluster) plus the diagnostics panel (top-left, F3). Values are pushed
- * every frame but the DOM is only touched where something visibly changed.
+ * Driving HUD: the instruments (bottom right), the score (top centre) and the diagnostics panel
+ * (top left, F3), each a piece of `glass` (glass.js). Values are pushed every frame but the DOM is
+ * only touched where something visibly changed.
  */
-export function createHud(container, { onTierChange }) {
+export function createHud(container, { glass, onTierChange }) {
   // ---- Driving cluster --------------------------------------------------------------------
   const advisory = el('div', {class: 'ui-bend'});
   const setAdvisory = textSetter(advisory);
@@ -52,24 +56,22 @@ export function createHud(container, { onTierChange }) {
   const best = el('span', { class: 'ui-run-best' });
   const setRunBest = textSetter(best);
   const result = el('div', { class: 'ui-run-result' });
-  result.hidden = true;
   let resultTimer;
   // Score sits top centre, where the eyes already are when threading traffic.
   const runPanel = el(
     'div',
     { class: 'ui-run', 'aria-hidden': 'true' },
     el('div', { class: 'ui-score-row' }, points, chainLabel),
-    streak, best, pass, result,
+    best, pass, streak,
   );
+  const score = el('div', { class: 'ui-score' }, runPanel, result);
   const setChain = textSetter(chainLabel);
   const setPass = textSetter(pass);
   let previousPass;
   const cluster = el(
     'div',
     { class: 'ui-hud', 'aria-hidden': 'true' },
-    advisory, boostBar,
     el('div', { class: 'ui-hud-top' }, section, lapCount),
-    el('div', { class: 'ui-hud-times' }, lapTime, bestTime),
     el(
       'div',
       { class: 'ui-hud-main' },
@@ -78,7 +80,10 @@ export function createHud(container, { onTierChange }) {
       el('div', { class: 'ui-hud-gear' }, gear, lights),
     ),
     el('div', { class: 'ui-hud-rev' }, revFill, revRed),
+    el('div', { class: 'ui-hud-boost' }, icon('bolt'), boostBar),
+    el('div', { class: 'ui-hud-times' }, lapTime, bestTime),
   );
+  const instruments = el('div', { class: 'ui-instruments' }, advisory, cluster);
 
   const setSection = textSetter(section);
   const setLapCount = textSetter(lapCount);
@@ -94,7 +99,7 @@ export function createHud(container, { onTierChange }) {
   let redlineFraction = null;
 
   function updateDriving(state, now = performance.now()) {
-    if (cluster.hidden) return;
+    if (!glass.isShown(cluster)) return;
     if (state.boost !== undefined) boostBar.value = state.boost;
     setSpeed(String(Math.round(speedInUnits(state.speed, unitSetting))));
     setUnitsText(unitLabel(unitSetting));
@@ -133,6 +138,7 @@ export function createHud(container, { onTierChange }) {
       const {points: total, chain, remaining, lastPass} = state.score;
       setPoints(total.toLocaleString());
       setChain(chain ? '×' + chain : '');
+      streak.hidden = remaining <= 0;
       streak.style.transform = 'scaleX(' + remaining / 6 + ')';
       if (previousPass !== lastPass) {
         previousPass = lastPass;
@@ -143,17 +149,22 @@ export function createHud(container, { onTierChange }) {
       }
       pass.hidden = remaining < 4.35;
     }
-    const bend = state.bend;
-    const entry = bend && Math.round(speedInUnits(bend.target, unitSetting) / 5) * 5;
-    setAdvisory(bend ? `${bend.left ? '↰' : '↱'}  ${bend.brake ? 'BRAKE  ·  ' : ''}${entry} ${unitLabel(unitSetting)}` : '');
-    advisory.classList.toggle('brake', Boolean(bend?.brake));
+    showBend(state.bend);
     if (now - lastLapRefresh >= LAP_TEXT_INTERVAL_MS && state.lap) {
       lastLapRefresh = now;
       const lap = state.lap;
-      setLapCount(lap.outLap ? 'OUT LAP' : `LAP ${lap.lap}`);
+      setLapCount(lap.outLap ? 'Out lap' : `Lap ${lap.lap}`);
       setLapTime(lap.outLap ? '-:--.---' : formatLapTime(lap.current));
       setBest(lap.bestLap != null ? `Best ${formatLapTime(lap.bestLap)}` : lap.lastLap != null ? `Last ${formatLapTime(lap.lastLap)}` : '');
     }
+  }
+
+  function showBend(bend) {
+    glass.show(advisory, Boolean(bend));
+    if (!bend) return;
+    const entry = bend && Math.round(speedInUnits(bend.target, unitSetting) / 5) * 5;
+    setAdvisory(`${bend.left ? '↰' : '↱'}  ${bend.brake ? 'Brake  ·  ' : ''}${entry} ${unitLabel(unitSetting)}`);
+    glass.setTint(advisory, bend.brake ? BRAKE_TINT : null);
   }
 
   // ---- Diagnostics panel --------------------------------------------------------------------
@@ -173,12 +184,11 @@ export function createHud(container, { onTierChange }) {
     el('label', { class: 'ui-stats-tier' }, 'quality ', tierSelect),
     passes,
   );
-  statsPanel.hidden = true;
   let lastStatsRefresh = 0;
 
   /** `info` is the diagnostics snapshot main.js assembles (fps, gpuMs, passes, ...). */
   function update(now, info) {
-    if (statsPanel.hidden || now - lastStatsRefresh < STATS_INTERVAL_MS) return;
+    if (!glass.isShown(statsPanel) || now - lastStatsRefresh < STATS_INTERVAL_MS) return;
     lastStatsRefresh = now;
     const gpu = info.gpuMs == null ? 'n/a' : `${info.gpuMs.toFixed(2)} ms`;
     const state = info.parked
@@ -207,10 +217,20 @@ export function createHud(container, { onTierChange }) {
   }
 
   function setVisible(visible) {
-    cluster.hidden = runPanel.hidden = !visible;
+    glass.show(cluster, visible);
+    glass.show(runPanel, visible);
+    if (visible) return;
+    glass.show(advisory, false);
+    glass.show(result, false);
   }
 
-  container.append(runPanel, cluster, statsPanel);
+  container.append(score, instruments, statsPanel);
+  glass.add(cluster, { density: 0.35, from: [0, 30] });
+  glass.add(advisory, { density: 0.35, from: [0, 20] });
+  // Grows and shrinks with what it has to say.
+  glass.add(runPanel, { density: 0.35, from: [0, -30], flows: true });
+  glass.add(result, { density: 0.5, from: [0, -30] });
+  glass.add(statsPanel, { density: 1 });
 
   return {
     element: cluster,
@@ -224,7 +244,6 @@ export function createHud(container, { onTierChange }) {
       tierSelect.value = key;
     },
     setVisible,
-    toggle: () => setVisible(cluster.hidden),
     setBest(points) {
       setRunBest(points ? `Best ${points.toLocaleString()}` : '');
     },
@@ -233,16 +252,16 @@ export function createHud(container, { onTierChange }) {
         el('strong', { text: isBest ? 'New best' : 'Run over' }),
         el('span', { text: runSummary(run, unitSetting) }),
       );
-      result.hidden = false;
+      glass.show(result, glass.isShown(runPanel));
       clearTimeout(resultTimer);
-      resultTimer = setTimeout(() => (result.hidden = true), 6000);
+      resultTimer = setTimeout(() => glass.show(result, false), RESULT_MS);
     },
     setStatsVisible(visible) {
-      statsPanel.hidden = !visible;
+      glass.show(statsPanel, visible);
       lastStatsRefresh = 0;
     },
     get statsVisible() {
-      return !statsPanel.hidden;
+      return glass.isShown(statsPanel);
     },
   };
 }

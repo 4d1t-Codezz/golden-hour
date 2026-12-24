@@ -64,6 +64,7 @@ test('the first screen is the end of the way back, and opening the open screen c
   screens.open('garage');
   screens.open('garage');
   assert.equal(screens.isRoot, false);
+  assert.equal(screens.depth, 2);
   assert.equal(screens.back(), 'title');
   screens.reset(null);
   assert.equal(screens.top, null);

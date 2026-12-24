@@ -21,6 +21,7 @@ test('malformed values fall back field by field', () => {
   const settings = sanitizeSettings({
     quality: 'insane',
     motionBlur: 'yes',
+    steerLean: 1,
     fov: 400,
     units: 'furlongs',
     masterVolume: -2,
@@ -32,6 +33,7 @@ test('malformed values fall back field by field', () => {
   });
   assert.equal(settings.quality, DEFAULT_SETTINGS.quality);
   assert.equal(settings.motionBlur, DEFAULT_SETTINGS.motionBlur);
+  assert.equal(settings.steerLean, DEFAULT_SETTINGS.steerLean);
   assert.equal(settings.fov, FOV_RANGE.max);
   assert.equal(settings.units, DEFAULT_SETTINGS.units);
   assert.equal(settings.masterVolume, 0);

@@ -4,7 +4,9 @@ import { release } from './release.js';
 // damage report, toasts and the driving HUD. main.js owns the game; this module only reports
 // what the player asked for through callbacks and shows what main.js pushes in.
 import { freewayPanel, freewaySummary } from './freewayPanel.js';
+import { createGlass } from './glass.js';
 import { createHud } from './hud.js';
+import { icon } from './icons.js';
 import { createMusicCard } from './musicCard.js';
 import { createSettingsPanel } from './settings.js';
 import { createGaragePanel } from './garage.js';
@@ -18,6 +20,7 @@ import { CAR_MODELS, LICENCE_URLS } from '../world/carModels.js';
 export const GAME_TITLE = 'Golden Hour';
 
 const TOAST_MS = 4000;
+const TOAST_LEAVES_MS = 500;
 const MAX_TOASTS = 3;
 // Gamepad auto-repeat: first repeat after the delay, then at the interval, like a keyboard.
 const PAD_REPEAT_DELAY = 380;
@@ -28,10 +31,13 @@ const PAD_TURN_SPEED = 2.2;
 const PAD_TURN_DEADZONE = 0.15;
 // Pixels an arrow key moves a text that has no control to go to.
 const SCROLL_STEP = 90;
-const PANEL_CORNER = 26;
+/** The buttons that matter most are tinted glass, in the colour of the accent (ui.css). */
+const ACCENT_TINT = [1, 0.7, 0.36, 0.86];
 // On a narrow page the panels lie where the music card is, except on these screens.
 const MUSIC_SCREENS = new Set(['title', 'pause']);
 const WIDE_PAGE = '(min-width: 861px)';
+/** Menus darken the picture a little, less so where the player looks at the car or the weather. */
+const SCREEN_SHADE = { garage: 0.3, freeway: 0.3 };
 const MUSIC_KEYS = { KeyM: 'toggle', KeyN: 'next', KeyB: 'previous' };
 const PAD = { a: 0, b: 1, select: 8, start: 9, up: 12, down: 13, left: 14, right: 15 };
 const PAD_TURN_AXIS = 2;
@@ -131,6 +137,7 @@ export function createUI(options = {}) {
   const root = el('div', { class: 'ui', 'data-mode': 'loading', 'data-device': 'keys' });
 
   root.append(el('div',{class:'ui-boost-lines','aria-hidden':'true'}));
+  const glass = createGlass();
 
   // ---- Loading -------------------------------------------------------------------------------
   // index.html ships the same markup statically so it paints before any module has loaded.
@@ -152,7 +159,7 @@ export function createUI(options = {}) {
   root.append(loading);
 
   // ---- HUD and toasts ------------------------------------------------------------------------
-  const hud = createHud(root, { onTierChange: (key) => setSetting('quality', key) });
+  const hud = createHud(root, { glass, onTierChange: (key) => setSetting('quality', key) });
   hud.setUnits(settings.units);
   hud.setTier(settings.quality);
   hud.setStatsVisible(settings.showStats);
@@ -160,10 +167,10 @@ export function createUI(options = {}) {
   const toasts = el('div', { class: 'ui-toasts', role: 'status', 'aria-live': 'polite' });
   root.append(toasts);
   const toolbar = el('div', {class: 'ui-drive-tools'},
-    button('Camera', event => { event.currentTarget.blur(); call('onCamera'); }, {hint: 'C'}),
-    button('Pause', () => leaveRoadFor('pause'), {hint: 'Esc'}));
-  function pedal(label, code) {
-    const control = el('button', {type:'button', text:label, 'data-code':code});
+    button('Camera', event => { event.currentTarget.blur(); call('onCamera'); }, {hint: 'C', icon: icon('camera')}),
+    button('Pause', () => leaveRoadFor('pause'), {hint: 'Esc', icon: icon('pause')}));
+  function pedal(face, label, code) {
+    const control = el('button', {type:'button', 'aria-label':label, 'data-code':code}, face);
     control.addEventListener('pointerdown', event => {
       event.preventDefault();
       control.setPointerCapture(event.pointerId);
@@ -173,8 +180,8 @@ export function createUI(options = {}) {
     return control;
   }
   const pedals = el('div', {class:'ui-pedals'},
-    el('div', {}, pedal('←','KeyA'), pedal('→','KeyD')),
-    el('div', {}, pedal('Boost','ShiftLeft'), pedal('Brake','KeyS'), pedal('Gas','KeyW')));
+    el('div', {}, pedal(icon('left'),'Steer left','KeyA'), pedal(icon('right'),'Steer right','KeyD')),
+    el('div', {}, pedal('Boost','Boost','ShiftLeft'), pedal('Brake','Brake','KeyS'), pedal('Gas','Gas','KeyW')));
   const musicCard = createMusicCard({
     player: music,
     onSource: (source) => setSetting('music', source),
@@ -182,6 +189,12 @@ export function createUI(options = {}) {
   });
   const hints = el('div', { class: 'ui-hints', 'aria-hidden': 'true' });
   root.append(el('div', { class: 'ui-corner' }, musicCard.element, toolbar), pedals, hints);
+  glass.add(musicCard.element, { density: 0.6, from: [0, -30] });
+  glass.add(hints, { density: 0.35, from: [0, 20], flows: true });
+  for (const control of toolbar.children) glass.add(control, { group: 'tools', from: [0, -30], presses: true });
+  for (const side of pedals.children) {
+    for (const control of side.children) glass.add(control, { group: `pedals-${[...pedals.children].indexOf(side)}`, from: [0, 30], presses: true });
+  }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && mode === 'driving') open('pause');
   });
@@ -189,37 +202,59 @@ export function createUI(options = {}) {
   function toast(message, { tone = 'info' } = {}) {
     const node = el('div', { class: 'ui-toast', 'data-tone': tone }, el('span', { text: message }));
     toasts.append(node);
-    while (toasts.children.length > MAX_TOASTS) toasts.firstElementChild.remove();
-    // Two frames so the entry transition starts from the initial style.
-    requestAnimationFrame(() => requestAnimationFrame(() => node.classList.add('is-in')));
+    while (toasts.children.length > MAX_TOASTS) dropToast(toasts.firstElementChild);
+    glass.add(node, { group: 'toasts', density: 0.6, from: [0, -30] });
+    glass.show(node, true);
     setTimeout(() => {
-      node.classList.remove('is-in');
-      node.addEventListener('transitionend', () => node.remove(), { once: true });
-      setTimeout(() => node.remove(), 400);
+      if (!node.isConnected) return;
+      glass.show(node, false);
+      setTimeout(() => dropToast(node), TOAST_LEAVES_MS);
     }, TOAST_MS);
+  }
+
+  function dropToast(node) {
+    glass.remove(node);
+    node.remove();
   }
 
   // ---- Screens -----------------------------------------------------------------------------
   const screens = {};
+  /** By screen, its pieces of glass: on the way to another screen each turns into the one of the same role. */
+  const parts = {};
   function screen(name, className, ...children) {
     const node = el('section', { class: `ui-screen ${className}`, 'data-screen': name, 'aria-hidden': 'true' }, ...children);
     screens[name] = node;
+    parts[name] = {
+      panel: node.querySelector('.ui-panel'),
+      primary: node.querySelector('.ui-actions-bar .is-primary'),
+      secondary: node.querySelector('.ui-actions-bar .ui-button:not(.is-primary)'),
+    };
+    const { panel, primary, secondary } = parts[name];
+    glass.add(panel, { density: 1, flows: true, hides: false });
+    if (primary) glass.add(primary, { group: 'actions', tint: ACCENT_TINT, flows: true, hides: false, presses: true });
+    if (secondary) glass.add(secondary, { group: 'actions', density: 0.5, flows: true, hides: false, presses: true });
     root.append(node);
     return node;
   }
+  /** The buttons that float beside a panel, on glass of their own: at most one is primary. */
+  const actionsBar = (...buttons) => el('div', { class: 'ui-actions-bar' }, buttons);
 
-  /** A panel with Back and its title on top; what lies in `body` scrolls, `footer` stays in view. */
-  function panelScreen(name, title, body, footer) {
-    const backButton = el('button', { type: 'button', class: 'ui-back', 'aria-label': 'Back', 'data-sound': 'back', onclick: () => back() }, el('span', { 'aria-hidden': 'true', text: '‹' }));
+  /** A panel with Back and its title on top; what lies in `body` scrolls, `actions` float below. */
+  function panelScreen(name, title, body, ...actions) {
+    const backButton = el('button', { type: 'button', class: 'ui-back', 'aria-label': 'Back', 'data-sound': 'back', onclick: () => back() }, icon('back'));
     screen(
       name,
       'is-panel',
       el(
         'div',
-        { class: 'ui-panel' },
-        el('header', { class: 'ui-head' }, backButton, el('h2', { text: title })),
-        el('div', { class: 'ui-scroll' }, body),
-        footer ? el('footer', { class: 'ui-foot' }, footer) : null,
+        { class: 'ui-stack' },
+        el(
+          'div',
+          { class: 'ui-panel' },
+          el('header', { class: 'ui-head' }, backButton, el('h2', { text: title })),
+          el('div', { class: 'ui-scroll' }, body),
+        ),
+        actions.length ? actionsBar(...actions) : null,
       ),
     );
   }
@@ -233,20 +268,21 @@ export function createUI(options = {}) {
   }
 
   /** A menu entry that opens a screen and tells what is chosen there. */
-  function destination(label, name, value) {
-    const entry = button(label, () => open(name));
+  function destination(label, name, picture, value) {
+    const entry = button(label, () => open(name), { variant: 'ui-destination', icon: icon(picture) });
     if (value) entry.append(liveText('ui-button-hint', value));
+    entry.append(icon('forward'));
     return entry;
   }
 
   let room = null;
   let damageReport = [];
   const destinations = () => [
-    destination('Garage', 'garage', () => CAR_MODELS[garagePanel.model].label),
-    destination('Time, weather, traffic', 'freeway', () => freewaySummary(options.session)),
-    destination('Multiplayer', 'room', () => (room?.active ? `Room ${room.code}` : '')),
-    destination('Settings', 'settings'),
-    destination('Help', 'help'),
+    destination('Garage', 'garage', 'car', () => CAR_MODELS[garagePanel.model].label),
+    destination('Time, weather, traffic', 'freeway', 'weather', () => freewaySummary(options.session)),
+    destination('Multiplayer', 'room', 'people', () => (room?.active ? `Room ${room.code}` : '')),
+    destination('Settings', 'settings', 'sliders'),
+    destination('Help', 'help', 'help'),
   ];
 
   /** The way back to the road from inside a screen. */
@@ -274,15 +310,11 @@ export function createUI(options = {}) {
     'is-title',
     el(
       'div',
-      { class: 'ui-title' },
+      { class: 'ui-stack' },
       el('div', { class: 'ui-brand', text: GAME_TITLE }),
-      el('p', { class: 'ui-tagline', text: 'Houston   /   I-10 • I-610 • I-69' }),
-      el(
-        'nav',
-        { class: 'ui-panel ui-menu', 'aria-label': 'Main menu' },
-        el('div', { class: 'ui-start' }, button('Drive', () => drive(), { variant: 'is-primary', sound: 'drive' }), button('Rolling start', () => drive(true), { sound: 'drive' })),
-        destinations(),
-      ),
+      el('p', { class: 'ui-tagline', text: 'Houston · I-10 · I-610 · I-69' }),
+      actionsBar(button('Drive', () => drive(), { variant: 'is-primary', sound: 'drive' }), button('Rolling start', () => drive(true), { sound: 'drive' })),
+      el('nav', { class: 'ui-panel ui-menu', 'aria-label': 'Main menu' }, destinations()),
     ),
   );
 
@@ -290,20 +322,23 @@ export function createUI(options = {}) {
     'pause',
     'is-panel',
     el(
-      'nav',
-      { class: 'ui-panel ui-menu', 'aria-label': 'Pause menu' },
+      'div',
+      { class: 'ui-stack' },
       el('h2', { class: 'ui-pause-title', text: 'Paused' }),
-      el('div', { class: 'ui-start' }, button('Resume', () => resume(), { variant: 'is-primary', sound: 'drive' }), button('Rejoin and repair', () => rejoin(), { hint: 'R', sound: 'drive' })),
-      destination('Damage', 'damage', () => damageSummary(damageReport)),
-      destinations(),
-      destination('Quit to title', 'quit'),
+      actionsBar(button('Resume', () => resume(), { variant: 'is-primary', sound: 'drive' }), button('Rejoin and repair', () => rejoin(), { hint: 'R', sound: 'drive' })),
+      el(
+        'nav',
+        { class: 'ui-panel ui-menu', 'aria-label': 'Pause menu' },
+        destination('Damage', 'damage', 'wrench', () => damageSummary(damageReport)),
+        destinations(),
+        destination('Quit to title', 'quit', 'exit'),
+      ),
     ),
   );
 
-  panelScreen('quit', 'Quit to title?', el('p', { class: 'ui-note', text: 'Your score is kept. The car goes back to the start, and the lap times are cleared.' }), [
+  panelScreen('quit', 'Quit to title?', el('p', { class: 'ui-note', text: 'Your score is kept. The car goes back to the start, and the lap times are cleared.' }),
     button('Stay', () => back(), { variant: 'is-primary', sound: 'back' }),
-    button('Quit', () => quitToMenu()),
-  ]);
+    button('Quit', () => quitToMenu()));
 
   const damagePanel = createDamageReport({ onRepair: () => repair() });
   panelScreen('damage', 'Damage', damagePanel.element);
@@ -320,9 +355,9 @@ export function createUI(options = {}) {
     toast('Settings restored to defaults');
   }));
 
-  panelScreen('help', 'Help', el('div', { class: 'ui-controls' }, keyTable('keys', 'Keyboard', DRIVING_KEYS), keyTable('pad', 'Controller', PAD_KEYS)), [
-    destination('What’s new', 'release', () => release.version),
-    destination('Credits', 'credits'),
+  panelScreen('help', 'Help', [
+    el('div', { class: 'ui-tray ui-menu' }, destination('What’s new', 'release', 'star', () => release.version), destination('Credits', 'credits', 'info')),
+    el('div', { class: 'ui-controls' }, keyTable('keys', 'Keyboard', DRIVING_KEYS), keyTable('pad', 'Controller', PAD_KEYS)),
   ]);
 
   panelScreen('release', `What’s new in ${release.version}`, el('div', { class: 'ui-release' }, el('h3', { text: release.title }), el('ul', {}, release.notes.map((text) => el('li', { text })))), button('Continue', () => back(), { variant: 'is-primary' }));
@@ -375,7 +410,6 @@ export function createUI(options = {}) {
   attachOrbit(garageStage, garageView);
 
   host.append(root);
-  musicCard.element.hidden = true;
   music.select(settings.music);
 
   // ---- Navigation --------------------------------------------------------------------------
@@ -387,9 +421,11 @@ export function createUI(options = {}) {
   /** Everything that lies over the picture while driving, and that H hides. */
   function showOverlay() {
     const active = stack.top;
-    toolbar.hidden = mode !== 'driving' || !hudWanted;
-    hud.setVisible(mode === 'driving' && hudWanted);
-    musicCard.element.hidden = mode === 'loading' || !hudWanted || (active !== null && !MUSIC_SCREENS.has(active) && !matchMedia(WIDE_PAGE).matches);
+    const driving = mode === 'driving';
+    for (const control of toolbar.children) glass.show(control, driving && hudWanted);
+    for (const control of pedals.querySelectorAll('button')) glass.show(control, driving);
+    hud.setVisible(driving && hudWanted);
+    glass.show(musicCard.element, mode !== 'loading' && hudWanted && (active === null || MUSIC_SCREENS.has(active) || matchMedia(WIDE_PAGE).matches));
   }
 
   function render() {
@@ -401,14 +437,13 @@ export function createUI(options = {}) {
       node.inert = !on;
     }
     root.dataset.screen = active ?? '';
-    pedals.hidden = mode !== 'driving';
+    glass.dim(active === null ? 0 : (SCREEN_SHADE[active] ?? 1));
     showOverlay();
     showDamageReport(getDamageReport());
     if (active === 'freeway') freeway.refresh();
     if (active) focusScreen();
     else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     showHints();
-    placeGlass();
     call('onModeChange', mode, active);
   }
 
@@ -441,9 +476,13 @@ export function createUI(options = {}) {
     const before = stack.top;
     musicCard.close();
     // What was said on the road stays there: the menus have the full damage report.
-    if (mode === 'driving') toasts.replaceChildren();
+    if (mode === 'driving') for (const node of [...toasts.children]) dropToast(node);
     if (before && screens[before].contains(document.activeElement)) stack.remember(document.activeElement);
+    const depth = stack.depth;
     change();
+    // Deeper screens come from the right and leave to the right.
+    root.dataset.way = stack.depth < depth ? 'back' : 'forward';
+    for (const role of ['panel', 'primary', 'secondary']) glass.replace(parts[before]?.[role] ?? null, parts[stack.top]?.[role] ?? null);
     if (stack.top === 'garage' && before !== 'garage') garagePanel.enter();
     render();
   }
@@ -504,23 +543,7 @@ export function createUI(options = {}) {
     call('onQuitToMenu');
   }
 
-  // ---- Glass -----------------------------------------------------------------------------------
-  let glass = null;
-  const activePanel = () => (stack.top ? screens[stack.top].querySelector('.ui-panel') : null);
-  function placeGlass() {
-    const rect = activePanel()?.getBoundingClientRect();
-    if (!rect?.width) glass = null;
-    else if (!glass || ['x', 'y', 'width', 'height'].some((side) => glass[side] !== rect[side])) {
-      const { x, y, width, height } = rect;
-      glass = { x, y, width, height, radius: PANEL_CORNER };
-    }
-  }
-  const panelResize = new ResizeObserver(placeGlass);
-  for (const node of Object.values(screens)) panelResize.observe(node.querySelector('.ui-panel'));
-  window.addEventListener('resize', () => {
-    showOverlay();
-    placeGlass();
-  });
+  window.addEventListener('resize', showOverlay);
 
   // ---- Sounds and hints ------------------------------------------------------------------------
   const sound = (name) => call('onSound', name);
@@ -557,7 +580,9 @@ export function createUI(options = {}) {
       turnsCar: stack.top === 'garage',
     };
     const list = stack.top ? menuHints(root.dataset.device, screenHints) : [];
-    hints.replaceChildren(...list.map(({ keys, text }) => el('span', {}, keyCaps(keys), text)));
+    glass.show(hints, list.length > 0);
+    // On its way out it still says what it said.
+    if (list.length) hints.replaceChildren(...list.map(({ keys, text }) => el('span', {}, keyCaps(keys), text)));
   }
 
   // ---- Settings ------------------------------------------------------------------------------
@@ -862,13 +887,11 @@ export function createUI(options = {}) {
       showOverlay();
     },
     setSetting,
-    /** Where to draw glass behind the music card (a new object after each change), or null. */
-    get musicGlass() {
-      return musicCard.glass;
-    },
-    /** The same for the panel of the open menu. */
-    get menuGlass() {
-      return glass;
+    /** Moves the glass on by `dt` seconds; returns what to draw behind the page (see glass.js), a new array after each change. */
+    updateGlass: (dt) => glass.update(dt),
+    /** How dark to draw the picture behind the glass, 0..1. */
+    get shade() {
+      return glass.shade;
     },
     /** True whenever the simulation should be frozen (loading, title, pause and its sub-screens). */
     isPaused: () => mode !== 'driving',
