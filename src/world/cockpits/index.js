@@ -33,9 +33,9 @@ import porsche911Gt3 from './porsche911Gt3.js';
  *             navigation alone. The interior shows them on a face of their own; draw() gets the rest.
  *   wheel     file in assets/cockpit with the real wheel, sign included (cockpitWheel.js). interior() then only
  *             adds what that lacks, such as paddles, and badge is for a wheel that comes without a sign.
- *   cabin     file in assets/cockpit with the real cabin (cockpitCabin.js), which takes the place of everything that
- *             is built. interior() then only returns the displays, the mirror (DISPLAY.MIRROR) among them, at the
- *             places prepare-car.py prints for the real ones.
+ *   cabin     file in assets/cockpit with the real cabin (cockpitCabin.js). interior() then only returns the
+ *             displays, at the places prepare-car.py prints for the real ones, and among them the mirror
+ *             (DISPLAY.MIRROR) if that cabin has one.
  *   badge     the maker's sign on the wheel, if not as badge() in cockpitParts.js has it: { width, height, at }
  *   dialRpm   where the rev counter ends, if not at dialRpmFor(redline)
  */

@@ -641,6 +641,11 @@ def in_cabin(role, half_width, front):
     return lambda p, low, high: settle(role, p, low, high) if abs(p.x) < half_width and -p.y < front else None
 
 
+def seats_apart(role):
+    """Gives what lies behind the dashboard, where the driver hardly looks, a budget of its own."""
+    return lambda p, low, high: f'{role}:seats' if -p.y < .4 else role
+
+
 # The Huayra's steering wheel is spread over the materials of the whole cabin.
 def beside_huayra_wheel(role):
     return lambda p, low, high: 'WHEEL' if .09 < low.x and high.x < .53 and .48 < low.z and high.z < .9 and .42 < -high.y and -low.y < .66 else settle(role, p, low, high)
@@ -677,7 +682,7 @@ CABINS = {
         ],
     },
     'bugatti-chiron-cabin': {
-        'wheelbase': 2.711, 'heading': -90, 'tyre': r'/tire$', 'eye': (.39, 1.04, .03), 'curved': True,
+        'wheelbase': 2.711, 'heading': -90, 'tyre': r'/tire$', 'eye': (.39, 1, .13), 'curved': True,
         'roles': [
             (r'^steering-wheel/', 'WHEEL'),
             (r'glass|window', 'GLASS'),
@@ -700,18 +705,18 @@ CABINS = {
         'roles': [
             (r'glass', 'GLASS'),
             (r'/side_mirror|/wheel$|pagani_brand', beside_huayra_wheel(None)),
-            (r'/leather_dark', beside_huayra_wheel('LEATHER')),
-            (r'/(leather_light|fabric_blue)', beside_huayra_wheel('SECOND')),
-            (r'/carbon_fib(er|re)', beside_huayra_wheel(in_cabin('CARBON', .67, 1.3))),
+            (r'/leather_dark', beside_huayra_wheel(seats_apart('LEATHER'))),
+            (r'/(leather_light|fabric_blue)', beside_huayra_wheel(seats_apart('SECOND'))),
+            (r'/carbon_fib(er|re)', beside_huayra_wheel(in_cabin('CARBON', .67, 1.45))),
             (r'/(interior_metal_shade|exhaust|material$)', beside_huayra_wheel(in_cabin('METAL', .67, 1.2))),
             (r'/hazard|/red_button', beside_huayra_wheel(in_cabin('RED', .67, 1.2))),
             (r'/(buttons_black|dark_interiro)', beside_huayra_wheel(in_cabin('SOFT', .67, 1.2))),
             (r'', None),
         ],
-        'budget': {'METAL': 28000, 'SECOND': 22000, 'LEATHER': 20000, 'CARBON': 16000},
+        'budget': {'METAL': 28000, 'SECOND:seats': 12000, 'LEATHER:seats': 7000, 'CARBON': 16000, 'RED': 700},
     },
     'corvette-c8-cabin': {
-        'wheelbase': 2.722, 'heading': 180, 'tyre': r'tire_treads', 'eye': (.355, .991, 0),
+        'wheelbase': 2.722, 'heading': 180, 'tyre': r'tire_treads', 'eye': (.355, .962, 0),
         'roles': [
             (r'^steering wheel|^speedo needle', 'WHEEL'),
             (r'glass|window|windshield', 'GLASS'),

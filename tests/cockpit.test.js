@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -10,6 +10,7 @@ import { carSpec } from '../src/game/carSpecs.js';
 import { createCar } from '../src/world/car.js';
 import { CAR_MODELS } from '../src/world/carModels.js';
 import { createCockpit } from '../src/world/cockpit.js';
+import { readCabin } from '../src/world/cockpitCabin.js';
 import { buildCockpit, leavesThrough } from '../src/world/cockpitGeometry.js';
 import { COCKPIT_PART, DISPLAY, wheelPlace } from '../src/world/cockpitParts.js';
 import { cockpitFileUrl, readWheel } from '../src/world/cockpitWheel.js';
@@ -33,7 +34,9 @@ const names = Object.keys(CAR_MODELS);
 
 const modelled = {};
 for (const [name, { wheel }] of Object.entries(COCKPITS)) if (wheel) modelled[name] = readWheel(await loadModel(cockpitFileUrl(wheel)));
-const build = (name) => buildCockpit(COCKPITS[name], modelled[name]);
+const modelledCabins = {};
+for (const [name, { cabin }] of Object.entries(COCKPITS)) if (cabin) modelledCabins[name] = readCabin(await loadModel(cockpitFileUrl(cabin))).cabin;
+const build = (name) => buildCockpit(COCKPITS[name], modelled[name], modelledCabins[name]);
 
 /** What is drawn of the car: { triangles, box } per material name. */
 function drawn() {
@@ -102,7 +105,8 @@ test('each cockpit is sound, within budget, and leaves the driver a clear view o
     const fit = COCKPITS[name].fit;
     const { cabin, wheel, displays, panes } = build(name);
     const triangles = [cabin, wheel, displays].reduce((sum, { index }) => sum + index.count / 3, 0);
-    assert.ok(triangles < 60000, `${name}: ${triangles} triangles`);
+    assert.ok(triangles < (modelledCabins[name] ? 160000 : 60000), `${name}: ${triangles} triangles`);
+    if (modelledCabins[name]) assert.ok(statSync(new URL(cockpitFileUrl(COCKPITS[name].cabin))).size < 3e6, `${name}: a small file`);
     for (const geometry of [cabin, wheel, displays]) {
       for (const [attribute, { array }] of Object.entries(geometry.attributes)) {
         assert.ok(array.every(Number.isFinite), `${name}: ${attribute} has a number in every place`);
@@ -156,8 +160,8 @@ test('the road fills the picture: little roof above it, the instruments below, t
 });
 
 test('light reaches the top of the dashboard but not the depths below it', () => {
-  const { fit } = COCKPITS.m4;
-  const { cabin } = build('m4');
+  const { fit } = COCKPITS.svj;
+  const { cabin } = build('svj');
   const { position, normal, aOpen } = cabin.attributes;
   const mean = (matches) => {
     let [sum, count] = [0, 0];
