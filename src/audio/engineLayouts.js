@@ -280,6 +280,30 @@ export const ENGINE_LAYOUTS = Object.freeze({
     },
     frontEngine: false,
   },
+
+  // Nissan VR38DETT, a 3.8 l V6 of 60 degrees with a turbocharger on each bank: 1-2-3-4-5-6, a pulse every 120
+  // degrees from alternate banks. A hard, hollow growl through titanium pipes, with whistle and blow-off.
+  v6Turbo: {
+    ...FLAT_SIX,
+    idleRpm: 750,
+    offsets: [0, 1.5, -1, 1, -1.5, 0.5],
+    balance: [1, 0.96, 1.04, 0.97, 1.03, 0.98],
+    bankLevel: [1, 0.8],
+    pipes: { leftHeader: 0.36, rightHeader: 0.42, collector: 1.6, intakeRunner: 0.28 },
+    muffler: { closed: 1050, opening: 2900, body: 92 },
+    softness: 1.5,
+    turbulence: 0.85,
+    rasp: { frequency: 1850, amount: 0.85 },
+    airbox: 330,
+    roughness: 0.95,
+    mechanical: 1,
+    overrun: 1.1,
+    crack: { from: 4200, full: 6800 },
+    gearWhine: { order: 21, level: 1.1 },
+    turbo: { whistle: [2900, 8200], level: 0.018, blowOff: 0.7 },
+    frontEngine: true,
+    levels: ENGINE_LEVELS.v6Turbo,
+  },
 });
 
 export const DEFAULT_LAYOUT = ENGINE_LAYOUTS.flatSix;

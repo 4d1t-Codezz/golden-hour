@@ -711,6 +711,54 @@ export const CAR_SPECS = Object.freeze({
     body: { pitchPerG: 0.014, rollPerG: 0.026, rollHz: 1.9, rollDamping: 0.75, pitchHz: 1.8, pitchDamping: 0.7 },
     published: { wheelTorque: 10000, zeroToSixty: 1.9, zeroToHundredMph: 4.2, quarterMile: 8.8, topMph: 250 },
   }),
+  // Heavy, but every number is made to be used: a twin-turbo V6 in front, the gearbox at the back, and four
+  // driven wheels that send most of it rearward until those slip.
+  gtr: specify({
+    name: 'Nissan GT-R (R35, 2017)',
+    engine: 'v6Turbo',
+    mass: 1780,
+    yawInertia: 2850,
+    wheelbase: 2.78,
+    track: 1.595,
+    rearWeight: 0.46,
+    cgHeight: 0.49,
+    // 255/40 R20 and 285/35 R20.
+    wheelRadius: 0.354,
+    brakeFrontBias: 0.78,
+    dragArea: 0.62,
+    drivetrainEfficiency: 0.82,
+    downforce: 0.3,
+    downforceFrontShare: 0.45,
+    tyres: {
+      front: { B: 16, C: 1.5, mu: 1.24, cornering: -0.05 },
+      rear: { B: 22, C: 1.37, mu: 1.36, cornering: -0.05 },
+    },
+    frontDrive: 0.35,
+    // VR38DETT: 573 PS at 6800 rpm, 633 Nm from 3300 to 5800 rpm.
+    displacement: 3.8,
+    torque: [
+      [0, 190],
+      [1000, 280],
+      [2000, 440],
+      [3300, 633],
+      [5800, 633],
+      [6800, 592],
+      [7000, 565],
+      [7200, 300],
+    ],
+    turbo: { offBoost: 0.5, lag: 0.32 },
+    idleRpm: 750,
+    redline: 7000,
+    maxRpm: 7200,
+    launchRpm: 3800,
+    ratios: [4.056, 2.301, 1.595, 1.248, 1.001, 0.796],
+    reverseRatio: 3.383,
+    finalDrive: 3.7,
+    shift: { upLight: 2500, downLight: 1450, upTimeFull: 0.1, kick: 0.5 },
+    topSpeed: 87.6,
+    body: { pitchPerG: 0.02, rollPerG: 0.036, rollHz: 1.75, rollDamping: 0.65, pitchHz: 1.65, pitchDamping: 0.58 },
+    published: { hp: 565, zeroToSixty: 2.9, quarterMile: 11.1, trapMph: 125, topMph: 196, brakingMetres: 31.5, lateralG: 1.04 },
+  }),
 });
 
 export const DEFAULT_SPEC = CAR_SPECS.gt3;

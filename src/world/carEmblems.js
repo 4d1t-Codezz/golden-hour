@@ -205,6 +205,12 @@ function tesla(ctx) {
   fill(ctx, shape('tesla'), metal(ctx, '#ffffff', '#a4abb3'));
 }
 
+/** The wheel of the GT-R wears the car's own sign, not Nissan's. */
+function gtr(ctx) {
+  fill(ctx, shape('gtrRed'), '#c4121f');
+  fill(ctx, shape('gtrMetal'), metal(ctx));
+}
+
 /** The painter of each garage car's sign. */
 export const EMBLEMS = {
   gt3: porsche,
@@ -217,6 +223,7 @@ export const EMBLEMS = {
   488: ferrari,
   huayra: pagani,
   roadster: tesla,
+  gtr,
 };
 
 /** Paints the sign of a garage car, filling a transparent square canvas of `size` pixels. */

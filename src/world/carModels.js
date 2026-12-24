@@ -198,6 +198,21 @@ export const CAR_MODELS = Object.freeze({
       changes: 'New materials and wheel rig, hidden parts removed, simplified.',
     },
   },
+  gtr: {
+    label: 'Nissan GT-R',
+    file: 'nissan-gtr.glb',
+    exhaust: [0.62, 0.32, -2.28],
+    plate: { size: US_PLATE, at: [0.598, -2.339], lean: 0.2 },
+    mirror: [0.83, 0.85, 0.18, 0.42],
+    wing: [1.0, -1.78],
+    credit: {
+      title: 'Nissan GTR R35',
+      author: 'Ciasny',
+      url: 'https://sketchfab.com/3d-models/nissan-gtr-r35-51c912a8310c4e00a82ad7673d84228a',
+      licence: CC_BY,
+      changes: 'New materials, wheel rig and cabin, simplified.',
+    },
+  },
 });
 
 export const DEFAULT_CAR = 'gt3';
