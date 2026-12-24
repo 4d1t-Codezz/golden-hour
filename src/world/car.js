@@ -1597,18 +1597,22 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     applyInside = () => {
       const { fit } = COCKPITS[shownModel];
       seatView.clear();
+      const showMirrors = (geometry) => {
+        doorMirrors.fit(geometry, PART.MIRROR_GLASS, fit.eye);
+        seatView.add(doorMirrors.mesh);
+      };
       for (const mesh of shownBody) {
-        mesh.visible = !inside;
-        if (!inside || mesh.material === glassMaterial) continue;
+        // The driver of an open car sees all of it.
+        mesh.visible = !inside || Boolean(fit.open);
+        if (inside && fit.open && mesh.material === trimMaterial) showMirrors(mesh.geometry);
+        if (mesh.visible || mesh.material === glassMaterial) continue;
         if (!aheadOf.has(mesh.geometry)) aheadOf.set(mesh.geometry, seenFromSeat(mesh.geometry, fit, mesh.material === trimMaterial));
         const view = new THREE.Mesh(aheadOf.get(mesh.geometry), mesh.material);
         view.layers.mask = mesh.layers.mask;
         seatView.add(view);
-        if (mesh.material !== trimMaterial) continue;
-        doorMirrors.fit(view.geometry, PART.MIRROR_GLASS, fit.eye);
-        seatView.add(doorMirrors.mesh);
+        if (mesh.material === trimMaterial) showMirrors(view.geometry);
       }
-      for (const wheel of wheels) wheel.pivot.visible = !inside;
+      for (const wheel of wheels) wheel.pivot.visible = !inside || Boolean(fit.open);
     };
 
     // Wheels. pivot (steers, at the hub) -> spin (rolls) -> one merged mesh in hub space.

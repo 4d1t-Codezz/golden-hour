@@ -13,6 +13,13 @@ function unpacked(attribute, size, read = (value) => value) {
   return new THREE.BufferAttribute(array, size);
 }
 
+/** The texture of a PICTURE part, for the cabin's shader, which decodes it like every other picture here. */
+export function asPrint(map) {
+  map.colorSpace = THREE.NoColorSpace;
+  map.anisotropy = 4;
+  return map;
+}
+
 /** What a loaded cabin (GLTF scene) consists of: { cabin, picture }, the geometry and the texture of its PICTURE parts. */
 export function readCabin(scene) {
   const parts = [];
@@ -32,11 +39,7 @@ export function readCabin(scene) {
     // The direction is stored as 0..1.
     geometry.setAttribute('aOpen', unpacked(color, 4, (value, c) => (c < 3 ? value * 2 - 1 : value)));
     parts.push(geometry.applyMatrix4(object.matrixWorld));
-    if (name !== 'PICTURE') return;
-    // Decoded in the shader, like every other picture here.
-    map.colorSpace = THREE.NoColorSpace;
-    map.anisotropy = 4;
-    picture = map;
+    if (name === 'PICTURE') picture = asPrint(map);
   });
   return { cabin: merge(parts), picture };
 }

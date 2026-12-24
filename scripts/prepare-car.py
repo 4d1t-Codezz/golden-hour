@@ -539,9 +539,12 @@ def mclaren_wheel_metal(p, low, high):
 #             it, in the source's scene. What reaches out of it belongs to the car.
 #   right, up, toward  the driver's directions in the source's scene (glTF: y up), or in the node's own axes
 #   diameter  of the real wheel, metres
+#   low       lower than it is wide, and turned about its middle: others are round at the top
 #   roles     as for a car; a function gets places in the wheel's own frame. ':hub' marks a surface that stays
 #             as coarse as it is: rounded off, it would rise over the sign on it
 #   inside_out  parts of the source show the driver their inner side: turn those
+#             'PICTURE' keeps the textures, and 'LED' makes shift lights, which come on from left to right
+#   pictures  as for a cabin
 #   budget    as for a car, for a source that is fine enough not to need rounding off
 WHEELS = {
     'bmw-m4-wheel': {
@@ -617,6 +620,19 @@ WHEELS = {
             (r'silver', mclaren_wheel_metal),
             (r'', None),
         ],
+    },
+    # It stands in its car. The places of its GLOSS are those of the screen, for the car's module.
+    'red-bull-rb22-wheel': {
+        'right': (-1, 0, 0), 'up': (0, 1, 0), 'toward': (0, 0, -1), 'diameter': .268, 'low': True,
+        'roles': [
+            (r'redbull_steeringwheel|sw_decals', 'PICTURE'),
+            (r'gp21_lcd', 'GLOSS'),
+            (r'clearled', 'LED'),
+            (r'kers_blue', 'LIGHT'),
+            (r'', None),
+        ],
+        'pictures': {},
+        'budget': {'PICTURE': 19300},
     },
 }
 
@@ -1521,6 +1537,17 @@ def grain_coordinates(mesh):
             layer.data[loop].uv = mesh.vertices[v].co[first], mesh.vertices[v].co[second]
 
 
+def light_order(mesh):
+    """Where in the row each of the shift lights is: 0 at the driver's left, 1 at the right."""
+    boxes = loose_parts(mesh)
+    middles = [(boxes[polygon.index][0].x + boxes[polygon.index][1].x) / 2 for polygon in mesh.polygons]
+    first, last = min(middles), max(middles)
+    layer = mesh.uv_layers.new(name='order')
+    for polygon, middle in zip(mesh.polygons, middles):
+        for loop in polygon.loop_indices:
+            layer.data[loop].uv = (middle - first) / (last - first), 0
+
+
 def load_wheel(source, wheel):
     """The meshes of a steering wheel in its own frame, joined by role."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1551,7 +1578,7 @@ def load_wheel(source, wheel):
     points = [v.co for _, mesh in found for v in mesh.vertices]
     low, high = bounds(points)
     radius = (high.x - low.x) / 2
-    middle = Vector(((low.x + high.x) / 2, high.y - radius, 0))
+    middle = Vector(((low.x + high.x) / 2, (low.y + high.y) / 2 if wheel.get('low') else high.y - radius, 0))
     rim = [p.z for p in points if (p - middle).to_2d().length > .9 * radius]
     middle.z = (min(rim) + max(rim)) / 2
     place = Matrix.Scale(wheel['diameter'] / 2 / radius, 4) @ Matrix.Translation(-middle)
@@ -1561,6 +1588,7 @@ def load_wheel(source, wheel):
         for role, piece in split(mesh, role) if callable(role) else [(role, mesh)]:
             meshes.setdefault(role, []).append(piece)
     badge = meshes.pop('BADGE', None)
+    pictures = [(mesh, mesh.materials[0]) for mesh in meshes.pop('PICTURE', [])]
     for obj in list(bpy.context.scene.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
     parts = {role: join(pieces, role) for role, pieces in meshes.items()}
@@ -1571,8 +1599,10 @@ def load_wheel(source, wheel):
         curve_edges([obj for role, obj in parts.items() if not role.endswith(':hub')])
     for name in [name for name in parts if ':' in name]:
         rename(parts, name, name.split(':')[0])
-    for obj in parts.values():
-        grain_coordinates(obj.data)
+    for role, obj in parts.items():
+        (light_order if role == 'LED' else grain_coordinates)(obj.data)
+    if pictures:
+        parts['PICTURE'] = in_one_picture(pictures, wheel['pictures'])
     if badge:
         sign = parts['BADGE'] = bpy.data.objects.new('BADGE', badge[0])
         bpy.context.scene.collection.objects.link(sign)
@@ -1713,12 +1743,11 @@ def in_one_picture(pictures, sizes):
         x, shelf = x + image.size[0], max(shelf, image.size[1])
     height = 2 ** math.ceil(math.log2(y + shelf))
     pixels = np.zeros((height, width, 4), np.float32)
-    pixels[..., 3] = 1
     for image, (x, y) in places.items():
         across, up = image.size
         own = np.empty(across * up * 4, np.float32)
         image.pixels.foreach_get(own)
-        pixels[y:y + up, x:x + across, :3] = own.reshape(up, across, 4)[..., :3]
+        pixels[y:y + up, x:x + across] = own.reshape(up, across, 4)
         for mesh in images[image]:
             layer = mesh.uv_layers.active
             layer.name = 'picture'
@@ -1737,7 +1766,11 @@ def in_one_picture(pictures, sizes):
     material = bpy.data.materials.new('PICTURE')
     texture = material.node_tree.nodes.new('ShaderNodeTexImage')
     texture.image = atlas
-    material.node_tree.links.new(texture.outputs['Color'], material.node_tree.nodes['Principled BSDF'].inputs['Base Color'])
+    shader = material.node_tree.nodes['Principled BSDF']
+    material.node_tree.links.new(texture.outputs['Color'], shader.inputs['Base Color'])
+    if any(image.depth == 32 for image in images):
+        # Decals, whose clear parts the game cuts out.
+        material.node_tree.links.new(texture.outputs['Alpha'], shader.inputs['Alpha'])
     return join([mesh for mesh, _ in pictures], 'PICTURE', keep_layers=True)
 
 

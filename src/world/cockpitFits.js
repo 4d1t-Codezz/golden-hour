@@ -3,6 +3,8 @@ import { Vector3 } from 'three';
 // How the cockpit is fitted to a car: the `fit` of its module in cockpits/. Car space, metres: ground at
 // y 0, nose toward +z, the driver on +x. The windscreen and the side windows are measured from the
 // car's own glass, so the pillars stand where they do outside and the bonnet shows as far as it would.
+//   open     instead of all that follows but the wheel and the colours, for a car without a roof, whose own body
+//            stays in view: { edge: [x from the driver, y, z of its front] } of the opening the driver sits in
 //   eye      the driver's eyes
 //   screen   windscreen: [y, z] in the middle of its lower and upper edge, [x, y, z] of its corners
 //   belt     lower edge of the side window: x, then y beside the dashboard and beside the seat
@@ -10,7 +12,8 @@ import { Vector3 } from 'three';
 //   dash     height of the dashboard's top and z of the edge that faces the driver; hood: half the width
 //            of the hood over the instruments, if it is not 0.185, or 0 for none
 //   wipers   'single' for a car with one long wiper; two if it does not say (game/wipers.js)
-//   wheel    middle of the steering wheel [y, z], its radius, how far its top leans away (radians)
+//   wheel    middle of the steering wheel [y, z], its radius, how far its top leans away (radians); held: how
+//            far above its middle the hands hold it (radians), if not as driverHands.js has it
 //   trim     what the band along the doors is made of (a key of COCKPIT_PART)
 //   colors   leather, second (leather in the second colour), stitching, and the accent of the instruments
 //            and small parts; light: the colour of the light under the trim at night, if the car has any;
@@ -48,7 +51,9 @@ const axis = new Vector3();
  * Whether a box in car space (its middle, turn and half size) reaches through the windscreen into the
  * cabin.
  */
-export function reachesCabin({ screen, belt }, middle, quaternion, half) {
+export function reachesCabin({ screen, belt, open, eye }, middle, quaternion, half) {
+  // In an open car nothing keeps a piece out: it goes before it fills the picture.
+  if (open) return middle.distanceTo(axis.fromArray(eye)) < 0.45 + Math.max(half.x, half.y, half.z);
   const { base, top } = screen;
   /** Half the thickness of the box as seen along `direction`. */
   const thickness = (direction) =>

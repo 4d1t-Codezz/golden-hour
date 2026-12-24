@@ -27,8 +27,9 @@ attribute float aPart;
 attribute vec4 aOpen;
 // From the mesh's own frame to the car body's.
 uniform mat4 uInCar;
-// Turns the sign with the wheel.
+// Turns the sign with the wheel, and instruments that are on it.
 uniform mat4 uTurned;
+uniform bool uFaceTurns;
 varying float vPart;
 varying vec2 vUv;
 varying vec3 vCabinPos;
@@ -169,8 +170,13 @@ uniform float uBrightness;
 uniform sampler2D uPicture;
 // How far up the shift lights are lit.
 uniform float uLeds;
+// Green, red and blue from left to right, as on a racing car.
+uniform bool uLedsInThirds;
 const vec3 LINE_OF_LIGHT = vec3(0.62, 0.74, 0.9);
 const vec3 SHIFT_LIGHT = vec3(1.0, 0.05, 0.03);
+vec3 shiftLightAt(float share) {
+  return share < 0.34 ? vec3(0.04, 0.9, 0.08) : share < 0.67 ? SHIFT_LIGHT : vec3(0.1, 0.2, 1.0);
+}
 const vec3 SYMBOL = vec3(0.86, 0.9, 1.0);
 
 // A symbol a few millimetres across in the middle of a key: 1 on its lines. at: metres from the middle.
@@ -297,7 +303,7 @@ void main() {
   } else if (part == ${PART.LED}) {
     albedo = vec3(0.01);
     roughness = 0.2;
-    emitted = uLeds > vUv.x + 0.001 ? SHIFT_LIGHT : vec3(0.0);
+    emitted = uLeds > vUv.x + 0.001 ? (uLedsInThirds ? shiftLightAt(vUv.x) : SHIFT_LIGHT) : vec3(0.0);
   } else if (part == ${PART.KEY}) {
     float mark = floor(vUv.x + 0.5);
     float line = symbol(int(mark), vec2(vUv.x - mark, vUv.y), pixel);
@@ -311,7 +317,9 @@ void main() {
     float hole = 1.0 - smoothstep(0.24, 0.34, length(fract(row) - 0.5));
     albedo *= 1.0 - 0.9 * mix(0.25, hole, 1.0 - smoothstep(0.3, 0.7, pixel / 0.0028));
   } else if (part == ${PART.PICTURE}) {
-    albedo = srgbToLinear(texture(uPicture, vUv).rgb);
+    vec4 print = texture(uPicture, vUv);
+    if (print.a < 0.5) discard;
+    albedo = srgbToLinear(print.rgb);
     roughness = 0.6;
     float bright = min(albedo.r, min(albedo.g, albedo.b));
     emitted = albedo * 0.35 * smoothstep(0.3, 0.6, bright) * uNight;
@@ -543,6 +551,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     uStitching: { value: new THREE.Color() },
     uPicture: { value: null },
     uLeds: { value: 0 },
+    uLedsInThirds: { value: false },
   };
   const eachNeedle = (value) => Array.from({ length: NEEDLES }, value);
   const displayUniforms = {
@@ -571,6 +580,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     uBranch: { value: new Float32Array(2 * BRANCH_POINTS) },
     uStreet: { value: new Float32Array(4) },
     uTurned: { value: new THREE.Matrix4() },
+    uFaceTurns: { value: false },
   };
 
   function part(name, uniforms, fragmentShader, place = 'mat4(1.0)') {
@@ -589,7 +599,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
   }
   const cabin = part('cockpitCabin', cabinUniforms, CABIN_FRAGMENT_SHADER);
   const wheel = part('cockpitWheel', cabinUniforms, CABIN_FRAGMENT_SHADER);
-  const screens = part('cockpitDisplays', displayUniforms, DISPLAY_FRAGMENT_SHADER, `aPart > ${DISPLAY.BADGE}.0 - 0.5 ? uTurned : mat4(1.0)`);
+  const screens = part('cockpitDisplays', displayUniforms, DISPLAY_FRAGMENT_SHADER, `aPart > ${DISPLAY.BADGE}.0 - 0.5 || (uFaceTurns && aPart < ${DISPLAY.CLUSTER}.0 + 0.5) ? uTurned : mat4(1.0)`);
   const hands = createDriverHands({ makeMesh: (name) => part(name, cabinUniforms, CABIN_FRAGMENT_SHADER), loadModel });
   const turn = new THREE.Matrix4();
   const atRest = new THREE.Matrix4();
@@ -669,7 +679,9 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
       cabinUniforms.uSecond.value.set(second);
       cabinUniforms.uSign.value.set(sign);
       cabinUniforms.uStitching.value.set(stitching);
-      cabinUniforms.uPicture.value = cabins.get(name)?.picture ?? null;
+      cabinUniforms.uPicture.value = cabins.get(name)?.picture ?? wheels.get(name)?.print ?? null;
+      cabinUniforms.uLedsInThirds.value = Boolean(fit.open);
+      displayUniforms.uFaceTurns.value = Boolean(fit.open);
       shared.uAccent.value.set(accent);
       ({ screenLights } = parts);
       screenLights.forEach(({ at, toward }, i) => {
@@ -677,7 +689,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
         shared.uGlowDir.value[i].copy(toward);
       });
       ambient.set(light);
-      shared.uAmbientFrom.value = fit.dash.y - 0.15;
+      shared.uAmbientFrom.value = (fit.dash?.y ?? 0) - 0.15;
       dialRpm = car.dialRpm ?? dialRpmFor(redline);
       displayUniforms.uRedline.value = redline / dialRpm;
       fitCentre();

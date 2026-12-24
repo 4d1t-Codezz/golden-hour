@@ -7,6 +7,7 @@ import ferrari488 from './ferrari488.js';
 import mclaren720s from './mclaren720s.js';
 import paganiHuayra from './paganiHuayra.js';
 import porsche911Gt3 from './porsche911Gt3.js';
+import redBullRb22 from './redBullRb22.js';
 
 /**
  * The inside of every garage car, by its key in carModels.js. Each module exports
@@ -48,6 +49,6 @@ export const COCKPITS = Object.freeze({
   amgone: amgOne,
   chiron: bugattiChiron,
   huayra: paganiHuayra,
-  rb22: amgOne,
+  rb22: redBullRb22,
   c8: corvetteC8,
 });

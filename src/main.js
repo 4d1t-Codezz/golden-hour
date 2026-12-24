@@ -843,7 +843,8 @@ async function main() {
         wipers: Math.abs(windscreen.motion.pace),
         impact: Math.min(1, impactSpeed / IMPACT_FULL_SPEED),
         scrape: scrapeSpeed,
-        view: chase.modeName(),
+        // Without a windscreen the wind and the engine are as loud as out on the bonnet.
+        view: seated && !windscreen.isThere() ? 'hood' : chase.modeName(),
       }),
       dt,
     );
@@ -878,7 +879,7 @@ async function main() {
       simulate(dt);
       chase.update(carPose(), dt);
       setSeated(chase.modeName() === 'cockpit');
-      if (seated) windscreen.update(dt, { rain: rainFall, speed: Math.abs(car.speed) }, tierKey === 'low');
+      if (seated && windscreen.isThere()) windscreen.update(dt, { rain: rainFall, speed: Math.abs(car.speed) }, tierKey === 'low');
     } else if (isShowcase()) {
       showcaseTime += dt;
       setSeated(false);
@@ -1043,7 +1044,7 @@ async function main() {
         grain: GRAIN_AMOUNT,
         boost: parked ? null : { ...boostEffect, still: reducedMotion.matches },
         fromSeat: seated,
-        throughGlass: seated ? ((picture) => windscreen.render({
+        throughGlass: seated && windscreen.isThere() ? ((picture) => windscreen.render({
           ...picture,
           depth: sceneTarget.depthTexture,
           viewProj,
@@ -1055,7 +1056,7 @@ async function main() {
           height: size.displayHeight,
           low: tierKey === 'low',
         })) : null,
-        rain: seated ? rainFall * RAIN_PAST_GLASS : rainFall,
+        rain: seated && windscreen.isThere() ? rainFall * RAIN_PAST_GLASS : rainFall,
         rainRush: parked ? 0 : rainRush,
         meterSync: scriptedClock,
       }),

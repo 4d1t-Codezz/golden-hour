@@ -460,6 +460,9 @@ export function createWindscreen(renderer, fullscreen, { bodyMatrix }) {
     wipers,
     /** Fits the glass to a garage car: its cockpit's fit, and where its screens are (cockpitGeometry.js). */
     setCar(fit, screenLights) {
+      shape = null;
+      wipers.visible = false;
+      if (fit.open) return;
       shape = windscreenShape(fit);
       arms = wiperLayout(shape, fit.wipers);
       rain = null;
@@ -479,6 +482,8 @@ export function createWindscreen(renderer, fullscreen, { bodyMatrix }) {
         arm.set(...pivot, from, to);
       });
     },
+    /** Whether the car has a windscreen at all. */
+    isThere: () => shape !== null,
     /** Without this the rain and the wipers would go on where they were when the driver last sat here. */
     leave() {
       isStale = true;

@@ -103,9 +103,9 @@ export function bendHand(scene, pose) {
 }
 
 /** From the left hand's wrist to the wheel's frame (x to the driver's right, z toward them), at rest. */
-function gripPlace(radius) {
+function gripPlace(radius, held = HELD_AT) {
   const hand = new THREE.Matrix4().makeBasis(vector(0, 1, 0), vector(-1, 0, 0), vector(0, 0, 1));
-  return new THREE.Matrix4().makeRotationZ(-HELD_AT)
+  return new THREE.Matrix4().makeRotationZ(-held)
     .multiply(new THREE.Matrix4().makeTranslation(-radius, 0, 0))
     .multiply(new THREE.Matrix4().makeRotationX(TILT.up))
     .multiply(new THREE.Matrix4().makeRotationY(TILT.out))
@@ -202,7 +202,7 @@ export function createDriverHands({ makeMesh, loadModel }) {
     },
     setCar(fit) {
       atRest = wheelPlace(fit);
-      grip = gripPlace(fit.wheel.radius - RIM);
+      grip = gripPlace(fit.wheel.radius - RIM, fit.wheel.held);
       const [x, y, z] = fit.eye;
       for (const { side, elbow } of sides) elbow.set(x + side * ELBOW[0], y + ELBOW[1], z + ELBOW[2]);
     },
