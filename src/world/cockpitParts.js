@@ -52,12 +52,12 @@ export const roundedSection = (a, b) => range(17, (t) => t * Math.PI * 2).slice(
 /** The dashboard's outline: where it meets the glass and where its face stands, for any x. */
 export function dashShape(fit) {
   const { screen, dash, belt, eye } = fit;
-  // Half the width of the hood over the instruments.
+  // Half the width of the hood over the instruments, 0 for a dashboard that runs on straight behind them.
   const { hood = 0.185 } = dash;
   const half = belt[0] - 0.045;
   // The ends come back to meet the doors, and behind the instruments the face makes room for them.
   const edge = (x) => dash.z - 0.075 * smoothstep(Math.abs(x) / half, 0.68, 1.02);
-  const recess = (x) => 0.13 * (1 - smoothstep(Math.abs(x - eye[0]), hood - 0.04, hood + 0.012));
+  const recess = (x) => hood === 0 ? 0 : 0.13 * (1 - smoothstep(Math.abs(x - eye[0]), hood - 0.04, hood + 0.012));
   return {
     half,
     hood,
