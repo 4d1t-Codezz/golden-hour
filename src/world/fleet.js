@@ -3,9 +3,14 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { CAR_HALF_LENGTH, TRAFFIC_TYPES, trafficSeed } from '../game/trafficTypes.js';
-import { COMMERCIAL_LAMPS, createTruckGeometry, createVanGeometry } from './commercialVehicles.js';
+import { createBusGeometry, createSemiGeometry, createTruckGeometry, createVanGeometry } from './commercialVehicles.js';
 import { createDippedBeams } from './dippedBeams.js';
-import { detailLevels, levelAt } from './vehicleDetail.js';
+import {
+  createClassicGeometry, createHatchbackGeometry, createLargeSuvGeometry, createMinivanGeometry, createPickupGeometry,
+  createSedanGeometry, createSuvGeometry, createTaxiGeometry,
+} from './roadVehicles.js';
+import { trafficLook } from './trafficLooks.js';
+import { detailLevels, levelAt, withoutOptions } from './vehicleDetail.js';
 import { LENS_GLARE, RADIANCE_PER_NIT } from '../render/glare.js';
 import { STREET_LAMPS, streetLampFrame } from '../render/nightLights.js';
 import { LAYER, LIGHTING_GLSL, MOONLIT, sharedUniforms, withShared } from '../render/sharedLighting.js';
@@ -14,29 +19,34 @@ import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../rend
 // `lamps`: glow positions in model space, tail lamps [x, y, z] and then headlamps [x, y, z].
 // `cabin`: how much narrower and shorter the body is above its waist, for the shadow it casts.
 const CAR_CABIN = [0.76, 0.5];
+// `file`: a whole vehicle in assets/traffic; `body`: one without wheels that already stands where it
+// belongs (scripts/prepare-traffic.py). `create` builds the vehicle in code, on top of those if given.
 const MODELS = [
-  { name: 'suv', cabin: [0.84, 0.72], lamps: [0.72, 1.12, -2.27, 0.71, 0.94, 2.29] },
-  { name: 'electric', cabin: CAR_CABIN, lamps: [0.62, 0.88, -2.2, 0.68, 0.71, 2] },
-  { name: 'm4-coupe', cabin: CAR_CABIN, lamps: [0.66, 0.87, -2.22, 0.69, 0.66, 2.18] },
-  { name: 'van', create: createVanGeometry, cabin: [0.94, 0.84], lamps: COMMERCIAL_LAMPS.van },
-  { name: 'truck', create: createTruckGeometry, cabin: [1, 0.86], lamps: COMMERCIAL_LAMPS.truck },
+  { name: 'suv', file: 'suv', create: createSuvGeometry, cabin: [0.84, 0.72], lamps: [0.72, 1.12, -2.27, 0.71, 0.94, 2.29] },
+  { name: 'electric', file: 'electric', cabin: CAR_CABIN, lamps: [0.62, 0.88, -2.2, 0.68, 0.71, 2] },
+  { name: 'm4-coupe', file: 'm4-coupe', cabin: CAR_CABIN, lamps: [0.66, 0.87, -2.22, 0.69, 0.66, 2.18] },
+  { name: 'sedan', create: createSedanGeometry, cabin: CAR_CABIN, lamps: [0.64, 0.82, -2.36, 0.61, 0.65, 2.24] },
+  { name: 'taxi', create: createTaxiGeometry, cabin: CAR_CABIN, lamps: [0.64, 0.82, -2.36, 0.61, 0.65, 2.24] },
+  { name: 'hatchback', create: createHatchbackGeometry, cabin: [0.78, 0.7], lamps: [0.7, 0.85, -2.04, 0.61, 0.65, 1.94] },
+  { name: 'pickup', create: createPickupGeometry, cabin: [0.84, 0.42], lamps: [0.87, 1.1, -2.88, 0.83, 1.03, 2.8] },
+  { name: 'large-suv', create: createLargeSuvGeometry, cabin: [0.84, 0.72], lamps: [0.86, 1.0, -2.62, 0.83, 1.03, 2.55] },
+  { name: 'minivan', create: createMinivanGeometry, cabin: [0.82, 0.74], lamps: [0.74, 0.95, -2.5, 0.65, 0.73, 2.42] },
+  { name: 'classic', body: 'classic', create: createClassicGeometry, cabin: CAR_CABIN, lamps: [0.6, 0.69, -2.38, 0.66, 0.56, 2.25] },
+  { name: 'van', create: createVanGeometry, cabin: [0.94, 0.84], lamps: [0.9, 1.06, -2.96, 0.74, 0.95, 2.86] },
+  { name: 'truck', create: createTruckGeometry, cabin: [1, 0.86], lamps: [0.92, 0.79, -3.9, 0.76, 0.78, 3.95] },
+  { name: 'bus', body: 'bus', create: createBusGeometry, cabin: [1, 1], lamps: [0.9, 0.75, -6.13, 0.94, 1.04, 6.02] },
+  { name: 'semi', body: 'tractor', create: createSemiGeometry, cabin: [1, 0.78], lamps: [0.92, 1.01, -9.44, 0.92, 1.05, 9.47] },
 ];
 const MODEL_INDEX = new Map(MODELS.map(({ name }, index) => [name, index]));
 const CAPACITY = 96;
 // Farther than this a car's shadow on the road is a few pixels.
 const SUN_SHADOW_RANGE = 140;
-// Common factory finishes: white, silver, black and greys dominate real traffic.
-const paintColors = ['#d8dbdc', '#8d949b', '#0c0e11', '#1d3559', '#7b1518', '#3b4046', '#21392e', '#a99b80'].map(
-  (hex) => new T.Color(hex),
-);
-// Work vehicles are mostly plain white, with the odd company colour.
-const workColors = ['#dadcdb', '#d3d6d6', '#dadcdb', '#1b3a63', '#c9ccca', '#8a1a1a', '#a5793c', '#2b3034'].map(
-  (hex) => new T.Color(hex),
-);
+// Another player's car.
+const FRIEND_LOOK = { paint: '#1d3559', flake: 0.35, option: 0, wheel: 1 };
 // What the shader draws each material as. The CR-V uses the first names; the Model 3 and the M4 come
 // from scripts/prepare-car.py, which names materials after the roles of the garage cars.
 const PART_BY_MATERIAL = {
-  glass: 1, trim: 2, rubber: 3, alloy: 4, tail: 5, lamps: 6, plate: 10,
+  glass: 1, trim: 2, rubber: 3, alloy: 4, tail: 5, lamps: 6, amber: 7, plate: 10, chrome: 13,
   TYRE: 3, RIM: 4, RIM_CENTRE: 4, DARK_CHROME: 4, EXHAUST: 4, LAMP: 4,
   TAIL_LIGHT: 5, BRAKE_LIGHT: 5, REFLECTOR_RED: 5, DRL: 6, PLATE: 10, MIRROR_GLASS: 12,
 };
@@ -59,12 +69,13 @@ function floating(attr) {
   return new T.BufferAttribute(result, attr.itemSize);
 }
 
-async function loadGeometry({ name }) {
-  const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(new URL(`../../assets/traffic/${name}.glb`, import.meta.url).href);
+async function loadGeometry({ file, body }) {
+  const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(new URL(`../../assets/traffic/${file ?? body}.glb`, import.meta.url).href);
   scene.updateMatrixWorld(true);
   const box = new T.Box3().setFromObject(scene, true);
   const center = box.getCenter(new T.Vector3());
-  const basis = new T.Matrix4().makeTranslation(-center.x, -box.min.y, -center.z);
+  const basis = new T.Matrix4();
+  if (file) basis.makeTranslation(-center.x, -box.min.y, -center.z);
   const parts = [];
   const rollingWithoutHub = [];
   scene.traverse((mesh) => {
@@ -131,6 +142,9 @@ attribute vec4 state;
 // the rows of its right-hand and of its left-hand lanterns.
 attribute vec3 street;
 attribute vec4 lanterns;
+// Which optional parts it has, the metallic share of its paint and how bright its wheels are.
+attribute vec3 look;
+flat varying float flake, wheelTone;
 varying float part, brake, distanceToDriver, signalSide;
 varying vec3 paint, world, normalWorld, local, nextLamp;
 varying vec2 travel;
@@ -139,7 +153,11 @@ flat varying float lampGap;
 flat varying vec4 lampPairs;
 void main() {
   vec3 p=position, n=normal;
-  if(axle.z>.5) {
+  bool isWheel=axle.z>.5 && axle.z<1.5;
+  // Parts of an option the vehicle does not have shrink to nothing.
+  if(axle.z>1.5 && abs(axle.z-1.-look.x)>.5) p=vec3(0.);
+  flake=look.y; wheelTone=isWheel ? look.z : 1.;
+  if(isWheel) {
     float c=cos(state.z),s=sin(state.z);
     mat2 rot=mat2(c,s,-s,c);
     p.yz=rot*(p.yz-axle.xy)+axle.xy;
@@ -165,7 +183,7 @@ ${VEHICLE_GLSL}
 varying float part, brake, distanceToDriver, signalSide;
 varying vec3 paint, world, normalWorld, local, nextLamp;
 varying vec2 travel;
-flat varying float lampGap;
+flat varying float lampGap, flake, wheelTone;
 flat varying vec4 lampPairs;
 
 // The two pairs of street lamps the vehicle is between. A pair fades out before the vehicle has
@@ -208,7 +226,7 @@ void main() {
   float metallic=0., rough=TRIM_ROUGHNESS;
   if(k==1) { base=vec3(.005,.006,.007); rough=.03; }
   if(k==3) { base=vec3(.034,.034,.035)*(1.+.19*sin(73.*local.x)); rough=.8; }
-  if(k==4) { base=vec3(.42,.44,.46); metallic=1.; rough=.36; }
+  if(k==4) { base=vec3(.42,.44,.46)*wheelTone; metallic=1.; rough=.36; }
   if(k==5) {
     base=vec3(.25,.01,.01); rough=.15;
     float ribs=.73+.27*smoothstep(.35,.64,fract(local.y*21.));
@@ -228,6 +246,7 @@ void main() {
     rough=.6;
   }
   if(k==10) base=vec3(.61,.65,.68);
+  if(k==13) { base=vec3(.62,.63,.64); metallic=1.; rough=.14; }
   if(k==12) { base=vec3(.75,.78,.78); metallic=1.; rough=.04; }
   if(k==11) {
     // Reflective tape, red and white by turns round the box. It throws the headlights back.
@@ -239,8 +258,7 @@ void main() {
   }
   if(signalSide*local.x>.46 && (k==5 || k==7)) emission=vec3(2.6,.62,.02);
 
-  // Factory paint with a little metallic flake, as most road cars have.
-  VehicleSurface painted=paintSurface(paint,.35,1.,.05,N);
+  VehicleSurface painted=paintSurface(paint,flake,1.,.05,N);
   VehicleSurface surface=plainSurface(base,metallic,rough,N);
   if(k==1) surface.f0=TINTED_GLASS_F0;
   if(k==2) surface.layer=TRIM_SHEEN;
@@ -338,7 +356,7 @@ export async function createFleet(probe, track) {
   function vehicleMesh(shape, name) {
     const geometry = new T.BufferGeometry().setIndex(shape.index);
     for (const [attribute, vertices] of Object.entries(shape.attributes)) geometry.setAttribute(attribute, vertices);
-    for (const [attribute, size] of [['state', 4], ['street', 3], ['lanterns', 4]]) {
+    for (const [attribute, size] of [['state', 4], ['street', 3], ['lanterns', 4], ['look', 3]]) {
       geometry.setAttribute(
         attribute,
         new T.InstancedBufferAttribute(new Float32Array(CAPACITY * size), size).setUsage(T.DynamicDrawUsage),
@@ -348,14 +366,16 @@ export async function createFleet(probe, track) {
     mesh.name = 'Traffic ' + name;
     mesh.count = 0;
     mesh.frustumCulled = false;
-    mesh.setColorAt(0, paintColors[0]);
+    mesh.setColorAt(0, new T.Color());
     group.add(mesh);
     return mesh;
   }
   const models = await Promise.all(
     MODELS.map(async (model) => {
-      const geometry = model.create ? model.create() : await loadGeometry(model);
-      geometry.computeBoundingBox();
+      const base = model.file || model.body ? await loadGeometry(model) : undefined;
+      const geometry = model.create ? model.create(base) : base;
+      const plain = withoutOptions(geometry);
+      const height = plain.index.array.reduce((highest, i) => Math.max(highest, plain.attributes.position.getY(i)), 0);
       const shapes = detailLevels(geometry);
       const levels = shapes.map((shape) => vehicleMesh(shape, model.name));
       // The road's reflection is small and blurred: close cars are drawn there with the second copy.
@@ -365,7 +385,7 @@ export async function createFleet(probe, track) {
         reflections[0].layers.disable(LAYER.MAIN);
       }
       for (const mesh of reflections) mesh.layers.enable(LAYER.MIRROR);
-      return { height: geometry.boundingBox.max.y, levels, reflections };
+      return { height, levels, reflections };
     }),
   );
   const vehicleMeshes = [...new Set(models.flatMap(({ levels, reflections }) => [...levels, ...reflections]))];
@@ -527,6 +547,7 @@ export async function createFleet(probe, track) {
     return sprite;
   });
   const dummy = new T.Object3D();
+  const color = new T.Color();
   const toCar = new T.Vector3();
   const forward = new T.Vector3();
   // Traffic models are heavy and each is drawn again in the road reflection, so cars behind the
@@ -569,8 +590,7 @@ export async function createFleet(probe, track) {
       dummy.position.set(car.x, car.y, car.z);
       dummy.rotation.set(car.pitch, car.heading, car.bank, 'YXZ');
       dummy.updateMatrix();
-      const palette = MODELS[index].create ? workColors : paintColors;
-      const color = palette[car.friend ? 3 : (seed >>> 16) % palette.length];
+      const { paint, flake, option, wheel } = car.friend ? FRIEND_LOOK : trafficLook(car.id, name);
       const brakeLight = car.friend ? 0.12 : Number(Boolean(car.braking));
       const wheelAngle = ((-(car.s || 0) * (car.dir || 1)) / wheelRadius) % (Math.PI * 2);
       const flash = car.merge && car.merge.time % 0.76 < 0.39;
@@ -579,10 +599,11 @@ export async function createFleet(probe, track) {
       for (const mesh of new Set([levels[level], reflections[level]])) {
         const i = mesh.count++;
         mesh.setMatrixAt(i, dummy.matrix);
-        mesh.setColorAt(i, color);
+        mesh.setColorAt(i, color.set(paint));
         mesh.geometry.attributes.state.setXYZW(i, brakeLight, car.distance, wheelAngle, indicator);
         mesh.geometry.attributes.street.setXYZ(i, ahead, right, gap);
         mesh.geometry.attributes.lanterns.setXYZW(i, next, behind, ...rows);
+        mesh.geometry.attributes.look.setXYZ(i, option, flake, wheel);
       }
       if (car.distance > 0 && car.distance < 315 && glows.count < CAPACITY * 2) {
         const front = car.dir < 0;
@@ -626,15 +647,15 @@ export async function createFleet(probe, track) {
       // Empty meshes stay visible: a hidden one would only reach the graphics card, with a hitch, when
       // the first car needs it.
       if (mesh.count === 0) continue;
-      const { state, street, lanterns } = mesh.geometry.attributes;
-      for (const attribute of [mesh.instanceMatrix, mesh.instanceColor, state, street, lanterns]) attribute.needsUpdate = true;
+      const { state, street, lanterns, look } = mesh.geometry.attributes;
+      for (const attribute of [mesh.instanceMatrix, mesh.instanceColor, state, street, lanterns, look]) attribute.needsUpdate = true;
     }
   }
   return {
     group,
     update,
-    /** The simplest copy of each model by name, for the cars in the car parks (parkedCars.js). */
-    simplest: new Map(MODELS.map(({ name }, i) => [name, models[i].levels.at(-1).geometry])),
+    /** The simplest copy of each model by name, without options, for the cars in the car parks (parkedCars.js). */
+    simplest: new Map(MODELS.map(({ name }, i) => [name, withoutOptions(models[i].levels.at(-1).geometry)])),
     setEnvMap(texture, next) {
       setEnvironment(environment, texture, next);
     },

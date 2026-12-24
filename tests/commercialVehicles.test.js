@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createTruckGeometry, createVanGeometry, ROLE } from '../src/world/commercialVehicles.js';
+import { ROLE } from '../src/world/coachwork.js';
+import { createTruckGeometry, createVanGeometry } from '../src/world/commercialVehicles.js';
 import { TRAFFIC_TYPES } from '../src/game/trafficTypes.js';
 
 for (const [name, create] of [['van', createVanGeometry], ['truck', createTruckGeometry]]) {

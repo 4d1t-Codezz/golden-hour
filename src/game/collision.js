@@ -417,7 +417,8 @@ export function createCollision({
     step(car, dt, moving = []) {
       const impacts = [];
       for (const other of moving) {
-        if (Math.abs(other.x-car.x)>6 || Math.abs(other.z-car.z)>6 || Math.abs(other.y-car.y)>3) continue;
+        const near=reach+Math.hypot(other.halfX,other.halfZ);
+        if (Math.abs(other.x-car.x)>near || Math.abs(other.z-car.z)>near || Math.abs(other.y-car.y)>3) continue;
         const contact=boxContact(car,normalizeCollider(other));
         if (!contact) continue;
         // Solve the contact in the other car's moving frame.

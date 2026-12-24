@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
 import { createTraffic } from '../src/game/traffic.js';
+import { TRAFFIC_TYPES } from '../src/game/trafficTypes.js';
 import { sessionSettings, clockLabel } from '../src/game/session.js';
 import { createCollision, reflectVelocity } from '../src/game/collision.js';
 
@@ -143,5 +144,43 @@ test('traffic never drives into the back of a longer vehicle', () => {
       const space = row[i].s - row[i - 1].s - row[i].halfZ - row[i - 1].halfZ;
       assert.ok(space > 0.4, `lane ${lane}: ${row[i - 1].model} is ${space.toFixed(2)} m behind a ${row[i].model}`);
     }
+  }
+});
+
+test('the ends of a long vehicle are as solid as its middle', () => {
+  for (const [z, speed] of [[-11, 30], [11, -30]]) {
+    const collision = createCollision({ applyImpulse: reflectVelocity });
+    const player = { x: 0, y: 0, z, heading: 0, vx: 0, vz: speed, speed, lateralSpeed: 0 };
+    const semi = { x: 0, y: 0, z: 0, heading: 0, vx: 0, vz: 0, speed: 0, halfX: 1.28, halfZ: 9.5, kind: 'traffic' };
+    assert.equal(collision.step(player, 1 / 60, [semi]).length, 1, `player at ${z}`);
+  }
+});
+
+test('nothing changes lane into the side of a long vehicle', () => {
+  const fleet = createTraffic(track, 13000, true, { density: 100 });
+  let merges = 0;
+  for (let i = 0; i < 20 * 90; i++) {
+    const before = new Set(fleet.cars.filter((c) => c.merge));
+    fleet.update(1 / 20, { ...track.lanePose(13000 + i * 1.9), speed: 38 });
+    for (const c of fleet.cars) {
+      if (!c.merge) continue;
+      merges += Number(!before.has(c));
+      assert.ok(!TRAFFIC_TYPES[c.model].heavy, `a ${c.model} changes lane`);
+      for (const other of fleet.cars) {
+        if (other === c || Math.abs(other.lateral - c.lateral) > other.halfX + c.halfX) continue;
+        assert.ok(Math.abs(other.s - c.s) > other.halfZ + c.halfZ, `a ${c.model} moves into a ${other.model}`);
+      }
+    }
+  }
+  assert.ok(merges > 5, `${merges} merges`);
+});
+
+test('a run starts and restarts clear of long vehicles', () => {
+  for (const start of [20, 5000, 13000, 21000]) {
+    const { cars, recoveryPose } = createTraffic(track, start, true, { density: 100 });
+    for (const c of cars) assert.ok(Math.abs(c.s - start) - c.halfZ > 13, `a ${c.model} near the start`);
+    const long = cars.find((c) => c.lane === 2 && c.halfZ > 3.5);
+    const lateral = recoveryPose(long.s + long.halfZ + 3);
+    assert.notEqual(lateral, long.lateral);
   }
 });

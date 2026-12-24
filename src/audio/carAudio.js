@@ -5,6 +5,7 @@
 // No audio files. Every continuous parameter is ramped with setTargetAtTime so per-frame
 // updates never click.
 
+import { TRAFFIC_TYPES } from '../game/trafficTypes.js';
 import { createEngineControl } from './engineControl.js';
 import { createMenuSoundPlayer } from './menuSounds.js';
 import {
@@ -375,7 +376,7 @@ export function createCarAudio(road) {
    */
   function horn(side, model) {
     const now = context.currentTime;
-    const [low, high] = model === 'truck' ? [185, 233] : model === 'van' ? [350, 440] : [415, 520];
+    const [low, high] = TRAFFIC_TYPES[model].heavy ? [185, 233] : model === 'van' ? [350, 440] : [415, 520];
     const out = context.createGain();
     out.gain.setValueAtTime(0, now);
     out.gain.linearRampToValueAtTime(0.2, now + 0.03);

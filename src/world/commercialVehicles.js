@@ -1,210 +1,92 @@
-import * as T from 'three';
-import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { CUT, ROLE, cabin, coachBuilder, curve, doorMirrors, lowerBody, pane, plates, rounded } from './coachwork.js';
+import { ladderRack } from './roadVehicles.js';
 import { TRAFFIC_TYPES } from '../game/trafficTypes.js';
 
 /**
- * Cargo van and box truck for the traffic, modelled in code: rounded body shells cut from side
- * profiles, with glass, lamps and fittings standing just proud of them. Metres, +z forward, wheels
- * on y = 0. Geometry carries the fleet shader's `role` and `axle` attributes (see fleet.js).
+ * Vehicles that work for a living: van, box truck, semi and coach. Modelled in code with the tools of
+ * coachwork.js; the semi's tractor and the coach start from a model's body (scripts/prepare-traffic.py).
+ * Metres, +z forward, wheels on y = 0.
  */
-export const ROLE = Object.freeze({
-  PAINT: 0, GLASS: 1, TRIM: 2, RUBBER: 3, ALLOY: 4, RED: 5, WHITE: 6, AMBER: 7, PANEL: 9, PLATE: 10,
-  // Red and white reflective tape. The stripes come from the shader.
-  TAPE: 11,
-  MIRROR: 12,
-});
-/** Below this angle between faces an edge is a rounded bevel; above it, a real crease. */
-const CREASE = 0.65;
-
-function builder() {
-  const parts = [];
-  /** Adds a geometry with one role; `deform(point)` moves vertices, `axle` = [y, z] makes it roll. */
-  function add(source, role, { deform, axle, smooth = false } = {}) {
-    let g = source.index ? source.toNonIndexed() : source;
-    g.deleteAttribute('uv');
-    const position = g.attributes.position;
-    if (deform) {
-      const point = new T.Vector3();
-      for (let i = 0; i < position.count; i++) {
-        deform(point.fromBufferAttribute(position, i));
-        position.setXYZ(i, point.x, point.y, point.z);
-      }
-    }
-    if (smooth) g = toCreasedNormals(g, CREASE);
-    else if (deform) g.computeVertexNormals();
-    const count = g.attributes.position.count;
-    const axles = new Float32Array(count * 3);
-    if (axle) for (let i = 0; i < count; i++) axles.set([...axle, 1], i * 3);
-    g.setAttribute('role', new T.Float32BufferAttribute(new Float32Array(count).fill(role), 1));
-    g.setAttribute('axle', new T.BufferAttribute(axles, 3));
-    parts.push(g);
-  }
-
-  function box(role, [w, h, d], [x, y, z], options) {
-    add(new T.BoxGeometry(w, h, d).translate(x, y, z), role, options);
-  }
-  /** The same box on both sides of the vehicle. */
-  function pair(role, size, [x, y, z], options) {
-    for (const side of [-1, 1]) box(role, size, [side * x, y, z], options);
-  }
-
-  /** Door mirrors: a housing on each side with glass in its back. */
-  function mirrors([w, h, d], [x, y, z]) {
-    pair(ROLE.TRIM, [w, h, d], [x, y, z]);
-    pair(ROLE.MIRROR, [w - 0.03, h - 0.04, 0.006], [x, y, z - d / 2 - 0.002]);
-  }
-
-  /** Round bar along the x or y axis, on both sides of the vehicle. */
-  function rods(role, radius, length, axis, [x, y, z]) {
-    for (const side of [-1, 1]) {
-      const rod = new T.CylinderGeometry(radius, radius, length, 8);
-      if (axis === 'x') rod.rotateZ(Math.PI / 2);
-      add(rod.translate(side * x, y, z), role, { smooth: true });
-    }
-  }
-
-  /** Solid whose side view is `shape` (x = along the vehicle, y = up), centred on x = `at`. */
-  function slab(role, shape, width, { at = 0, bevel = 0, ...options } = {}) {
-    const g = new T.ExtrudeGeometry(shape, {
-      depth: width - 2 * bevel,
-      curveSegments: 10,
-      bevelEnabled: bevel > 0,
-      bevelSize: bevel,
-      bevelThickness: bevel,
-      bevelOffset: -bevel,
-      bevelSegments: 4,
-    });
-    g.translate(0, 0, -(width - 2 * bevel) / 2).rotateY(-Math.PI / 2).translate(at, 0, 0);
-    add(g, role, { ...options, smooth: bevel > 0 });
-  }
-
-  function wheels(radius, z, x, width) {
-    const axle = [radius, z];
-    const disc = (r, w, at) => new T.CylinderGeometry(r, r, w, 28).rotateZ(Math.PI / 2).translate(at, radius, z);
-    for (const side of [-1, 1]) {
-      add(disc(radius, width, side * x), ROLE.RUBBER, { axle, smooth: true });
-      const face = side * (x + width / 2);
-      add(disc(radius * 0.63, 0.03, face), ROLE.ALLOY, { axle, smooth: true });
-      add(disc(radius * 0.2, 0.09, face), ROLE.TRIM, { axle, smooth: true });
-      // Dark hand holes round a steel wheel make its rotation visible.
-      for (let i = 0; i < 6; i++) {
-        const a = (i * Math.PI) / 3;
-        const hole = new T.CylinderGeometry(radius * 0.09, radius * 0.09, 0.04, 8).rotateZ(Math.PI / 2);
-        hole.translate(face, radius + Math.sin(a) * radius * 0.43, z + Math.cos(a) * radius * 0.43);
-        add(hole, ROLE.TRIM, { axle });
-      }
-    }
-  }
-  return { add, box, pair, mirrors, rods, slab, wheels, merge: () => mergeGeometries(parts) };
-}
-
-function outline(points) {
-  return new T.Shape(points.map(([z, y]) => new T.Vector2(z, y)));
-}
-
-/** Side profile with round wheel arches cut out of its lower edge at height `sill`. */
-function bodyShape(top, sill, arches) {
-  const shape = new T.Shape();
-  shape.moveTo(...top[0]);
-  for (const point of top.slice(1)) shape.lineTo(...point);
-  shape.lineTo(top.at(-1)[0], sill);
-  for (const { z, y, r } of arches) {
-    const half = Math.sqrt(r * r - (sill - y) ** 2);
-    const angle = Math.atan2(sill - y, half);
-    shape.lineTo(z + half, sill);
-    shape.absarc(z, y, r, angle, Math.PI - angle, false);
-  }
-  shape.lineTo(top[0][0], sill);
-  shape.closePath();
-  return shape;
-}
-
-const smoothstep = (a, b, v) => {
-  const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
-
-/** Sheet of glass from [z, y] up to [z, y], `bottom` and `top` metres wide, facing +z or -z. */
-function pane(from, to, bottom, top) {
-  const g = new T.BufferGeometry();
-  const quad = [[-bottom / 2, from], [bottom / 2, from], [top / 2, to], [-top / 2, to]].map(([x, [z, y]]) => [x, y, z]);
-  const facing = to[0] <= from[0] ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
-  g.setAttribute('position', new T.Float32BufferAttribute(facing.flatMap((i) => quad[i]), 3));
-  g.computeVertexNormals();
-  return g;
-}
 
 export function createVanGeometry() {
-  const { halfX, halfZ, wheelRadius } = TRAFFIC_TYPES.van;
-  const { add, box, pair, mirrors, slab, wheels, merge } = builder();
-  const front = 1.92;
-  const rear = -1.72;
-  // The sides lean in above the waistline and the nose narrows in plan.
-  const deform = (p) => {
-    p.x *= (1 - 0.11 * smoothstep(1.15, 2.6, p.y)) * (1 - 0.1 * smoothstep(1.9, halfZ, p.z));
-  };
-  const arches = [front, rear].map((z) => ({ z, y: wheelRadius, r: 0.46 }));
-  slab(
-    ROLE.PAINT,
-    bodyShape(
-      [[-halfZ, 0.6], [-2.94, 1.5], [-2.88, 2.36], [-2.76, 2.5], [-2.5, 2.56], [0.7, 2.56], [1.08, 2.5], [1.36, 2.34],
-        [2.2, 1.5], [2.62, 1.3], [2.84, 1.14], [2.93, 0.9], [halfZ, 0.6]],
-      0.38,
-      arches,
-    ),
-    halfX * 2,
-    { bevel: 0.1, deform },
-  );
-  box(ROLE.TRIM, [1.56, 0.62, 5.5], [0, 0.62, 0]);
-
-  // Glass: windscreen, front door windows and the two rear door windows.
-  add(pane([2.235, 1.51], [1.42, 2.325], 1.72, 1.5), ROLE.GLASS, { deform });
-  const doorWindow = outline([[0.3, 1.5], [0.3, 2.16], [1.16, 2.16], [1.74, 1.5]]);
+  const type = TRAFFIC_TYPES.van;
+  const { halfX, halfZ, wheelRadius } = type;
+  const axles = [1.95, -1.72];
+  const car = coachBuilder();
+  const body = lowerBody(car, type, {
+    axles,
+    waist: [[0.34, -0.04], [0.6, -0.008], [0.9, 0], [1.4, -0.01]],
+    gap: 0.06,
+    taper: 0.1,
+    nose: (u, v) => halfZ - 0.03 - 0.3 * u ** 3.4 - 0.16 * v * v,
+    tail: () => -halfZ + 0.04,
+    top: curve([[-halfZ, 1.36], [1.6, 1.36], [2.1, 1.31], [2.5, 1.2], [halfZ, 1.02]]),
+    bottom: () => 0.34,
+    crown: 0.03,
+    radius: 0.05,
+    stations: [-1, -0.5, 0, 0.5, 1, 1.4, 2.6],
+  });
+  const cab = cabin(car, {
+    belt: 1.34,
+    roof: curve([[-2.9, 2.5], [-2.4, 2.56], [0.4, 2.56], [0.8, 2.52], [1.1, 2.44]]),
+    screen: [2.28, 1.12],
+    back: [-halfZ + 0.04, -halfZ + 0.1],
+    width: [0.98, 0.86],
+    bow: 0.2,
+    stations: [-2, -1, 0, 0.5],
+  });
+  pane(car, cab, 'front', [[-0.82, 1.42], [0.82, 1.42], [0.72, 2.3], [-0.72, 2.3]], { both: false });
+  pane(car, cab, 'side', [[0.62, 1.46], [1.76, 1.42], [1.06, 2.2], [0.62, 2.2]]);
   for (const side of [-1, 1]) {
-    slab(ROLE.GLASS, doorWindow, 0.03, { at: side * (halfX - 0.002), deform });
-    add(pane([-2.965, 1.52], [-2.925, 2.12], 0.7, 0.68).translate(side * 0.42, 0, 0), ROLE.GLASS, { deform });
+    pane(car, cab, 'rear', [[0.1, 1.5], [0.76, 1.5], [0.72, 2.16], [0.1, 2.16]].map(([x, y]) => [side * x, y]), { both: false });
   }
-  // Rear doors: rubber round the windows, outside hinges and a recess for the number plate.
-  for (const side of [-1, 1]) add(pane([-2.962, 1.47], [-2.918, 2.17], 0.8, 0.77).translate(side * 0.42, 0, 0), ROLE.TRIM, { deform });
-  for (const y of [0.92, 1.74]) pair(ROLE.TRIM, [0.07, 0.11, 0.05], [0.86, y, -2.94], { deform });
-  box(ROLE.TRIM, [0.62, 0.24, 0.03], [-0.42, 0.98, -halfZ + 0.008], { deform });
-  // Panel gaps: front door, sliding door with its rail, and the split between the rear doors.
-  for (const z of [0.2, 1.86, -1.02]) pair(ROLE.TRIM, [0.016, z > 1 ? 0.9 : 1.7, 0.014], [halfX, z > 1 ? 1.02 : 1.32, z], { deform });
-  pair(ROLE.TRIM, [0.03, 0.03, 1.5], [halfX, 1.34, -1.85], { deform });
-  pair(ROLE.TRIM, [0.05, 0.05, 0.18], [halfX, 1.26, 0.34], { deform });
-  box(ROLE.TRIM, [0.014, 1.75, 0.02], [0, 1.4, -halfZ + 0.005], { deform });
-  box(ROLE.TRIM, [0.24, 0.05, 0.05], [0.2, 1.2, -halfZ], { deform });
 
-  // Plastic: bumpers, grille, side strips and mirrors.
-  box(ROLE.TRIM, [1.92, 0.24, 0.22], [0, 0.48, -halfZ + 0.04]);
-  // The bumper doubles as a step, with a chequered tread and a reflector at each end.
-  for (let i = 0; i < 5; i++) box(ROLE.ALLOY, [0.86, 0.006, 0.012], [0, 0.603, -halfZ - 0.05 + i * 0.035]);
-  pair(ROLE.RED, [0.2, 0.045, 0.02], [0.78, 0.47, -halfZ - 0.07]);
-  pair(ROLE.TRIM, [0.26, 0.34, 0.02], [0.84, 0.36, rear - 0.5]);
-  add(new T.CylinderGeometry(0.035, 0.035, 0.3, 12).rotateX(Math.PI / 2).translate(0.5, 0.3, -halfZ + 0.12), ROLE.ALLOY, { smooth: true });
-  box(ROLE.TRIM, [1.76, 0.26, 0.2], [0, 0.47, halfZ - 0.06]);
-  box(ROLE.TRIM, [1.06, 0.2, 0.08], [0, 0.86, halfZ - 0.05]);
-  for (const y of [0.82, 0.9]) box(ROLE.ALLOY, [0.98, 0.014, 0.03], [0, y, halfZ]);
-  pair(ROLE.TRIM, [0.03, 0.12, 2.5], [halfX, 0.72, 0.1], { deform });
-  mirrors([0.2, 0.32, 0.12], [1.06, 1.66, 1.7]);
-  pair(ROLE.TRIM, [0.16, 0.05, 0.07], [0.94, 1.52, 1.7]);
+  // Face: a black grille over a wide plastic bumper.
+  const middle = { both: false, ...CUT };
+  car.drape(ROLE.TRIM, body, 'front', rounded([[-0.5, 0.78], [0.5, 0.78], [0.56, 0.99], [-0.56, 0.99]], 0.04), middle);
+  for (const y of [0.84, 0.92]) car.drape(ROLE.CHROME, body, 'front', [[-0.48, y - 0.008], [0.48, y - 0.008], [0.48, y + 0.008], [-0.48, y + 0.008]], { both: false, lift: 0.012 });
+  car.drape(ROLE.TRIM, body, 'front', rounded([[-0.86, 0.38], [0.86, 0.38], [0.9, 0.68], [-0.9, 0.68]], 0.05), middle);
+  car.drape(ROLE.TRIM, body, 'front', rounded([[0.6, 0.78], [0.88, 0.8], [0.86, 1.06], [0.64, 1.0]], 0.04), CUT);
+  car.drape(ROLE.WHITE, body, 'front', rounded([[0.63, 0.86], [0.85, 0.88], [0.835, 1.03], [0.66, 0.98]], 0.03), { lift: 0.009 });
+  car.drape(ROLE.AMBER, body, 'side', rounded([[halfZ - 0.52, 0.86], [halfZ - 0.36, 0.86], [halfZ - 0.4, 1.02], [halfZ - 0.54, 1.02]], 0.03), CUT);
 
-  // Lamps: headlamps wrap the nose, tall stop lamps stand on the rear pillars.
-  pair(ROLE.WHITE, [0.32, 0.17, 0.12], [0.72, 0.98, halfZ - 0.07]);
-  pair(ROLE.AMBER, [0.07, 0.15, 0.13], [0.9, 0.98, halfZ - 0.13]);
-  pair(ROLE.RED, [0.13, 0.46, 0.06], [0.9, 1.2, -halfZ + 0.01]);
-  pair(ROLE.AMBER, [0.13, 0.12, 0.06], [0.9, 0.88, -halfZ + 0.01]);
-  box(ROLE.RED, [0.36, 0.035, 0.04], [0, 2.4, -2.88]);
-  box(ROLE.PLATE, [0.32, 0.16, 0.02], [-0.42, 0.98, -halfZ - 0.008]);
+  // Doors: front, sliding with its rail, and the pair at the rear.
+  car.line(ROLE.TRIM, body, 'side', [[1.7, 1.33], [1.46, 0.96], [1.42, 0.42]]);
+  car.line(ROLE.TRIM, body, 'side', [[0.5, 0.42], [0.5, 1.35]]);
+  car.line(ROLE.TRIM, cab, 'side', [[0.5, 1.37], [0.5, 2.3]]);
+  car.line(ROLE.TRIM, body, 'side', [[-0.86, 0.42], [-0.86, 1.35]]);
+  car.line(ROLE.TRIM, cab, 'side', [[-0.86, 1.37], [-0.86, 2.3], [0.5, 2.3]]);
+  car.line(ROLE.TRIM, body, 'side', [[-2.5, 1.27], [-0.86, 1.27]], 0.03);
+  car.line(ROLE.TRIM, body, 'side', [[-1.18, 0.74], [1.4, 0.74]], 0.09);
+  for (const z of [0.36, 0.68]) car.pair(ROLE.TRIM, [0.04, 0.045, 0.18], [halfX - 0.02, 1.2, z]);
+  car.line(ROLE.TRIM, body, 'rear', [[0, 0.62], [0, 1.35]], 0.014, { both: false });
+  car.line(ROLE.TRIM, cab, 'rear', [[0, 1.37], [0, 2.34]], 0.014, { both: false });
+  for (const [y, x] of [[0.86, 0.95], [1.42, 0.92], [2.18, 0.83]]) car.pair(ROLE.TRIM, [0.05, 0.1, 0.05], [x, y, -halfZ + 0.05]);
+  car.box(ROLE.TRIM, [0.2, 0.045, 0.04], [0.16, 1.14, -halfZ + 0.03]);
+  car.drape(ROLE.TRIM, body, 'rear', rounded([[-0.66, 0.84], [-0.18, 0.84], [-0.18, 1.06], [-0.66, 1.06]], 0.02), { both: false });
+  car.pad(ROLE.TRIM, [halfX * 2 - 0.1, 0.22, 0.2], [0, 0.49, -halfZ + 0.1], 0.03);
+  for (let i = 0; i < 4; i++) car.box(ROLE.ALLOY, [0.86, 0.006, 0.012], [0, 0.602, -halfZ + 0.05 + i * 0.035]);
 
-  wheels(wheelRadius, front, 0.84, 0.24);
-  wheels(wheelRadius, rear, 0.84, 0.24);
-  return merge();
+  car.drape(ROLE.RED, body, 'rear', rounded([[0.84, 0.8], [0.95, 0.8], [0.95, 1.31], [0.84, 1.31]], 0.02), CUT);
+  car.drape(ROLE.AMBER, body, 'rear', rounded([[0.85, 0.94], [0.94, 0.94], [0.94, 1.04], [0.85, 1.04]], 0.01), { lift: 0.009 });
+  car.drape(ROLE.RED, cab, 'rear', [[-0.18, 2.4], [0.18, 2.4], [0.18, 2.43], [-0.18, 2.43]], { both: false, lift: 0.008 });
+  plates(car, [0.52, halfZ - 0.02], [0.95, -halfZ + 0.03, -0.42]);
+
+  doorMirrors(car, halfX + 0.08, 1.62, 1.62, [0.2, 0.32]);
+  car.option(1, () => ladderRack(car, { posts: [[0.8, -2.5, 2.5], [0.8, 0.2, 2.5]], top: 2.7, from: -2.7, to: 0.5, half: 0.8 }));
+  car.option(2, () => {
+    for (const side of [1, -1]) {
+      car.lettering(ROLE.TRIM, 'TARNWICK', { height: 0.3, at: [side, 1.86, -1.1], side, onto: cab });
+      car.lettering(ROLE.TRIM, 'ELECTRIC', { height: 0.14, at: [side, 1.55, -1.1], side, onto: cab });
+    }
+  });
+  car.box(ROLE.TRIM, [1.56, 0.5, 5.2], [0, 0.6, 0]);
+  for (const z of axles) car.wheels({ radius: wheelRadius, rim: 0.215, z, x: halfX - 0.14, width: 0.24, spokes: 0 });
+  return car.merge();
 }
 
-/** The back of the cargo box: a steel frame and two swing doors with their hinges and lock rods. */
-function truckDoors({ box, pair, rods }, { halfX, halfZ, floor, roof }) {
-  const back = -halfZ;
+/** The back of a cargo box: a steel frame and two swing doors with their hinges and lock rods. */
+function cargoDoors({ box, pair, rod }, { halfX, floor, roof, back }) {
   const bottom = floor + 0.07;
   const top = roof - 0.17;
   const height = top - bottom;
@@ -227,103 +109,164 @@ function truckDoors({ box, pair, rods }, { halfX, halfZ, floor, roof }) {
   for (let i = 0; i < 4; i++) {
     const y = bottom + 0.22 + (i * (height - 0.4)) / 3;
     pair(ROLE.ALLOY, [0.2, 0.06, 0.016], [leaf - 0.06, y, back - 0.05]);
-    rods(ROLE.ALLOY, 0.017, 0.1, 'y', [leaf + 0.005, y, back - 0.062]);
+    rod(ROLE.ALLOY, 0.017, 0.1, 'y', [leaf + 0.005, y, back - 0.062]);
   }
   for (const x of [0.2, 0.74]) {
-    rods(ROLE.ALLOY, 0.015, height + 0.1, 'y', [x, middle, back - 0.082]);
+    rod(ROLE.ALLOY, 0.015, height + 0.1, 'y', [x, middle, back - 0.082]);
     for (const y of [bottom - 0.03, top + 0.03]) pair(ROLE.ALLOY, [0.11, 0.06, 0.05], [x, y, back - 0.075]);
     for (const t of [0.14, 0.38, 0.62, 0.86]) pair(ROLE.ALLOY, [0.075, 0.045, 0.03], [x, bottom + height * t, back - 0.066]);
     // Handles lie flat across the door, held by a catch.
     const y = bottom + 0.62 + (x > 0.5 ? 0.1 : 0);
-    rods(ROLE.ALLOY, 0.012, 0.36, 'x', [x + 0.17, y, back - 0.094]);
+    rod(ROLE.ALLOY, 0.012, 0.36, 'x', [x + 0.17, y, back - 0.094]);
     pair(ROLE.TRIM, [0.05, 0.09, 0.035], [x + 0.31, y, back - 0.075]);
   }
 }
 
-export function createTruckGeometry() {
-  const { halfX, halfZ, wheelRadius } = TRAFFIC_TYPES.truck;
-  const { add, box, pair, mirrors, rods, slab, wheels, merge } = builder();
-  const front = 2.72;
-  const rear = -2.2;
-  const boxFront = 1.62;
-  const floor = 1.02;
-  const roof = 3.42;
-  const middle = (boxFront - halfZ) / 2;
-  const cabHalf = 1.06;
-  const deform = (p) => {
-    p.x *= (1 - 0.09 * smoothstep(1.5, 2.6, p.y)) * (1 - 0.07 * smoothstep(3.1, halfZ, p.z));
-  };
+/** A cargo box from `back` to `front` with its doors, tape, marker lamps and under-run bar. */
+function cargoBox(car, cargo, { posts }) {
+  const { halfX, floor, roof, front, back } = cargo;
+  const { box, pair } = car;
+  const length = front - back;
+  const middle = (front + back) / 2;
+  box(ROLE.PANEL, [halfX * 2, roof - floor, length], [0, (roof + floor) / 2, middle]);
+  for (const y of [floor, roof]) pair(ROLE.ALLOY, [0.05, 0.09, length + 0.02], [halfX, y, middle]);
+  for (const z of posts) pair(ROLE.ALLOY, [0.09, roof - floor, 0.09], [halfX - 0.03, (roof + floor) / 2, z]);
+  cargoDoors(car, cargo);
+  pair(ROLE.TAPE, [0.012, 0.05, length - 0.2], [halfX + 0.02, floor + 0.1, middle]);
 
-  // Cargo body on its frame, with corner posts and a coloured band down each side.
-  box(ROLE.PANEL, [halfX * 2, roof - floor, boxFront + halfZ], [0, (roof + floor) / 2, middle]);
-  for (const y of [floor, roof]) pair(ROLE.ALLOY, [0.05, 0.09, boxFront + halfZ + 0.02], [halfX, y, middle]);
-  for (const z of [-halfZ, boxFront]) pair(ROLE.ALLOY, [0.09, roof - floor, 0.09], [halfX - 0.03, (roof + floor) / 2, z]);
-  const band = outline([[-3.2, 1.35], [-1.9, 3.1], [-1.15, 3.1], [-2.45, 1.35]]);
-  const pinstripe = outline([[-2.25, 1.35], [-0.95, 3.1], [-0.75, 3.1], [-2.05, 1.35]]);
-  for (const shape of [band, pinstripe])
-    for (const side of [-1, 1]) slab(ROLE.PAINT, shape, 0.02, { at: side * halfX });
-  box(ROLE.TRIM, [0.9, 0.24, 6.4], [0, 0.82, -0.6]);
-
-  truckDoors({ box, pair, rods }, { halfX, halfZ, floor, roof });
-
-  // Cab: a cab-over body with a deep windscreen.
-  slab(
-    ROLE.PAINT,
-    bodyShape(
-      [[1.7, 0.9], [1.7, 2.5], [1.8, 2.62], [2.9, 2.62], [3.14, 2.54], [3.62, 1.62], [3.8, 1.4], [3.86, 1.1], [3.86, 0.8]],
-      0.56,
-      [{ z: front, y: wheelRadius, r: 0.58 }],
-    ),
-    cabHalf * 2,
-    { bevel: 0.09, deform },
-  );
-  box(ROLE.TRIM, [1.5, 0.7, 1.9], [0, 0.86, 2.72]);
-  add(pane([3.645, 1.63], [3.185, 2.51], 1.86, 1.7), ROLE.GLASS, { deform });
-  const doorWindow = outline([[2.05, 1.6], [2.05, 2.34], [3.02, 2.34], [3.36, 1.6]]);
-  for (const side of [-1, 1]) slab(ROLE.GLASS, doorWindow, 0.03, { at: side * (cabHalf - 0.002), deform });
-  for (const z of [1.95, 3.4]) pair(ROLE.TRIM, [0.016, 0.9, 0.014], [cabHalf, 1.4, z], { deform });
-  pair(ROLE.TRIM, [0.05, 0.05, 0.2], [cabHalf, 1.4, 2.12], { deform });
-  box(ROLE.TRIM, [1.5, 0.3, 0.08], [0, 1.18, halfZ - 0.05]);
-  for (const y of [1.1, 1.18, 1.26]) box(ROLE.ALLOY, [1.42, 0.02, 0.03], [0, y, halfZ]);
-  box(ROLE.TRIM, [2.06, 0.3, 0.24], [0, 0.62, halfZ - 0.1]);
-  mirrors([0.2, 0.46, 0.12], [1.24, 1.98, 3.36]);
-  pair(ROLE.TRIM, [0.2, 0.04, 0.05], [1.1, 2.2, 3.36]);
-
-  // Below the box: side guards, fuel tank, mudflaps and the rear under-run bar.
-  for (const y of [0.6, 0.84]) pair(ROLE.ALLOY, [0.04, 0.09, 2.3], [halfX - 0.08, y, 0.1]);
-  add(new T.CylinderGeometry(0.27, 0.27, 1.1, 20).rotateX(Math.PI / 2).translate(-0.82, 0.68, 0.9), ROLE.ALLOY, { smooth: true });
-  pair(ROLE.TRIM, [0.58, 0.6, 0.02], [0.86, 0.5, -2.86]);
-  pair(ROLE.ALLOY, [0.58, 0.05, 0.03], [0.86, 0.23, -2.865]);
-  pair(ROLE.ALLOY, [0.6, 0.04, 0.05], [0.86, 0.82, -2.86]);
-  box(ROLE.ALLOY, [2.24, 0.11, 0.07], [0, 0.5, -halfZ + 0.02]);
-  box(ROLE.TAPE, [2.2, 0.05, 0.006], [0, 0.5, -halfZ - 0.018]);
-  pair(ROLE.ALLOY, [0.09, 0.42, 0.07], [0.56, 0.7, -halfZ + 0.04]);
-  // Frame rails, axle and differential show below the box.
-  pair(ROLE.TRIM, [0.09, 0.2, 5.6], [0.42, 0.76, -1]);
-  add(new T.CylinderGeometry(0.075, 0.075, 1.5, 12).rotateZ(Math.PI / 2).translate(0, wheelRadius, rear), ROLE.TRIM, { smooth: true });
-  add(new T.SphereGeometry(0.2, 14, 10).translate(0, wheelRadius, rear), ROLE.TRIM, { smooth: true });
-
-  // Lamps, marker lights on the box and the red-and-white conspicuity tape.
-  pair(ROLE.WHITE, [0.34, 0.2, 0.08], [0.78, 0.92, halfZ - 0.02]);
-  pair(ROLE.AMBER, [0.1, 0.18, 0.1], [0.99, 0.92, halfZ - 0.06]);
-  pair(ROLE.TRIM, [0.66, 0.19, 0.05], [0.84, 0.79, -halfZ + 0.02]);
-  pair(ROLE.RED, [0.2, 0.12, 0.05], [1.03, 0.79, -halfZ - 0.02]);
-  pair(ROLE.AMBER, [0.2, 0.12, 0.05], [0.81, 0.79, -halfZ - 0.02]);
-  pair(ROLE.PLATE, [0.14, 0.12, 0.05], [0.62, 0.79, -halfZ - 0.02]);
-  for (const x of [-0.16, 0, 0.16]) box(ROLE.RED, [0.07, 0.035, 0.03], [x, roof - 0.05, -halfZ - 0.04]);
-  pair(ROLE.RED, [0.07, 0.035, 0.03], [halfX - 0.1, roof - 0.05, -halfZ - 0.04]);
-  for (const x of [-0.8, 0, 0.8]) box(ROLE.AMBER, [0.09, 0.04, 0.04], [x * 0.9, 2.62, 3.02]);
-  pair(ROLE.TAPE, [0.012, 0.05, 5.3], [halfX + 0.02, floor + 0.1, -1.15]);
-  box(ROLE.TRIM, [0.38, 0.24, 0.02], [0, 0.72, -halfZ]);
-  box(ROLE.PLATE, [0.32, 0.16, 0.02], [0, 0.71, -halfZ - 0.012]);
-
-  wheels(wheelRadius, front, 0.9, 0.28);
-  wheels(wheelRadius, rear, 0.9, 0.52);
-  return merge();
+  box(ROLE.ALLOY, [2.24, 0.11, 0.07], [0, 0.5, back + 0.02]);
+  box(ROLE.TAPE, [2.2, 0.05, 0.006], [0, 0.5, back - 0.018]);
+  pair(ROLE.ALLOY, [0.09, floor - 0.6, 0.07], [0.56, (floor + 0.42) / 2, back + 0.04]);
+  const lamps = floor - 0.23;
+  pair(ROLE.TRIM, [0.66, 0.19, 0.05], [0.84, lamps, back + 0.02]);
+  for (const x of [1.03, 0.81]) pair(ROLE.RED, [0.19, 0.12, 0.05], [x, lamps, back - 0.02]);
+  pair(ROLE.PLATE, [0.14, 0.12, 0.05], [0.62, lamps, back - 0.02]);
+  for (const x of [-0.16, 0, 0.16]) box(ROLE.RED, [0.07, 0.035, 0.03], [x, roof - 0.05, back - 0.04]);
+  pair(ROLE.RED, [0.07, 0.035, 0.03], [halfX - 0.1, roof - 0.05, back - 0.04]);
+  box(ROLE.TRIM, [0.38, 0.24, 0.02], [0, lamps - 0.05, back]);
+  box(ROLE.PLATE, [0.305, 0.152, 0.02], [0, lamps - 0.06, back - 0.012]);
 }
 
-/** Glow positions as [x, y, z] for the tail lamps and then the headlamps; see fleet.js. */
-export const COMMERCIAL_LAMPS = Object.freeze({
-  van: [0.9, 1.2, -3.02, 0.72, 0.98, 2.98],
-  truck: [0.96, 0.8, -3.98, 0.78, 0.92, 3.96],
-});
+/** What companies paint on their cargo boxes: option 1 a band across it, option 2 a stripe along it. */
+function liveries(car, { halfX, floor, roof, front, back }, [first, second]) {
+  const height = roof - floor;
+  const lean = 0.9;
+  const start = back + (front - back) * 0.12;
+  const bandEnd = start + 1.11;
+  for (const side of [1, -1]) {
+    const at = (z, y) => [side * (halfX + 0.004), y, z];
+    /** A name in the middle of the wall between two stations, as large as fits. */
+    const name = (word, from, to, y) => car.lettering(ROLE.PAINT, word, {
+      height: Math.min(height * 0.24, ((to - from) * 0.86 * 6) / (word.length * 6 - 2)), at: at((from + to) / 2, y), side,
+    });
+    car.option(1, () => {
+      for (const [from, to] of [[start, start + 0.75], [start + 0.95, bandEnd]]) {
+        car.quad(ROLE.PAINT, [at(from, floor + 0.17), at(to, floor + 0.17), at(to + lean, roof - 0.06), at(from + lean, roof - 0.06)], side);
+      }
+      name(first, bandEnd + lean, front, floor + height * 0.56);
+    });
+    car.option(2, () => {
+      const [low, high] = [floor + 0.17, floor + height * 0.34];
+      car.quad(ROLE.PAINT, [at(back + 0.05, low), at(front - 0.05, low), at(front - 0.05, high), at(back + 0.05, high)], side);
+      name(second, back, front, floor + height * 0.64);
+    });
+  }
+}
+
+/** A wide axle with a pair of tyres on each side, its beam and its mudflaps. */
+function drivenAxle(car, { radius, z, halfX, flaps }) {
+  car.wheels({ radius, rim: radius * 0.6, z, x: halfX - 0.27, width: 0.52, spokes: 0 });
+  car.rod(ROLE.TRIM, 0.075, 1.5, 'x', [0, radius, z], 10);
+  if (!flaps) return;
+  car.pair(ROLE.TRIM, [0.56, 0.6, 0.02], [halfX - 0.3, 0.52, z - radius - 0.16]);
+  car.pair(ROLE.ALLOY, [0.56, 0.05, 0.03], [halfX - 0.3, 0.25, z - radius - 0.165]);
+}
+
+export function createTruckGeometry() {
+  const { halfX, halfZ, wheelRadius } = TRAFFIC_TYPES.truck;
+  const [front, rear] = [2.72, -2.2];
+  const cabHalf = 1.06;
+  const car = coachBuilder();
+  const cargo = { halfX, floor: 1.02, roof: 3.42, front: 1.62, back: -halfZ + 0.06 };
+  cargoBox(car, cargo, { posts: [cargo.back, cargo.front] });
+  liveries(car, cargo, ['MOVERS', 'OAKFELD']);
+  car.box(ROLE.TRIM, [0.9, 0.24, 6.4], [0, 0.82, -0.6]);
+
+  // Cab: it stands over the engine, with a deep windscreen.
+  const lean = curve([[0, 0.02], [0.32, 0], [0.45, 0.03], [0.6, 0.16], [0.95, 0.5], [1, 0.56]]);
+  const cab = car.shell(ROLE.PAINT, {
+    nose: (u, v) => halfZ - 0.03 - lean(v) - 0.16 * u ** 4,
+    tail: () => 1.72,
+    top: () => 2.62,
+    bottom: () => 0.56,
+    half: (y) => cabHalf - 0.1 * Math.max(0, (y - 1.5) / 1.1) ** 1.4 - 0.03 * Math.max(0, (0.9 - y) / 0.4),
+    crown: 0.05,
+    radius: 0.09,
+    arches: [{ z: front, y: wheelRadius, r: 0.57 }],
+    stations: [2, 3.35],
+    rows: 12,
+  });
+  pane(car, cab, 'front', [[-0.9, 1.6], [0.9, 1.6], [0.82, 2.42], [-0.82, 2.42]], { both: false });
+  pane(car, cab, 'side', [[2.08, 1.62], [3.42, 1.54], [3.16, 2.34], [2.08, 2.34]]);
+  car.line(ROLE.TRIM, cab, 'side', [[1.98, 0.7], [1.98, 2.44], [3.2, 2.44]]);
+  car.line(ROLE.TRIM, cab, 'side', [[3.52, 1.5], [3.44, 1.06]]);
+  car.pair(ROLE.TRIM, [0.05, 0.05, 0.2], [cabHalf, 1.42, 2.16]);
+  car.drape(ROLE.TRIM, cab, 'front', rounded([[-0.78, 1.04], [0.78, 1.04], [0.8, 1.34], [-0.8, 1.34]], 0.05), { both: false, ...CUT });
+  for (const y of [1.12, 1.19, 1.26]) car.drape(ROLE.ALLOY, cab, 'front', [[-0.7, y - 0.01], [0.7, y - 0.01], [0.7, y + 0.01], [-0.7, y + 0.01]], { both: false, lift: 0.012 });
+  car.pad(ROLE.TRIM, [cabHalf * 2 - 0.02, 0.36, 0.26], [0, 0.72, halfZ - 0.12], 0.05);
+  for (const [role, x, w] of [[ROLE.WHITE, 0.76, 0.28], [ROLE.AMBER, 0.95, 0.07]]) car.pair(role, [w, 0.15, 0.03], [x, 0.78, halfZ + 0.002]);
+  for (const x of [-0.72, 0, 0.72]) car.pad(ROLE.AMBER, [0.12, 0.05, 0.08], [x, 2.68, 3.02], 0.015);
+  car.box(ROLE.PLATE, [0.305, 0.152, 0.012], [0, 0.72, halfZ + 0.012]);
+  doorMirrors(car, 1.24, 1.98, 3.36, [0.2, 0.46], ROLE.TRIM);
+  car.pair(ROLE.TRIM, [0.2, 0.04, 0.05], [1.1, 2.2, 3.36]);
+  car.box(ROLE.TRIM, [1.5, 0.5, 1.9], [0, 0.78, 2.72]);
+
+  // Below the box: side guards and the fuel tank.
+  for (const y of [0.6, 0.84]) car.pair(ROLE.ALLOY, [0.04, 0.09, 2.3], [halfX - 0.08, y, 0.1]);
+  car.rod(ROLE.ALLOY, 0.26, 1.1, 'z', [0.82, 0.68, 0.9], 18);
+  car.pair(ROLE.TRIM, [0.09, 0.2, 5.6], [0.42, 0.76, -1]);
+
+  car.wheels({ radius: wheelRadius, rim: 0.27, z: front, x: 0.9, width: 0.28, spokes: 0 });
+  drivenAxle(car, { radius: wheelRadius, z: rear, halfX: 1.16, flaps: true });
+  return car.merge();
+}
+
+/** The semi: a trailer behind the model's `tractor`. */
+export function createSemiGeometry(tractor) {
+  const { halfX, halfZ, wheelRadius } = TRAFFIC_TYPES.semi;
+  const car = coachBuilder();
+  const cab = car.adopt(tractor);
+  const trailer = { halfX, floor: 1.24, roof: 4.05, front: 3.62, back: -halfZ + 0.1 };
+  cargoBox(car, trailer, { posts: [trailer.back, trailer.front] });
+  liveries(car, trailer, ['HOLLINMERE', 'FARROW LINES']);
+  // The frame, the landing gear and the rail that carries the trailer's axles.
+  car.pair(ROLE.TRIM, [0.1, 0.24, trailer.front - trailer.back - 0.5], [0.5, 1.08, (trailer.front + trailer.back) / 2]);
+  car.pair(ROLE.ALLOY, [0.12, 0.72, 0.12], [0.76, 0.86, 0.2]);
+  car.pair(ROLE.ALLOY, [0.3, 0.04, 0.26], [0.76, 0.48, 0.2]);
+  for (const z of [-7.0, -8.25]) drivenAxle(car, { radius: wheelRadius, z, halfX, flaps: z < -8 });
+  for (const z of [3.43, 2.24]) drivenAxle(car, { radius: wheelRadius, z, halfX, flaps: z < 3 });
+  car.wheels({ radius: wheelRadius, rim: 0.3, z: 8.82, x: 1.08, width: 0.3, spokes: 0 });
+  // The model has no side windows, no doors, and a hood that covers its grille and its bumper.
+  const front = { both: false, ...CUT };
+  car.drape(ROLE.CHROME, cab, 'front', rounded([[-0.62, 0.84], [0.62, 0.84], [0.62, 1.86], [-0.62, 1.86]], 0.06), front);
+  car.drape(ROLE.TRIM, cab, 'front', rounded([[-0.55, 0.9], [0.55, 0.9], [0.55, 1.79], [-0.55, 1.79]], 0.03), { both: false, lift: 0.014 });
+  for (let i = -5; i <= 5; i++) car.box(ROLE.CHROME, [0.03, 0.88, 0.02], [i * 0.092, 1.345, 9.43]);
+  car.pad(ROLE.CHROME, [2.44, 0.36, 0.12], [0, 0.58, halfZ - 0.06], 0.03);
+  car.box(ROLE.PLATE, [0.305, 0.152, 0.012], [0, 0.56, halfZ + 0.004]);
+  pane(car, cab, 'side', [[6.0, 2.06], [6.98, 2.06], [6.86, 2.66], [6.0, 2.66]]);
+  car.line(ROLE.TRIM, cab, 'side', [[5.86, 1.0], [5.86, 2.74], [6.96, 2.74]]);
+  return car.merge();
+}
+
+/** The coach: wheels, mirrors and plates for the model's body. */
+export function createBusGeometry(coach) {
+  const { halfX, halfZ, wheelRadius } = TRAFFIC_TYPES.bus;
+  const car = coachBuilder();
+  car.adopt(coach);
+  const axles = [3.26, -2.94];
+  car.wells(axles, { halfX, radius: wheelRadius });
+  for (const z of axles) car.wheels({ radius: wheelRadius, rim: 0.28, z, x: halfX - 0.19, width: 0.3, spokes: 0 });
+  doorMirrors(car, halfX + 0.08, 2.0, halfZ - 0.1, [0.2, 0.4]);
+  plates(car, [0.55, halfZ], [0.7, -halfZ]);
+  return car.merge();
+}
