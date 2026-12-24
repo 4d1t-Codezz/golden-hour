@@ -105,6 +105,24 @@ function mirrorBody(fit) {
   ];
 }
 
+/**
+ * Floor, bulkhead and sills around a modelled cabin, whose maker left openings where nobody was meant to
+ * look: without them the road shows through beside the pedals and the console.
+ */
+function floorPan(fit, cabin, viewer) {
+  cabin.computeBoundingBox();
+  const { min, max } = cabin.boundingBox;
+  // Outside all that is modelled, and too low to be seen over the doors or the dashboard.
+  const [side, top] = [Math.max(max.x, -min.x) + 0.01, Math.min(...fit.belt.slice(1), fit.screen.base[0]) - 0.2];
+  const [front, back, floor] = [Math.max(fit.screen.base[1], max.z), fit.eye[2] - 0.5, min.y - 0.01];
+  // From sill to sill, and from the bulkhead's top to behind the seat.
+  const across = [[side, top], [side, floor], [-side, floor], [-side, top]];
+  return [
+    sheet([front, back].map((z) => across.map(([x, y]) => [x, y, z])), PART.SOFT, { viewer }),
+    sheet([top, floor].map((y) => [side, -side].map((x) => [x, y, front])), PART.SOFT, { viewer }),
+  ];
+}
+
 function column(fit) {
   const place = wheelPlace(fit);
   const start = vector(0, -0.018, -0.045).applyMatrix4(place);
@@ -297,12 +315,12 @@ export function buildCockpit({ fit: carFit, interior, badge: sign }, modelled = 
   const surroundings = () => [doorTop(fit, -1, viewer), doorTop(fit, 1, viewer), pillarsAndRoof(fit, viewer), column(fit)].flat();
   const hasMirror = displays.some(({ attributes: { aPart } }) => aPart.getX(0) === DISPLAY.MIRROR);
   const mirror = hasMirror ? [] : [displayFace({ ...MIRROR, radius: 0.022, shows: DISPLAY.MIRROR }, moved(mirrorPlace(fit), 0, 0, 0.0006))];
-  const built = [...cabin, ...(modelledCabin ? [] : surroundings()), ...(hasMirror ? [] : [mirrorBody(fit)].flat())];
+  const built = [...cabin, ...(modelledCabin ? floorPan(fit, modelledCabin, viewer) : surroundings()), ...(hasMirror ? [] : [mirrorBody(fit)].flat())];
   const light = (geometries, place) => bakeOpenness(merge(geometries), panes, blocked, place);
   return {
     panes,
     screenLights: lightsOf(displays),
-    cabin: built.length === 0 ? modelledCabin : merge([modelledCabin, light(built)].filter(Boolean)),
+    cabin: merge([modelledCabin, light(built)].filter(Boolean)),
     wheel: light(modelled ? [modelled.wheel, ...wheel] : wheel, wheelPlace(fit)),
     displays: light([...displays, ...mirror, ...signs.map((geometry) => geometry.clone().applyMatrix4(wheelPlace(fit)))]),
   };

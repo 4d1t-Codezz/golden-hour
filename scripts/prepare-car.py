@@ -910,7 +910,7 @@ CABINS = {
         'wheelbase': 2.711, 'heading': -90, 'tyre': r'/tire$', 'eye': (.39, 1, .13), 'curved': True,
         'roles': [
             (r'^steering-wheel/', 'WHEEL'),
-            (r'glass|window', 'GLASS'),
+            (r'glass|window|windshield', 'GLASS'),
             (r'^interior/.*/speedo', 'SCREEN:cluster'),
             (r'^interior/.*/mirror', 'SCREEN:mirror'),
             (r'^interior/.*/interior-light', 'LIGHT'),

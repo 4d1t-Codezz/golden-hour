@@ -41,10 +41,11 @@ test('a modelled cabin takes the place of the built one, and the car says where 
   const car = { ...COCKPITS.m4, interior: () => ({ displays: [screen(DISPLAY.CLUSTER, 0.9), screen(DISPLAY.CENTRE, 0.8), screen(DISPLAY.MIRROR, 1.2)] }) };
   const wheel = { wheel: screen(DISPLAY.CLUSTER, 0), badge: null };
   const built = buildCockpit(car, wheel, cabin);
-  assert.equal(built.cabin.attributes.position.count, cabin.attributes.position.count, 'nothing is added to it');
+  const parts = (geometry) => new Set(geometry.attributes.aPart.array);
+  assert.deepEqual([...parts(built.cabin)].sort(), [COCKPIT_PART.LEATHER, COCKPIT_PART.SOFT].sort(), 'only the plain floor is added to it');
   const mirrorless = buildCockpit({ ...car, interior: () => ({ displays: car.interior().displays.slice(0, 2) }) }, wheel, cabin);
   assert.ok(mirrorless.displays.attributes.aPart.array.includes(DISPLAY.MIRROR), 'a cabin without a mirror gets one');
-  assert.ok(mirrorless.cabin.attributes.position.count > cabin.attributes.position.count, 'with its housing');
+  assert.ok(mirrorless.cabin.attributes.position.count > built.cabin.attributes.position.count, 'with its housing');
   const mirror = [...built.displays.attributes.aPart.array].filter((shows) => shows === DISPLAY.MIRROR).length;
   assert.equal(mirror, screen(DISPLAY.MIRROR, 1.2).attributes.position.count, 'one mirror, the car\'s own');
 });
