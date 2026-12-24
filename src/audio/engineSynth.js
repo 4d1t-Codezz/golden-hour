@@ -31,6 +31,7 @@ import {
   firingFrequency,
   outputGain,
   gearWhine,
+  superchargerWhine,
   turboWhistle,
   motorWhine,
   EXHAUST_SOUND_SPEED,
@@ -298,6 +299,7 @@ export class EngineSynth {
     }
     this.tickImpulse = 0;
     this.whinePhase = 0;
+    this.superchargerPhase = 0;
 
     // Block and cam-cover clatter: low-Q panel modes rung by short noise bursts at every valve
     // seating, injector click and combustion knock. This is the 1-2 kHz texture of the idle.
@@ -491,6 +493,8 @@ export class EngineSynth {
     const whineLevel = gearWhine(rpmFrac, params.load) * layout.gearWhine.level;
     const whineIncrement = (targetRpm / 60) * layout.gearWhine.order * dt;
     const whineHarmonic = whineIncrement * 2 < 0.45 ? 0.3 : 0;
+    const superchargerLevel = superchargerWhine(rpmFrac, params.load, layout);
+    const superchargerIncrement = superchargerLevel && (targetRpm / 60) * layout.supercharger.order * dt;
     const rpmSmoothing = onePole(60, sr);
     // Rasp: second order in the pulse amplitude, so it already grows with load and revs; the
     // drive adds that faster, fuller flow also makes the pipe flow rougher.
@@ -619,6 +623,10 @@ export class EngineSynth {
       if (whineLevel > 0 && whineIncrement < 0.45) {
         this.whinePhase = (this.whinePhase + whineIncrement) % 1;
         whine = whineLevel * (Math.sin(TAU * this.whinePhase) + whineHarmonic * Math.sin(2 * TAU * this.whinePhase));
+      }
+      if (superchargerLevel > 0) {
+        this.superchargerPhase = wrapPhase(this.superchargerPhase + superchargerIncrement);
+        whine += superchargerLevel * roughSine(this.superchargerPhase);
       }
       this.motorPhase = wrapPhase(this.motorPhase + motor.frequency * dt);
       whine += this.turboSample() + motor.level * roughSine(this.motorPhase);

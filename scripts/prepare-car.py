@@ -65,6 +65,11 @@ def amg_gaps(p, low, high):
     return 'CLOSED_GAP' if p.y > 1.4 or p.z > .9 or on_wing else 'gap'
 
 
+def in_wheel_arch(p, axle, hub):
+    """Whether it lies inside the body over a wheel; axle: metres from the middle of the wheelbase, hub: its height."""
+    return abs(p.x) < .86 and math.hypot(abs(p.y) - axle, p.z - hub) < .42
+
+
 # The Koenigsegg comes as one mesh per material, so its loose parts are told apart by where they are.
 def koenigsegg_glass(p, low, high):
     if high.y < -1.6 or low.y > 1.6:
@@ -113,6 +118,29 @@ def huayra_carbon(p, low, high):
 def koenigsegg_brakes(p, low, high):
     is_disc = high.z - low.z > .3
     return 'CALIPER' if not is_disc and low.z + high.z > .72 else 'DISC'
+
+
+# The Shelby has one paint for the body and for what lies under it, and one black for all of its trim.
+def shelby_body(p, low, high):
+    if in_wheel_arch(p, 1.36, .34) or p.z < .3 and abs(p.x) < .74 or p.y < -.8 and abs(p.x) < .8:
+        return 'SATIN_BLACK:floor'
+    return 'paint'
+
+
+def shelby_nose(p, low, high):
+    """The frame of the grille, and the honeycomb set back in it and in the intakes beside it."""
+    if high.x - low.x < .1 and low.z > .5:
+        return 'LAMP'
+    set_back = p.y > .35 * p.x ** 2 - 2.21
+    in_grille = abs(p.x) < .5 and (.235 < p.z < .37 or .556 < p.z < .71)
+    in_intake = .58 < abs(p.x) < .86 and .245 < p.z < .405 and p.y > -2.1
+    return 'MESH' if in_grille and set_back or in_intake else 'GLOSS_BLACK:nose'
+
+
+def shelby_tail_lamp(p, low, high):
+    """Each of the three bars is a tooth: its rear face is the tail lamp, the one turned outward the brake light."""
+    from_middle = (abs(p.x) - min(abs(low.x), abs(high.x))) / (high.x - low.x)
+    return 'TAIL_LIGHT' if from_middle < .5 else 'BRAKE_LIGHT'
 
 
 # Car space here is Blender's: metres, nose toward -y, z up, the car's left at +x. Each car:
@@ -426,6 +454,48 @@ CARS = {
                    'DARK_CHROME:lamps': 1500, 'DARK_CHROME:cabin': 2000, 'HEADLIGHT_HOUSING': 1500, 'INTERIOR': 7000, 'SEAT': 4000,
                    'glass': 3000, 'lens': 2000},
     },
+    'ford-mustang-gt500': {
+        'wheelbase': 2.72,
+        'lathe': True,
+        'roles': [
+            # Under the bonnet and the floor, and the cage, which the road car does not have.
+            (r'gt500\.(spring.*|stut.*|subframe.*|hub.*|radiator.*|swaybar.*|lowerarm.*|halfshaft.*|tierod.*|transmission|shock.*|steeringbox.*'
+             r'|supercharger|engine.*|strutbar.*|rollcage|diff|fueltank|exhaust\.[lr]|upperarm.*|lowrarm.*|wipers|pedal.*)/', None),
+            (r'wheel\..*/.*tire$', 'TYRE'),
+            (r'wheel\..*glossblack$', 'RIM'),
+            (r'wheel\..*lambert1$', 'RIM_CENTRE'),
+            (r'wheel\..*plate$', 'DISC'),
+            (r'wheelbrake', 'CALIPER'),
+            (r'exhausttip', 'EXHAUST'),
+            (r'badge\.rr/', 'MIRROR_GLASS'),
+            (r'badge\.', 'LAMP'),
+            (r'bumper\.ft/.*glossblack$', shelby_nose),
+            (r'white_gloss$', 'LAMP'),
+            (r'bumper\.ft/.*orange$', 'DARK_CHROME'),
+            (r'/orange$', None),
+            (r'headlightglass', 'lens'),
+            (r'headlight\..*light$', 'DRL'),
+            # Not a housing that glows: the three bars have to stand out from it.
+            (r'headlight\..*mirror$', 'DARK_CHROME'),
+            (r'headlight\.', 'GLOSS_BLACK:headlight'),
+            (r'taillightglass', shelby_tail_lamp),
+            (r'rearlight$', 'BRAKE_LIGHT'),
+            (r'mirror\..*mirror$', 'MIRROR_GLASS'),
+            (r'tinted_glass$', 'glass'),
+            (r'gt500\.seat', 'SEAT'),
+            (r'leather$|gt500\.(gauges|screen|shifter|stalk.*|mirror\.int)/', 'INTERIOR'),
+            (r'/gt500\.body_carpaint', shelby_body),
+            # The letters along the splitter.
+            (r'bumper\.ft/.*carpaint$', lambda p, low, high: 'BADGE' if high.z < .2 and high.x - low.x < .07 else 'paint'),
+            (r'carpaint$', 'paint'),
+            # The source's roof is black; the garage's paint and stripes want it whole.
+            (r'/gt500\.body_glossblack', within((-.66, -.09, 1.2), (.66, 1.12, 1.4), 'paint', 'GLOSS_BLACK')),
+            (r'glossblack$', 'GLOSS_BLACK'),
+            (r'', None),
+        ],
+        'budget': {'paint': 70000, 'GLOSS_BLACK': 26000, 'GLOSS_BLACK:nose': 9000, 'SATIN_BLACK:floor': 3000, 'RIM': 14000, 'RIM_CENTRE': 6000,
+                   'DISC': 4000, 'CALIPER': 5000, 'INTERIOR': 14000, 'SEAT': 6000, 'EXHAUST': 3000},
+    },
 }
 # The M4 again, for traffic, where it is drawn many times over (src/world/fleet.js). Its windows are opaque.
 # The panels, the roof and the glass keep the source's own faces: simplified one by one, their shared
@@ -480,6 +550,22 @@ def pagani_wheel_carbon(p, low, high):
     return None if high.z < -.02 and high.x - low.x > .1 else 'CARBON'
 
 
+def shelby_wheel(p, low, high):
+    """The Shelby's wheel is one material throughout."""
+    if .05 < high.x - low.x < .08 and high.y - low.y < .04:
+        return None  # The running horse on the hub, where the Shelby has its snake.
+    if high.x - low.x < .06:
+        return 'METAL'  # The paddles.
+    # The hub sits below the middle of the rim.
+    if math.hypot(p.x, p.y + .019) < .0768:
+        return 'LEATHER:hub'
+    if math.hypot(p.x, p.y) > .15:
+        return 'LEATHER'
+    if abs(p.x) > .07 and -.03 < p.y < .035:
+        return 'GLOSS'
+    return 'METAL' if p.y < -.07 and abs(p.x) < .045 else 'SOFT'
+
+
 # How to read a steering wheel:
 #   node      its name in the source, or
 #   around    for a wheel that is part of a larger mesh: the lowest and highest corner of the space that holds
@@ -523,6 +609,12 @@ WHEELS = {
             (r'', None),
         ],
         'budget': {'METAL': 6500, 'RED': 300, 'CARBON': 2400, 'LEATHER': 2200, 'SOFT': 1000},
+    },
+    # 16.9 degrees from upright.
+    'ford-mustang-gt500-wheel': {
+        'around': ((.15, .62, 2.38), (.58, 1.08, 2.68)),
+        'right': (-1, 0, 0), 'up': (0, .9567, .2909), 'toward': (0, .2909, -.9567), 'diameter': .37,
+        'roles': [(r'steer_', shelby_wheel), (r'', None)],
     },
 }
 

@@ -201,6 +201,11 @@ export function turboWhistle(spool, load, { turbo } = DEFAULT_LAYOUT, out = {}) 
   return out;
 }
 
+/** Supercharger whine level: its bypass valve lets the air past it until the throttle asks for boost. */
+export function superchargerWhine(rpmFrac, load, { supercharger } = DEFAULT_LAYOUT) {
+  return supercharger ? supercharger.level * smoothstep(0, 0.7, rpmFrac) * (0.06 + 0.94 * clamp01(load) ** 1.5) : 0;
+}
+
 /** Whine of the electric drive motors: geared to the wheels, so its pitch is the road speed. */
 export function motorWhine(speed, load, { motors } = DEFAULT_LAYOUT, out = {}) {
   out.frequency = motors.hzPerSpeed * speed;

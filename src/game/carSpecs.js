@@ -659,6 +659,57 @@ export const CAR_SPECS = Object.freeze({
     body: { pitchPerG: 0.016, rollPerG: 0.027, rollHz: 2, rollDamping: 0.72, pitchHz: 1.9, pitchDamping: 0.62 },
     published: { hp: 754, zeroTo100: 3, topMph: 224 },
   }),
+
+  // Nearly two tonnes with most of it on the front wheels, and 847 Nm for the rear ones.
+  gt500: specify({
+    name: 'Ford Mustang Shelby GT500',
+    engine: 'crossPlaneV8Supercharged',
+    mass: 1890,
+    yawInertia: 3150,
+    wheelbase: 2.72,
+    track: 1.62,
+    rearWeight: 0.45,
+    cgHeight: 0.5,
+    // 305/30 and 315/30 R20.
+    wheelRadius: 0.345,
+    brakeFrontBias: 0.72,
+    dragArea: 1,
+    drivetrainEfficiency: 0.84,
+    // 250 kg at 290 km/h with the big wing.
+    downforce: 0.38,
+    tyres: {
+      front: { B: 15, C: 1.5, mu: 1.22, cornering: -0.03 },
+      rear: { B: 23, C: 1.36, mu: 1.5, cornering: -0.12 },
+    },
+    // Predator, 5.2 l V8 with a 2.65 l supercharger: 760 hp at 7300 rpm, 847 Nm at 5000 rpm. The
+    // compressor hangs on the crankshaft, so there is no lag.
+    displacement: 5.2,
+    torque: [
+      [0, 350],
+      [1000, 520],
+      [2000, 680],
+      [3000, 770],
+      [4000, 825],
+      [5000, 847],
+      [6000, 815],
+      [7000, 758],
+      [7300, 741],
+      [7500, 715],
+      [7650, 380],
+    ],
+    idleRpm: 750,
+    redline: 7500,
+    maxRpm: 7650,
+    launchRpm: 2200,
+    ratios: [3.14, 2.05, 1.43, 1.1, 0.86, 0.68, 0.56],
+    reverseRatio: 2.9,
+    finalDrive: 3.73,
+    shift: { upLight: 2400, downLight: 1300, upTimeFull: 0.08, kick: 1.1 },
+    // Held to 180 mph.
+    topSpeed: 80.5,
+    body: { pitchPerG: 0.024, rollPerG: 0.038, rollHz: 1.7, rollDamping: 0.62, pitchHz: 1.6, pitchDamping: 0.56 },
+    published: { hp: 760, zeroToSixty: 3.3, quarterMile: 11.3, trapMph: 132, topMph: 180 },
+  }),
 });
 
 export const DEFAULT_SPEC = CAR_SPECS.gt3;

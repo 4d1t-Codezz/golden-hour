@@ -183,6 +183,21 @@ export const CAR_MODELS = Object.freeze({
       changes: 'New materials, wheel rig and cabin, simplified.',
     },
   },
+  gt500: {
+    label: 'Mustang Shelby GT500',
+    file: 'ford-mustang-gt500.glb',
+    exhaust: [0.63, 0.305, -2.37],
+    plate: { size: US_PLATE, at: [0.592, -2.404], lean: 0.27, depth: 0.03 },
+    mirror: [0.88, 0.88, 0.15, 0.5],
+    wing: [0.94, -1.75],
+    credit: {
+      title: 'Ford Mustang Shelby GT500',
+      author: 'Jiaxing',
+      url: 'https://sketchfab.com/3d-models/ford-mustang-shelby-gt500-0eaa7a16796540f29461ddae05ecdeb3',
+      licence: CC_BY,
+      changes: 'New materials and wheel rig, roll cage removed, simplified.',
+    },
+  },
 });
 
 export const DEFAULT_CAR = 'gt3';
