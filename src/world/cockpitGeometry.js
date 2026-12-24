@@ -32,13 +32,13 @@ function doorTop(fit, side, viewer) {
 const HEADROOM = 0.045;
 
 /** A fit with that headroom. */
-function withHeadroom(fit) {
+export function withHeadroom(fit) {
   const { top: [topY, topZ], topSide: [sideX, sideY, sideZ] } = fit.screen;
   return { ...fit, screen: { ...fit.screen, top: [topY + HEADROOM, topZ], topSide: [sideX, sideY + HEADROOM, sideZ] } };
 }
 
 /** The windscreen's upper edge at x. */
-function roofEdge({ top, topSide }, x) {
+export function roofEdge({ top, topSide }, x) {
   const share = Math.min(Math.abs(x) / topSide[0], 1) ** 2.2;
   return vector(x, lerp(top[0], topSide[1], share), lerp(top[1], topSide[2], share));
 }

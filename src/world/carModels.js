@@ -29,7 +29,7 @@ export const LICENCE_URLS = Object.freeze({
 const US_PLATE = [0.305, 0.152];
 
 function svjRole(material, node) {
-  if (/^(mirror|undercarriage)$/.test(material)) return null;
+  if (material === 'undercarriage') return null;
   if (/tires|hubcap|wheel_screw|brake_/.test(material) || /Wheels_|Brake_|Tires_/.test(node)) {
     if (/caliper|brake_2|brake_wire/.test(material)) return 'CALIPER';
     if (material.includes('tires')) return 'TYRE';
@@ -37,6 +37,7 @@ function svjRole(material, node) {
   }
   const exact = {
     body: 'paint',
+    mirror: 'MIRROR_GLASS',
     window_glass: 'glass',
     red_lights: 'TAIL_LIGHT',
     front_light: 'DRL',

@@ -17,6 +17,9 @@ import { button, el, group } from './widgets.js';
 import { createScreenStack, menuHints, nextFocus, tabFocus } from './menuNavigation.js';
 import { CAR_MODELS, LICENCE_URLS } from '../world/carModels.js';
 
+// Its text has to come with the game.
+const HAND_LICENCE_URL = new URL('../../assets/cockpit/hand.LICENSE.md', import.meta.url).href;
+
 export const GAME_TITLE = 'Golden Hour';
 
 const TOAST_MS = 4000;
@@ -411,6 +414,8 @@ export function createUI(options = {}) {
         el('dd', {}, 'Photos and tree models from ', externalLink('https://polyhaven.com', 'Poly Haven'), ' (CC0).'),
         el('dt', { text: 'Rendering' }),
         el('dd', {}, externalLink('https://threejs.org', 'three.js'), ' (MIT licence)'),
+        el('dt', { text: 'Driver’s hands' }),
+        el('dd', {}, externalLink('https://github.com/immersive-web/webxr-input-profiles', 'WebXR Input Profiles'), ', generic hand, copyright 2019 Amazon (', externalLink(HAND_LICENCE_URL, 'MIT licence'), '). Bent around the wheel, with gloves and sleeves.'),
         el('dt', { text: 'Typeface' }),
         el('dd', { text: 'Your system’s interface font' }),
       ),

@@ -9,6 +9,7 @@ import { Vector3 } from 'three';
 //   mirror   how far outside the belt's x the door mirror begins, clear of the window's struts
 //   dash     height of the dashboard's top and z of the edge that faces the driver; hood: half the width
 //            of the hood over the instruments, if it is not 0.185, or 0 for none
+//   wipers   'single' for a car with one long wiper; two if it does not say (game/wipers.js)
 //   wheel    middle of the steering wheel [y, z], its radius, how far its top leans away (radians)
 //   trim     what the band along the doors is made of (a key of COCKPIT_PART)
 //   colors   leather, second (leather in the second colour), stitching, and the accent of the instruments

@@ -25,6 +25,7 @@ import { BODY_PIVOT_HEIGHT, TRACK_HALF, WHEELBASE_HALF, createCar } from './worl
 import { CAR_MODELS } from './world/carModels.js';
 import { createNavigation } from './game/navigation.js';
 import { createCockpit } from './world/cockpit.js';
+import { createWindscreen } from './world/windscreen.js';
 import { createShadowAtlas } from './render/shadows.js';
 import { PROBE_FACES_PER_FRAME_BY_TIER, PROBE_SIZE_BY_TIER, createReflectionProbe } from './render/probe.js';
 import { nearestLamps, rateLamps } from './render/nightLights.js';
@@ -52,6 +53,8 @@ const CAMERA_NEAR = 0.25;
 // The roof lining and the pillar are closer than that to the driver's eyes.
 const CABIN_NEAR = 0.15;
 const CAMERA_FAR = 8000;
+// From the seat, most of the falling rain that is seen is the rain on the glass.
+const RAIN_PAST_GLASS = 0.5;
 const MAX_PIXEL_RATIO = 2;
 // The probe floats at roughly the car's mid-height so the bonnet reflects the horizon level.
 const PROBE_HEIGHT = 0.9;
@@ -285,7 +288,10 @@ async function main() {
   const start = track.lanePose(startS);
   const car = createVehicle(start.x, start.z, start.heading);
   let drivenModel = null;
-  const fitCockpit = (model) => cockpit.setCar(model, { label: CAR_MODELS[model].label, redline: carSpec(model).redline });
+  function fitCockpit(model) {
+    cockpit.setCar(model, { label: CAR_MODELS[model].label, redline: carSpec(model).redline });
+    windscreen.setCar(...cockpit.glass());
+  }
   /** Shows a garage car and gives the simulation, and through it the sound and HUD, its machinery. */
   async function selectCar(model) {
     // First, so that a cockpit that fails to load leaves the car on show as it was.
@@ -330,6 +336,8 @@ async function main() {
   // Eases the boost screen effect in and out instead of snapping it on.
   const boostEffect = createBoostEnvelope();
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  chase.setSteady(reducedMotion.matches);
+  reducedMotion.addEventListener('change', () => chase.setSteady(reducedMotion.matches));
   // Rain the camera sees (none under a tunnel roof) and how far it streams at the screen with speed.
   let rainFall = 0;
   let rainRush = 0;
@@ -398,7 +406,9 @@ async function main() {
   const rearView = createRearView(renderer);
   const cockpit = createCockpit({ bodyMatrix: bodyFrame, rearTexture: rearView.texture });
   cockpit.setEnvMap(probe.texture, probe);
+  carModel.setRearView(rearView.texture);
   music.subscribe(cockpit.setMusic);
+  const windscreen = createWindscreen(renderer, fullscreen, { bodyMatrix: bodyFrame });
   const navigation = createNavigation(track);
   const driverEye = new THREE.Vector3();
   let seated = false;
@@ -409,6 +419,7 @@ async function main() {
     seated = next;
     ui.setSeated(next);
     cockpit.group.visible = next;
+    if (!next) windscreen.leave();
     carModel.setInside(next);
     camera.near = next ? CABIN_NEAR : CAMERA_NEAR;
     taa.reset();
@@ -829,6 +840,7 @@ async function main() {
         along,
         tunnel: tunnelFactor,
         rain: sharedUniforms.uRain.value,
+        wipers: Math.abs(windscreen.motion.pace),
         impact: Math.min(1, impactSpeed / IMPACT_FULL_SPEED),
         scrape: scrapeSpeed,
         view: chase.modeName(),
@@ -866,6 +878,7 @@ async function main() {
       simulate(dt);
       chase.update(carPose(), dt);
       setSeated(chase.modeName() === 'cockpit');
+      if (seated) windscreen.update(dt, { rain: rainFall, speed: Math.abs(car.speed) }, tierKey === 'low');
     } else if (isShowcase()) {
       showcaseTime += dt;
       setSeated(false);
@@ -964,7 +977,7 @@ async function main() {
       measurePass(`probe ${probeFaces}x face`, `${probe.getSize()}²`, () => probe.update(scene, probePosition(), probeFaces));
       if (seated) {
         driverEye.copy(camera.position).applyMatrix4(bodyFrameInverse);
-        cockpit.update(car, driverEye, sharedUniforms.uNight.value, sharedUniforms.uExposure.value, navigation.guide(car), ui.units);
+        cockpit.update(car, driverEye, sharedUniforms.uNight.value, sharedUniforms.uExposure.value, navigation.guide(car), ui.units, dt);
         measurePass('rear mirror', rearView.size, () => rearView.update(scene, bodyFrame));
       }
       if (size.mirrorScale > 0) {
@@ -1030,7 +1043,19 @@ async function main() {
         grain: GRAIN_AMOUNT,
         boost: parked ? null : { ...boostEffect, still: reducedMotion.matches },
         fromSeat: seated,
-        rain: rainFall,
+        throughGlass: seated ? ((picture) => windscreen.render({
+          ...picture,
+          depth: sceneTarget.depthTexture,
+          viewProj,
+          near: camera.near,
+          far: camera.far,
+          eye: driverEye,
+          screenLight: cockpit.screenLight,
+          width: size.displayWidth,
+          height: size.displayHeight,
+          low: tierKey === 'low',
+        })) : null,
+        rain: seated ? rainFall * RAIN_PAST_GLASS : rainFall,
         rainRush: parked ? 0 : rainRush,
         meterSync: scriptedClock,
       }),
@@ -1099,7 +1124,7 @@ async function main() {
   ui.setLoadingProgress(0.75, 'Loading car');
   await carModel.ready;
   wreck.prepare();
-  carModel.body.add(cockpit.group);
+  carModel.body.add(cockpit.group, windscreen.wipers);
   bodyPivot.add(carModel.lamps);
   await selectCar(ui.model).catch((error) => {
     console.warn('Could not load saved car', error);

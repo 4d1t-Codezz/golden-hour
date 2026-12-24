@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createPaddleFingers, handAngle } from '../src/game/grip.js';
+import { wheelPlace } from '../src/world/cockpitParts.js';
+import { COCKPITS } from '../src/world/cockpits/index.js';
+import { HAND_URL, RIM, createDriverHands } from '../src/world/driverHands.js';
+
+const FRAME = 1 / 60;
+
+async function hands(car = 'c8') {
+  const { buffer, byteOffset, byteLength } = readFileSync(new URL(HAND_URL));
+  const loadModel = async () => (await new GLTFLoader().parseAsync(buffer.slice(byteOffset, byteOffset + byteLength), '')).scene;
+  const meshes = {};
+  const makeMesh = (name) => (meshes[name] = new THREE.Mesh(new THREE.BufferGeometry(), { uniforms: { uInCar: { value: new THREE.Matrix4() } } }));
+  const driver = createDriverHands({ makeMesh, loadModel });
+  await driver.load();
+  const { fit } = COCKPITS[car];
+  driver.setCar(fit);
+  driver.update({}, 0, FRAME);
+  return { driver, meshes, fit };
+}
+
+/** The vertices of `mesh` as seen from the wheel: x to the driver's right, y up, z toward the driver. */
+function onWheel(mesh, fit) {
+  const toWheel = wheelPlace(fit).invert().multiply(mesh.matrix);
+  const { position } = mesh.geometry.attributes;
+  return Array.from({ length: position.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(toWheel));
+}
+
+test('each hand holds the rim on its own side: all round, and not through it', async () => {
+  const { meshes, fit } = await hands();
+  for (const [name, side] of [['leftHand', -1], ['rightHand', 1]]) {
+    const middle = fit.wheel.radius - RIM;
+    const touching = new Set();
+    for (const { x, y, z } of onWheel(meshes[name], fit)) {
+      const outward = Math.hypot(x, y) - middle;
+      const gap = Math.hypot(outward, z) - RIM;
+      assert.ok(x * side > 0, name);
+      assert.ok(gap > -0.0015, `${name} is ${-gap * 1000} mm inside the rim`);
+      if (gap < 0.003) touching.add(Math.floor((Math.atan2(z, outward) / Math.PI + 1) * 2));
+    }
+    // Every quarter of the rim's section: in front and behind, on the inside and on the outside.
+    assert.deepEqual([...touching].sort(), [0, 1, 2, 3], name);
+  }
+});
+
+test('the hands go round with the wheel, and the rim slips through them when it turns far', () => {
+  assert.equal(handAngle(0.8), 0.8);
+  assert.equal(handAngle(-0.8), -0.8);
+  assert.ok(handAngle(3) < 1.5 && handAngle(3) > 0.9);
+  assert.ok(handAngle(6) > handAngle(3) && handAngle(6) < 1.5);
+});
+
+test('the forearms stay with the hands', async () => {
+  const { driver, meshes } = await hands();
+  for (const angle of [0, 1, -1, 6]) {
+    driver.update({}, angle, FRAME);
+    for (const side of ['left', 'right']) {
+      const [hand, arm] = ['Hand', 'Arm'].map((part) => new THREE.Vector3().setFromMatrixPosition(meshes[side + part].matrix));
+      assert.ok(hand.distanceTo(arm) < 1e-6);
+      assert.ok(meshes[`${side}Arm`].matrix.elements.every(Number.isFinite));
+    }
+  }
+});
+
+test('the right finger pulls to shift up and the left one to shift down, and lets go again', () => {
+  const fingers = createPaddleFingers();
+  const run = (state, seconds) => {
+    const most = { left: 0, right: 0 };
+    let now;
+    for (let t = 0; t < seconds; t += FRAME) {
+      now = fingers.update(state, FRAME);
+      for (const hand of ['left', 'right']) most[hand] = Math.max(most[hand], now[hand]);
+    }
+    return { most, now: { ...now } };
+  };
+  assert.deepEqual(run({}, 0.2).most, { left: 0, right: 0 });
+  const up = run({ shifting: true, shiftUp: true }, 0.5);
+  assert.ok(up.most.right > 0.9 && up.most.left === 0);
+  assert.equal(up.now.right, 0);
+  run({}, 0.1);
+  const down = run({ shifting: true, shiftUp: false }, 0.5);
+  assert.ok(down.most.left > 0.9 && down.most.right === 0);
+});

@@ -7,6 +7,7 @@ import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../rend
 import { DEFAULT_LIVERY, finishParams, roundelColor, sanitizeLivery } from '../game/livery.js';
 import { CAR_MODELS, carModelOrDefault } from './carModels.js';
 import { aheadOfCabin } from './cockpitFits.js';
+import { createDoorMirrors } from './doorMirrors.js';
 import { COCKPITS } from './cockpits/index.js';
 import { createVehicleLamps } from './vehicleLamps.js';
 
@@ -1383,6 +1384,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
   }
 
   let inside = false;
+  const doorMirrors = createDoorMirrors();
   let applyInside = () => {};
   let setModel = () => {};
   let shownModel = 'gt3';
@@ -1602,6 +1604,9 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
         const view = new THREE.Mesh(aheadOf.get(mesh.geometry), mesh.material);
         view.layers.mask = mesh.layers.mask;
         seatView.add(view);
+        if (mesh.material !== trimMaterial) continue;
+        doorMirrors.fit(view.geometry, PART.MIRROR_GLASS, fit.eye);
+        seatView.add(doorMirrors.mesh);
       }
       for (const wheel of wheels) wheel.pivot.visible = !inside;
     };
@@ -1778,5 +1783,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     mendTyres,
     wheels,
     setEnvMap,
+    /** The picture of the road behind (rearView.js) that the door mirrors show the driver. */
+    setRearView: doorMirrors.setRearView,
   };
 }
