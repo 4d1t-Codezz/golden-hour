@@ -166,6 +166,7 @@ The stone meshes and split wheel spokes are checked in. To regenerate them, run 
 - The tractor of the semi in traffic is adapted from [Truck Peterbilt 389](https://opengameart.org/content/truck-peterbilt-389) by luke1985, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Simplified, new materials, wheels, windows and grille; the trailer was added.
 - The old coupe in traffic is adapted from [Chevrolet Camaro SS](https://opengameart.org/content/chevrolet-camaro-ss) by Lotnik, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). New materials, wheels, tail lamps and number plates.
 - The coach in traffic is adapted from [3D Bus](https://opengameart.org/content/3d-bus) by ajanhallinta, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+- The makers' signs on the steering wheels are drawn from the outlines of [Simple Icons](https://simpleicons.org/), [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Car names and signs are trademarks of their makers, who have no part in this game and do not endorse it.
 - [three.js](https://threejs.org/) (MIT).
 
 ## Graphics startup
