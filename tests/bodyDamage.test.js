@@ -112,8 +112,13 @@ for (const name of Object.keys(CAR_MODELS)) {
     assert.ok(thrown >= 2);
     const wide = extent(carModel, 0, -1);
     hit(right(6, 0.3));
-    assert.ok(wreck.debris.pieces.length > thrown, 'mirror');
-    assert.ok(extent(carModel, 0, -1) < wide);
+    if (CAR_MODELS[name].mirror === null) {
+      // The Roadster's model has no door mirrors: nothing there to break off.
+      assert.equal(wreck.debris.pieces.length, thrown, 'no mirror to lose');
+    } else {
+      assert.ok(wreck.debris.pieces.length > thrown, 'mirror');
+      assert.ok(extent(carModel, 0, -1) < wide);
+    }
     for (const { half } of wreck.debris.pieces) assert.ok(half.x < 1.1 && half.y < 0.6 && half.z < 1.1, `${half.x} ${half.y} ${half.z}`);
   });
 }

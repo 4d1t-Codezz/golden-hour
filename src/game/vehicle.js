@@ -143,8 +143,12 @@ export function torqueAt(rpm, { torque } = DEFAULT_SPEC) {
   return torque[torque.length - 1][1];
 }
 
-/** Pumping and friction losses felt as engine braking when the throttle is closed. */
-function engineBrakeTorque(rpm, { displacement }) {
+/**
+ * What holds the car back when the throttle is closed: pumping and friction losses in an engine; in an
+ * electric car the motors charging the battery, which fades out at walking pace.
+ */
+function engineBrakeTorque(rpm, { displacement, electric }) {
+  if (electric) return Math.min(electric.regen.torque * Math.min(1, rpm / electric.regen.fadeRpm), electric.regen.power / ((Math.max(rpm, 1) * 2 * Math.PI) / 60));
   return (25 + 0.006 * rpm) * (displacement / 4);
 }
 
@@ -167,12 +171,6 @@ export function upshiftRpm(throttle, { redline, shift } = DEFAULT_SPEC) {
 export function downshiftRpm(throttle, brake, { shift } = DEFAULT_SPEC) {
   const base = shift.downLight + (shift.downFull - shift.downLight) * smoothstep(0.2, 1, throttle);
   return brake > 0.1 ? Math.max(base, shift.downBraking) : base;
-}
-
-export function gearLabel(gear) {
-  if (gear === -1) return 'R';
-  if (gear === 0) return 'N';
-  return String(gear);
 }
 
 /**
@@ -411,7 +409,8 @@ function selectDirection(car, input, dt) {
 function updateEngine(car, pedals, mods, h) {
   const { gear, spec } = car;
   const { idleRpm, redline, launchRpm } = spec;
-  const clutchOpen = gear === 0 || pedals.handbrake;
+  // Electric motors have no clutch: they always turn with the wheels.
+  const clutchOpen = !spec.electric && (gear === 0 || pedals.handbrake);
   let target;
   let response = RPM_RESPONSE;
   if (clutchOpen) {

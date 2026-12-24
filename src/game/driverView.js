@@ -70,13 +70,20 @@ const LOCK = 2.5 * Math.PI;
 /** How far the steering wheel is turned (radians, + right) for the front wheels' angle. */
 export const steeringWheelAngle = (steerAngle) => clamp(steerAngle * STEERING_RATIO, -LOCK, LOCK);
 
-const gearLabel = (gear) => (gear === -1 ? 'R' : gear === 0 ? 'N' : String(gear));
+/** A car with a single forward gear has nothing to count: it drives in D. */
+export const gearLabel = (gear, gears) => (gear === -1 ? 'R' : gear === 0 ? 'N' : gears === 1 ? 'D' : String(gear));
 
-/** What the instruments show: whole mph, the gear, and the revs as a share of the dial. */
-export const instrumentReading = ({ speed, gear, rpm }, dialRpm) => ({
-  speed: String(Math.round(speedInUnits(speed, 'mph'))),
-  gear: gearLabel(gear),
-  revs: clamp(rpm / dialRpm, 0, 1),
+/** Share of the motors' greatest power that an electric car is using. */
+export const powerShare = ({ engineLoad, rpm, spec }) => clamp((engineLoad * spec.peakTorque * rpm * Math.PI) / 30 / spec.peakPower, 0, 1);
+
+/**
+ * What the instruments show: whole mph, the gear, and the revs as a share of the dial. Nobody watches the
+ * revs of electric motors, so those cars show the power they use instead.
+ */
+export const instrumentReading = (vehicle, dialRpm) => ({
+  speed: String(Math.round(speedInUnits(vehicle.speed, 'mph'))),
+  gear: gearLabel(vehicle.gear, vehicle.spec?.gears),
+  revs: vehicle.spec?.electric ? powerShare(vehicle) : clamp(vehicle.rpm / dialRpm, 0, 1),
 });
 
 /** Where a rev counter ends: a whole thousand with some room above the redline. */

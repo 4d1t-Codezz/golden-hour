@@ -58,13 +58,17 @@ export function runSummary(run, units) {
   ].join(' · ');
 }
 
-/** A garage car's published figures: "759 hp · 0–60 mph in 2.5 s · 217 mph"; empty without any. */
+/**
+ * A garage car's published figures: "759 hp · 0–60 mph in 2.5 s · 217 mph"; empty without any. A maker that
+ * keeps the power to itself may have given the torque at the wheels.
+ */
 export function carFigures(spec) {
   if (!spec) return '';
-  const { hp, zeroToSixty, zeroTo100, topMph } = spec.published;
+  const { hp, wheelTorque, zeroToSixty, zeroTo100, topMph } = spec.published;
   // Some makers only state the metric sprint, to 100 km/h.
   const sprint = zeroToSixty ? `0–60 mph in ${zeroToSixty.toFixed(1)} s` : `0–62 mph in ${zeroTo100.toFixed(1)} s`;
-  return [`${hp.toLocaleString('en-US')} hp`, sprint, `${topMph} mph`].join(' · ');
+  const strength = hp ? `${hp.toLocaleString('en-US')} hp` : `${wheelTorque.toLocaleString('en-US')} Nm`;
+  return [strength, sprint, `${topMph} mph`].join(' · ');
 }
 
 export function sectionLabel(kind) {

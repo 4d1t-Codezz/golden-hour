@@ -3,15 +3,15 @@
 // Output channel 0: exhaust (tailpipes, behind the car). Channel 1: engine bay (intake,
 // valvetrain, gearbox). Both are already balanced for the camera; the main thread sums them.
 
-import { EngineSynth } from './engineSynth.js';
-import { engineLayout } from './engineLayouts.js';
+import { createSynth } from './createSynth.js';
+import { DEFAULT_LAYOUT, engineLayout } from './engineLayouts.js';
 import { EngineVoicing } from './engineVoicing.js';
 
 class CarEngine extends AudioWorkletProcessor {
   static get parameterDescriptors() {
     return [
-      { name: 'rpm', defaultValue: 950, minValue: 0, maxValue: 14000, automationRate: 'k-rate' },
-      { name: 'maxRpm', defaultValue: 9500, minValue: 1000, maxValue: 14000, automationRate: 'k-rate' },
+      { name: 'rpm', defaultValue: 950, minValue: 0, maxValue: 25000, automationRate: 'k-rate' },
+      { name: 'maxRpm', defaultValue: 9500, minValue: 1000, maxValue: 25000, automationRate: 'k-rate' },
       // Cylinder filling 0..1 (engine load); the throttle plate opening is separate because the
       // intake hears the plate while the exhaust hears the combustion.
       { name: 'load', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
@@ -29,7 +29,7 @@ class CarEngine extends AudioWorkletProcessor {
 
   constructor() {
     super();
-    this.synth = new EngineSynth(sampleRate);
+    this.synth = createSynth(sampleRate, DEFAULT_LAYOUT);
     // The engine of the car just picked, waiting for the old one to fade out.
     this.nextSynth = null;
     this.gain = 1;
@@ -40,7 +40,7 @@ class CarEngine extends AudioWorkletProcessor {
       else if (event.data?.type === 'perspective') this.voicing.setPerspective(event.data.view);
       else if (event.data?.type === 'engine') {
         const layout = engineLayout(event.data.engine);
-        this.nextSynth = new EngineSynth(sampleRate, layout);
+        this.nextSynth = createSynth(sampleRate, layout);
         this.voicing.setFrontEngine(layout.frontEngine);
       }
     };

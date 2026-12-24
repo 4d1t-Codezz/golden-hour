@@ -50,6 +50,7 @@ uniform float uBoost;
 uniform float uBoostKick;
 uniform float uBoostFlow;
 uniform float uBoostStill;  // 1 for players who asked for less motion
+uniform float uBoostElectric;  // 1 for a car whose boost burns nothing
 uniform vec2 uVanish;
 
 const vec3 NITRO_GOLD = vec3(1.7, 0.95, 0.24);
@@ -63,6 +64,12 @@ vec3 nitroColor(float heat) {
   vec3 color = mix(NITRO_ORANGE, NITRO_MAGENTA, smoothstep(0.16, 0.42, heat));
   color = mix(color, NITRO_VIOLET, smoothstep(0.38, 0.62, heat));
   return mix(color, NITRO_WHITE, smoothstep(0.66, 1.0, heat));
+}
+
+// Without fuel there is no fire: the same light, all in the blues of an electric arc.
+vec3 boostColor(vec3 flame) {
+  float most = max(flame.r, flame.b);
+  return mix(flame, vec3(0.4 * min(flame.r, flame.b), max(flame.g, 0.45 * most), most), uBoostElectric);
 }
 
 float boostNoise(vec2 p) {
@@ -119,7 +126,7 @@ float boostStreaks(vec2 polar, float lanes, float pace, vec3 shape, float seed, 
 // Most streaks catch the light of the scene; about four in ten carry a colour of the flames.
 vec3 streakColor(float chance, vec3 scene) {
   float pick = fract(chance * 37.7);
-  return pick > 0.4 ? scene : nitroColor(pick * 2.4);
+  return pick > 0.4 ? scene : boostColor(nitroColor(pick * 2.4));
 }
 
 vec3 boostLines(vec3 color, vec2 polar, float edge) {
@@ -166,7 +173,7 @@ vec3 boostFlames(vec3 color, vec2 polar, float body) {
     * boostStreaks(polar + vec2(0.0, 0.004 * curl.x), 110.0, 3.0, vec3(0.15, 0.0038, 0.30), 5.0, chance);
 
   // By day the light alone would vanish on pale concrete: the hot gas also hides what is behind.
-  return color * (1.0 - 0.7 * smoothstep(0.0, 0.6, gas) * mix(1.0, 0.6, uNight)) + flame;
+  return color * (1.0 - 0.7 * smoothstep(0.0, 0.6, gas) * mix(1.0, 0.6, uNight)) + boostColor(flame);
 }
 
 vec3 boostEdges(vec3 color) {
@@ -179,7 +186,7 @@ vec3 boostEdges(vec3 color) {
   float sides = smoothstep(0.80 - reach, 1.08, abs(q.x)) * mix(1.0, 0.2, smoothstep(-0.4, 0.8, q.y));
   float corners = smoothstep(1.02 - reach, 1.42, length(vec2(q.x, min(q.y + 0.05, 0.0))));
   float body = max(sides, corners);
-  if (uBoostStill > 0.5) return color + mix(NITRO_VIOLET, NITRO_ORANGE, smoothstep(-0.9, 0.3, q.y)) * 0.12 * body * uBoost;
+  if (uBoostStill > 0.5) return color + boostColor(mix(NITRO_VIOLET, NITRO_ORANGE, smoothstep(-0.9, 0.3, q.y))) * 0.12 * body * uBoost;
 
   // Around the vanishing point: radius, and the turn, whose seam points straight up.
   vec2 p = (vUv - uVanish) * vec2(uAspect, 1.0);

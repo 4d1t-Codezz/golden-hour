@@ -16,7 +16,7 @@ const TURNED_OFF = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 function rolling(spec, speed, gear) {
   const car = createVehicle(0, 0, 0, spec);
   car.speed = car.vz = speed;
-  car.gear = gear;
+  car.gear = Math.min(gear, spec.gears);
   return car;
 }
 
@@ -31,6 +31,7 @@ function accelerate(spec) {
     stepVehicle(car, { ...TURNED_OFF, throttle: 1 }, DT);
     if (rollout === null && car.z >= ROLLOUT) rollout = t;
     if (!times.sixty && car.speed >= 60 * MPH) times.sixty = t - rollout;
+    if (!times.hundredMph && car.speed >= 100 * MPH) times.hundredMph = t - rollout;
     for (const kmh of [100, 200, 300]) if (!times[kmh] && car.speed >= kmh * KMH) times[kmh] = t;
     if (!times.quarter && car.z >= QUARTER_MILE + ROLLOUT) {
       times.quarter = t - rollout;
@@ -75,6 +76,7 @@ export function roadTest(spec) {
   const run = accelerate(spec);
   return {
     zeroToSixty: run.sixty,
+    zeroToHundredMph: run.hundredMph,
     zeroTo100: run[100],
     zeroTo200: run[200],
     zeroTo300: run[300],
@@ -88,6 +90,7 @@ export function roadTest(spec) {
 
 const COLUMNS = {
   zeroToSixty: ['0-60 mph', 2],
+  zeroToHundredMph: ['0-100 mph', 2],
   zeroTo100: ['0-100', 2],
   zeroTo200: ['0-200', 1],
   zeroTo300: ['0-300', 1],

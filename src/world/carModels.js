@@ -2,10 +2,11 @@
 // so adding one means adding its GLB to assets/car and an entry below:
 //   label    name in the garage and the credits
 //   file     GLB in assets/car, loaded when the car is first picked (the 911 is always loaded)
-//   exhaust  boost flame position in car space, metres: the tips sit at -x and +x
+//   exhaust  boost flame position in car space, metres: the tips sit at -x and +x; null for an electric car
 //   plate    rear number plate, metres and radians: its size [width, height], the middle of its face
 //            at [y, z], its lean (positive tips the top forward) and how deep its mount is
-//   mirror   what a side blow takes off: everything farther out than x, higher than y and between two z
+//   mirror   what a side blow takes off: everything farther out than x, higher than y and between two z;
+//            null for a car without door mirrors
 //   wing     rear wing, if a hard blow can take one off: everything higher than y and behind z
 //   credit   the model's source, shown in the credits
 // car.js draws each mesh by its role: 'paint', 'accent', the 'gap' and 'accent_gap' between panels of
@@ -181,6 +182,20 @@ export const CAR_MODELS = Object.freeze({
       url: 'https://sketchfab.com/3d-models/chevrolet-corvette-1069578531e441fd895f919487eaf4f3',
       licence: CC_BY,
       changes: 'New materials, wheel rig and cabin, simplified.',
+    },
+  },
+  roadster: {
+    label: 'Tesla Roadster',
+    file: 'tesla-roadster.glb',
+    exhaust: null,
+    plate: { size: US_PLATE, at: [0.588, -2.258], lean: 0.05, depth: 0.018 },
+    mirror: null,
+    credit: {
+      title: 'Tesla Roadster 2020',
+      author: 'metarex.4d',
+      url: 'https://sketchfab.com/3d-models/tesla-roadster-2020-1fbf29e297bd4a17ac39a00a378441d8',
+      licence: CC_BY,
+      changes: 'New materials and wheel rig, hidden parts removed, simplified.',
     },
   },
 });

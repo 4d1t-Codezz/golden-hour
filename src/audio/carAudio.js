@@ -518,9 +518,9 @@ export function createCarAudio(road) {
 
   /**
    * Boost sound: a rising whoosh and a low thump when it fires, a steady nitrous hiss while it
-   * runs, and a blow-off "pssh" when it is released.
+   * runs, and a blow-off "pssh" when it is released. An electric car has no gas to hiss or blow off.
    */
-  function setBoost(active) {
+  function setBoost(active, isElectric = false) {
     if (!nodes || context.state !== 'running' || active === boosting) return;
     boosting = active;
     const now = context.currentTime;
@@ -535,6 +535,7 @@ export function createCarAudio(road) {
       kick.connect(kickGain).connect(nodes.effectsBus);
       kick.start(now);
       kick.stop(now + 0.45);
+      if (isElectric) return;
       if (!boostHiss) {
         const source = context.createBufferSource();
         source.buffer = nodes.noise;
@@ -551,7 +552,7 @@ export function createCarAudio(road) {
       boostHiss.gain.setTargetAtTime(0.13, now, 0.08);
     } else {
       boostHiss?.gain.setTargetAtTime(0, now, 0.05);
-      noiseSweep(3200, 900, 0.38, 0.3, 'bandpass', 1.6);
+      if (!isElectric) noiseSweep(3200, 900, 0.38, 0.3, 'bandpass', 1.6);
     }
   }
 

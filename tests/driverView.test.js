@@ -63,6 +63,9 @@ test('the instruments read whole mph, the gear and the revs', () => {
   assert.equal(instrumentReading({ speed: -2, gear: -1, rpm: 900 }, 9000).gear, 'R');
   assert.equal(instrumentReading({ speed: 0, gear: 0, rpm: 99999 }, 9000).gear, 'N');
   assert.equal(instrumentReading({ speed: 0, gear: 0, rpm: 99999 }, 9000).revs, 1);
+  const electric = { speed: 20, gear: 1, rpm: 6000, spec: { electric: {}, gears: 1, peakTorque: 1000, peakPower: 200000 * Math.PI } };
+  assert.deepEqual(instrumentReading({ ...electric, engineLoad: 0.5 }, 9000), { speed: '45', gear: 'D', revs: 0.5 });
+  assert.equal(instrumentReading({ ...electric, engineLoad: -0.3 }, 9000).revs, 0, 'no power while it brakes itself');
 });
 
 test('the rev counter ends on a whole thousand past the redline', () => {

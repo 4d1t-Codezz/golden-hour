@@ -10,7 +10,7 @@ const DT = 1 / 60;
 function stoppingDistance(spec, kmh, { throttle = 0, steer = 0, wetness = 0 } = {}) {
   const car = createVehicle(0, 0, 0, spec);
   car.speed = kmh / 3.6;
-  car.gear = kmh > 150 ? 5 : 3;
+  car.gear = Math.min(kmh > 150 ? 5 : 3, spec.gears);
   let pedals = { throttle, brake: 0, steer: 0 };
   let metres = 0;
   for (let t = 0; car.speed > 0.05 && t < 40; t += DT) {
@@ -43,7 +43,7 @@ for (const [id, spec] of Object.entries(CAR_SPECS)) {
   test(`${id} still steers under full braking`, () => {
     const car = createVehicle(0, 0, 0, spec);
     car.speed = 30;
-    car.gear = 3;
+    car.gear = Math.min(3, spec.gears);
     for (let t = 0; t < 1.2; t += DT) stepVehicle(car, { throttle: 0, brake: 1, steer: 1, handbrake: false }, DT);
     assert.ok(car.heading < -0.15, `turned ${(-car.heading * 57.3).toFixed(0)} degrees`);
   });
@@ -55,7 +55,7 @@ test('pressing the brake harder never slows the car less', () => {
     for (const brake of [0.2, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]) {
       const car = createVehicle(0, 0, 0, spec);
       car.speed = 40;
-      car.gear = 4;
+      car.gear = Math.min(4, spec.gears);
       for (let t = 0; t < 1; t += DT) stepVehicle(car, { throttle: 0, brake, steer: 0, handbrake: false }, DT);
       const slowed = 40 - car.speed;
       assert.ok(slowed > weaker - 0.05, `${spec.name}: ${brake} of the pedal takes off ${slowed.toFixed(2)} m/s, less took ${weaker.toFixed(2)}`);

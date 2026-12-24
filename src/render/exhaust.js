@@ -85,6 +85,8 @@ export function createExhaust() {
   return {
     group,
     update(active, age, model) {
+      const { exhaust } = CAR_MODELS[model];
+      if (!exhaust) active = false;
       if (!active) firedAt = -1;
       else if (firedAt < 0) firedAt = age;
       const burst = active ? Math.exp(-(age - firedAt) * 6) : 0;
@@ -94,7 +96,8 @@ export function createExhaust() {
       glow.uniforms.age.value=age;
       glow.uniforms.burst.value=active ? 1 : 0;
       glow.uniforms.size.value=.42+.38*burst+.06*Math.sin(age*37.);
-      const [x, y, z] = CAR_MODELS[model].exhaust;
+      if (!active) return;
+      const [x, y, z] = exhaust;
       for (const mesh of group.children) {
         mesh.position.set(mesh.userData.side * x, y, z);
         mesh.scale.z = 1.25 + .3*Math.sin(age*23+mesh.userData.side) + 1.1*burst;

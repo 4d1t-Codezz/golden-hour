@@ -75,7 +75,8 @@ test('the garage line gives power, sprint and top speed, and nothing for a car w
   assert.equal(carFigures(CAR_SPECS.svj), '759 hp · 0–60 mph in 2.5 s · 217 mph');
   assert.equal(carFigures(CAR_SPECS.amgone), '1,049 hp · 0–62 mph in 2.9 s · 219 mph');
   assert.equal(carFigures(undefined), '');
-  for (const spec of Object.values(CAR_SPECS)) assert.match(carFigures(spec), /^[\d,]+ hp · 0–6[02] mph in \d\.\d s · \d+ mph$/);
+  assert.equal(carFigures(CAR_SPECS.roadster), '10,000 Nm · 0–60 mph in 1.9 s · 250 mph');
+  for (const spec of Object.values(CAR_SPECS)) assert.match(carFigures(spec), /^[\d,]+ (hp|Nm) · 0–6[02] mph in \d\.\d s · \d+ mph$/);
 });
 
 test('distances on the road read as on its signs: tenths far away, round feet or metres close by', () => {

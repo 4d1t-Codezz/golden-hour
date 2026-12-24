@@ -62,6 +62,8 @@ test('even idling, no car falls behind the loudest song in any camera, with the 
   const music = LOUD_SONG + ownSongGain(0.8);
   for (const { name: view } of CAMERA_MODES) {
     for (const [car, spec] of Object.entries(CAR_SPECS)) {
+      // Nothing turns in an electric car that stands.
+      if (spec.electric) continue;
       const ahead = engineLoudness(spec, engineLayout(spec.engine), 0, 0, view) + engine - music;
       assert.ok(ahead > 0.5, `${car}, ${view}: ${ahead.toFixed(1)} LU`);
     }

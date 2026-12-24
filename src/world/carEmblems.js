@@ -201,6 +201,10 @@ function pagani(ctx) {
   ctx.fillText('PAGANI', 12, 12.2, 17);
 }
 
+function tesla(ctx) {
+  fill(ctx, shape('tesla'), metal(ctx, '#ffffff', '#a4abb3'));
+}
+
 /** The painter of each garage car's sign. */
 export const EMBLEMS = {
   gt3: porsche,
@@ -212,6 +216,7 @@ export const EMBLEMS = {
   c8: corvette,
   488: ferrari,
   huayra: pagani,
+  roadster: tesla,
 };
 
 /** Paints the sign of a garage car, filling a transparent square canvas of `size` pixels. */

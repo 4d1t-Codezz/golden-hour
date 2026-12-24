@@ -42,9 +42,13 @@ const shown = (group) => {
   return list;
 };
 
-test('every car in the garage has a name and flames, and every borrowed model is credited', () => {
+test('every car in the garage has a name, flames if it has an engine, and every borrowed model is credited', () => {
   for (const [id, model] of Object.entries(CAR_MODELS)) {
     assert.ok(model.label, id);
+    if (CAR_SPECS[id].electric) {
+      assert.equal(model.exhaust, null, `${id} burns nothing`);
+      continue;
+    }
     const [x, y, z] = model.exhaust;
     assert.ok(x >= 0 && x < 0.9 && y > 0.1 && y < 1 && z < -1.8 && z > -2.6, `${id} exhaust ${model.exhaust}`);
   }
@@ -106,7 +110,8 @@ test('every downloaded car stands on its own four wheels, lit and glazed', async
       assert.ok(pivot.position.y > 0.3 && pivot.position.y < 0.4, `${id} ${name} hub height ${pivot.position.y}`);
       assert.equal(pivot.position.z > 0, name.includes('Front'));
       assert.equal(pivot.position.x > 0, name.includes('Left'));
-      assert.ok(Math.abs(pivot.position.z) > 1.2 && Math.abs(pivot.position.z) < 1.45, `${id} ${name} axle ${pivot.position.z}`);
+      const longest = Math.max(1.45, CAR_SPECS[id].wheelbase / 2 + 0.01);
+      assert.ok(Math.abs(pivot.position.z) > 1.2 && Math.abs(pivot.position.z) < longest, `${id} ${name} axle ${pivot.position.z}`);
     }
     assert.ok(!car.group.getObjectByName('wheelFrontLeft').visible, `${id} hides the 911's wheels`);
     assert.ok(materialOf('carPaint') && materialOf('carTrim') && materialOf('carGlass'), id);
