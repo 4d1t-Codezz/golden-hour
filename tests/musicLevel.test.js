@@ -3,8 +3,11 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { APP_SHARE } from '../desktop/musicApps.js';
-import { targetLoudness } from '../scripts/levelEngines.mjs';
+import { engineLoudness, targetLoudness } from '../scripts/levelEngines.mjs';
 import { createCarAudio } from '../src/audio/carAudio.js';
+import { engineLayout } from '../src/audio/engineLayouts.js';
+import { CAMERA_MODES } from '../src/game/chaseCamera.js';
+import { CAR_SPECS } from '../src/game/carSpecs.js';
 import { createFileSource } from '../src/music/fileSource.js';
 import { DEFAULT_SETTINGS } from '../src/ui/settingsStore.js';
 import { FakeAudioContext, gainToSpeakers, installFakeAudio } from './fakeAudioContext.js';
@@ -50,6 +53,17 @@ test('the engine is in front of the loudest song at any speed, with the music sl
       const ahead = targetLoudness(revs, load) + engine - (LOUD_SONG + music);
       assert.ok(ahead > lead, `${name}, ${player}: ${ahead.toFixed(1)} LU`);
       assert.ok(ahead < lead + 4, `${name}, ${player}: ${ahead.toFixed(1)} LU, and the music would be lost`);
+    }
+  }
+});
+
+test('even idling, no car falls behind the loudest song in any camera, with the music slider where it starts', async () => {
+  const engine = await engineGain();
+  const music = LOUD_SONG + ownSongGain(0.8);
+  for (const { name: view } of CAMERA_MODES) {
+    for (const [car, spec] of Object.entries(CAR_SPECS)) {
+      const ahead = engineLoudness(spec, engineLayout(spec.engine), 0, 0, view) + engine - music;
+      assert.ok(ahead > 0.5, `${car}, ${view}: ${ahead.toFixed(1)} LU`);
     }
   }
 });
