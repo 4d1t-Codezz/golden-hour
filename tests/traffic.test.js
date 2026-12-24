@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { EXIT_LENGTH, HOUSTON_EXITS, RAMP } from '../src/world/houstonExits.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
 import { createTraffic } from '../src/game/traffic.js';
 import { sessionSettings, clockLabel } from '../src/game/session.js';
@@ -53,17 +54,23 @@ test('rear-end impact responds to relative speed', () => {
   assert.ok(player.speed > 15 && player.speed <= 20);
 });
 
-test('Houston exit widens only the right side and rejoins the mainline smoothly', () => {
-  const start = 12860;
-  assert.equal(track.boundsAt(start).right, track.halfWidth);
-  assert.equal(track.boundsAt(start + 220).right, track.halfWidth + 12);
-  assert.equal(track.boundsAt(start + 220).left, track.halfWidth);
-  assert.equal(track.boundsAt(start + 530).right, track.halfWidth);
-  const exitPose = track.lanePose(start + 250, track.halfWidth + 8);
-  const point = track.project(exitPose.x, exitPose.z);
-  assert.ok(Math.abs(point.lateral) > track.halfWidth);
-  assert.ok(point.lateral < track.boundsAt(point.s).right);
-  assert.ok(Math.abs(point.height - exitPose.y) < 0.08);
+test('Houston exits widen only the right side and rejoin the mainline smoothly', () => {
+  for (const { start } of HOUSTON_EXITS) {
+    const end = start + EXIT_LENGTH;
+    for (const s of [start, start + RAMP.NOSE + 1, end - RAMP.NOSE - 1, end]) assert.equal(track.boundsAt(s).right, track.halfWidth);
+    for (const s of [start + RAMP.TAPER, end - RAMP.TAPER]) {
+      assert.ok(track.boundsAt(s).right > track.halfWidth + 3.7, `no room for a lane at ${s}`);
+      assert.equal(track.boundsAt(s).left, track.halfWidth);
+      const pose = track.lanePose(s, track.halfWidth + 3);
+      const point = track.project(pose.x, pose.z);
+      assert.ok(point.lateral > track.halfWidth && point.lateral < track.boundsAt(point.s).right);
+      assert.ok(Math.abs(point.height - pose.y) < 0.08);
+    }
+    for (let along = 1; along < RAMP.NOSE; along++) {
+      const step = Math.abs(track.boundsAt(start + along).right - track.boundsAt(start + along - 1).right);
+      assert.ok(step < 0.15, `the barrier jumps ${step.toFixed(2)} m at ${start + along}`);
+    }
+  }
 });
 
 test('room traffic agrees across clients regardless of their local position and tick history', () => {

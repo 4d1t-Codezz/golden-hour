@@ -1,4 +1,4 @@
-import { exitWidthAt } from './houstonExits.js';
+import { HOUSTON_EXITS, JUNCTION } from './houstonExits.js';
 import { boundingRectangle, centroid, contains, oriented, overlap, rectangle } from './planShapes.js';
 import { sceneryRandom } from './random.js';
 import { ONCOMING, frontageAt } from './sideRoads.js';
@@ -12,7 +12,7 @@ const GRID = 80;
 
 /** Outer edge of the surface street beside the freeway, metres from the centre line. */
 export function kerbAt(s, side) {
-  return side < 0 ? 1 - ONCOMING[0] : Math.max(frontageAt(s)[1] + 0.8, 11 + exitWidthAt(s));
+  return side < 0 ? 1 - ONCOMING[0] : frontageAt(s)[1] + 0.8;
 }
 
 /**
@@ -21,6 +21,17 @@ export function kerbAt(s, side) {
  */
 const STREET_REACH = 125;
 const streetClearance = (lateral) => 10 + 0.17 * Math.min(lateral, STREET_REACH);
+/** The side streets at the exits' traffic lights leave the frontage road square to it. */
+const SIDE_STREETS = HOUSTON_EXITS.map(({ start }) => start + JUNCTION);
+const SIDE_STREET_CLEARANCE = 9;
+const SIDE_STREET_REACH = 260;
+
+/** [station, metres to keep free on both sides of it] of every street that runs past a plot up to `lateral` metres out. */
+function streetsBeside(side, lateral, crossings) {
+  const streets = crossings.map((station) => [station, streetClearance(lateral)]);
+  if (side > 0 && lateral < SIDE_STREET_REACH) streets.push(...SIDE_STREETS.map((station) => [station, SIDE_STREET_CLEARANCE]));
+  return streets;
+}
 
 /** Stretches of the loop by character, each running to the start of the next. */
 const DISTRICTS = [
@@ -167,7 +178,8 @@ function surveyed(track, { footprints, crossings, ramps }) {
         return Array.from({ length: steps }, (_, step) => track.project(x + ((nextX - x) * step) / steps, z + ((nextZ - z) * step) / steps));
       });
       if (corners.some((corner) => corner.distance < kerbAt(corner.s, Math.sign(corner.lateral)) + 1.5)) continue;
-      const underStreet = ({ s, distance: away }) => away < STREET_REACH && crossings.some((station) => Math.abs(station - s) < streetClearance(away));
+      const underStreet = ({ s, lateral, distance: away }) => away < STREET_REACH
+        && streetsBeside(Math.sign(lateral), away, crossings).some(([station, clearance]) => Math.abs(station - s) < clearance);
       if (corners.some(underStreet)) continue;
       distance = Math.min(...corners.map((corner) => corner.distance));
       room = Math.min(...corners.map((corner) => corner.distance - kerbAt(corner.s, Math.sign(corner.lateral))));
@@ -239,10 +251,10 @@ export function planCity(track, { footprints, crossings, ramps }) {
       const depth = random.between(...plot.depth);
       const set = random.between(...plot.set);
       const middle = s + width / 2;
-      const clearance = streetClearance(kerbAt(middle, side) + PLANTED_STRIP + set + depth);
-      const crossing = crossings.find((station) => Math.abs(station - middle) < width / 2 + clearance);
-      if (crossing !== undefined) {
-        s = crossing + clearance + 1;
+      const street = streetsBeside(side, kerbAt(middle, side) + PLANTED_STRIP + set + depth, crossings)
+        .find(([station, clearance]) => Math.abs(station - middle) < width / 2 + clearance);
+      if (street) {
+        s = street[0] + street[1] + 1;
         continue;
       }
       const placed = kind === 'open' || placePlot({ kind, plot, width, depth, set, middle });
@@ -290,7 +302,7 @@ export function planCity(track, { footprints, crossings, ramps }) {
         for (let s = from + random.between(0, 40); s < to; s += random.between(30, 60)) {
           const [width, depth] = [random.between(32, 50), random.between(30, 44)];
           const offset = side * (lateral + random.between(-14, 14));
-          const streetNearby = crossings.some((station) => Math.abs(station - s) < width / 2 + streetClearance(lateral + depth));
+          const streetNearby = streetsBeside(side, lateral + depth, crossings).some(([station, clearance]) => Math.abs(station - s) < width / 2 + clearance);
           if (streetNearby || random.chance(0.12)) continue;
           const pose = track.lanePose(s, offset);
           const along = [Math.sin(pose.heading), Math.cos(pose.heading)];
@@ -329,7 +341,7 @@ export function planCity(track, { footprints, crossings, ramps }) {
         const middle = s + width / 2;
         s += width + random.between(...gap);
         const lateral = row + random.between(-7, 7);
-        if (crossings.some((station) => Math.abs(station - middle) < width / 2 + streetClearance(lateral + depth))) continue;
+        if (streetsBeside(side, lateral, crossings).some(([station, clearance]) => Math.abs(station - middle) < width / 2 + clearance)) continue;
         const pose = track.lanePose(middle, side * lateral);
         const turned = pose.heading + random.between(-0.12, 0.12);
         const along = [Math.sin(turned), Math.cos(turned)];

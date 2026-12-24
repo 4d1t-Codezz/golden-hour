@@ -4,15 +4,17 @@ import * as THREE from 'three';
 import { createFreewayGround } from '../src/world/freewayGround.js';
 import { buildFreewaySides } from '../src/world/freewayStructures.js';
 import { tunnelNear } from '../src/world/freewayTunnels.js';
+import { DRIVEWAY_HALF, planDriveways } from '../src/world/driveways.js';
+import { buildExitFurniture } from '../src/world/exitFurniture.js';
 import { planSigns } from '../src/world/highwaySigns.js';
 import { planMasts } from '../src/world/masts.js';
-import { exitWidthAt } from '../src/world/houstonExits.js';
+import { EDGE_LINE, EXIT_LENGTH, HOUSTON_EXITS, JUNCTION, RAMP, carriagewaysAt, exitWidthAt, rampAt } from '../src/world/houstonExits.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
 import { ARCH_STREETS, buildFlyovers, buildOverpass } from '../src/world/overpasses.js';
 import { createRoadsideKit } from '../src/world/roadsideKit.js';
 import { LAMP_POSTS } from '../src/world/lampPosts.js';
 import { FINISH, PARTS } from '../src/world/roadsideParts.js';
-import { ONCOMING, frontageAt } from '../src/world/sideRoads.js';
+import { ONCOMING, STREET_HALF, frontageAt, planKerbs, sideStreetHeightAt } from '../src/world/sideRoads.js';
 import { buildUtilityLines, planUtilityLines } from '../src/world/utilityLines.js';
 
 const track = createHoustonTrack();
@@ -40,14 +42,16 @@ function* vertices(kit) {
   }
 }
 
-/** Fails if anything in the kit is inside the space that traffic drives through. */
+/** Fails if anything in the kit is inside the space that traffic drives through, on the freeway, a ramp or the frontage road. */
 function assertRoadClear(kit) {
   let checked = 0;
   for (const { name, point } of vertices(kit)) {
     const { s, lateral, height } = track.project(point.x, point.z);
-    const right = HALF_ROAD + exitWidthAt(s);
     checked++;
-    if (lateral < CHORD - HALF_ROAD || lateral > right - CHORD || point.y - height > HEADROOM) continue;
+    const above = point.y - height;
+    // What stands beside a road goes into the ground there.
+    if (above > HEADROOM || (lateral > HALF_ROAD + 1 && above < 0.02)) continue;
+    if (!carriagewaysAt(s).some(({ left, right }) => lateral > left + CHORD && lateral < right - CHORD)) continue;
     assert.fail(`${name} stands in the road at station ${s.toFixed(0)}, ${lateral.toFixed(2)} m from the middle, ${(point.y - height).toFixed(2)} m up`);
   }
   assert.ok(checked > 1000);
@@ -106,7 +110,7 @@ test('every street lamp shines from a lens on a post, over our lanes and over th
 
 test('bridges span the road and its ramps with room for trucks', () => {
   const kit = createRoadsideKit();
-  for (const station of [440, 13200, 23900]) {
+  for (const station of [440, 13200, 23900, ...HOUSTON_EXITS.flatMap(({ start }) => [start + 30, start + 760])]) {
     const { lights } = buildOverpass(track, kit, station);
     assert.equal(lights.length % 3, 0);
   }
@@ -137,7 +141,7 @@ test('utility lines stand beside the frontage road and hang above it', () => {
     assert.ok(Math.abs(s - interchanges[0]) > 300, `a pole at ${s} is below the interchange`);
   }
   const kit = createRoadsideKit();
-  const underWires = buildUtilityLines(track, kit, crossings, interchanges);
+  const { isBelow: underWires } = buildUtilityLines(track, kit, crossings, interchanges);
   for (const { name, point } of vertices(kit)) {
     const { s, lateral } = track.project(point.x, point.z);
     if (point.y < 6) assert.ok(lateral > frontageAt(s)[1], `${name} stands in the frontage road at ${s.toFixed(0)}`);
@@ -209,8 +213,95 @@ test('the ground faces up and never pokes through a road', () => {
     for (let i = 0; i < position.count; i++) {
       assert.ok(normal.getY(i) > 0.3, 'a bank is upside down or a cliff');
       const { s, height, lateral } = track.project(position.getX(i), position.getZ(i));
-      const beside = lateral > -13 && lateral < 13 + exitWidthAt(s);
+      const beside = Math.abs(lateral) < 11 || carriagewaysAt(s).some(({ left, right }) => lateral > left && lateral < right);
       if (beside) assert.ok(position.getY(i) < height, `ground at ${position.getY(i).toFixed(2)} m over a road at ${height.toFixed(2)} m, station ${s.toFixed(0)}`);
     }
+  }
+});
+
+test('no sign, barrel, mast or lamp post stands on a ramp or the frontage road', () => {
+  const kit = createRoadsideKit();
+  buildFreewaySides(track, kit, []);
+  buildExitFurniture(track, kit);
+  let checked = 0;
+  for (const { name, point } of vertices(kit)) {
+    const { s, lateral, height } = track.project(point.x, point.z);
+    const above = point.y - height;
+    if (lateral < HALF_ROAD + 1 || above < 0.02 || above > HEADROOM) continue;
+    const road = carriagewaysAt(s).find(({ left, right }) => lateral > left + CHORD && lateral < right - CHORD);
+    checked++;
+    if (road && name === 'sandBarrel') {
+      // Cushions stand between the lines of the two lanes that part there.
+      const ramp = rampAt(s);
+      const [from, to] = ramp.attached ? [EDGE_LINE, ramp.leftLine] : [ramp.rightLine, frontageAt(s)[0] + 0.3];
+      assert.ok(lateral > from - 0.25 && lateral < to + 0.25, `a barrel in a lane at ${s.toFixed(0)}, ${lateral.toFixed(2)} m out, not between ${from.toFixed(2)} and ${to.toFixed(2)}`);
+      continue;
+    }
+    assert.ok(!road, `${name} stands on the pavement at ${s.toFixed(0)}, ${lateral.toFixed(2)} m out`);
+  }
+  assert.ok(checked > 1000);
+  for (const { sign, s, lateral, y } of planSigns(track, []).signs) {
+    if (y - sign.size[1] / 2 > HEADROOM) continue;
+    for (const { left, right } of carriagewaysAt(s)) assert.ok(lateral + sign.size[0] / 2 < left || lateral - sign.size[0] / 2 > right, `a sign on the pavement at ${s.toFixed(0)}`);
+  }
+});
+
+test('every exit is signed a mile ahead, over its lane, in its gore and at its traffic lights', () => {
+  const { signs } = planSigns(track, []);
+  for (const { start, name, street } of HOUSTON_EXITS) {
+    const along = (key) => signs.filter((sign) => sign.key === key).map(({ s }) => s - start);
+    const [ahead] = along(`${name} 1 MILE`);
+    // A tunnel in the way leaves only the sign at half a mile.
+    const inTunnel = tunnelNear((start - 1609 + track.length) % track.length, 530);
+    assert.ok(inTunnel ? along(`${name} 1/2 MILE`).length : Math.abs(((ahead + track.length) % track.length) - (track.length - 1609)) < 400, `${name}: ${ahead}`);
+    const [over] = along(`${name} `);
+    assert.ok(over > 0 && over < RAMP.PAINT, `${name}: the last sign is ${over} m past the start`);
+    const [gore] = along(`gore ${name}`);
+    assert.ok(gore > RAMP.NOSE && gore < RAMP.SPLIT);
+    assert.ok(along(street).some((at) => at > 0 && at < EXIT_LENGTH), `${name}: no street name`);
+  }
+  assert.equal(new Set(HOUSTON_EXITS.map(({ number }) => number)).size, HOUSTON_EXITS.length);
+});
+
+test('no grass lies on a side street', () => {
+  let near = 0;
+  const point = new THREE.Vector3();
+  const mesh = createFreewayGround(track);
+  mesh.updateMatrixWorld(true);
+  for (const { start } of HOUSTON_EXITS) {
+    const lights = start + JUNCTION;
+    const far = frontageAt(lights)[1];
+    for (const across of [-STREET_HALF, 0, STREET_HALF]) {
+      for (const out of [0.5, 2, 4, 8, 15, 40]) {
+        const { x, z } = track.lanePose(lights + across, far + out);
+        const [hit] = new THREE.Raycaster(point.set(x, 20, z), new THREE.Vector3(0, -1, 0)).intersectObject(mesh);
+        assert.ok(!hit || hit.point.y < sideStreetHeightAt(track, lights, out), `grass on the street at ${lights}, ${out} m out`);
+        near++;
+      }
+    }
+  }
+  assert.ok(near > 100);
+});
+
+test('driveways reach their lots clear of posts, over a dropped kerb that the verge does not cover', () => {
+  const lots = [1500, 1560, 8950].map((station) => ({ side: 1, station, width: 40, cars: 0.5, kerb: frontageAt(station)[1] + 6.8 }));
+  const posts = [1500];
+  const driveways = planDriveways(track, [...lots, { ...lots[0], side: -1 }, { ...lots[0], cars: 0 }], posts);
+  assert.equal(driveways.length, lots.length);
+  assert.ok(driveways.every(({ station }) => Math.abs(station - posts[0]) > DRIVEWAY_HALF));
+  const ground = createFreewayGround(track);
+  ground.updateMatrixWorld(true);
+  for (const { station, section, reach } of driveways) {
+    assert.ok(planKerbs(track, driveways).some((kerb) => kerb.section === section && kerb.from < station && kerb.to > station));
+    const far = frontageAt(station)[1];
+    for (let i = 1; i < section.length; i++) {
+      assert.ok(section[i][0] > section[i - 1][0], 'the driveway folds back');
+      const [out, up] = [(section[i][0] + section[i - 1][0]) / 2, (section[i][1] + section[i - 1][1]) / 2];
+      const { x, z } = track.lanePose(station, far + out);
+      const [hit] = new THREE.Raycaster(new THREE.Vector3(x, 20, z), new THREE.Vector3(0, -1, 0)).intersectObject(ground);
+      const height = track.groundHeightAt(station, far) + up;
+      assert.ok(!hit || hit.point.y < height, `grass on the driveway at ${station}, ${out.toFixed(1)} m out: ${hit?.point.y.toFixed(3)} over ${height.toFixed(3)}`);
+    }
+    assert.ok(Math.abs(section.at(-1)[0] - reach) < 1e-9);
   }
 });

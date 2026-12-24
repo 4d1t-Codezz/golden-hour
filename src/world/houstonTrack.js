@@ -1,6 +1,7 @@
 import { createTrack } from './track.js';
 import { wrapS, circularBoxFilter } from './trackLayout.js';
-import { exitWidthAt } from './houstonExits.js';
+import { oncomingHeightAt } from '../game/traffic.js';
+import { ROAD_EDGE, carriagewaysAt, descentAt, exitRiseAt, frontageAt, rampAt } from './houstonExits.js';
 import { corridors } from './houstonRouteData.js';
 
 export const HOUSTON_START = 13000;
@@ -40,7 +41,7 @@ export function createHoustonTrack() {
     const distanceToInterchange = Math.min(
       ...sections.map(({ start }) => Math.abs(wrapS(s - start + length / 2, length) - length / 2)),
     );
-    heights[i] = 0.64 + 5.1 * Math.exp(-Math.pow(distanceToInterchange / 176, 2)) + 0.3 * Math.sin((s * Math.PI * 26) / length);
+    heights[i] = 0.64 + 5.1 * Math.exp(-Math.pow(distanceToInterchange / 176, 2)) + 0.3 * Math.sin((s * Math.PI * 26) / length) + exitRiseAt(s);
   }
   // Smooth out survey vertices so the ribbon and the steering see a continuous curve.
   const smooth = (values) => circularBoxFilter(circularBoxFilter(values, 8), 8);
@@ -71,11 +72,36 @@ export function createHoustonTrack() {
     { length, count, spacing, sections, pieces: sections, kinds, samplesXZ, tangentsXZ, heights, banking, curvature, bounds },
     true,
   );
-  const mainBounds = track.boundsAt;
-  track.boundsAt = (s) => {
-    const bounds = mainBounds(s);
-    bounds.right += exitWidthAt(wrapS(s, length));
-    return bounds;
+  const { project } = track;
+
+  /** Height of the road or the ground at a station, `lateral` metres right of the centre line; follows ramps and the frontage road. */
+  track.groundHeightAt = (s, lateral) => {
+    if (lateral <= ROAD_EDGE) return track.surfaceHeightAt(s, lateral);
+    const [near] = frontageAt(s);
+    const street = oncomingHeightAt(track, s);
+    const ramp = rampAt(s);
+    const between = (from, to, a, b) => a + (b - a) * Math.min(1, (lateral - from) / (to - from));
+    if (!ramp) return between(ROAD_EDGE, near, track.surfaceHeightAt(s, ROAD_EDGE), street);
+    const level = (at) => {
+      const freeway = track.surfaceHeightAt(s, at);
+      return freeway + (street - freeway) * descentAt(ramp.from);
+    };
+    if (lateral < ramp.left) return between(ROAD_EDGE, ramp.left, track.surfaceHeightAt(s, ROAD_EDGE), level(ramp.left));
+    if (lateral <= ramp.right) return level(lateral);
+    return between(ramp.right, near, level(ramp.right), street);
+  };
+
+  track.project = (x, z) => {
+    const at = project(x, z);
+    if (at.lateral > ROAD_EDGE) at.height = track.groundHeightAt(at.s, at.lateral);
+    return at;
+  };
+
+  /** Barriers of the carriageway that `lateral` is on, or nearest to. `left` counts leftward from the centre line. */
+  track.boundsAt = (s, lateral = 0) => {
+    const roads = carriagewaysAt(wrapS(s, length));
+    const road = roads.find((one, i) => i === roads.length - 1 || lateral < (one.right + roads[i + 1].left) / 2);
+    return { ...road, left: -road.left, kind: road.leftKind };
   };
   return track;
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { EDGE_LINE } from './houstonExits.js';
 import { surfaceTexture } from './surfaceTexture.js';
 
 /**
@@ -182,6 +183,14 @@ Pavement layPavement(vec2 world, vec2 road, vec2 pixel, bool concrete, float tra
 // A stripe of paint around centre as (its share of the pixel, metres from here to its edge).
 vec2 markStripe(float x, float centre, float halfWidth, float footprint) {
   return vec2(stripe(x, centre, halfWidth, footprint), halfWidth - abs(x - centre));
+}
+// Chevrons in the gore between the freeway's edge line and a ramp's line. They point at the traffic where
+// the ramp opens (way 1) and away from it where it closes (way -1), so either way they lead a car out.
+vec2 goreChevrons(float lateral, float rampLine, float along, float way, vec2 pixel) {
+  float fromMiddle = abs(lateral - 0.5 * (${EDGE_LINE.toFixed(2)} + rampLine));
+  vec2 chevron = markStripe(fract((along - way * fromMiddle * 1.7) / 7.0) * 7.0, 3.5, 0.45, pixel.y + pixel.x);
+  // Measured along the road, which these stripes cross at a slant.
+  return vec2(chevron.x, chevron.y * 0.507);
 }
 vec2 crossMarks(vec2 a, vec2 b) { return vec2(a.x * b.x, min(a.y, b.y)); }
 vec2 joinMarks(vec2 a, vec2 b) { return a.x > b.x ? a : b; }
