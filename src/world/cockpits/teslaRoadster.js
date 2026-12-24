@@ -84,9 +84,9 @@ export default Object.freeze({
     mirror: 0.03,
     dash: { y: 0.775, z: 0.62, hood: 0 },
     // Four centimetres higher than the source has it, where the driver of a game sees the yoke and its sign.
-    wheel: { at: [0.742, 0.345], radius: 0.195, lean: 0.157 },
+    wheel: { at: [0.742, 0.345], radius: 0.195, lean: 0.157, held: -0.38 },
     trim: 'METAL',
-    colors: { leather: '#17181a', second: '#c9c5bd', stitching: '#8f8c86', accent: '#e8e8ea', light: '#cfd6de' },
+    colors: { leather: '#38383b', second: '#c9c5bd', stitching: '#8f8c86', accent: '#e8e8ea', light: '#cfd6de' },
   },
   interior,
   wheel: 'tesla-roadster-wheel.glb',

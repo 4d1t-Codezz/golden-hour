@@ -63,12 +63,16 @@ export function runSummary(run, units) {
  * keeps the power to itself may have given the torque at the wheels.
  */
 export function carFigures(spec) {
-  if (!spec) return '';
+  if (!spec) return [];
   const { hp, wheelTorque, zeroToSixty, zeroTo100, topMph } = spec.published;
   // Some makers only state the metric sprint, to 100 km/h.
-  const sprint = zeroToSixty ? `0–60 mph in ${zeroToSixty.toFixed(1)} s` : `0–62 mph in ${zeroTo100.toFixed(1)} s`;
-  const strength = hp ? `${hp.toLocaleString('en-US')} hp` : `${wheelTorque.toLocaleString('en-US')} Nm`;
-  return [strength, sprint, `${topMph} mph`].join(' · ');
+  const sprint = zeroToSixty ? { name: '0–60 mph', value: zeroToSixty } : { name: '0–62 mph', value: zeroTo100 };
+  return [
+    // Tesla gives no power, only the torque at the wheels.
+    hp ? { name: 'Power', value: hp.toLocaleString('en-US'), unit: 'hp' } : { name: 'Wheel torque', value: wheelTorque.toLocaleString('en-US'), unit: 'Nm' },
+    { name: sprint.name, value: sprint.value.toFixed(1), unit: 's' },
+    { name: 'Top speed', value: String(topMph), unit: 'mph' },
+  ];
 }
 
 export function sectionLabel(kind) {

@@ -11,8 +11,8 @@ import { createCar } from '../src/world/car.js';
 import { CAR_MODELS } from '../src/world/carModels.js';
 import { createCockpit } from '../src/world/cockpit.js';
 import { buildCockpit, leavesThrough } from '../src/world/cockpitGeometry.js';
-import { DISPLAY, wheelPlace } from '../src/world/cockpitParts.js';
-import { readWheel, wheelUrl } from '../src/world/cockpitWheel.js';
+import { COCKPIT_PART, DISPLAY, wheelPlace } from '../src/world/cockpitParts.js';
+import { cockpitFileUrl, readWheel } from '../src/world/cockpitWheel.js';
 import { COCKPITS } from '../src/world/cockpits/index.js';
 import { createHoustonTrack } from '../src/world/houstonTrack.js';
 
@@ -32,7 +32,7 @@ await car.ready;
 const names = Object.keys(CAR_MODELS);
 
 const modelled = {};
-for (const [name, { wheel }] of Object.entries(COCKPITS)) if (wheel) modelled[name] = readWheel(await loadModel(wheelUrl(wheel)));
+for (const [name, { wheel }] of Object.entries(COCKPITS)) if (wheel) modelled[name] = readWheel(await loadModel(cockpitFileUrl(wheel)));
 const build = (name) => buildCockpit(COCKPITS[name], modelled[name]);
 
 /** What is drawn of the car: { triangles, box } per material name. */
@@ -235,7 +235,7 @@ test('the light of each screen starts at the screen and shines at the driver', (
 });
 
 test('a modelled wheel is as large as the real one and faces the driver', () => {
-  const diameters = { m4: 0.37, chiron: 0.36, huayra: 0.35, roadster: 0.39 };
+  const diameters = { m4: 0.37, chiron: 0.36, huayra: 0.35, roadster: 0.39, c8: 0.36, gt3: 0.36, svj: 0.36, '720s': 0.36 };
   assert.deepEqual(Object.keys(modelled).sort(), Object.keys(diameters).sort());
   for (const [name, { wheel, badge, picture }] of Object.entries(modelled)) {
     wheel.computeBoundingBox();
@@ -245,15 +245,19 @@ test('a modelled wheel is as large as the real one and faces the driver', () => 
     // A yoke has no rim over its column, only the hub.
     if (name === 'roadster') assert.ok(max.y > 0.03 && min.y < -0.1, `${name}: its column is at the hub`);
     else assert.ok(Math.abs(max.y - diameters[name] / 2) < 0.002, `${name}: turns about its middle`);
-    // The paddles and the column's cover lie behind the rim, the hub before it or level with it.
-    assert.ok(-min.z > max.z, `${name}: the driver sees its front`);
-    const { normal } = wheel.attributes;
+    const { normal, position, aPart } = wheel.attributes;
+    // A sign that is part of the hub is on the driver's side of the rim; the test above covers the others.
+    if (!COCKPITS[name].badge) {
+      const depths = badge ? Array.from({ length: badge.attributes.position.count }, (_, i) => badge.attributes.position.getZ(i))
+        : Array.from({ length: position.count }, (_, i) => i).filter((i) => aPart.getX(i) === COCKPIT_PART.SIGN).map((i) => position.getZ(i));
+      assert.ok(depths.length > 0 && Math.min(...depths) > 0, `${name}: the driver sees its front`);
+    }
     let toward = 0;
     for (let i = 0; i < normal.count; i++) toward += normal.getZ(i) > 0.7 ? 1 : 0;
     assert.ok(toward > normal.count * 0.1, name);
     assert.equal(Boolean(badge), Boolean(picture), name);
   }
-  assert.ok(modelled.m4.badge, 'the BMW sign is a picture');
+  for (const name of ['m4', 'c8', 'gt3']) assert.ok(modelled[name].badge, `${name}: the sign is a picture`);
 });
 
 const GUIDE = createNavigation(createHoustonTrack()).guide({ x: 0, z: 0, heading: 0 });
@@ -277,12 +281,14 @@ test('a car with two dials has a needle for the speed and one for the revs, and 
   assert.deepEqual(uDial.value.map(({ z }) => z > 0), [true, false]);
 });
 
-test('the cockpit starts hidden, draws in three calls and turns its wheel with the steering', () => {
-  const cockpit = createCockpit({ bodyMatrix: new THREE.Matrix4() });
+test('the cockpit starts hidden, draws in seven calls and turns its wheel with the steering', async () => {
+  const cockpit = createCockpit({ bodyMatrix: new THREE.Matrix4(), loadModel });
   assert.equal(cockpit.group.visible, false);
+  await cockpit.load('c8');
   cockpit.setCar('c8', { label: 'Corvette C8', redline: carSpec('c8').redline });
   assert.deepEqual(cockpit.eye(), COCKPITS.c8.fit.eye);
-  assert.equal(cockpit.group.children.length, 3);
+  // The cabin, the wheel, the displays, and the driver's two hands and two forearms.
+  assert.equal(cockpit.group.children.length, 7);
 
   const wheel = cockpit.group.getObjectByName('cockpitWheel');
   const topOfRim = (steerAngle) => {

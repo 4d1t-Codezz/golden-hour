@@ -521,7 +521,10 @@ export function createPost(renderer, fullscreen) {
     developUniforms.uVolumetricTexel.value.set(1 / volume.width, 1 / volume.height);
   }
 
-  /** Runs the passes; the last one draws to the canvas (render target null). */
+  /**
+   * Runs the passes; the last one draws to the canvas (render target null). params.throughGlass, if there
+   * is a windscreen before the camera, draws it over the picture and returns the new one.
+   */
   function render(params) {
     brightMaterial.uniforms.tColor.value = params.colorTexture;
     brightMaterial.uniforms.tDepth.value = params.depthTexture;
@@ -549,7 +552,7 @@ export function createPost(renderer, fullscreen) {
       developUniforms.uPlanes.value.set(params.camera.near, params.camera.far);
     }
 
-    developUniforms.tColor.value = params.colorTexture;
+    developUniforms.tColor.value = params.throughGlass?.({ color: params.colorTexture, bloom: bloomA.texture, glow: glow.texture }) ?? params.colorTexture;
     developUniforms.tDepth.value = params.depthTexture;
     developUniforms.uInvViewProj.value.copy(params.invViewProj);
     developUniforms.uPrevViewProj.value.copy(params.prevViewProj);

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { DIM, FACE, RED, WHITE, background, dialOn, drawScale, readoutAt, write } from '../cockpitDisplays.js';
+import { DIM, RED, WHITE, background, dialOn, drawScale, readoutAt, write } from '../cockpitDisplays.js';
 import {
-  COCKPIT_PART as PART, DISPLAY, MARK, RIM, at, clusterPlace, dashboard, displayFace, facing, hexagonArch, hood, hub, key, lit, moved, onBand, paddle, range, rim,
-  roundedSection, spoke, tipped, vector, wheelPlace,
+  COCKPIT_PART as PART, DISPLAY, at, clusterPlace, dashboard, displayFace, facing, hexagonArch, hood, key, lit, moved, onBand, paddle, range,
+  roundedSection, tipped, vector, wheelPlace,
 } from '../cockpitParts.js';
 import { plate, rectangle, sheet, sweep } from '../cockpitShapes.js';
 
@@ -12,7 +12,7 @@ import { plate, rectangle, sheet, sweep } from '../cockpitShapes.js';
 
 const CLUSTER = Object.freeze({ width: 0.262, height: 0.112 });
 const SCREEN = Object.freeze({ width: 0.142, height: 0.072 });
-const DIAL = Object.freeze({ at: [0.5, 0.49], share: 0.47, sweep: [(Math.PI * 7) / 6, -Math.PI / 6] });
+const DIAL = Object.freeze({ at: [0.5, 0.56], share: 0.42, sweep: [(Math.PI * 7) / 6, -Math.PI / 6] });
 const LAST_RPM = 10000;
 const AMBER = '#ff8a1c';
 
@@ -68,21 +68,6 @@ function console(space) {
   ];
 }
 
-function steeringWheel({ wheel }) {
-  const { place, parts } = rim({ radius: wheel.radius, outline: RIM.flatBottomed, cover: PART.SUEDE, marked: false });
-  return [
-    ...parts,
-    ...spoke(place(0.02), 0.03, 0.018, PART.CARBON), ...spoke(place(Math.PI - 0.02), 0.03, 0.018, PART.CARBON),
-    ...[-0.36, 0.36].flatMap((off) => spoke(place(off - Math.PI / 2), 0.014, 0.012, PART.GLOSS)),
-    ...hub(),
-    ...[-1, 1].flatMap((side) => [
-      plate(hexagon(0.05, 0.026, 0.009), { depth: 0.01, bevel: 0.002, reach: 0.013 }, PART.GLOSS, at(side * 0.1, 0.0005, 0.006)),
-      lit(MARK.LINES, key(0.012, 0.011, PART.SOFT, at(side * 0.092, 0.0005, 0.0085))),
-      lit(MARK.ARROW, key(0.012, 0.011, PART.SOFT, at(side * 0.108, 0.0005, 0.0085).multiply(new THREE.Matrix4().makeRotationZ(side < 0 ? Math.PI : 0)))),
-    ]),
-  ];
-}
-
 /** interior(space) of cockpits/index.js. */
 function interior(space) {
   const { fit, shape } = space;
@@ -96,7 +81,6 @@ function interior(space) {
       ...vents.flatMap(([x, width, height]) => hexVent(onBand(shape, x, 0.098), width, height)),
       plate(hexagon(CLUSTER.width + 0.05, CLUSTER.height + 0.016, 0.03), { depth: 0.02, bevel: 0.004, reach: 0.064 }, PART.GLOSS, cluster),
     ],
-    wheel: steeringWheel(fit),
     displays: [
       displayFace({ ...CLUSTER, radius: 0.018, shows: DISPLAY.CLUSTER }, moved(cluster, 0, 0, 0.0006)),
       displayFace({ ...SCREEN, radius: 0.003, shows: DISPLAY.CENTRE }, moved(screenPlace(space), 0, 0, 0.0004)),
@@ -115,8 +99,7 @@ function drawInstruments(ctx, { redline }) {
     ctx.arc(x, y, radius - 6, angleOf(from / LAST_RPM), angleOf(to / LAST_RPM));
     ctx.stroke();
   }
-  drawScale(ctx, DIAL, { end: LAST_RPM, steps: [250, 500, 1000], figure: (rpm) => String(rpm / 1000), size: 36, weight: 700, colorAt });
-  write(ctx, 'mph', x, FACE.height * 0.84, 24, DIM);
+  drawScale(ctx, DIAL, { end: LAST_RPM, steps: [250, 500, 1000], figure: (rpm) => String(rpm / 1000), size: 33, weight: 700, colorAt });
   for (const side of [-1, 1]) {
     const across = (value) => x + side * value;
     ctx.strokeStyle = AMBER;
@@ -149,19 +132,21 @@ export default Object.freeze({
     screen: { base: [0.715, 1.44], baseSide: [0.79, 0.75, 1.2], top: [1.035, 0.54], topSide: [0.57, 1.01, 0.47] },
     belt: [0.76, 0.765, 0.86],
     mirror: 0.07,
+    wipers: 'single',
     dash: { y: 0.785, z: 0.66 },
-    wheel: { at: [0.68, 0.47], radius: 0.178, lean: 0.42 },
+    wheel: { at: [0.694, 0.47], radius: 0.18, lean: 0.45 },
     trim: 'CARBON',
-    colors: { leather: '#141416', stitching: '#d8d8d4', accent: AMBER },
+    colors: { leather: '#38383b', stitching: '#d8d8d4', accent: AMBER, sign: '#d8a53a' },
   },
   interior,
-  badge: { width: 0.045, at: [0, 0.013, 0.0128] },
+  wheel: 'lamborghini-wheel.glb',
   dialRpm: LAST_RPM,
   face: {
     draw: drawInstruments,
     needle: { at: DIAL.at, radius: DIAL.share, sweep: DIAL.sweep, shows: 'revs', from: 0.58, to: 0.98, width: 0.02, color: '#ff4a22', hasBand: true },
-    speed: { at: readoutAt(0.5, 0.27, 0.2) },
-    gear: { at: readoutAt(0.5, 0.52, 0.36) },
+    // The hub hides what lies further down.
+    speed: { at: readoutAt(0.5, 0.37, 0.19) },
+    gear: { at: readoutAt(0.5, 0.6, 0.33) },
   },
   centre: { ...SCREEN, navigation: ({ width, height }) => [0, 0, width, height - 36], draw: drawTabs },
 });

@@ -33,8 +33,11 @@ import teslaRoadster from './teslaRoadster.js';
  *             hidden: metres at its left that lie behind the wheel and stay free
  *             apart: for screens too small for both, the metres at the top of the picture that belong to the
  *             navigation alone. The interior shows them on a face of their own; draw() gets the rest.
- *   wheel     file in assets/cockpit with the real wheel, sign included (cockpitWheel.js). interior() then makes
- *             none, and badge is only for a wheel that comes without a sign.
+ *   wheel     file in assets/cockpit with the real wheel, sign included (cockpitWheel.js). interior() then only
+ *             adds what that lacks, such as paddles, and badge is for a wheel that comes without a sign.
+ *   cabin     file in assets/cockpit with the real cabin (cockpitCabin.js), which takes the place of everything that
+ *             is built. interior() then only returns the displays, the mirror (DISPLAY.MIRROR) among them, at the
+ *             places prepare-car.py prints for the real ones.
  *   badge     the maker's sign on the wheel, if not as badge() in cockpitParts.js has it: { width, height, at }
  *   dialRpm   where the rev counter ends, if not at dialRpmFor(redline)
  */
@@ -47,6 +50,7 @@ export const COCKPITS = Object.freeze({
   amgone: amgOne,
   chiron: bugattiChiron,
   huayra: paganiHuayra,
+  rb22: amgOne,
   c8: corvetteC8,
   roadster: teslaRoadster,
   gtr: nissanGtr,

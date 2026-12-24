@@ -9,10 +9,13 @@ import { Vector3 } from 'three';
 //   mirror   how far outside the belt's x the door mirror begins, clear of the window's struts
 //   dash     height of the dashboard's top and z of the edge that faces the driver; hood: half the width
 //            of the hood over the instruments, if it is not 0.185, or 0 for none
-//   wheel    middle of the steering wheel [y, z], its radius, how far its top leans away (radians)
+//   wipers   'single' for a car with one long wiper; two if it does not say (game/wipers.js)
+//   wheel    middle of the steering wheel [y, z], its radius, how far its top leans away (radians);
+//            held: how far above its middle the hands hold it (radians), if it is not a round wheel
 //   trim     what the band along the doors is made of (a key of COCKPIT_PART)
 //   colors   leather, second (leather in the second colour), stitching, and the accent of the instruments
-//            and small parts; light: the colour of the light under the trim at night, if the car has any
+//            and small parts; light: the colour of the light under the trim at night, if the car has any;
+//            sign: the metal of a sign that is part of a modelled wheel, if not silver
 
 /** Where the windscreen meets the dashboard at x: [y, z]. */
 export function screenBaseAt({ base, baseSide }, x) {

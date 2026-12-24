@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDriverHead, dialRpmFor, driverFov, instrumentReading, steeringWheelAngle } from '../src/game/driverView.js';
+import { createDriverHead, createSeat, dialRpmFor, driverFov, instrumentReading, steeringWheelAngle } from '../src/game/driverView.js';
 
 const FRAME = 1 / 60;
 const sameView = (a, b) => Object.keys(b).every((key) => a[key] === b[key]);
@@ -73,4 +73,32 @@ test('the rev counter ends on a whole thousand past the redline', () => {
     assert.equal(dialRpmFor(redline) % 1000, 0);
     assert.ok(dialRpmFor(redline) > redline && dialRpmFor(redline) < redline + 1700);
   }
+});
+
+test('the seat shakes a little more the faster the car goes, by millimetres, and stands still with it', () => {
+  const range = (vehicle) => {
+    const seat = createSeat();
+    let most = 0;
+    for (let i = 0; i < 600; i++) most = Math.max(most, Math.abs(seat.update(vehicle, FRAME)));
+    return most;
+  };
+  const [slow, fast] = [range({ speed: 12 }), range({ speed: 55 })];
+  assert.equal(range({ speed: 0, rpm: 900, redline: 9000 }), 0);
+  assert.ok(slow > 0 && fast > 2 * slow, `${slow} and ${fast}`);
+  assert.ok(fast > 0.0004 && fast < 0.003, `${fast} m`);
+});
+
+test('the seat gives way when the body jumps, and comes back', () => {
+  const seat = createSeat();
+  seat.update({ body: { heave: 0 } }, FRAME);
+  assert.ok(seat.update({ body: { heave: 0.03 } }, FRAME) < 0, 'the body comes up under the driver');
+  let y;
+  for (let i = 0; i < 300; i++) y = seat.update({ body: { heave: 0.03 } }, FRAME);
+  assert.equal(y, 0);
+});
+
+test('a steady head neither sways nor shakes', () => {
+  const head = createDriverHead();
+  const still = { ...head.update({}, 0, 0, FRAME, true) };
+  for (let i = 0; i < 60; i++) assert.ok(sameView(head.update({ speed: 50, yawRate: 0.3, latG: 1, longG: -1, body: { heave: 0.01 * (i % 2) } }, 0, 0, FRAME, true), still));
 });

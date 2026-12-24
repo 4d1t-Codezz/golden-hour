@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
+import { REAR_VIEW } from '../render/rearView.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
 import { dialRpmFor, instrumentReading, steeringWheelAngle } from '../game/driverView.js';
 import { songPosition } from '../music/musicPlayer.js';
@@ -10,8 +11,10 @@ import { FACE, SIGN, createCockpitDisplays } from './cockpitDisplays.js';
 import { buildCockpit } from './cockpitGeometry.js';
 import { inShares, navigationPlaces, shareOut, songPlaces } from './cockpitLayout.js';
 import { COCKPIT_PART as PART, DISPLAY, MARK, wheelPlace } from './cockpitParts.js';
-import { readWheel, wheelUrl } from './cockpitWheel.js';
+import { readCabin } from './cockpitCabin.js';
+import { cockpitFileUrl, readWheel } from './cockpitWheel.js';
 import { COCKPITS } from './cockpits/index.js';
+import { createDriverHands } from './driverHands.js';
 
 const PANE_COUNT = 3;
 const PLANES_PER_PANE = 5;
@@ -88,6 +91,11 @@ float opening(vec3 from, vec3 along, float softness) {
 // dark still make out the wheel and its keys.
 const float BOUNCE = 0.08;
 const float NIGHT_BOUNCE = 0.3;
+// Share of a street lamp's light that finds its way in through the glass and then fills the cabin: what makes
+// the dashboard come and go as the lamps pass, also where none shines on it. Seen by eyes used to the dark.
+const float LAMP_BOUNCE = 0.45;
+// How bright the cabin is, on average, that shiny parts mirror.
+const float CABIN_ALBEDO = 0.3;
 // What the screens' light does by way of the driver and the wheel: it reaches what lies beside and behind
 // them. Far more than is measured, as eyes used to the dark see it.
 const float SPILL = 38.0;
@@ -121,13 +129,22 @@ vec3 cabinLight(VehicleSurface s, vec3 n) {
     if (lit > 0.0) color += sunLight(s, worldNormal, worldView, lit * sunShadow(worldPos));
   }
   if (uNight > 0.0) {
-    float weight = uNight * access * tunnelSkyVisibility(worldPos);
+    float reaches = uNight * tunnelSkyVisibility(worldPos);
+    float weight = reaches * access;
+    float filling = reaches * LAMP_BOUNCE * (0.35 + 0.65 * smoothstep(0.0, 0.3, open));
+    vec3 filled = vec3(0.0);
     for (int i = 0; i < uStreetLamps.length(); i++) {
       vec3 toLamp = uStreetLamps[i].at.xyz - worldPos;
       vec3 along = normalize(toLamp) * toWorld;
+      vec3 towardLamp;
+      float falls = streetLampIrradiance(toLamp, towardLamp) * uStreetLamps[i].at.w;
+      if (falls <= 1e-3) continue;
+      filled += uStreetLamps[i].color * (falls * filling * opening(vCabinPos, along, 0.8));
       if (dot(n, along) <= 0.0) continue;
       color += lampLight(s, worldNormal, worldView, toLamp, uStreetLamps[i].color, uStreetLamps[i].at.w * weight * opening(vCabinPos, along, 0.03));
     }
+    // Metal and lacquer mirror the lit cabin around them.
+    color += filled * (s.diffuse + CABIN_ALBEDO * envBRDF(s.f0, s.roughness, ndv) * s.layer);
   }
   // Each screen is an area light a hand wide.
   for (int i = 0; i < 2; i++) {
@@ -147,8 +164,9 @@ vec3 cabinLight(VehicleSurface s, vec3 n) {
 const CABIN_FRAGMENT_SHADER = /* glsl */ `
 ${CABIN_GLSL}
 ${WEAVE_GLSL}
-uniform vec3 uLeather, uSecond, uStitching, uAccent;
+uniform vec3 uLeather, uSecond, uStitching, uAccent, uSign;
 uniform float uBrightness;
+uniform sampler2D uPicture;
 // How far up the shift lights are lit.
 uniform float uLeds;
 const vec3 LINE_OF_LIGHT = vec3(0.62, 0.74, 0.9);
@@ -215,7 +233,7 @@ void main() {
   n = raised(n, grain * depth * grainSeen);
   float crease = mix(0.8, grain, grainSeen);
 
-  vec3 albedo = vec3(0.021, 0.021, 0.022) * mix(0.75, 1.0, crease);
+  vec3 albedo = vec3(0.038, 0.038, 0.04) * mix(0.75, 1.0, crease);
   float metallic = 0.0;
   // The grain hides most of the surface's own sheen: smoother, the dashboard, seen at a low angle, turned
   // nearly as bright as the road whenever a street lamp came toward it.
@@ -248,7 +266,7 @@ void main() {
     sheen = 1.0;
   } else if (part == ${PART.SIGN}) {
     // Hardly metallic: a mirror of the dark cabin would vanish at night.
-    albedo = vec3(0.6);
+    albedo = uSign;
     metallic = SIGN_METALLIC;
     roughness = 0.3;
     sheen = 1.0;
@@ -286,6 +304,17 @@ void main() {
     albedo = mix(vec3(0.021), vec3(0.45), line);
     roughness = 0.6;
     emitted = SYMBOL * 0.35 * line * uNight;
+  } else if (part == ${PART.GRILLE}) {
+    // Holes 1.8 mm wide in staggered rows.
+    vec2 row = vUv / vec2(0.0032, 0.0028);
+    row.x += 0.5 * mod(floor(row.y), 2.0);
+    float hole = 1.0 - smoothstep(0.24, 0.34, length(fract(row) - 0.5));
+    albedo *= 1.0 - 0.9 * mix(0.25, hole, 1.0 - smoothstep(0.3, 0.7, pixel / 0.0028));
+  } else if (part == ${PART.PICTURE}) {
+    albedo = srgbToLinear(texture(uPicture, vUv).rgb);
+    roughness = 0.6;
+    float bright = min(albedo.r, min(albedo.g, albedo.b));
+    emitted = albedo * 0.35 * smoothstep(0.3, 0.6, bright) * uNight;
   }
 
   VehicleSurface surface = plainSurface(albedo, metallic, roughness, n);
@@ -427,7 +456,7 @@ vec3 rearView(vec2 uv) {
   vec2 fromMiddle = abs(uv - vec2(0.5, 0.53)) * 2.0;
   vec2 corner = max(fromMiddle - vec2(0.72, 0.4), 0.0) / vec2(0.2, 0.42);
   float window = 1.0 - smoothstep(0.9, 1.02, length(corner));
-  return texture(uRear, vec2(1.0 - uv.x, uv.y)).rgb * mix(0.03, 0.8, window);
+  return texture(uRear, vec2(1.0 - uv.x, 0.5 + (uv.y - 0.5) * ${REAR_VIEW.insideShare.toFixed(4)})).rgb * mix(0.03, 0.8, window);
 }
 
 // The maker's sign: enamel fields between lines of metal, cut out along its own outline.
@@ -483,9 +512,11 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
   const displays = createCockpitDisplays();
   const env = createEnvironmentUniforms();
   const wheels = new Map();
+  const cabins = new Map();
   const built = new Map();
   // Until setCar() is called.
   let car = COCKPITS.gt3;
+  let screenLights = [];
   let dialRpm = 1;
   let song = null;
   let needles = [];
@@ -508,7 +539,9 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     ...shared,
     uLeather: { value: new THREE.Color() },
     uSecond: { value: new THREE.Color() },
+    uSign: { value: new THREE.Color() },
     uStitching: { value: new THREE.Color() },
+    uPicture: { value: null },
     uLeds: { value: 0 },
   };
   const eachNeedle = (value) => Array.from({ length: NEEDLES }, value);
@@ -557,6 +590,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
   const cabin = part('cockpitCabin', cabinUniforms, CABIN_FRAGMENT_SHADER);
   const wheel = part('cockpitWheel', cabinUniforms, CABIN_FRAGMENT_SHADER);
   const screens = part('cockpitDisplays', displayUniforms, DISPLAY_FRAGMENT_SHADER, `aPart > ${DISPLAY.BADGE}.0 - 0.5 ? uTurned : mat4(1.0)`);
+  const hands = createDriverHands({ makeMesh: (name) => part(name, cabinUniforms, CABIN_FRAGMENT_SHADER), loadModel });
   const turn = new THREE.Matrix4();
   const atRest = new THREE.Matrix4();
   const fromRest = new THREE.Matrix4();
@@ -602,16 +636,24 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     group,
     /** The driver's eye in the car, for chaseCamera.js. */
     eye: () => car.fit.eye,
+    /** What the windscreen is fitted to: see createWindscreen().setCar(). */
+    glass: () => [car.fit, screenLights],
+    /** The light of the screens, current after update(). */
+    screenLight: shared.uGlowColor.value,
     /** Loads what the cockpit of a garage car needs before setCar(). */
     async load(name) {
-      const { wheel: file } = COCKPITS[name];
-      if (file && !wheels.has(name)) wheels.set(name, readWheel(await loadModel(wheelUrl(file))));
+      await hands.load();
+      const { wheel: wheelFile, cabin: cabinFile } = COCKPITS[name];
+      const [wheelScene, cabinScene] = await Promise.all([[wheelFile, wheels], [cabinFile, cabins]]
+        .map(([file, loaded]) => file && !loaded.has(name) && loadModel(cockpitFileUrl(file))));
+      if (wheelScene) wheels.set(name, readWheel(wheelScene));
+      if (cabinScene) cabins.set(name, readCabin(cabinScene));
     },
     /** Fits the cockpit to a garage car. */
     setCar(name, { label, redline }) {
       car = COCKPITS[name];
       const { fit } = car;
-      if (!built.has(name)) built.set(name, buildCockpit(car, wheels.get(name)));
+      if (!built.has(name)) built.set(name, buildCockpit(car, wheels.get(name), cabins.get(name)?.cabin));
       const parts = built.get(name);
       cabin.geometry = parts.cabin;
       wheel.geometry = parts.wheel;
@@ -620,13 +662,17 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
       atRest.copy(wheelPlace(fit));
       fromRest.copy(atRest).invert();
       turnWheel(0);
+      hands.setCar(fit);
 
-      const { leather, second = leather, stitching, accent, light = '#000000' } = fit.colors;
+      const { leather, second = leather, stitching, accent, light = '#000000', sign = '#e2e4e6' } = fit.colors;
       cabinUniforms.uLeather.value.set(leather);
       cabinUniforms.uSecond.value.set(second);
+      cabinUniforms.uSign.value.set(sign);
       cabinUniforms.uStitching.value.set(stitching);
+      cabinUniforms.uPicture.value = cabins.get(name)?.picture ?? null;
       shared.uAccent.value.set(accent);
-      parts.screenLights.forEach(({ at, toward }, i) => {
+      ({ screenLights } = parts);
+      screenLights.forEach(({ at, toward }, i) => {
         shared.uGlowAt.value[i].copy(at);
         shared.uGlowDir.value[i].copy(toward);
       });
@@ -646,11 +692,13 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     },
     /**
      * vehicle: the vehicle.js state; eye: the camera's place in car space; night: 0..1; exposure: uExposure;
-     * guide: what the navigation knows (game/navigation.js); units: the player's, for its distances.
+     * guide: what the navigation knows (game/navigation.js); units: the player's, for its distances; dt: seconds.
      */
-    update(vehicle, eye, night, exposure, { road, next, map }, units) {
+    update(vehicle, eye, night, exposure, { road, next, map }, units, dt = 0) {
       shared.uEye.value.copy(eye);
-      turnWheel(steeringWheelAngle(vehicle.steerAngle));
+      const wheelAngle = steeringWheelAngle(vehicle.steerAngle);
+      turnWheel(wheelAngle);
+      hands.update(vehicle, wheelAngle, dt);
       const reading = instrumentReading(vehicle, dialRpm);
       displays.show(reading);
       displays.showWay({ road, next, distance: next.distance > 0 ? formatDistance(next.distance, units) : 'Now' });

@@ -31,6 +31,11 @@ function presetCard({ id, name, livery: { paint, accent, stripes, stripeColor } 
   return { value: id, content: [el('span', { class: 'ui-preset-chip', style: chip }, el('i')), el('span', { text: name })] };
 }
 
+const carContent = (model, label) => [
+  el('img', { src: `assets/thumbnails/${model}.webp`, alt: '', width: 560, height: 250, loading: 'lazy', draggable: 'false' }),
+  el('span', { text: label }),
+];
+
 export function createGaragePanel({ storage, onChange, onModel, onToast }) {
   let model = DEFAULT_CAR;
   try {
@@ -43,15 +48,37 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
   const edited = {};
   let storageFailed = false;
 
-  const figures = el('p', { class: 'ui-car-figures', role: 'status' });
-  const cars = cards(Object.entries(CAR_MODELS).map(([value, { label }]) => ({ value, content: label })), chooseCar, 'Car');
+  const name = el('h3', { class: 'ui-car-name', role: 'status' });
+  const figures = el('dl', { class: 'ui-car-figures' });
+  const cars = cards(Object.entries(CAR_MODELS).map(([value, { label }]) => ({ value, content: carContent(value, label) })), chooseCar, 'Car');
+  cars.element.classList.add('ui-cars');
+  // A plain wheel goes up and down; the shelf goes left and right.
+  cars.element.addEventListener('wheel', (event) => {
+    if (Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    cars.element.scrollLeft += event.deltaY;
+    event.preventDefault();
+  }, { passive: false });
   const presets = cards(LIVERY_PRESETS.map(presetCard), (id) => replace(LIVERY_PRESETS.find((preset) => preset.id === id).livery), 'Ready-made liveries');
+
+  function showCar() {
+    cars.set(model);
+    name.textContent = CAR_MODELS[model].label;
+    figures.replaceChildren(...carFigures(CAR_SPECS[model]).map((figure) =>
+      el('div', {}, el('dt', { text: figure.name }), el('dd', {}, figure.value, el('small', { text: figure.unit })))));
+    editor.hidden = Boolean(CAR_MODELS[model].printed);
+    teamNote.hidden = !editor.hidden;
+    bringIntoView('smooth');
+  }
+
+  /** The car on show stands in the middle of the shelf. */
+  function bringIntoView(behavior) {
+    cars.element.querySelector('.is-on')?.scrollIntoView({ behavior, block: 'nearest', inline: 'center' });
+  }
 
   async function chooseCar(next) {
     if (next === model) return;
     model = next;
-    cars.set(model);
-    figures.textContent = 'Loading…';
+    showCar();
     cars.setBusy(model);
     const shown = onModel(model);
     livery = edited[model] ?? loadLivery(storage, model);
@@ -66,7 +93,6 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
     // Another car may have been picked while this one loaded.
     if (model !== next) return;
     cars.setBusy(null);
-    figures.textContent = carFigures(CAR_SPECS[model]);
   }
 
   const edit = (key) => (value) => {
@@ -127,10 +153,11 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
   const undoButton = button('Undo', () => {
     if (isChanged()) replace(before[model]);
   });
-  const element = el(
+  // A racing car wears its team's colours: there is nothing to paint.
+  const teamNote = group('Livery', el('p', { class: 'ui-note', text: 'This car keeps its team livery.' }));
+  const editor = el(
     'div',
     { class: 'ui-garage' },
-    group('Car', cars.element, figures),
     group(
       'Livery',
       presets.element,
@@ -157,6 +184,7 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
       row('Window tint', controls.windowTint.element),
     ),
   );
+  const element = el('div', {}, teamNote, editor);
 
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const isChanged = () => !same(livery, before[model]);
@@ -189,11 +217,13 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
     save();
   }
 
-  cars.set(model);
-  figures.textContent = carFigures(CAR_SPECS[model]);
+  showCar();
   showState();
   return {
     element,
+    /** What stands beside the panel: the car's name and figures, and the shelf with all cars. */
+    title: el('div', { class: 'ui-car-title' }, name, figures),
+    shelf: el('div', { class: 'ui-shelf' }, cars.element),
     get model() {
       return model;
     },
@@ -204,6 +234,7 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
     enter() {
       before = { [model]: livery };
       showState();
+      bringIntoView('instant');
     },
   };
 }

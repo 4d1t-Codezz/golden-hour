@@ -71,12 +71,13 @@ test('report entries collapse onto the silhouette zones by their worst severity'
   assert.equal(zones.wheelRR, 0);
 });
 
-test('the garage line gives power, sprint and top speed, and nothing for a car without figures', () => {
-  assert.equal(carFigures(CAR_SPECS.svj), '759 hp · 0–60 mph in 2.5 s · 217 mph');
-  assert.equal(carFigures(CAR_SPECS.amgone), '1,049 hp · 0–62 mph in 2.9 s · 219 mph');
-  assert.equal(carFigures(undefined), '');
-  assert.equal(carFigures(CAR_SPECS.roadster), '10,000 Nm · 0–60 mph in 1.9 s · 250 mph');
-  for (const spec of Object.values(CAR_SPECS)) assert.match(carFigures(spec), /^[\d,]+ (hp|Nm) · 0–6[02] mph in \d\.\d s · \d+ mph$/);
+test('the garage gives power, sprint and top speed, and nothing for a car without figures', () => {
+  const read = (spec) => carFigures(spec).map(({ name, value, unit }) => `${name} ${value} ${unit}`).join(' · ');
+  assert.equal(read(CAR_SPECS.svj), 'Power 759 hp · 0–60 mph 2.5 s · Top speed 217 mph');
+  assert.equal(read(CAR_SPECS.amgone), 'Power 1,049 hp · 0–62 mph 2.9 s · Top speed 219 mph');
+  assert.equal(read(CAR_SPECS.roadster), 'Wheel torque 10,000 Nm · 0–60 mph 1.9 s · Top speed 250 mph');
+  assert.deepEqual(carFigures(undefined), []);
+  for (const spec of Object.values(CAR_SPECS)) assert.match(read(spec), /^(Power [\d,]+ hp|Wheel torque [\d,]+ Nm) · 0–6[02] mph \d\.\d s · Top speed \d+ mph$/);
 });
 
 test('distances on the road read as on its signs: tenths far away, round feet or metres close by', () => {

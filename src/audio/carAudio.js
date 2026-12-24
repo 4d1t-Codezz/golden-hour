@@ -240,6 +240,11 @@ function buildGraph(context, engineNode) {
   // Rain on the bodywork and road: a broad, bright hiss.
   const rainGain = g(0);
   noiseSource(noise, 1.3).connect(filter('bandpass', 4800, 0.35)).connect(rainGain).connect(effectsBus);
+  // From the seat it also drums on the glass, and the wipers' rubber rushes over it.
+  const glassRainGain = g(0);
+  noiseSource(noise, 0.8).connect(filter('bandpass', 1150, 0.6)).connect(glassRainGain).connect(effectsBus);
+  const wiperGain = g(0);
+  noiseSource(noise, 0.6).connect(filter('bandpass', 520, 1.1)).connect(wiperGain).connect(effectsBus);
 
   // Bodywork grinding along a barrier: two resonant bands of the same noise, so it rasps
   // rather than hisses.
@@ -274,6 +279,8 @@ function buildGraph(context, engineNode) {
     windBand,
     windGain,
     rainGain,
+    glassRainGain,
+    wiperGain,
     scrapeGain,
     scrapeLow,
     scrapeHigh,
@@ -634,7 +641,11 @@ export function createCarAudio(road) {
     const gust = 1 + 0.22 * Math.sin(clock * 0.71) * Math.sin(clock * 0.23 + 1);
     // Quiet enough at 200 km/h to leave the overrun of a lifted throttle audible through it.
     set(nodes.windGain.gain, wind.gain * 0.35 * gust * reflections.wind * perspective.wind, MEDIUM);
-    set(nodes.rainGain.gain, rainNoise(state.rain ?? 0, state.tunnel ?? 0) * 0.1, SLOW);
+    const rain = rainNoise(state.rain ?? 0, state.tunnel ?? 0);
+    set(nodes.rainGain.gain, rain * 0.1, SLOW);
+    const inCabin = view === 'cockpit';
+    set(nodes.glassRainGain.gain, inCabin ? rain * 0.06 : 0, SLOW);
+    set(nodes.wiperGain.gain, inCabin ? (state.wipers ?? 0) * 0.05 : 0, FAST);
 
     // ---- Scraping along a barrier ----
     if ((state.scrape ?? 0) > 0) {

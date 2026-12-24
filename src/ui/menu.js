@@ -17,11 +17,15 @@ import { button, el, group } from './widgets.js';
 import { createScreenStack, menuHints, nextFocus, tabFocus } from './menuNavigation.js';
 import { CAR_MODELS, LICENCE_URLS } from '../world/carModels.js';
 
+// Its text has to come with the game.
+const HAND_LICENCE_URL = new URL('../../assets/cockpit/hand.LICENSE.md', import.meta.url).href;
+
 export const GAME_TITLE = 'Golden Hour';
 
 const TOAST_MS = 4000;
 const TOAST_LEAVES_MS = 500;
 const MAX_TOASTS = 3;
+const TOOLS_REST_MS = 4000;
 // Gamepad auto-repeat: first repeat after the delay, then at the interval, like a keyboard.
 const PAD_REPEAT_DELAY = 380;
 const PAD_REPEAT_INTERVAL = 130;
@@ -37,7 +41,7 @@ const ACCENT_TINT = [1, 0.7, 0.36, 0.86];
 const MUSIC_SCREENS = new Set(['title', 'pause']);
 const WIDE_PAGE = '(min-width: 861px)';
 /** Menus darken the picture a little, less so where the player looks at the car or the weather. */
-const SCREEN_SHADE = { garage: 0.3, freeway: 0.3 };
+const SCREEN_SHADE = { garage: 0.12, freeway: 0.3 };
 const MUSIC_KEYS = { KeyM: 'toggle', KeyN: 'next', KeyB: 'previous' };
 const PAD = { a: 0, b: 1, select: 8, start: 9, up: 12, down: 13, left: 14, right: 15 };
 const PAD_TURN_AXIS = 2;
@@ -84,11 +88,15 @@ const keyCaps = (keys) => keys.map((key) => el('kbd', { text: key }));
 
 const externalLink = (href, text) => el('a', { href, target: '_blank', rel: 'noopener', text });
 
-/** The sources of the garage's borrowed car models, as entries for the credits list. */
+const creditLine = ({ title, author, url, licence, changes }) =>
+  el('dd', {}, externalLink(url, title), ` by ${author}. ${changes} `, externalLink(LICENCE_URLS[licence], licence));
+
+/** The sources of the garage's borrowed car models and steering wheels, as entries for the credits list. */
 const carCredits = () =>
-  Object.values(CAR_MODELS).filter(({ credit }) => credit).flatMap(({ label, credit }) => [
+  Object.values(CAR_MODELS).filter(({ credit }) => credit).flatMap(({ label, credit, wheelCredit }) => [
     el('dt', { text: label }),
-    el('dd', {}, externalLink(credit.url, credit.title), ` by ${credit.author}. ${credit.changes} `, externalLink(LICENCE_URLS[credit.licence], credit.licence)),
+    creditLine(credit),
+    ...(wheelCredit ? [el('dt', { text: `${label}, steering wheel` }), creditLine(wheelCredit)] : []),
   ]);
 
 /** Names the source of the car on show, on the title screen and in the garage. */
@@ -199,8 +207,25 @@ export function createUI(options = {}) {
     if (document.hidden && mode === 'driving') open('pause');
   });
 
-  function toast(message, { tone = 'info' } = {}) {
-    const node = el('div', { class: 'ui-toast', 'data-tone': tone }, el('span', { text: message }));
+  // Camera and Pause have keys: on the road their buttons go once the pointer has rested a while.
+  let toolsWanted = true;
+  let toolsTimer;
+  function wakeTools() {
+    clearTimeout(toolsTimer);
+    if (root.dataset.device !== 'touch') toolsTimer = setTimeout(() => showTools(false), TOOLS_REST_MS);
+    showTools(true);
+  }
+  function showTools(wanted) {
+    if (toolsWanted === wanted) return;
+    toolsWanted = wanted;
+    showOverlay();
+  }
+  document.addEventListener('pointermove', wakeTools);
+
+  /** Of several with the same `about`, only the last is shown. */
+  function toast(message, { tone = 'info', about } = {}) {
+    for (const old of [...toasts.children]) if (about && old.dataset.about === about) dropToast(old);
+    const node = el('div', { class: 'ui-toast', 'data-tone': tone, 'data-about': about }, el('span', { text: message }));
     toasts.append(node);
     while (toasts.children.length > MAX_TOASTS) dropToast(toasts.firstElementChild);
     glass.add(node, { group: 'toasts', density: 0.6, from: [0, -30] });
@@ -389,6 +414,8 @@ export function createUI(options = {}) {
         el('dd', {}, 'Photos and tree models from ', externalLink('https://polyhaven.com', 'Poly Haven'), ' (CC0).'),
         el('dt', { text: 'Rendering' }),
         el('dd', {}, externalLink('https://threejs.org', 'three.js'), ' (MIT licence)'),
+        el('dt', { text: 'Driver’s hands' }),
+        el('dd', {}, externalLink('https://github.com/immersive-web/webxr-input-profiles', 'WebXR Input Profiles'), ', generic hand, copyright 2019 Amazon (', externalLink(HAND_LICENCE_URL, 'MIT licence'), '). Bent around the wheel, with gloves and sleeves.'),
         el('dt', { text: 'Typeface' }),
         el('dd', { text: 'Your system’s interface font' }),
       ),
@@ -409,7 +436,9 @@ export function createUI(options = {}) {
   showModelCredit(garagePanel.model);
   panelScreen('garage', 'Garage', garagePanel.element, driveButton());
   const garageStage = el('div', { class: 'ui-garage-stage', 'aria-hidden': 'true' });
-  screens.garage.prepend(garageStage);
+  // Before the panel, so that the keys start on the car.
+  screens.garage.prepend(garageStage, el('div', { class: 'ui-showroom' }, garagePanel.title, garagePanel.shelf));
+  glass.add(garagePanel.shelf, { density: 0.5, from: [0, 40] });
   attachOrbit(garageStage, garageView);
 
   host.append(root);
@@ -425,7 +454,7 @@ export function createUI(options = {}) {
   function showOverlay() {
     const active = stack.top;
     const driving = mode === 'driving';
-    for (const control of toolbar.children) glass.show(control, driving && hudWanted);
+    for (const control of toolbar.children) glass.show(control, driving && hudWanted && toolsWanted);
     for (const control of pedals.querySelectorAll('button')) glass.show(control, driving);
     hud.setVisible(driving && hudWanted);
     // From the driver's seat the song shows on the dashboard.
@@ -493,8 +522,9 @@ export function createUI(options = {}) {
       if (before && parts[before][role]) glass.show(parts[before][role], false);
       if (stack.top && parts[stack.top][role]) glass.show(parts[stack.top][role], true);
     }
-    if (stack.top === 'garage' && before !== 'garage') garagePanel.enter();
+    glass.show(garagePanel.shelf, stack.top === 'garage');
     render();
+    if (stack.top === 'garage' && before !== 'garage') garagePanel.enter();
   }
 
   function open(name) {
@@ -521,6 +551,7 @@ export function createUI(options = {}) {
   }
 
   function hideMenus() {
+    wakeTools();
     transition(() => {
       stack.reset(null);
       setMode('driving');
@@ -587,7 +618,7 @@ export function createUI(options = {}) {
     const screenHints = {
       back: isMusicOpen() ? 'Close music' : stack.top === 'title' ? null : stack.isRoot ? 'Resume' : 'Back',
       start: mode === 'title' ? 'Drive' : 'Resume',
-      adjusts: focused?.type === 'range' || Boolean(focused?.closest('.ui-segmented')),
+      adjusts: focused?.type === 'range' || Boolean(focused?.closest('.ui-segmented, .ui-shelf')),
       turnsCar: stack.top === 'garage',
     };
     const list = stack.top ? menuHints(root.dataset.device, screenHints) : [];
@@ -702,14 +733,14 @@ export function createUI(options = {}) {
     if (current < 0) return focusScreen();
     const boxes = items.map((node) => {
       const { x, y, width, height } = node.getBoundingClientRect();
-      return { x, y, width, height, region: musicCard.element.contains(node) ? 'music' : 'menu' };
+      return { x, y, width, height, region: musicCard.element.contains(node) ? 'music' : garagePanel.shelf.contains(node) ? 'shelf' : 'menu' };
     });
     const target = items[nextFocus(boxes, current, direction)];
     const inMenu = boxes[current].region === 'menu';
     if (inMenu && (direction === 'up' || direction === 'down') && scrollInstead(target, direction)) return;
     if (!target) return;
     // Back from the music card to where the menu was left.
-    if (!inMenu && !musicCard.element.contains(target)) return focusOn(items.includes(menuFocus) ? menuFocus : target);
+    if (!inMenu && boxes[items.indexOf(target)].region === 'menu') return focusOn(items.includes(menuFocus) ? menuFocus : target);
     if (inMenu) menuFocus = items[current];
     focusOn(target.parentElement === items[current].parentElement ? target : chosenIn(target, items));
   }

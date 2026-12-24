@@ -7,7 +7,8 @@ import { merge } from './cockpitShapes.js';
 
 const SIGN = 'BADGE';
 
-export const wheelUrl = (file) => new URL(`../../assets/cockpit/${file}`, import.meta.url).href;
+/** Where a file of assets/cockpit is, for loadCarModel(). */
+export const cockpitFileUrl = (file) => new URL(`../../assets/cockpit/${file}`, import.meta.url).href;
 
 /** What a loaded wheel (GLTF scene) consists of: { wheel, badge, picture }, both geometries in the wheel's own frame. */
 export function readWheel(scene) {
