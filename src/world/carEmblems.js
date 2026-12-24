@@ -224,6 +224,18 @@ function shelby(ctx) {
   ctx.stroke(new Path2D('M10 .8 10.2 3.4 9.4 6.8M5.6 3.2 9.2 2.6 8.6 6 7.9 6.4M10.2 3.6 11.6 6.4 11 10.6 9.1 16 8.2 20.4M11.8 19.4 12.5 22.4 18.6 21'));
 }
 
+/** Four rings side by side, each over the one before it. */
+function audi(ctx) {
+  const [radius, step] = [3.35, 5.15];
+  ctx.lineWidth = 1.15;
+  ctx.strokeStyle = metal(ctx, '#ffffff', '#8b9299');
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    ctx.arc(12 + step * (i - 1.5), 12, radius, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
 /** The painter of each garage car's sign. */
 export const EMBLEMS = {
   gt3: porsche,
@@ -237,6 +249,7 @@ export const EMBLEMS = {
   huayra: pagani,
   rb22: redBull,
   gt500: shelby,
+  r8: audi,
 };
 
 /** Paints the sign of a garage car, filling a transparent square canvas of `size` pixels. */

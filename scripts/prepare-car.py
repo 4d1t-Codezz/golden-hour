@@ -148,6 +148,26 @@ def shelby_tail_lamp(p, low, high):
     return 'TAIL_LIGHT' if from_middle < .5 else 'BRAKE_LIGHT'
 
 
+# The Audi's floor and wheel arches wear the body's paint too.
+def audi_body(p, low, high):
+    inside = abs(p.x) < .8 and (in_wheel_arch(p, 1.325, .32) or p.z < .2 and abs(p.y) < 1.7)
+    return 'SATIN_BLACK:floor' if inside else 'paint'
+
+
+def audi_tail_lamp(p, low, high):
+    """Two blocks on each side; the inner ones flare up under braking."""
+    return 'BRAKE_LIGHT' if abs(p.x) < .61 else 'TAIL_LIGHT'
+
+
+def audi_disc(p, low, high):
+    return 'DISC' if high.z - low.z > .3 else 'RIM_CENTRE'
+
+
+def audi_rim(p, low, high):
+    """Without the hexagons on the hat of the brake disc."""
+    return 'RIM' if high.z - low.z > .1 else None
+
+
 # Car space here is Blender's: metres, nose toward -y, z up, the car's left at +x. Each car:
 #   wheelbase  real wheelbase in metres; it sets the scale
 #   heading    degrees to turn the source so that its nose points along -y
@@ -526,6 +546,52 @@ CARS = {
         ],
         'budget': {'paint': 70000, 'GLOSS_BLACK': 26000, 'GLOSS_BLACK:nose': 9000, 'SATIN_BLACK:floor': 3000, 'RIM': 14000, 'RIM_CENTRE': 6000,
                    'DISC': 4000, 'CALIPER': 5000, 'INTERIOR': 14000, 'SEAT': 6000, 'EXHAUST': 3000},
+    },
+    'audi-r8': {
+        'wheelbase': 2.65,
+        'lathe': True,
+        'roles': [
+            # The number plates, and the slats beside the rear window, which it has on one side only.
+            (r'^license_plate|^back_ailerons\.001/', None),
+            (r'wheel_0/', 'TYRE'),
+            (r'wheel_1/', audi_rim),
+            (r'wheel_2/', 'BADGE'),
+            (r'wheel_3/', audi_disc),
+            (r'^audi_front/', 'LAMP'),
+            (r'^audi_back', 'MIRROR_GLASS'),
+            (r'^front_plate_metal/', 'DARK_CHROME'),
+            (r'^exhaust_pipes/', 'EXHAUST'),
+            (r'^gas_supply_sides/', 'accent'),
+            (r'/material\.001$', 'lens'),
+            (r'^front_.*_glass_lights.*/material\.005$', 'DRL'),
+            (r'^front_.*glass.*/(glass_lights|material\.009|material\.003)$', 'DRL'),
+            (r'^front_.*_glass_lights.*/material\.007$', 'HEADLIGHT_HOUSING:reflector'),
+            (r'^front_.*_glass.*/material\.007$', 'HEADLIGHT_HOUSING'),
+            (r'^front_.*_glass', 'SATIN_BLACK:headlight'),
+            (r'^back_lights_glass/', 'lens'),
+            (r'^(back_roof_lights|break_lights)', 'BRAKE_LIGHT'),
+            # Behind the fog lamp's opaque cover.
+            (r'^bottom_back_lights', None),
+            (r'^back_bottom_light', 'REFLECTOR_RED'),
+            (r'^back_lights.*/backlight\.001$', 'BRAKE_LIGHT'),
+            (r'^back_lights.*/(backlight|back_lights)$', audi_tail_lamp),
+            (r'^back_lights.*/(backlight\.002|back_lights\.002)$', 'REFLECTOR_RED'),
+            (r'^back_lights', 'DARK_CHROME:lamp'),
+            (r'^(light_nets|back_bottom_net|net_front|back_nets)', 'SATIN_BLACK:grille'),
+            (r'/material\.011$', 'GLOSS_BLACK:slats'),
+            (r'^back_ailerons_support/', 'SATIN_BLACK:vents'),
+            (r'/mirror$', 'MIRROR_GLASS'),
+            (r'/glass$', 'glass'),
+            (r'/material$', audi_body),
+            (r'^back_plate_bottom/', 'GLOSS_BLACK:diffuser'),
+            (r'', 'SATIN_BLACK'),
+        ],
+        'flat': {'SATIN_BLACK:grille': 40, 'HEADLIGHT_HOUSING:reflector': 40},
+        'cabin': {'dash': -.56, 'hip': .10, 'back': .50, 'sill': .82, 'floor': .16, 'half_width': .68, 'deck': (1.5, .88)},
+        'budget': {'paint': 74000, 'accent': 4000, 'GLOSS_BLACK:slats': 9000, 'GLOSS_BLACK:diffuser': 2000, 'SATIN_BLACK:floor': 2500,
+                   'SATIN_BLACK:vents': 3000, 'SATIN_BLACK:headlight': 5000, 'RIM': 18000, 'RIM_CENTRE': 1500, 'DISC': 2500, 'BADGE': 2000,
+                   'INTERIOR': 8000, 'HEADLIGHT_HOUSING': 3000, 'HEADLIGHT_HOUSING:reflector': 5000, 'DRL': 4000, 'TAIL_LIGHT': 5000, 'DARK_CHROME:lamp': 4000,
+                   'glass': 3000, 'lens': 4500, 'EXHAUST': 1200},
     },
 }
 # The M4 again, for traffic, where it is drawn many times over (src/world/fleet.js). Its windows are opaque.

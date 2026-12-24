@@ -1,4 +1,5 @@
 import amgOne from './amgOne.js';
+import audiR8 from './audiR8.js';
 import aventadorSvj from './aventadorSvj.js';
 import bmwM4 from './bmwM4.js';
 import bugattiChiron from './bugattiChiron.js';
@@ -53,4 +54,5 @@ export const COCKPITS = Object.freeze({
   rb22: redBullRb22,
   c8: corvetteC8,
   gt500: shelbyGt500,
+  r8: audiR8,
 });

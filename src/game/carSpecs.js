@@ -769,6 +769,58 @@ export const CAR_SPECS = Object.freeze({
     body: { pitchPerG: 0.024, rollPerG: 0.038, rollHz: 1.7, rollDamping: 0.62, pitchHz: 1.6, pitchDamping: 0.56 },
     published: { hp: 760, zeroToSixty: 3.3, quarterMile: 11.3, trapMph: 132, topMph: 180 },
   }),
+
+  // The first R8: no great power, but light over the front, hard to provoke and happy to rev.
+  r8: specify({
+    name: 'Audi R8 4.2 FSI quattro',
+    engine: 'crossPlaneV8HighRev',
+    mass: 1650,
+    yawInertia: 2450,
+    wheelbase: 2.65,
+    track: 1.615,
+    rearWeight: 0.56,
+    cgHeight: 0.46,
+    // 235/35 and 295/30 R19.
+    wheelRadius: 0.33,
+    brakeFrontBias: 0.75,
+    absEfficiency: 0.96,
+    dragArea: 0.65,
+    drivetrainEfficiency: 0.8,
+    // One clutch for all four wheels, which it must not burn: it lets go of the line gently.
+    tractionEfficiency: 0.59,
+    downforce: 0.2,
+    tyres: {
+      front: { B: 15, C: 1.5, mu: 1.2, cornering: -0.04 },
+      rear: { B: 23, C: 1.36, mu: 1.34, cornering: -0.06 },
+    },
+    // 4.2 l V8: 420 PS at 7800 rpm, 430 Nm from 4500 to 6000 rpm.
+    displacement: 4.2,
+    torque: [
+      [0, 210],
+      [1000, 290],
+      [2000, 355],
+      [3500, 395],
+      [4500, 430],
+      [6000, 430],
+      [7000, 408],
+      [7800, 378],
+      [8250, 345],
+      [8500, 180],
+    ],
+    frontDrive: 0.2,
+    idleRpm: 800,
+    redline: 8250,
+    maxRpm: 8500,
+    launchRpm: 1500,
+    ratios: [4.37, 2.71, 1.88, 1.41, 1.15, 0.93],
+    reverseRatio: 3.7,
+    finalDrive: 3.46,
+    // R tronic, a manual gearbox with one clutch that hydraulics work: slow, with a push at each shift.
+    shift: { upTimeLight: 0.24, upTimeFull: 0.16, downTime: 0.17, upTorqueFloor: 0, kick: 1.3 },
+    topSpeed: 83.6,
+    body: { pitchPerG: 0.02, rollPerG: 0.034, rollHz: 1.8, rollDamping: 0.64, pitchHz: 1.7, pitchDamping: 0.58 },
+    published: { hp: 414, zeroTo100: 4.6, zeroTo200: 14.9, topMph: 187 },
+  }),
 });
 
 export const DEFAULT_SPEC = CAR_SPECS.gt3;
