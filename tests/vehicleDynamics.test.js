@@ -42,14 +42,14 @@ test('0-100 km/h takes 3.0-3.6 s', () => {
   assert.ok(t >= 3.0 && t <= 3.6, `0-100 in ${t.toFixed(2)} s`);
 });
 
-test('100-0 km/h stops in 31-36 m with the nose pitched ~1.5 deg down', () => {
+test('100-0 km/h stops in 29-33 m with the nose pitched ~1.5 deg down', () => {
   const car = carAt(100, 4);
   let pitch = 0;
   while (car.speed > 0) {
     stepVehicle(car, { ...idle, brake: 1 }, DT);
     pitch = Math.min(pitch, car.body.pitch);
   }
-  assert.ok(car.z > 31 && car.z < 36, `stopped in ${car.z.toFixed(1)} m`);
+  assert.ok(car.z > 29 && car.z < 33, `stopped in ${car.z.toFixed(1)} m`);
   assert.ok(pitch * DEG < -1.1 && pitch * DEG > -2.2, `braking pitch ${(pitch * DEG).toFixed(2)} deg`);
 });
 

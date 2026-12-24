@@ -38,6 +38,7 @@ import { createGlassLayer } from './render/glassLayer.js';
 import { createMusicPlayer } from './music/musicPlayer.js';
 import { createGpuTimer } from './render/gpuTimer.js';
 import { createSparks } from './render/sparks.js';
+import { createWreck } from './world/wreck.js';
 import { createSectionExposure } from './render/exposure.js';
 import { createCanvasSizeTracker } from './render/canvasSize.js';
 import { createUI } from './ui/menu.js';
@@ -232,7 +233,8 @@ async function main() {
 
   const scene = new THREE.Scene();
   const sparks = createSparks({ groundAt: terrain.heightAt });
-  scene.add(...world.objects, carModel.group, sparks.mesh);
+  const wreck = createWreck({ carModel, sparks, groundAt: terrain.heightAt });
+  scene.add(...world.objects, carModel.group, sparks.mesh, wreck.group);
   // Each frame draws the scene up to four times (shadows, reflections, main view) in one and the same
   // pose, and only the vehicles ever move: renderFrame places those once, the rest stays as placed here.
   scene.matrixWorldAutoUpdate = false;
@@ -281,6 +283,7 @@ async function main() {
   const startS = HOUSTON_START;
   const start = track.lanePose(startS);
   const car = createVehicle(start.x, start.z, start.heading);
+  let drivenModel = null;
   /** Shows a garage car and gives the simulation, and through it the sound and HUD, its machinery. */
   async function selectCar(model) {
     await carModel.setModel(model);
@@ -289,6 +292,11 @@ async function main() {
     const spec = carSpec(model);
     setVehicleSpec(car, spec);
     cockpit.setCar(model, { label: CAR_MODELS[model].label, redline: spec.redline });
+    if (model === drivenModel) return;
+    // The next car out of the garage is a sound one.
+    drivenModel = model;
+    clearDamage();
+    ui.showDamage(damage.report());
   }
   let traffic=createTraffic(track,startS,true,session);
   const fleet = await createFleet(probe, track);
@@ -375,7 +383,7 @@ async function main() {
   }
 
   // ---- Car placement ------------------------------------------------------------------------
-  const carGround = { slope: 0, bank: 0, height: undefined, tarmacGrip: 1 };
+  const carGround = { slope: 0, bank: 0, height: undefined, tarmacGrip: 1, wetness: 0 };
   // The body hangs from a pivot above the chassis. bodyFrame is the body's own frame with the
   // pivot height taken back out, so offsets in car space (rigid cameras, TAA) stay valid.
   const bodyPivot = carModel.group.getObjectByName('carBodyPivot');
@@ -418,6 +426,7 @@ async function main() {
     carGround.bank = Math.atan2(left - right, TRACK_HALF * 2);
     // Its change over time loads the tyres in compressions and lightens them over crests.
     carGround.height = ground;
+    carGround.wetness = sharedUniforms.uRain.value;
     // Collisions tell a road deck overhead from the one under the car by this height.
     car.y = ground;
 
@@ -454,6 +463,7 @@ async function main() {
     input.reset();
     collision.reset();
     sparks.reset();
+    wreck.clearRoad();
     placeCar();
     bodyFramePrevious.copy(bodyFrame);
     chase.snap();
@@ -541,6 +551,7 @@ async function main() {
       const report = damage.report();
       ui.showDamage(report, events);
       carModel.setDamage(report);
+      if (events.some(({ type }) => type === 'wrecked')) ui.toast('Car wrecked · R or B puts you back and repairs it');
     }
     ui.updateHud({
       speed: car.speed,
@@ -618,6 +629,7 @@ async function main() {
     damage.repair();
     damage.takeEvents();
     carModel.setDamage(damage.report());
+    wreck.repair();
     invalidated = true;
   }
 
@@ -756,8 +768,10 @@ async function main() {
     // The rear-view mirror shows the cars behind the camera too.
     fleet.update([...moving, ...friends], seated ? null : camera);
     run.update(dt, car.speed, traffic.score());
-    for (const impact of collision.step(car, dt, moving.filter(vehicle => vehicle.kind === 'traffic'))) {
+    const impacts = collision.step(car, dt, moving.filter(vehicle => vehicle.kind === 'traffic'));
+    for (const impact of impacts) {
       endRun();
+      if (impact.other) traffic.knock(impact.other, impact);
       damage.applyImpact(impact);
       sparks.emit(impact, car, dt);
       impactSpeed = Math.max(impactSpeed, impact.speed);
@@ -778,6 +792,8 @@ async function main() {
     car.modifiers = damage.modifiers();
     rollDistance += car.speed * dt;
     placeCar();
+    for (const impact of impacts) wreck.hit(impact, car);
+    wreck.update(dt, car, damage, size.renderHeight);
     exhaust.update(car.boostActive, raceTime, ui.model);
     audio.setBoost(car.boostActive);
     boostEffect.update(car.boostActive, car.speed, dt);
@@ -1048,6 +1064,7 @@ async function main() {
       world,
       collision,
       damage,
+      wreck,
       audio,
       carModel, get traffic(){return traffic;}, fleet,
       renderer,
@@ -1066,6 +1083,7 @@ async function main() {
   await carModel.ready;
   carModel.group.getObjectByName('carBody').add(cockpit.group);
   await selectCar(ui.model).catch(error => console.warn("Could not load saved car", error));
+  wreck.prepare();
   // Prepare every shader now. One that first came into view while driving would freeze that frame:
   // the last line makes three.js do its first-use checks here too, which wait for the GPU.
   renderer.setRenderTarget(sceneTargets[0]);

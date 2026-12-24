@@ -240,7 +240,10 @@ export function startLite(canvas) {
       ? 1 : surfaceGripForDistance(near.distance, track.halfWidth);
     stepVehicle(car, input.controls(dt, car.speed), dt, grip, {tarmacGrip:1});
     visible=traffic.update(dt,car);
-    if(collision.step(car, dt, visible.filter(vehicle => vehicle.kind === 'traffic')).length)traffic.crash();
+    for (const impact of collision.step(car, dt, visible.filter(vehicle => vehicle.kind === 'traffic'))) {
+      traffic.crash();
+      if (impact.other) traffic.knock(impact.other, impact);
+    }
     const point = track.project(car.x, car.z);
     const range = track.boundsAt(point.s, point.lateral);
     if (point.lateral > range.right + 3 || point.lateral < -range.left - 3) reset();

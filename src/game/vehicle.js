@@ -61,6 +61,11 @@ const SPOOL_DOWN_SECONDS = 0.7;
 
 // Brakes: more force than the tyres can take, so the ABS (axle grip limit) decides.
 const BRAKE_FORCE_PER_WEIGHT = 1.6;
+// A tyre that is also asked to steer keeps up to this share of its grip for that, so the car can
+// still be aimed past an obstacle with the brake pedal on the floor.
+const ABS_STEERING_RESERVE = 0.45;
+// Share of the braking grip a soaked road takes away.
+const WET_BRAKING_LOSS = 0.1;
 // Brake and handbrake force fade in over this contact speed so a stop never chatters.
 const BRAKE_SMOOTH_SPEED = 0.4;
 const STOP_SPEED = 0.15;
@@ -234,6 +239,8 @@ export function createVehicle(x, z, heading, spec = DEFAULT_SPEC) {
     boostCharge: 1,
     boostActive: false,
     spinRpm: 0,
+    misfireClock: 0,
+    misfireCut: false,
     accelX: 0,
     accelY: 0,
     bodyVelocity: { pitch: 0, roll: 0, heave: 0 },
@@ -274,6 +281,8 @@ function readModifiers(car) {
     steerPull: clamp(finiteOr(m.steerPull, 0), -0.5, 0.5),
     maxSpeedScale: clamp(finiteOr(m.maxSpeedScale, 1), 0, 2),
     brakeScale: clamp(finiteOr(m.brakeScale, 1), 0, 2),
+    misfire: Boolean(m.misfire),
+    engineDead: Boolean(m.engineDead),
   };
 }
 
@@ -393,11 +402,13 @@ function selectDirection(car, input, dt) {
     car.gear = car.speed > 1 ? gearForSpeed(car.speed, car.spec) : 1;
   }
 
-  if (car.gear === -1) return { throttle: brakeInput, brake: throttleInput, handbrake };
-  return { throttle: throttleInput, brake: brakeInput, handbrake };
+  // The brake overrides the throttle, as in every modern car: a driver who keeps W down while
+  // stabbing the brake wants to slow down, and the engine must not push against that.
+  const driven = (throttle, brake) => ({ throttle: throttle * (1 - brake), brake, handbrake });
+  return car.gear === -1 ? driven(brakeInput, throttleInput) : driven(throttleInput, brakeInput);
 }
 
-function updateEngine(car, pedals, h) {
+function updateEngine(car, pedals, mods, h) {
   const { gear, spec } = car;
   const { idleRpm, redline, launchRpm } = spec;
   const clutchOpen = gear === 0 || pedals.handbrake;
@@ -418,8 +429,9 @@ function updateEngine(car, pedals, h) {
     target = Math.max(target, Math.min(engineRpmForGear(car.speed, car.shiftTarget, spec), redline - 100));
     response = BLIP_RESPONSE;
   }
+  if (mods.engineDead) target = 0;
   car.rpm += (target - car.rpm) * (1 - Math.exp(-response * h));
-  car.rpm = clamp(car.rpm, idleRpm * 0.8, spec.maxRpm);
+  car.rpm = clamp(car.rpm, mods.engineDead ? 0 : idleRpm * 0.8, spec.maxRpm);
   if (car.rpm >= redline) car.limiterCut = true;
   else if (car.rpm < redline - LIMITER_HYSTERESIS) car.limiterCut = false;
   if (spec.turbo) updateTurbo(car, pedals.throttle, spec, h);
@@ -440,7 +452,7 @@ function engineForce(car, pedals, mods) {
     return 0;
   }
   // Progressive pedal map: the first part of the travel opens the throttle quickest, as in a road car.
-  const throttle = car.limiterCut ? 0 : 1 - (1 - pedals.throttle) * (1 - pedals.throttle);
+  const throttle = car.limiterCut || car.misfireCut ? 0 : 1 - (1 - pedals.throttle) * (1 - pedals.throttle);
   const engaged = engineRpmForGear(car.speed, gear, spec) >= spec.idleRpm;
   const brakeTorque = engaged ? engineBrakeTorque(car.rpm, spec) : 0;
   const turboPush = spec.turbo ? spec.turbo.offBoost + (1 - spec.turbo.offBoost) * car.turboSpool : 1;
@@ -538,7 +550,7 @@ function substep(car, pedals, mods, grip, env, h) {
   const memoryFall = pedals.brake > 0.1 ? 0 : THROTTLE_MEMORY_FALL;
   car.throttleMemory += clamp(pedals.throttle - car.throttleMemory, -memoryFall * h, THROTTLE_MEMORY_RISE * h);
   updateGearbox(car, pedals, h);
-  updateEngine(car, pedals, h);
+  updateEngine(car, pedals, mods, h);
   let drive = engineForce(car, pedals, mods);
   let motorDrive = frontMotorForce(car, pedals, mods);
   if (car.boostActive && !car.limiterCut && car.gear > 0) {
@@ -576,6 +588,7 @@ function substep(car, pedals, mods, grip, env, h) {
 
   // Off-road surfaces keep a fraction of the tarmac friction.
   const tarmacGrip = clamp(finiteOr(env?.tarmacGrip, 1), 1, 1.15);
+  const wetBraking = 1 - WET_BRAKING_LOSS * clamp(finiteOr(env?.wetness, 0), 0, 1);
   const surfaceScale = (0.25 + 0.75 * grip) * (1 + (tarmacGrip - 1) * grip ** 3);
   const brakeForce = pedals.brake * (mass * GRAVITY * BRAKE_FORCE_PER_WEIGHT) * mods.brakeScale;
   const relaxationFade = smoothstep(RELAXATION_FADE_LOW, RELAXATION_FADE_HIGH, Math.abs(u));
@@ -639,14 +652,17 @@ function substep(car, pedals, mods, grip, env, h) {
       }
       const demand = driving - braking;
 
+      const steering = Math.min(Math.abs(lateralPure), ABS_STEERING_RESERVE * capacity);
+      const absLimit = Math.min(capacity * spec.absEfficiency, Math.sqrt(capacity * capacity - steering * steering)) * wetBraking;
+
       let longSlip = 0;
       let lateralScale = 1;
-      if (Math.abs(demand) <= capacity) {
-        fx = demand;
-      } else if (Math.abs(braking) > Math.abs(driving)) {
+      if (Math.abs(braking) > Math.abs(driving) && Math.abs(demand) > absLimit) {
         // ABS: the wheel is held just short of locking and keeps most of its steering grip.
-        fx = Math.sign(demand) * capacity * spec.absEfficiency;
+        fx = Math.sign(demand) * absLimit;
         longSlip = 0.35;
+      } else if (Math.abs(demand) <= capacity) {
+        fx = demand;
       } else {
         // Wheelspin: a spinning tyre drives at sliding friction and loses much of its side grip.
         fx = Math.sign(demand) * capacity * SLIDING_FRICTION;
@@ -764,9 +780,9 @@ function updateGround(car, height, dt) {
 
 /**
  * Advances the car by `dt` seconds. `input` = { throttle 0..1, brake 0..1, steer -1..1, handbrake }.
- * `surfaceGrip` is 1 on tarmac and lower off road. Optional `env` = { slope, bank, height }: slope
- * and bank in radians (slope > 0 climbs along the heading, bank > 0 has the right side lower) and
- * height, the ground height under the car in metres, whose curvature over time loads the tyres in
+ * `surfaceGrip` is 1 on tarmac and lower off road. Optional `env` = { slope, bank, height, wetness }: slope
+ * and bank in radians (slope > 0 climbs along the heading, bank > 0 has the right side lower),
+ * wetness 0..1 for how much water lies on the road, and height, the ground height under the car in metres, whose curvature over time loads the tyres in
  * compressions and lightens them over crests.
  */
 export function stepVehicle(car, input, dt, surfaceGrip = 1, env = null) {
@@ -786,6 +802,10 @@ export function stepVehicle(car, input, dt, surfaceGrip = 1, env = null) {
   car.brake = pedals.brake;
   car.handbrake = pedals.handbrake;
   updateGround(car, env ? env.height : undefined, total);
+
+  // A damaged ignition drops out for a moment, again and again, without a regular beat.
+  car.misfireClock = mods.misfire ? car.misfireClock + total : 0;
+  car.misfireCut = Math.sin(car.misfireClock * 11) + Math.sin(car.misfireClock * 17.3) > 0.9;
 
   for (let i = 0; i < steps; i++) substep(car, pedals, mods, grip, env, h);
 

@@ -1,5 +1,17 @@
 import { CAR_HALF_LENGTH, FIRST_HEAVY_LANE, TRAFFIC_TYPES, trafficModel } from './trafficTypes.js';
 
+// A car hit harder than this (m/s) pulls up and stays there; one hit more softly drives on.
+const DISABLING_HIT = 7;
+// Share of the closing speed a struck car takes on; a truck barely notices.
+const SHOVE = 0.55;
+const TRUCK_SHOVE = 0.15;
+const MAX_KNOCK_SPIN = 2.2;
+// How fast the tyres stop a sideways slide (m/s2) and a spin (per second), and how fast a car that
+// drives on steers back into its lane (per second).
+const SLIDE_GRIP = 6;
+const SPIN_GRIP = 2.2;
+const RECOVERY_RATE = 0.9;
+
 /** Height of the oncoming carriageway, which stays near the ground where ours is raised. */
 export const oncomingHeightAt = (track, s) => Math.max(0.05, track.roadHeightAt(s) * 0.15);
 
@@ -99,6 +111,7 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
         lateral: lanes[c.homeLane],
         merge: null,
         cooldown: 0,
+        knocked: null,
       });
       groups[c.lane].push(c);
     }
@@ -111,7 +124,7 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
   const duration = 3.2;
   function planMerge(c, ahead, near, player) {
     const distance = gap(c.s - near.s);
-    if (TRAFFIC_TYPES[c.model].heavy || c.merge || c.cooldown > 0 || distance < 22 || distance > 255) return;
+    if (TRAFFIC_TYPES[c.model].heavy || c.knocked || c.merge || c.cooldown > 0 || distance < 22 || distance > 255) return;
     if (wrap(ahead.s - c.s) > 65 || c.cruise - ahead.speed < 1.2) return;
     for (const lane of [c.lane - 1, c.lane + 1]) {
       if (!groups[lane]) continue;
@@ -152,6 +165,45 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
       }
     }
     if (decisionTimer <= 0) decisionTimer = 0.45;
+  }
+
+  /** Moves a struck car on across the road and around its own axis, on top of its place in its lane. */
+  function slide(c, dt, recovers) {
+    const { knocked } = c;
+    knocked.aside += knocked.velocity * dt;
+    knocked.yaw += knocked.spin * dt;
+    knocked.velocity = Math.sign(knocked.velocity) * Math.max(0, Math.abs(knocked.velocity) - SLIDE_GRIP * dt);
+    knocked.spin *= Math.exp(-SPIN_GRIP * dt);
+    if (recovers) {
+      const back = Math.exp(-RECOVERY_RATE * dt);
+      knocked.aside *= back;
+      knocked.yaw *= back * back;
+      if (Math.abs(knocked.aside) + Math.abs(knocked.yaw) + Math.abs(knocked.velocity) < 0.02) {
+        c.knocked = null;
+        return;
+      }
+    }
+    const bounds = track.boundsAt(c.s);
+    knocked.aside = Math.min(bounds.right - c.halfX - c.lateral, Math.max(c.halfX - bounds.left - c.lateral, knocked.aside));
+  }
+
+  /** The player's car struck traffic: collision.step()'s impact on its `other`. */
+  function knock(other, impact) {
+    const share = impact.speed * (TRAFFIC_TYPES[other.model].heavy ? TRUCK_SHOVE : SHOVE);
+    const forwardX = Math.sin(other.heading);
+    const forwardZ = Math.cos(other.heading);
+    // The normal points into the player's car, so the shove goes against it.
+    const along = -(impact.normalX * forwardX + impact.normalZ * forwardZ) * share;
+    const across = (impact.normalX * forwardZ - impact.normalZ * forwardX) * share;
+    other.speed = Math.max(0, other.speed + along);
+    // Struck off its centre it turns: a blow to the tail pushes the tail out.
+    const armAlong = (impact.pointX - other.x) * forwardX + (impact.pointZ - other.z) * forwardZ;
+    const armAcross = (impact.pointZ - other.z) * forwardX - (impact.pointX - other.x) * forwardZ;
+    const spin = (armAcross * along - armAlong * across) / (other.halfZ * other.halfZ);
+    other.knocked ??= { aside: 0, velocity: 0, yaw: 0, spin: 0, disabled: false };
+    other.knocked.velocity += across * other.dir;
+    other.knocked.spin = Math.min(MAX_KNOCK_SPIN, Math.max(-MAX_KNOCK_SPIN, other.knocked.spin + spin));
+    other.knocked.disabled ||= impact.speed > DISABLING_HIT;
   }
 
   function recoveryPose(s) {
@@ -203,16 +255,22 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
           }
           if (delta * c.dir < 0 && lateral < 1.97)
             target = Math.min(target, Math.max(0, (-delta * c.dir - 5 - (c.halfZ - CAR_HALF_LENGTH)) / Math.max(1.35, c.speed / 15)));
+          if (c.knocked?.disabled) target = 0;
           c.braking = target < c.speed - 1;
           c.speed += Math.max(-9 * dt, Math.min(dt * 2.6, target - c.speed));
           c.s = wrap(c.s + c.dir * Math.min(c.speed * dt, Math.max(0, clearance - 5)));
         }
         if (Math.abs(delta) > 320) {
           c.previous = null;
+          // Out of sight the tow truck has been.
+          c.knocked = null;
           continue;
         }
-        const p = track.lanePose(c.s, c.lateral);
+        // Friends in a room all see the same stream, so there every car returns to its place in it.
+        if (c.knocked) slide(c, dt, !c.knocked.disabled || roomSeconds !== null);
+        const p = track.lanePose(c.s, c.lateral + (c.knocked?.aside ?? 0));
         Object.assign(c, p);
+        if (c.knocked) c.heading += c.knocked.yaw;
         if (c.merge) c.heading -= Math.atan2(c.crossSpeed, Math.max(5, c.speed));
         if (c.dir < 0) c.heading += Math.PI;
         c.vx = Math.sin(c.heading) * c.speed;
@@ -255,6 +313,7 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
     update,
     reset,
     recoveryPose,
+    knock,
     /** Contact ends the run: the score starts again from zero. */
     crash() {
       points = chain = remaining = 0;
