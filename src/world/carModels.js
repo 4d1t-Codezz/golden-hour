@@ -232,7 +232,7 @@ export const CAR_MODELS = Object.freeze({
     },
   },
   gt500: {
-    label: 'Mustang Shelby GT500',
+    label: 'Shelby GT500',
     file: 'ford-mustang-gt500.glb',
     exhaust: [0.63, 0.305, -2.37],
     plate: { size: US_PLATE, at: [0.592, -2.404], lean: 0.27, depth: 0.03 },
