@@ -143,3 +143,15 @@ test('in full sun a car keeps its brightness whatever stands behind it', () => {
   houstonLight({ hour: 19, sky: 'clear' });
   assert.ok(Math.abs(exposureAt(0.05, 1) - unlimited) < 1e-9);
 });
+
+test('at night the eye does not open up until dark road looks grey, and dusk stays as it was', (t) => {
+  t.after(() => houstonLight({ hour: 13, sky: 'clear' }));
+  const multiplierAt = (hour) => {
+    houstonLight({ hour, sky: 'clear' });
+    const eye = createAutoExposure();
+    eye.measureKey(0.002, eye.epoch);
+    return eye.update(0, { x: 0, y: 0, z: 0 }, 2.18, 1);
+  };
+  assert.equal(multiplierAt(22), AUTO_EXPOSURE.nightMaxMultiplier);
+  assert.equal(multiplierAt(19), AUTO_EXPOSURE.maxMultiplier);
+});
