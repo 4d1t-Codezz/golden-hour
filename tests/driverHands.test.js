@@ -6,7 +6,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createPaddleFingers, handAngle } from '../src/game/grip.js';
 import { wheelPlace } from '../src/world/cockpitParts.js';
 import { COCKPITS } from '../src/world/cockpits/index.js';
-import { HAND_URL, RIM, createDriverHands } from '../src/world/driverHands.js';
+import { HAND_URL, RIM, creases, createDriverHands } from '../src/world/driverHands.js';
 
 const FRAME = 1 / 60;
 
@@ -45,6 +45,18 @@ test('each hand holds the rim on its own side: all round, and not through it', a
     // Every quarter of the rim's section: in front and behind, on the inside and on the outside.
     assert.deepEqual([...touching].sort(), [0, 1, 2, 3], name);
   }
+});
+
+test('it is dark between the fingers and light on a smooth ball', async () => {
+  const ball = new THREE.IcosahedronGeometry(0.03, 6);
+  ball.setIndex([...ball.attributes.position.array.keys()].slice(0, ball.attributes.position.count));
+  assert.ok(Math.min(...creases(ball)) > 0.95);
+
+  const { meshes } = await hands();
+  const seen = [...creases(meshes.leftHand.geometry)].sort((a, b) => a - b);
+  const at = (share) => seen[Math.floor(share * (seen.length - 1))];
+  assert.ok(at(0.1) < 0.45, `the creases see ${at(0.1)}`);
+  assert.ok(at(0.9) > 0.85, `the back of the hand sees ${at(0.9)}`);
 });
 
 test('a yoke is held by its grips, not above them where a round wheel has its rim', async () => {

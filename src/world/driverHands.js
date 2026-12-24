@@ -39,7 +39,38 @@ const ELBOW = Object.freeze([0.27, -0.44, 0.06]);
 const CUFF = 0.012;
 const ARM_LENGTH = 0.27;
 
-function setAttributes(geometry, part, openness) {
+/**
+ * How much of its surroundings each vertex of a closed shape sees past the rest of the shape, 0..1: little
+ * between the fingers. Each triangle is taken as a disk that covers a part of the view (Bunnell, GPU Gems 2).
+ */
+export function creases(geometry) {
+  const { index, attributes: { position, normal } } = geometry;
+  const [a, b, c, n, toward] = range(5, () => vector(0, 0, 0));
+  const disks = [];
+  for (let i = 0; i < index.count; i += 3) {
+    [a, b, c].forEach((corner, k) => corner.fromBufferAttribute(position, index.getX(i + k)));
+    const middle = vector(0, 0, 0).add(a).add(b).add(c).divideScalar(3);
+    const facing = b.sub(a).cross(c.sub(a)).clone();
+    const area = facing.length() / 2;
+    if (area > 0) disks.push({ middle, area, facing: facing.normalize() });
+  }
+  return Float32Array.from({ length: position.count }, (_, i) => {
+    a.fromBufferAttribute(position, i);
+    n.fromBufferAttribute(normal, i);
+    let covered = 0;
+    for (const { middle, area, facing } of disks) {
+      toward.subVectors(middle, a);
+      const square = toward.lengthSq();
+      if (square < 1e-10) continue;
+      toward.divideScalar(Math.sqrt(square));
+      const [ahead, faced] = [n.dot(toward), -facing.dot(toward)];
+      if (ahead > 0 && faced > 0) covered += (area * ahead * faced) / (Math.PI * square + area);
+    }
+    return Math.max(0, 1 - covered);
+  });
+}
+
+function setAttributes(geometry, part, openness, seen = null) {
   const { position, normal } = geometry.attributes;
   geometry.setAttribute('aPart', new THREE.BufferAttribute(new Float32Array(position.count).fill(part), 1));
   // Hands on the wheel see the sky through the windscreen from above and ahead; their undersides see none.
@@ -48,7 +79,7 @@ function setAttributes(geometry, part, openness) {
   const n = vector(0, 0, 0);
   for (let i = 0; i < position.count; i++) {
     n.fromBufferAttribute(normal, i).applyMatrix4(openness);
-    open.set([toward.x, toward.y, toward.z, 0.5 * Math.max(0, 0.45 + 0.55 * n.dot(toward))], i * 4);
+    open.set([toward.x, toward.y, toward.z, 0.5 * Math.max(0, 0.45 + 0.55 * n.dot(toward)) * (seen ? seen[i] : 1)], i * 4);
   }
   geometry.setAttribute('aOpen', new THREE.BufferAttribute(open, 4));
   return geometry;
@@ -140,7 +171,7 @@ function sleeve() {
     const cuff = t < 0.035 ? 0.93 + 0.07 * Math.sin((t / 0.035) * Math.PI) : 1;
     const size = (0.034 + 0.013 * Math.min(1, t * 1.5)) * folds(t) * cuff;
     return range(21, (u) => u * Math.PI * 2).slice(0, -1).map((angle) => [size * 1.1 * Math.cos(angle), size * 0.92 * Math.sin(angle + 0.08 * Math.sin(t * 19))]);
-  }, PART.SUEDE, vector(1, 0, 0));
+  }, PART.SLEEVE, vector(1, 0, 0));
 }
 
 /**
@@ -185,6 +216,7 @@ export function createDriverHands({ makeMesh, loadModel }) {
       const toCar = new THREE.Matrix4().extractRotation(new THREE.Matrix4().multiplyMatrices(wheelPlace({ eye: [0, 0, 0], wheel: { at: [0, 0], lean: 0.4 } }), gripPlace(0)));
       // The inner side of an arm points up, as the thumb does.
       const armToCar = new THREE.Matrix4().makeBasis(vector(0, 1, 0), vector(1, 0, 0), vector(0, 0, -1));
+      let seen = null;
       // The right hand is the left one in a mirror. Each has vertices of its own, for its finger to move.
       for (const { hand, arm } of sides) {
         const geometry = new THREE.BufferGeometry().setIndex(held.index);
@@ -194,9 +226,10 @@ export function createDriverHands({ makeMesh, loadModel }) {
         for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.34, uv.getY(i) * 0.34);
         geometry.setAttribute('uv', uv);
         smoothNormals(geometry);
-        setAttributes(geometry, PART.SOFT, toCar);
+        seen ??= creases(geometry);
+        setAttributes(geometry, PART.GLOVE, toCar, seen);
         hand.geometry = geometry;
-        arm.geometry = setAttributes(sleeve(), PART.SUEDE, armToCar);
+        arm.geometry = setAttributes(sleeve(), PART.SLEEVE, armToCar);
       }
       shapes = { grip: held.positions, paddle: atPaddle.positions };
     },

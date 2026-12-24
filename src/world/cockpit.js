@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { REAR_VIEW } from '../render/rearView.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
-import { dialRpmFor, instrumentReading, steeringWheelAngle } from '../game/driverView.js';
+import { createSteeringWheel, dialRpmFor, instrumentReading } from '../game/driverView.js';
 import { songPosition } from '../music/musicPlayer.js';
 import { BRANCH_POINTS, MAP_BEHIND, ROUTE_POINTS, ROUTE_STEP } from '../game/navigation.js';
 import { formatDistance, speedInUnits } from '../ui/format.js';
@@ -231,7 +231,7 @@ void main() {
   float pixel = length(fwidth(vCabinPos));
 
   // Grain, metres across and deep. Computed for every material, as derivatives need.
-  bool isLeather = part == ${PART.LEATHER} || part == ${PART.SECOND};
+  bool isLeather = part == ${PART.LEATHER} || part == ${PART.SECOND} || part == ${PART.GLOVE};
   float size = isLeather ? 0.0024 : 0.0013;
   float depth = isLeather ? 0.00016 : part == ${PART.SOFT} ? 0.00007 : 0.0;
   float grainSeen = 1.0 - smoothstep(0.2, 0.55, pixel / size);
@@ -250,6 +250,18 @@ void main() {
     albedo = (part == ${PART.SECOND} ? uSecond : uLeather) * mix(0.6, 1.0, crease);
     roughness = 0.72;
     sheen = 0.4;
+    if (part == ${PART.GLOVE}) {
+      // Worn smooth: its shine shows the shape of the fingers, which so dark a colour hides.
+      albedo = vec3(0.017, 0.016, 0.016) * mix(0.6, 1.0, crease);
+      roughness = 0.46;
+      sheen = 0.9;
+    }
+  } else if (part == ${PART.SLEEVE}) {
+    // Ribs 3 mm wide run along the arm.
+    float ribs = 0.5 + 0.5 * cos(vUv.x * 6.2831853 / 0.003);
+    albedo = vec3(0.052, 0.056, 0.066) * mix(0.8, 0.6 + 0.4 * ribs, 1.0 - smoothstep(0.25, 0.6, pixel / 0.003));
+    roughness = 0.95;
+    sheen = 0.1;
   } else if (part == ${PART.SUEDE}) {
     // The nap lies this way and that in soft patches, and catches light at its tips.
     vec2 patchAt = vUv * 60.0;
@@ -294,7 +306,7 @@ void main() {
     roughness = 0.35;
     sheen = 1.0;
   } else if (part == ${PART.RED}) {
-    albedo = vec3(0.5, 0.012, 0.01);
+    albedo = vec3(0.24, 0.008, 0.007);
     roughness = 0.3;
     sheen = 1.0;
   } else if (part == ${PART.LIGHT}) {
@@ -487,14 +499,14 @@ void main() {
   }
   VehicleSurface glass = plainSurface(vec3(0.004), 0.0, 0.12, n);
   if (shows == ${DISPLAY.MIRROR}) {
-    gl_FragColor = finalColor(rearView(vUv), TAG_CAR);
+    gl_FragColor = finalColor(rearView(vUv), TAG_SCREEN);
     return;
   }
   // Coated against reflections.
   glass.layer = 0.35;
   vec3 image = shows == ${DISPLAY.CLUSTER} ? cluster(vUv) : centre(vUv);
   // The screens dim and brighten with the surroundings, so they look alike by day and night.
-  gl_FragColor = finalColor(cabinLight(glass, n) + image * uBrightness / uExposure, TAG_CAR);
+  gl_FragColor = finalColor(cabinLight(glass, n) + image * uBrightness / uExposure, TAG_SCREEN);
 }
 `;
 
@@ -605,6 +617,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
   const atRest = new THREE.Matrix4();
   const fromRest = new THREE.Matrix4();
 
+  const steering = createSteeringWheel();
   function turnWheel(angle) {
     // Clockwise as the driver sees it, for a right turn.
     wheel.matrix.multiplyMatrices(atRest, turn.makeRotationZ(-angle));
@@ -671,6 +684,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
       parts.panes.flat().forEach((plane, i) => shared.uPanes.value[i].copy(plane));
       atRest.copy(wheelPlace(fit));
       fromRest.copy(atRest).invert();
+      steering.reset();
       turnWheel(0);
       hands.setCar(fit);
 
@@ -710,7 +724,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
      */
     update(vehicle, eye, night, exposure, { road, next, map }, units, dt = 0) {
       shared.uEye.value.copy(eye);
-      const wheelAngle = steeringWheelAngle(vehicle.steerAngle);
+      const wheelAngle = steering.update(vehicle, dt);
       turnWheel(wheelAngle);
       hands.update(vehicle, wheelAngle, dt);
       const reading = instrumentReading(vehicle, dialRpm);
