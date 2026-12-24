@@ -293,6 +293,20 @@ export const CAR_MODELS = Object.freeze({
       changes: 'New materials, wheel rig and cabin, rounded body.',
     },
   },
+  r8: {
+    label: 'Audi R8',
+    file: 'audi-r8.glb',
+    exhaust: [0.66, 0.346, -1.99],
+    plate: { size: US_PLATE, at: [0.606, -2.012], lean: 0.1, depth: 0.03 },
+    mirror: [0.8, 0.76, 0.6, 0.83],
+    credit: {
+      title: 'Audi R8 3D MODEL',
+      author: 'IPfuentes',
+      url: 'https://sketchfab.com/3d-models/audi-r8-3d-model-d999506c52cf4313aad5220f4af2da6c',
+      licence: CC_BY,
+      changes: 'New materials, wheel rig and cabin, number plates removed, simplified.',
+    },
+  },
 });
 
 export const DEFAULT_CAR = 'gt3';

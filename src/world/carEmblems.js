@@ -245,6 +245,18 @@ function toyota(ctx) {
   }
 }
 
+/** Four rings side by side, each over the one before it. */
+function audi(ctx) {
+  const [radius, step] = [3.35, 5.15];
+  ctx.lineWidth = 1.15;
+  ctx.strokeStyle = metal(ctx, '#ffffff', '#8b9299');
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    ctx.arc(12 + step * (i - 1.5), 12, radius, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
 /** The painter of each garage car's sign. */
 export const EMBLEMS = {
   gt3: porsche,
@@ -261,6 +273,7 @@ export const EMBLEMS = {
   rb22: redBull,
   gt500: shelby,
   supra: toyota,
+  r8: audi,
 };
 
 /** Paints the sign of a garage car, filling a transparent square canvas of `size` pixels. */

@@ -1,4 +1,5 @@
 import amgOne from './amgOne.js';
+import audiR8 from './audiR8.js';
 import aventadorSvj from './aventadorSvj.js';
 import bmwM4 from './bmwM4.js';
 import bugattiChiron from './bugattiChiron.js';
@@ -59,4 +60,5 @@ export const COCKPITS = Object.freeze({
   roadster: teslaRoadster,
   gtr: nissanGtr,
   supra: toyotaSupra,
+  r8: audiR8,
 });

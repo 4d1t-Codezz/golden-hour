@@ -384,6 +384,30 @@ export const ENGINE_LAYOUTS = Object.freeze({
     frontEngine: true,
     levels: ENGINE_LEVELS.inlineSixIron,
   },
+  // Audi's 4.2 l FSI: 1-5-4-8-6-3-7-2, a cross-plane V8 like the American ones but with small, light pistons, a
+  // variable intake on short runners and 8250 rpm: the burble low down hardens into a bright, metallic howl.
+  crossPlaneV8HighRev: {
+    ...FLAT_SIX,
+    idleRpm: 800,
+    banks: 'LRLRRLRL',
+    intervals: [90],
+    offsets: [0, 1.5, -1, 1, -1, 1.5, 0.5, -1],
+    balance: [1, 0.95, 1.04, 0.97, 1.04, 0.95, 1.03, 0.98],
+    bankLevel: [1, 0.74],
+    primaries: [0, 0.07, 0.03, 0.12, 0.02, 0.1, 0.06, 0.13],
+    pipes: { leftHeader: 0.45, rightHeader: 0.54, collector: 1, intakeRunner: 0.25 },
+    muffler: { closed: 1500, opening: 5000, body: 96 },
+    softness: 1.05,
+    turbulence: 0.8,
+    rasp: { frequency: 2500, amount: 0.85 },
+    airbox: 480,
+    roughness: 1.1,
+    mechanical: 0.9,
+    overrun: 1.1,
+    crack: { from: 5000, full: 8000 },
+    gearWhine: { order: 24, level: 0.9 },
+    levels: ENGINE_LEVELS.crossPlaneV8HighRev,
+  },
 });
 
 export const DEFAULT_LAYOUT = ENGINE_LAYOUTS.flatSix;
