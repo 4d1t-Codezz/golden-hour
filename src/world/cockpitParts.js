@@ -26,7 +26,7 @@ export const COCKPIT_PART = Object.freeze({
   SIGN: 15, // the raised sign on a modelled wheel, in the same metal as badge()
   PICTURE: 16, // of a modelled cabin: looks as its texture does, whose bright symbols are lit at night
   GRILLE: 17, // plastic full of small holes, over a loudspeaker
-  GLOVE: 18, // thin black leather of the driver's gloves
+  GLOVE: 18, // grey leather of the driver's gloves
   SLEEVE: 19, // ribbed grey cloth
 });
 /** The symbols on lit keys. */
@@ -54,6 +54,9 @@ export const facing = ([x, y, z], lean = 0, yaw = 0) =>
 export const roundedSection = (a, b) => range(17, (t) => t * Math.PI * 2).slice(0, -1)
   .map((angle) => [a * squared(Math.cos(angle), 0.7), b * squared(Math.sin(angle), 0.7)]);
 
+/** What a car's lower dashboard and doors are covered in: leather in its second colour, if it has one. */
+export const secondLeather = ({ colors: { second } }) => (second ? PART.SECOND : PART.LEATHER);
+
 /** The dashboard's outline: where it meets the glass and where its face stands, for any x. */
 export function dashShape(fit) {
   const { screen, dash, belt, eye } = fit;
@@ -77,7 +80,7 @@ export function dashShape(fit) {
  * Top, front and lower part of the dashboard with its seams and the slot that clears the windscreen.
  * band: what the strip across its front is made of; lower: the part under it.
  */
-export function dashboard({ fit, shape, viewer }, { band: bandPart = PART.LEATHER, lower = PART.LEATHER } = {}) {
+export function dashboard({ fit, shape, viewer }, { band: bandPart = PART.LEATHER, lower = secondLeather(fit) } = {}) {
   const xs = range(73, (t) => lerp(shape.half, -shape.half, t));
   const strip = (part, profile) => sheet(xs.map((x) => profile(x).map(([z, y]) => [x, y, z])), part, { viewer });
   const above = (x) => {
@@ -235,6 +238,7 @@ export function displayFace({ width, height, radius, shows, area: [left, bottom,
   const geometry = sheet(loops, shows, { closed: true, viewer: vector(0, 0, 10) });
   const { position, uv } = geometry.attributes;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, left + across * (position.getX(i) / width + 0.5), bottom + up * (position.getY(i) / height + 0.5));
+  geometry.userData = { shows, width, height, radius, place };
   return geometry.applyMatrix4(place);
 }
 

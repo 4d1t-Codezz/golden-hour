@@ -149,7 +149,7 @@ export function plate(outline, { depth, bevel, crown = 0, reach, hole = null }, 
 }
 
 /** A line of stitches along `path`, lying on a surface that faces `up`. */
-export const stitches = (path, part, up) => sweep(path, () => oval(0.0009, 0.0015, 4), part, up);
+export const stitches = (path, part, up) => sweep(path, () => oval(0.0009, 0.0012, 4), part, up);
 
 export function merge(geometries) {
   const merged = mergeGeometries(geometries);

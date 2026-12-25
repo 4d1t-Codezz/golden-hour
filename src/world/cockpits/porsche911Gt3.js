@@ -30,7 +30,7 @@ function instruments(fit) {
   return [
     ...[left, right].map((place) => plate(rectangle(SIDE.width + 0.008, SIDE.height + 0.008, 0.012), { depth: 0.014, bevel: 0.002, reach: 0.045 }, PART.GLOSS, moved(place, 0, 0, -0.0008))),
     plate(disc(DIAL.radius + 0.0055, 48), { depth: 0.034, bevel: 0.0022, hole: 0.0056 }, PART.GLOSS, moved(dial, 0, 0, 0.005)),
-    plate(disc(DIAL.radius + 0.001, 48), { depth: 0.006, bevel: 0.0005, hole: 0.0013 }, PART.METAL, moved(dial, 0, 0, 0.0026)),
+    plate(disc(DIAL.radius + 0.0022, 48), { depth: 0.006, bevel: 0.0008, hole: 0.0026 }, PART.METAL, moved(dial, 0, 0, 0.0034)),
   ];
 }
 
@@ -112,9 +112,9 @@ export default Object.freeze({
     belt: [0.72, 0.945, 0.955],
     mirror: 0.01,
     dash: { y: 0.965, z: 0.44, hood: 0.2 },
-    wheel: { at: [0.874, 0.215], radius: 0.18, lean: 0.4 },
+    wheel: { at: [0.874, 0.215], radius: 0.18, lean: 0.4, marked: true },
     trim: 'CARBON',
-    colors: { leather: '#38383b', stitching: '#b3b6ba', accent: YELLOW, light: '#8d949c' },
+    colors: { leather: '#38383b', second: '#8a4e2a', stitching: '#d2c3ae', accent: YELLOW, light: '#8d949c' },
   },
   interior,
   wheel: 'porsche-911-wheel.glb',

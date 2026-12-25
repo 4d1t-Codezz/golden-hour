@@ -40,7 +40,8 @@ function drawing({ width, height }) {
   const texture = new THREE.CanvasTexture(canvas);
   // Decoded in the shader, like every other gamma-encoded input here.
   texture.colorSpace = THREE.NoColorSpace;
-  texture.anisotropy = 4;
+  // Seen at a slant, and the writing on them is small.
+  texture.anisotropy = 8;
   return { ctx: canvas.getContext('2d'), texture };
 }
 
@@ -213,6 +214,26 @@ function drawNavigation(ctx, area, { road, next, distance }) {
   line(road, left, y + height * 0.81, right, small, '#b4bdc7', 500);
 }
 
+/** A song's picture as a sleeve that stands off the page: a shadow under it, a sheen across it and a lit edge. */
+function drawCover(ctx, cover, x, y, side) {
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
+  ctx.shadowBlur = side * 0.08;
+  ctx.shadowOffsetY = side * 0.03;
+  ctx.drawImage(cover, x, y, side, side);
+  ctx.restore();
+  const sheen = ctx.createLinearGradient(x, y, x + side, y + side);
+  sheen.addColorStop(0, 'rgba(255, 255, 255, 0.16)');
+  sheen.addColorStop(0.42, 'rgba(255, 255, 255, 0.03)');
+  sheen.addColorStop(0.43, 'rgba(0, 0, 0, 0)');
+  sheen.addColorStop(1, 'rgba(0, 0, 0, 0.35)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(x, y, side, side);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x, y, side, side);
+}
+
 /** A note, where there is no picture to show. */
 function drawNote(ctx, x, y, side) {
   ctx.fillStyle = '#1b2129';
@@ -242,7 +263,7 @@ function drawSong(ctx, area, { title, artist, playing }, cover) {
   const words = heading.lines.length * lineHeight + small * 1.2;
   const above = signY - y - margin;
   const side = beside ? height - 2 * margin : Math.min(textWidth, above - words - 12);
-  if (cover) ctx.drawImage(cover, x + margin, y + margin, side, side);
+  if (cover) drawCover(ctx, cover, x + margin, y + margin, side);
   else drawNote(ctx, x + margin, y + margin, side);
   const top = beside ? y + margin + (above - words) / 2 : y + margin + side + 6;
   heading.lines.forEach((line, i) => write(ctx, line, left, top + (i + 0.5) * lineHeight, heading.size, WHITE, { weight: 600, align: 'left' }));

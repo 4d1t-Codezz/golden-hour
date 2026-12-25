@@ -13,7 +13,8 @@ import { Vector3 } from 'three';
 //            of the hood over the instruments, if it is not 0.185, or 0 for none
 //   wipers   'single' for a car with one long wiper; two if it does not say (game/wipers.js)
 //   wheel    middle of the steering wheel [y, z], its radius, how far its top leans away (radians); held: how
-//            far above its middle the hands hold it (radians), if not as driverHands.js has it
+//            far above its middle the hands hold it (radians), if not as driverHands.js has it;
+//            marked: whether a modelled rim has a mark in the accent's colour at its top
 //   trim     what the band along the doors is made of (a key of COCKPIT_PART)
 //   colors   leather, second (leather in the second colour), stitching, and the accent of the instruments
 //            and small parts; light: the colour of the light under the trim at night, if the car has any;

@@ -285,6 +285,25 @@ test('the sign lies on the hub in front of the driver, all of it in the picture'
   }
 });
 
+test('a car with a second leather has it low on the dashboard and in both doors, and none above the dashboard', () => {
+  const second = names.filter((name) => COCKPITS[name].fit.colors.second && !COCKPITS[name].fit.open && !modelledCabins[name]);
+  assert.ok(second.length >= 8);
+  for (const name of second) {
+    const { fit } = COCKPITS[name];
+    const { aPart, position } = build(name).cabin.attributes;
+    const box = new THREE.Box3();
+    const at = new THREE.Vector3();
+    let onDashboard = 0;
+    for (let i = 0; i < position.count; i++) {
+      if (aPart.getX(i) !== COCKPIT_PART.SECOND) continue;
+      box.expandByPoint(at.fromBufferAttribute(position, i));
+      if (Math.abs(at.x) < 0.4) onDashboard++;
+    }
+    assert.ok(onDashboard > 0 && box.min.x < -0.5 && box.max.x > 0.5, `${name}: ${box.min.x} to ${box.max.x}`);
+    assert.ok(box.max.y < fit.dash.y + 1e-6, `${name}: up to ${box.max.y}`);
+  }
+});
+
 test('the light of each screen starts at the screen and shines at the driver', () => {
   for (const name of names) {
     const { eye, dash, wheel: { at: [y, z] } } = COCKPITS[name].fit;
@@ -366,4 +385,16 @@ test('the cockpit starts hidden, draws in seven calls and turns its wheel with t
   // The car's left is +x.
   assert.ok(topOfRim(0.05) < straight - 0.02, 'steering right turns the top of the wheel to the right');
   assert.ok(topOfRim(-0.05) > straight + 0.02);
+});
+
+test('each part gives its shader all it asks for: materials share a program, which keeps what another part set', () => {
+  for (const { name, material } of createCockpit({ bodyMatrix: new THREE.Matrix4(), loadModel }).group.children) {
+    const source = `${material.vertexShader}\n${material.fragmentShader}`;
+    const asked = [...source.matchAll(/^\s*uniform\s+(?:(?:low|medium|high)p\s+)?\w+\s+([^;]+);/gm)]
+      .flatMap(([, list]) => list.split(',').map((item) => item.trim().replace(/\[.*/, '')))
+      // One that is only declared, never read, does not count.
+      .filter((uniform) => source.match(new RegExp(`\\b${uniform}\\b`, 'g')).length > 1);
+    assert.ok(asked.length > 10, name);
+    assert.deepEqual(asked.filter((uniform) => !(uniform in material.uniforms)), [], name);
+  }
 });
