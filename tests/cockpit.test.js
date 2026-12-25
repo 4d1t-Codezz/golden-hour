@@ -12,7 +12,7 @@ import { CAR_MODELS } from '../src/world/carModels.js';
 import { createCockpit } from '../src/world/cockpit.js';
 import { readCabin } from '../src/world/cockpitCabin.js';
 import { cabinSeat } from '../src/game/chaseCamera.js';
-import { passesMirror } from '../src/world/cockpitFits.js';
+import { MIRROR_SPACE, passesMirror } from '../src/world/cockpitFits.js';
 import { buildCockpit, leavesThrough } from '../src/world/cockpitGeometry.js';
 import { COCKPIT_PART, DISPLAY, wheelPlace } from '../src/world/cockpitParts.js';
 import { cockpitFileUrl, readWheel } from '../src/world/cockpitWheel.js';
@@ -404,7 +404,29 @@ test('each part gives its shader all it asks for: materials share a program, whi
 
 test('the camera in the cabin sees the mirror whole or, held right at it, not at all', () => {
   const passes = (name) => passesMirror(build(name).mirrorAt, cabinSeat(COCKPITS[name].fit.eye));
-  assert.deepEqual(['m4', 'sf90', 'c8', 'chiron'].map(passes), [true, true, true, true]);
-  assert.deepEqual(['gt3', 'svj', '720s', 'huayra'].map(passes), [false, false, false, false]);
+  assert.deepEqual(['sf90', 'c8', 'chiron'].map(passes), [true, true, true]);
+  assert.deepEqual(['gt3', 'svj', 'm4', '720s', 'huayra'].map(passes), [false, false, false, false, false]);
   assert.equal(passes('rb22'), false, 'a car without one');
+});
+
+test('a mirror that the passenger is past leaves nothing hanging in the windscreen', () => {
+  const { from, to } = MIRROR_SPACE;
+  for (const name of Object.keys(COCKPITS)) {
+    const { cabin, mirrorAt } = build(name);
+    const seat = cabinSeat(COCKPITS[name].fit.eye);
+    if (!passesMirror(mirrorAt, seat)) continue;
+    const { position } = cabin.attributes;
+    const corners = cabin.index?.array ?? Array.from({ length: position.count }, (_, i) => i);
+    let left = 0;
+    for (let i = 0; i < corners.length; i += 3) {
+      const points = [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(position, corners[i + k]));
+      const hidden = points.filter((point) => point.clone().sub(mirrorAt).toArray().every((value, axis) => value > from[axis] && value < to[axis]));
+      const middle = points[0].clone().add(points[1]).add(points[2]).divideScalar(3);
+      const ahead = middle.z - seat[2];
+      // Lower than this is the dashboard, higher the roof: between them there is only the glass.
+      const rise = (middle.y - seat[1]) / ahead;
+      if (hidden.length < 3 && middle.distanceTo(mirrorAt) < 0.25 && ahead > 0.1 && rise > 0 && rise < 0.35) left++;
+    }
+    assert.equal(left, 0, `${name}: ${left} triangles`);
+  }
 });

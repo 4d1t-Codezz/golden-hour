@@ -48,6 +48,8 @@ function svjRole(material, node) {
     if (material.includes('tires')) return 'TYRE';
     return material.includes('disk') ? 'DISC' : 'RIM';
   }
+  // The flares over the wheels are carbon in the model, but in the colour of the body on the real car.
+  if (node.startsWith('Caps_')) return 'paint';
   const exact = {
     body: 'paint',
     mirror: 'MIRROR_GLASS',
@@ -86,8 +88,8 @@ export const CAR_MODELS = Object.freeze({
     plate: { size: [0.51, 0.116], at: [0.552, -2.285], depth: 0.038 },
     mirror: [0.84, 0.88, 0.1, 0.65],
     wing: [0.99, -1.75],
-    // On the doors, in the stripes there.
-    lettering: { word: 'GT3 RS', style: 'wide', side: { at: [0.02, 0.485], size: [0.86, 0.135] } },
+    // Along the foot of the doors, from wheel to wheel: middle (z, y) and size.
+    lettering: { word: 'GT3 RS', at: [-0.06, 0.375], size: [1.44, 0.16] },
     credit: {
       title: 'Porsche 911 GT3 RS',
       author: 'musiss',
@@ -128,8 +130,8 @@ export const CAR_MODELS = Object.freeze({
     plate: { size: US_PLATE, at: [0.43, -2.164], depth: 0.09 },
     mirror: [0.85, 0.78, 0.5, 0.9],
     wing: [0.95, -1.75],
-    // Ahead of the rear wheels, and on the edge of the tail beside the left light.
-    lettering: { word: 'SVJ', style: 'edged', side: { at: [-0.02, 0.57], size: [0.5, 0.13] }, rear: { at: [0.31, 0.855], size: [0.18, 0.044] } },
+    // Over the rear wheels.
+    lettering: { word: 'SVJ', at: [-1.49, 0.825], size: [0.78, 0.19] },
     credit: {
       title: 'Aventador SVJ Black-Ghost',
       author: 'SDC Performance, cleaned up by BlackCube',

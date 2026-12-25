@@ -269,6 +269,10 @@ test('the camera in the cabin is held out behind the dashboard, on the side of t
   chase.update(pose, 0);
   assert.equal(chase.modeName(), 'cabin');
   assert.ok(camera.position.x * pose.eye[0] < 0 && camera.position.z > pose.eye[2] + 0.2);
+  const looking = camera.getWorldDirection(new THREE.Vector3());
+  assert.ok(looking.x > 0.08 && looking.x < 0.2, 'turned a little to the driver, for the gauges to be in the picture');
+  const [cabin, cockpit] = ['cabin', 'cockpit'].map((name) => CAMERA_MODES.find((mode) => mode.name === name));
+  assert.ok(cabin.restingFov(42) > cockpit.restingFov(42) + 8, 'it takes in more than the driver does');
 });
 
 test('in an open racing car that view is the one over the airbox, above and behind the helmet', () => {

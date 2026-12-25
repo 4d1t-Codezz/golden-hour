@@ -144,12 +144,19 @@ test('a camera that nobody holds swings further than the driver\'s head, past it
 
 test('a camera bolted to the car stays where it is, and so does a steady one', () => {
   const hard = { yawRate: 0.3, latG: 2, longG: -4 };
-  for (const view of [settle(createDriverHead(MOUNTS.mast), hard), (() => {
-    const camera = createDriverHead(MOUNTS.cabin);
-    let last;
-    for (let i = 0; i < 60; i++) last = camera.update(hard, 0, 0, FRAME, true);
-    return last;
-  })()]) assert.ok(Math.abs(view.x) + Math.abs(view.z) + Math.abs(view.yaw) + Math.abs(view.roll) < 1e-9);
+  const steady = createDriverHead(MOUNTS.cabin);
+  for (let i = 0; i < 60; i++) steady.update(hard, 0, 0, FRAME, true);
+  for (const [view, turn] of [[settle(createDriverHead(MOUNTS.mast), hard), 0], [steady.update(hard, 0, 0, FRAME, true), MOUNTS.cabin.turn]]) {
+    assert.ok(Math.abs(view.x) + Math.abs(view.z) + Math.abs(view.yaw - turn) + Math.abs(view.roll) < 1e-9);
+  }
+});
+
+test('the camera in the cabin tips several degrees with each quick change of lanes', () => {
+  const head = createDriverHead(MOUNTS.cabin);
+  const swerve = (i) => ({ speed: 60, yawRate: 0, longG: 0, latG: 1.1 * Math.sin((2 * Math.PI * i * FRAME) / 1.3) });
+  const rolls = Array.from({ length: 300 }, (_, i) => Math.abs(head.update(swerve(i), 0, 0, FRAME).roll)).slice(120);
+  const most = (Math.max(...rolls) * 180) / Math.PI;
+  assert.ok(most > 5 && most < 8, `${most} degrees`);
 });
 
 test('the camera in the cabin rocks to the outside as a bend begins and comes back to level within it', () => {

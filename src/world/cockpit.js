@@ -10,7 +10,7 @@ import { formatDistance, speedInUnits } from '../ui/format.js';
 import { WEAVE_GLSL, loadCarModel } from './car.js';
 import { FACE, SIGN, createCockpitDisplays } from './cockpitDisplays.js';
 import { FINISH, createFinishTexture } from './cockpitFinish.js';
-import { passesMirror } from './cockpitFits.js';
+import { MIRROR_SPACE, passesMirror } from './cockpitFits.js';
 import { buildCockpit } from './cockpitGeometry.js';
 import { inShares, navigationPlaces, shareOut, songPlaces } from './cockpitLayout.js';
 import { lampFill } from './cockpitLight.js';
@@ -92,9 +92,8 @@ varying vec4 vOpen;
 
 // The rear-view mirror's middle; w: 1 when the camera is held so close to it that only shreds would show.
 uniform vec4 uMirror;
-// The mirror with what it hangs from, from its middle.
-const vec3 MIRROR_FROM = vec3(-0.25, -0.055, -0.035);
-const vec3 MIRROR_TO = vec3(0.25, 0.09, 0.19);
+const vec3 MIRROR_FROM = vec3(${MIRROR_SPACE.from});
+const vec3 MIRROR_TO = vec3(${MIRROR_SPACE.to});
 bool isPassedMirror() {
   vec3 at = vCabinPos - uMirror.xyz;
   return uMirror.w > 0.5 && all(greaterThan(at, MIRROR_FROM)) && all(lessThan(at, MIRROR_TO));

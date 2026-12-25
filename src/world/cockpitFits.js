@@ -70,6 +70,9 @@ export function reachesCabin({ screen, belt, open, eye }, middle, quaternion, ha
   return ahead < thickness(normal);
 }
 
+/** The space of a rear-view mirror with what it hangs from: two corners [x, y, z], metres from its middle. */
+export const MIRROR_SPACE = Object.freeze({ from: [-0.25, -0.055, -0.035], to: [0.25, 0.1, 0.21] });
+
 // Metres ahead of the cabin's camera, which swings forward under braking, that a mirror needs to be seen whole.
 const MIRROR_ROOM = 0.17;
 
