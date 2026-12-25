@@ -16,14 +16,16 @@ const TILE = 512;
 const COLUMNS = 6;
 
 /**
- * Plants are drawn in groups by height: metres of road to a chunk, how far off the last of them are still
- * drawn (they thin out before that), and the passes that see them besides the main one. Nothing low shows
- * in the wet road, whose barriers hide it.
+ * Plants are drawn in groups: metres of road to a chunk, how far off the last of them are still drawn
+ * (they thin out before that), `low` for grass, and the passes that see them besides the main one. What is
+ * low, or stands behind other trees, shows neither in the wet road nor by its shadow on it, and those
+ * passes are costly.
  */
 const GROUPS = [
-  { holds: ({ grass }) => grass, chunk: 120, reach: 210, passes: [] },
-  { holds: ({ grass, tree }) => !grass && !tree, chunk: 240, reach: 620, passes: [LAYER.SHADOW_CASTER] },
-  { holds: ({ tree }) => tree, chunk: 480, reach: Infinity, passes: [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER] },
+  { holds: ({ species }) => SPECIES[species].grass, chunk: 120, reach: 210, passes: [], low: 1 },
+  { holds: ({ species }) => !SPECIES[species].grass && !SPECIES[species].tree, chunk: 240, reach: 560, passes: [] },
+  { holds: ({ wood }) => wood, chunk: 240, reach: 2600, passes: [] },
+  { holds: ({ species, wood }) => SPECIES[species].tree && !wood, chunk: 240, reach: Infinity, passes: [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER] },
 ];
 
 const vertexShader = /* glsl */ `
@@ -83,6 +85,8 @@ ${STREET_LIGHT_GLSL}
 uniform sampler2DArray uTreeColor, uTreeShape;
 uniform sampler2D uGroundCover;
 uniform float uWetness;
+// 1 for grass, which takes the light as the ground below it does rather than as a round crown.
+uniform float uLow;
 varying vec3 vWorld, vRight, vUp, vFacing;
 varying vec3 vPicture;
 varying vec4 vLook;
@@ -122,11 +126,13 @@ void main() {
   lean.x *= sign(vLook.y);
   vec3 n = normalize(vRight * lean.x + vUp * lean.y + vFacing * sqrt(max(0.05, 1.0 - dot(lean, lean))));
 
+  n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.75 * uLow));
+
   // How much foliage lies round this place, from a small version of the picture: it is dark deep inside
   // a crown and below it, while light comes through the thin rim.
   float thick = smoothstep(0.35, 1.0, textureLod(uTreeColor, vPicture, 4.5).a);
-  float foot = smoothstep(0.0, 0.45, vPicture.y * vSize);
-  float open = (1.0 - 0.62 * thick * smoothstep(0.55, -0.45, lean.y)) * (0.35 + 0.65 * foot);
+  float foot = smoothstep(0.0, 0.3, vPicture.y / vLook.z);
+  float open = (1.0 - 0.62 * (1.0 - uLow) * thick * smoothstep(0.55, -0.45, lean.y)) * (0.45 + 0.55 * foot);
   float rim = 1.7 - 1.2 * thick;
 
   vec3 ray = normalize(vWorld - cameraPosition);
@@ -144,8 +150,8 @@ void main() {
   // Leaves shade the ones below them.
   color += albedo * streetLight(vec3(vRoad.x, vWorld.y, vRoad.y), toRoad, 0.0) * mix(0.3, 0.9, vPicture.y);
   // Light off the pavement and the haze above it is all that reaches a crown higher than the lamps.
-  float fromRoad = vRoad.x / 24.0;
-  color += albedo * streetLampColor(vRoad.y) * uNight * 0.3 * (1.0 - 0.5 * lean.y) / (1.0 + fromRoad * fromRoad);
+  float fromRoad = vRoad.x / 34.0;
+  color += albedo * streetLampColor(vRoad.y) * uNight * 0.42 * (1.0 - 0.5 * lean.y) / (1.0 + fromRoad * fromRoad);
   color *= open * mix(1.0, 0.75, uWetness);
   gl_FragColor = finalColor(applyFog(color, vWorld), TAG_WORLD);
 }`;
@@ -202,17 +208,20 @@ export function createRoadsideTrees(track, crossings, pictures, ground) {
   group.name = 'trees';
   const shared = { uTreeColor: { value: pictures.color }, uTreeShape: { value: pictures.shape }, uGroundCover: { value: dataTexture('ground-cover.jpg') } };
   const plants = plantRoadside(track, crossings, ground);
-  for (const { holds, chunk, reach, passes } of GROUPS) {
+  for (const { holds, chunk, reach, passes, low = 0 } of GROUPS) {
     const material = new THREE.ShaderMaterial({
-      uniforms: withShared({ ...shared, uReach: { value: Math.min(reach, 1e6) } }),
+      uniforms: withShared({ ...shared, uReach: { value: Math.min(reach, 1e6) }, uLow: { value: low } }),
       vertexShader,
       fragmentShader,
       // Cards turned toward the sun for the shadow pass may show it their back.
       side: THREE.DoubleSide,
     });
-    const chunks = Map.groupBy(plants.filter(({ species }) => holds(SPECIES[species])), ({ s }) => Math.floor(s / chunk));
+    const chunks = Map.groupBy(plants.filter(holds), ({ s }) => Math.floor(s / chunk));
     for (const grown of chunks.values()) {
-      const mesh = new THREE.Mesh(cards(grown), material);
+      const { geometry, centre } = cards(grown);
+      const mesh = new THREE.Mesh(geometry, material);
+      // The cards have their own places in the world; this one is for sorting the chunks by distance.
+      mesh.position.copy(centre);
       mesh.userData.reach = reach;
       for (const layer of passes) mesh.layers.enable(layer);
       group.add(mesh);
@@ -221,8 +230,10 @@ export function createRoadsideTrees(track, crossings, pictures, ground) {
   return group;
 }
 
-/** One card per plant. */
+/** One card per plant, and the middle of them all. */
 function cards(plants) {
+  // Drivers travel along the loop, so the nearest are drawn first and hide the rest from the costly shader.
+  plants.sort((a, b) => a.s - b.s);
   const geometry = new THREE.InstancedBufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3));
   geometry.setIndex([0, 1, 2, 0, 2, 3]);
@@ -234,11 +245,12 @@ function cards(plants) {
   geometry.instanceCount = plants.length;
   const box = new THREE.Box3();
   for (const { x, y, z, size } of plants) box.expandByPoint(new THREE.Vector3(x - size, y, z - size)).expandByPoint(new THREE.Vector3(x + size, y + size, z + size));
-  geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
-  return geometry;
+  const { center: centre, radius } = box.getBoundingSphere(new THREE.Sphere());
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), radius);
+  return { geometry, centre };
 }
 
 /** Leaves out the stretches of `trees` whose plants are all too far from `eye` to be drawn. Once per frame. */
 export function showNearPlants(trees, eye) {
-  for (const mesh of trees.children) mesh.visible = mesh.geometry.boundingSphere.distanceToPoint(eye) < mesh.userData.reach;
+  for (const mesh of trees.children) mesh.visible = mesh.position.distanceTo(eye) - mesh.geometry.boundingSphere.radius < mesh.userData.reach;
 }

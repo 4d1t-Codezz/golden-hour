@@ -136,13 +136,17 @@ def clump(radius, kinds):
         models_ = load(folder, only)
         for i in range(count):
             source = models_[i % len(models_)]
+            # The plants of one model lie side by side, each away from its own origin.
+            corners_ = np.array(source.bound_box)
+            middle = (corners_.min(0) + corners_.max(0)) / 2
+            root = Matrix.Translation((-middle[0], -middle[1], -corners_[:, 2].min()))
             twin = bpy.data.objects.new('twin', source.data)
             angle, reach = rng.uniform(0, math.tau), radius * math.sqrt((i + rng.random()) / count)
             size = rng.uniform(*sizes)
             # glTF counts height along y; the importer has turned the meshes upright.
             twin.matrix_world = Matrix.LocRotScale(
                 Vector((reach * math.cos(angle), reach * math.sin(angle), 0)),
-                Matrix.Rotation(rng.uniform(0, math.tau), 3, 'Z').to_quaternion(), Vector((size,) * 3))
+                Matrix.Rotation(rng.uniform(0, math.tau), 3, 'Z').to_quaternion(), Vector((size,) * 3)) @ root
             scene.collection.objects.link(twin)
         for o in models_:
             bpy.data.objects.remove(o)
@@ -345,7 +349,7 @@ SPECIES = {
     'palm-b': (palm, (9.2, 38, 34), 1),
     'grass-a': (clump, (0.85, [('grass_medium_02', '', 260, (0.9, 1.7))]), 2),
     'grass-b': (clump, (0.6, [('grass_medium_02', '', 150, (1.1, 2.4))]), 2),
-    'weeds': (clump, (0.75, [('grass_medium_02', '', 110, (0.9, 2.0)), ('wild_rooibos_bush', '', 9, (0.9, 1.7)), ('didelta_spinosa', 'small', 6, (0.5, 0.9))]), 3),
+    'weeds': (clump, (0.7, [('grass_medium_02', '', 150, (1.1, 2.6)), ('othonna_cerarioides', '', 6, (0.3, 0.5)), ('didelta_spinosa', 'small', 5, (0.6, 1.0))]), 3),
     'hedge': (clump, (0.55, [('othonna_cerarioides', '', 7, (0.8, 1.15))]), 3),
     'bush': (clump, (0.75, [('didelta_spinosa', 'large', 2, (0.75, 0.95)), ('didelta_spinosa', 'medium', 4, (0.8, 1.2)), ('didelta_spinosa', 'small', 8, (0.7, 1.2)), ('grass_medium_02', '', 70, (0.9, 1.8))]), 3),
     'elm': (load, ('tree_small_02', ''), 3),
