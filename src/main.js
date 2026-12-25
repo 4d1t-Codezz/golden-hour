@@ -16,7 +16,7 @@ import { createInput } from './game/input.js';
 import { createChaseCamera } from './game/chaseCamera.js';
 import { createCollision } from './game/collision.js';
 import { createDamage } from './game/damage.js';
-import { powerShare } from './game/driverView.js';
+import { MOUNTS, createDriverHead, powerShare } from './game/driverView.js';
 import {createTraffic} from './game/traffic.js';
 import {createFleet, TRAFFIC_RANGE} from './world/fleet.js';
 import { createParkedCars } from './world/parkedCars.js';
@@ -417,6 +417,7 @@ async function main() {
   const windscreen = createWindscreen(renderer, fullscreen, { bodyMatrix: bodyFrame });
   const navigation = createNavigation(track);
   const driverEye = new THREE.Vector3();
+  const driverHead = createDriverHead(MOUNTS.helmet);
   let seated = false;
 
   /** Prepares car and camera for the view from the driver's seat, or from outside. */
@@ -887,10 +888,13 @@ async function main() {
       simulate(dt);
       chase.update(carPose(), dt);
       setSeated(VIEWS_FROM_INSIDE.has(chase.modeName()));
+      carModel.setDriver(chase.modeName() !== 'cockpit', driverHead.update(car, 0, 0, dt, reducedMotion.matches));
       if (seated && windscreen.isThere()) windscreen.update(dt, { rain: rainFall, speed: Math.abs(car.speed) }, tierKey === 'low');
     } else if (isShowcase()) {
       showcaseTime += dt;
       setSeated(false);
+      driverHead.reset();
+      carModel.setDriver(true, driverHead.update({}, 0, 0, 0));
       applyShowcaseCamera();
     }
     if (paused && isShowcase() !== showcaseShown) {

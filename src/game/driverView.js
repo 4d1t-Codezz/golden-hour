@@ -29,6 +29,8 @@ export const MOUNTS = Object.freeze({
   wheel: Object.freeze({ lookDown: 0.122, lookAhead: 0.22, maxLook: 0.11, sway: 0.021, surge: 0.028, nod: 0.012, tip: 0.008, trail: 0, maxG: 1.4, frequency: 10, damping: 0.62 }),
   // Nobody holds the camera between the seats: the car moves around it.
   cabin: Object.freeze({ lookDown: 0.15, lookAhead: 0, maxLook: 0, sway: 0.05, surge: 0.055, nod: 0.03, tip: 0.04, trail: 0.035, maxG: 1.4, frequency: 7.5, damping: 0.48 }),
+  // A racing driver's helmet as others see it, held by a collar.
+  helmet: Object.freeze({ lookDown: 0, lookAhead: 0.35, maxLook: 0.25, sway: 0, surge: 0, nod: 0.05, tip: 0.055, trail: 0, maxG: 4, frequency: 11, damping: 0.45 }),
   // Bolted to the car.
   mast: Object.freeze({ lookDown: 0.2, lookAhead: 0, maxLook: 0, sway: 0, surge: 0, nod: 0, tip: 0, trail: 0, maxG: 1, frequency: 10, damping: 1 }),
 });

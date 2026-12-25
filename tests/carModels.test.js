@@ -214,3 +214,25 @@ test('prepared cars are small to download and to draw', async () => {
     assert.ok(triangles > 40000 && triangles < 210000, `${id} ${triangles} triangles`);
   }
 });
+
+test('a racing car has its driver in it, seen by every camera but the one in the driver\'s eyes', async () => {
+  const { car } = await loadGarage();
+  const level = { pitch: 0, yaw: 0, roll: 0 };
+  const racing = Object.keys(CAR_MODELS).filter((id) => CAR_MODELS[id].printed);
+  assert.ok(racing.length >= 2);
+  const seen = () => shown(car.group).filter((mesh) => mesh.parent.name === 'helmet');
+  for (const id of racing) {
+    await car.setModel(id);
+    car.setDriver(true, level);
+    car.group.updateMatrixWorld(true);
+    const helmet = seen().reduce((box, mesh) => box.expandByObject(mesh), new THREE.Box3());
+    const size = helmet.getSize(new THREE.Vector3());
+    assert.ok(size.x > 0.22 && size.x < 0.3 && size.y > 0.24 && size.y < 0.34, `${id} helmet ${size.toArray()}`);
+    assert.ok(Math.abs(helmet.getCenter(new THREE.Vector3()).x) < 0.02);
+    car.setDriver(false, level);
+    assert.equal(seen().length, 0, id);
+  }
+  car.setDriver(true, level);
+  await car.setModel('m4');
+  assert.equal(seen().length, 0, 'the road cars keep to themselves who drives');
+});

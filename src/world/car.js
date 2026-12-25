@@ -1174,8 +1174,10 @@ export function loadCarModel(url, onProgress = null) {
 }
 
 // How a printed part (see carModels.js) shines: racing cars wear matt film, not lacquer.
-const PRINT_ROUGHNESS = { TYRE: 0.8, RIM: 0.4 };
+const PRINT_ROUGHNESS = { TYRE: 0.8, RIM: 0.4, suit: 0.85 };
 const FILM = { roughness: 0.36, coat: 0.25 };
+// Metres from between a driver's eyes down to the joint on which the head turns.
+const NECK = 0.16;
 
 // Roles (see carModels.js) that belong to the wheels rather than the body.
 const WHEEL_ROLES = new Set(['TYRE', 'RIM', 'RIM_CENTRE', 'DISC', 'CALIPER', 'BRAKE_SHIELD']);
@@ -1394,6 +1396,9 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
   let inside = false;
   const doorMirrors = createDoorMirrors();
   let applyInside = () => {};
+  let applyDriver = () => {};
+  let driverShown = true;
+  const driverHead = { pitch: 0, yaw: 0, roll: 0 };
   let setModel = () => {};
   let shownModel = 'gt3';
   // The body's meshes of the car on show.
@@ -1495,10 +1500,39 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     const lampsOf = new Map([['gt3', lampPlaces(bodyParts.get('trim').geometries)]]);
     lampsAt = lampsOf.get('gt3');
     const variants = new Map();
+    const drivers = new Map();
     const loading = new Map();
     let selectedModel;
     const stockWheels = [];
     const importedWheels = new Map();
+    /** Puts the driver of an open racing car in the seat: the helmet turns on its neck, the shoulders do not. */
+    async function seatDriver(name, { file, at }) {
+      const scene = await loadModel(new URL(`../../assets/car/${file}`, import.meta.url).href);
+      scene.updateMatrixWorld(true);
+      const driver = new THREE.Group();
+      driver.name = 'driver';
+      driver.position.set(...at);
+      driver.visible = false;
+      const helmet = new THREE.Group();
+      helmet.name = 'helmet';
+      helmet.position.y = -NECK;
+      driver.add(helmet);
+      scene.traverse((object) => {
+        if (!object.isMesh) return;
+        const role = object.material.name;
+        const [, printed] = /^printed-(.+)$/.exec(role) ?? [];
+        const isHead = printed !== 'suit';
+        const place = new THREE.Matrix4().makeTranslation(0, isHead ? NECK : 0, 0).multiply(object.matrixWorld);
+        const mesh = printed
+          ? new THREE.Mesh(bakeGeometry(object, place, 0), printMaterial(object.material, printed))
+          : new THREE.Mesh(bakeGeometry(object, place, PART[role]), trimMaterial);
+        mesh.layers.enable(LAYER.MIRROR);
+        (isHead ? helmet : driver).add(mesh);
+      });
+      drivers.set(name, { driver, helmet });
+      body.add(driver);
+    }
+
     async function loadImported(name) {
       const entry = CAR_MODELS[name];
       const scene = await loadModel(new URL(`../../assets/car/${entry.file}`, import.meta.url).href);
@@ -1554,6 +1588,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       shell.traverse((object) => object.layers.enable(LAYER.MIRROR));
       variants.set(name, shell);
       body.add(shell);
+      if (entry.driver) await seatDriver(name, entry.driver);
 
       const radius = Math.max(...[...tyres.values()].map((box) => box.max.y - box.min.y)) / 2;
       const set = WHEEL_NAMES.map((wheel) => {
@@ -1586,6 +1621,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       shownBody = variants.get(name)?.children ?? stock;
       for (const mesh of stock) mesh.visible = !variants.has(name);
       for (const [key, shell] of variants) shell.visible = key === name;
+      applyDriver();
       const selected = importedWheels.get(name) ?? stockWheels;
       for (const set of [stockWheels, ...importedWheels.values()]) for (const wheel of set) wheel.pivot.visible = set === selected;
       wheels.splice(0, wheels.length, ...selected);
@@ -1594,6 +1630,13 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       applyInside();
       mendTyres();
       applyDamage();
+    };
+
+    applyDriver = () => {
+      for (const [key, { driver, helmet }] of drivers) {
+        driver.visible = key === shownModel && driverShown;
+        helmet.rotation.set(-driverHead.pitch, driverHead.yaw, -driverHead.roll, 'YXZ');
+      }
     };
 
     // From the driver's seat meshes of their own stand in for the body's: the same vertices, but only the
@@ -1696,6 +1739,16 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     applyInside();
   }
 
+  /**
+   * The driver of an open racing car. shown: false for a camera in the driver's own eyes. head: the pitch
+   * (+ up), yaw (+ left) and roll (as createDriverHead() has them) of the helmet against the car, radians.
+   */
+  function setDriver(shown, head) {
+    driverShown = shown;
+    Object.assign(driverHead, { pitch: head.pitch, yaw: head.yaw, roll: head.roll });
+    applyDriver();
+  }
+
   /** Lamp levels 0..1: brake lights (incl. the third one), reversing lights, headlights. */
   function setLights({ brake = 0, reverse = 0, headlights = 0 } = {}) {
     partUniforms.uLights.value.set(unit(brake), unit(reverse), unit(headlights));
@@ -1767,6 +1820,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     setWheelCompression,
     setBodyPose,
     setInside,
+    setDriver,
     setLights,
     setLampsWhole,
     /** Glare and beams of its lamps, to be hung on 'carBodyPivot': beside the body, whose meshes can be dented. */

@@ -114,6 +114,7 @@ const FACTORY_LIVERIES = Object.freeze({
   chiron: paintJob('#1f57b8', { accent: '#0b1428', flake: 0.4, caliperColor: '#1f57b8', wheelColor: '#4b4e53' }),
   huayra: paintJob('#12376f', { flake: 0.5, caliperColor: '#c9a227', wheelColor: '#8b8e93' }),
   rb22: paintJob('#0b1230', { finish: 'matte', flake: 0, caliperColor: '#1a1a1c', wheelColor: '#1a1a1c' }),
+  sf26: paintJob('#a50f16', { finish: 'matte', flake: 0, caliperColor: '#1a1a1c', wheelColor: '#1a1a1c' }),
   c8: paintJob('#e8b400', { flake: 0.3, caliperColor: '#b3141c' }),
   supra: paintJob('#b5121b', { finish: 'gloss', flake: 0, caliperColor: '#2a2b2e', wheelColor: '#b9bcc0' }),
   sf90: paintJob('#b80d10', { finish: 'gloss', flake: 0, caliperColor: '#e8b100', wheelColor: '#2a2b2e' }),

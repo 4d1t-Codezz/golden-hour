@@ -271,6 +271,7 @@ export const EMBLEMS = {
   roadster: tesla,
   gtr,
   rb22: redBull,
+  sf26: ferrari,
   gt500: shelby,
   supra: toyota,
   r8: audi,

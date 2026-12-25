@@ -133,6 +133,64 @@ function motorTorque({ torque, power, maxRpm }) {
 // so the limit is progressive rather than a cliff. `cornering` is how much more force a tyre carries
 // sideways on pavement than mu gives it for braking; it is below zero for the cars whose road
 // tests show the opposite.
+// Half the weight of the others with their power, on slicks, and wings that press it onto the road
+// harder the faster it goes: grip grows with speed instead of running out.
+const FORMULA_ONE = Object.freeze({
+  engine: 'v6Formula',
+  // The least the 2026 rules allow, driver included, and some fuel.
+  mass: 800,
+  yawInertia: 1050,
+  wheelbase: 3.4,
+  track: 1.51,
+  rearWeight: 0.54,
+  cgHeight: 0.28,
+  // 18-inch wheels, 0.72 m over the tyre.
+  wheelRadius: 0.355,
+  brakeFrontBias: 0.58,
+  // Carbon brakes for the grip that the wings add at speed.
+  brakeForcePerWeight: 4.5,
+  // On the straights the 2026 cars lay both wings flat.
+  dragArea: 0.7,
+  drivetrainEfficiency: 0.92,
+  downforce: 2.6,
+  downforceFrontShare: 0.44,
+  tyres: {
+    front: { B: 18, C: 1.5, mu: 1.75, cornering: 0 },
+    rear: { B: 28, C: 1.35, mu: 1.9, cornering: 0 },
+  },
+  // A 1.6 l turbo V6 of about 400 kW and, new in 2026, almost as much again from the motor on its crankshaft.
+  displacement: 1.6,
+  torque: [
+    [0, 260],
+    [3000, 420],
+    [5000, 560],
+    [7000, 660],
+    [9000, 680],
+    [10500, 670],
+    [11500, 610],
+    [12500, 540],
+    [13000, 300],
+  ],
+  // The motor fills in for the turbocharger.
+  turbo: { offBoost: 0.8, lag: 0.12 },
+  idleRpm: 4000,
+  redline: 12500,
+  maxRpm: 13000,
+  launchRpm: 8500,
+  // Eight gears are the rule; the ratios are not published: spaced for 400 km/h in eighth.
+  ratios: [3.7, 2.86, 2.29, 1.89, 1.6, 1.38, 1.19, 1.03],
+  reverseRatio: 3.6,
+  finalDrive: 4,
+  // Seamless shifts: the next gear is in before the last one lets go.
+  shift: { upMargin: 300, upTimeFull: 0.05, upTimeLight: 0.07, downTime: 0.07, upTorqueFloor: 0.5, kick: 1.1 },
+  steerResponse: 32,
+  topSpeed: 111.8,
+  body: { pitchPerG: 0.005, rollPerG: 0.007, rollHz: 4, rollDamping: 0.8, pitchHz: 3.8, pitchDamping: 0.75 },
+  // Teams publish no road tests: these are the figures commonly given for the 2026 cars, but for the
+  // top speed: about 217 mph on their tracks, and raised for a freeway that never ends.
+  published: { hp: 1000, zeroTo100: 2.6, zeroTo200: 4.9, topMph: 250 },
+});
+
 export const CAR_SPECS = Object.freeze({
   // Rear-engined and naturally aspirated: traction off the corner, a light nose, 9000 rpm.
   gt3: specify({
@@ -761,63 +819,15 @@ export const CAR_SPECS = Object.freeze({
     body: { pitchPerG: 0.02, rollPerG: 0.036, rollHz: 1.75, rollDamping: 0.65, pitchHz: 1.65, pitchDamping: 0.58 },
     published: { hp: 565, zeroToSixty: 2.9, quarterMile: 11.1, trapMph: 125, topMph: 196, brakingMetres: 31.5, lateralG: 1.04 },
   }),
-  // Half the weight of the others with their power, on slicks, and wings that press it onto the road
-  // harder the faster it goes: grip grows with speed instead of running out.
-  rb22: specify({
-    name: 'Red Bull RB22 (2026 Formula One car)',
-    engine: 'v6Formula',
-    // The least the 2026 rules allow, driver included, and some fuel.
-    mass: 800,
-    yawInertia: 1050,
-    wheelbase: 3.4,
-    track: 1.51,
-    rearWeight: 0.54,
-    cgHeight: 0.28,
-    // 18-inch wheels, 0.72 m over the tyre.
-    wheelRadius: 0.355,
-    brakeFrontBias: 0.58,
-    // Carbon brakes for the grip that the wings add at speed.
-    brakeForcePerWeight: 4.5,
-    // On the straights the 2026 cars lay both wings flat.
-    dragArea: 0.7,
-    drivetrainEfficiency: 0.92,
-    downforce: 2.6,
-    downforceFrontShare: 0.44,
-    tyres: {
-      front: { B: 18, C: 1.5, mu: 1.75, cornering: 0 },
-      rear: { B: 28, C: 1.35, mu: 1.9, cornering: 0 },
-    },
-    // A 1.6 l turbo V6 of about 400 kW and, new in 2026, almost as much again from the motor on its crankshaft.
-    displacement: 1.6,
-    torque: [
-      [0, 260],
-      [3000, 420],
-      [5000, 560],
-      [7000, 660],
-      [9000, 680],
-      [10500, 670],
-      [11500, 610],
-      [12500, 540],
-      [13000, 300],
-    ],
-    // The motor fills in for the turbocharger.
-    turbo: { offBoost: 0.8, lag: 0.12 },
-    idleRpm: 4000,
-    redline: 12500,
-    maxRpm: 13000,
-    launchRpm: 8500,
-    // Eight gears are the rule; the ratios are not published: spaced for 400 km/h in eighth.
-    ratios: [3.7, 2.86, 2.29, 1.89, 1.6, 1.38, 1.19, 1.03],
-    reverseRatio: 3.6,
-    finalDrive: 4,
-    // Seamless shifts: the next gear is in before the last one lets go.
-    shift: { upMargin: 300, upTimeFull: 0.05, upTimeLight: 0.07, downTime: 0.07, upTorqueFloor: 0.5, kick: 1.1 },
-    steerResponse: 32,
-    topSpeed: 111.8,
-    body: { pitchPerG: 0.005, rollPerG: 0.007, rollHz: 4, rollDamping: 0.8, pitchHz: 3.8, pitchDamping: 0.75 },
-    // Teams publish no road tests: these are the figures commonly given for the 2026 cars, but for the
-    // top speed: about 217 mph on their tracks, and raised for a freeway that never ends.
-    published: { hp: 1000, zeroTo100: 2.6, zeroTo200: 4.9, topMph: 250 },
+  rb22: specify({ ...FORMULA_ONE, name: 'Red Bull RB22 (2026 Formula One car)' }),
+  sf26: specify({
+    ...FORMULA_ONE,
+    name: 'Ferrari SF-26 (2026 Formula One car)',
+    wheelRadius: 0.346,
+    finalDrive: 3.9,
+    // Its smaller turbocharger is up to speed sooner, which is why it is off the line so well.
+    turbo: { offBoost: 0.86, lag: 0.08 },
+    launchRpm: 9000,
   }),
 
   // Nearly two tonnes with most of it on the front wheels, and 847 Nm for the rear ones.

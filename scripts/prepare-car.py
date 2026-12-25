@@ -622,6 +622,33 @@ CARS = {
         'kept': {'printed-decals', 'printed-number', 'printed-RIM', 'printed-TYRE'},
         'budget': {'CARBON': 70000, 'printed-detail': 19000, 'printed-RIM': 13000, 'printed-TYRE': 11000, 'SEAT': 4500},
     },
+    'ferrari-sf26': {
+        'wheelbase': 3.4,
+        'roles': [
+            (r'/sf25_paints', 'printed-body'),
+            (r'/sf25_decals2', 'printed-marks'),
+            (r'/sf25_decals', 'printed-decals'),
+            (r'/numbers', 'printed-number'),
+            (r'/sf25_details', 'printed-detail'),
+            (r'/sf25_generics', 'printed-fittings'),
+            (r'/sf25_wheel_hub', 'printed-RIM'),
+            (r'/tyre_', 'printed-TYRE'),
+            (r'/sf25_carbon', 'CARBON'),
+            (r'/discs', 'DISC'),
+            (r'/rear_light', front_or_rear('SATIN_BLACK', 'BRAKE_LIGHT', 1.5)),
+            (r'/sf25_mirrorl', 'MIRROR_GLASS'),
+            # The steering wheel is a file of its own.
+            (r'/(sf25_sw|sf25_lcd|cle?a?r?e?led|clared|kers_|plastic_interior|chrome_ao|mirrorlight)', None),
+            (r'/glass', 'glass'),
+            (r'/gp21_cinture', 'SEAT'),
+            (r'/chrome', 'DARK_CHROME'),
+            # The camera over the airbox: yellow on a team's second car.
+            (r'/driver_color', 'printed-camera'),
+            (r'/black_s', 'SATIN_BLACK'),
+        ],
+        'kept': {'printed-decals', 'printed-marks', 'printed-number', 'printed-RIM', 'printed-TYRE', 'printed-camera'},
+        'budget': {'CARBON': 70000, 'printed-detail': 14000, 'printed-RIM': 13000, 'printed-TYRE': 11000, 'SEAT': 4500, 'printed-body': 30900},
+    },
     'ford-mustang-gt500': {
         'wheelbase': 2.72,
         'lathe': True,
@@ -978,6 +1005,20 @@ WHEELS = {
         ],
         'pictures': {},
         'budget': {'PICTURE': 19300},
+    },
+    'ferrari-sf26-wheel': {
+        'right': (-1, 0, 0), 'up': (0, 1, 0), 'toward': (0, 0, -1), 'diameter': .28, 'low': True,
+        'roles': [
+            (r'/(sf25_sw|sf25_sw_decals)$', 'PICTURE'),
+            (r'/sf25_sw_carbon$', 'CARBON'),
+            (r'/sf25_lcd', 'GLOSS'),
+            (r'/(clearled|clared)', 'LED'),
+            (r'/kers_', 'LIGHT'),
+            (r'/plastic_interior', 'SOFT'),
+            (r'', None),
+        ],
+        'pictures': {},
+        'budget': {'PICTURE': 14000, 'CARBON': 5300},
     },
     # 16.9 degrees from upright.
     'ford-mustang-gt500-wheel': {

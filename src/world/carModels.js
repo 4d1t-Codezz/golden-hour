@@ -12,7 +12,8 @@
 //   printed  true for a racing car in its team's livery, which the garage cannot repaint
 //   credit   the model's source, shown in the credits
 //   wheelCredit  the source of the steering wheel in the cockpit, if it is not the car's own;
-//                its parts say what else comes from there
+//                its parts say what comes from there instead of or besides the wheel
+//   driver   who sits in an open racing car: { file, a GLB of scripts/prepare-helmet.py; at, the place of the eyes }
 // car.js draws each mesh by its role: 'paint', 'accent', the 'gap' and 'accent_gap' between panels of
 // each, 'glass', 'lens' or a PART name; 'printed-' before a name of its own, or a wheel's part, draws its picture. GLBs from scripts/prepare-car.py are already in car space and
 // name every material after its role. The others say how to get there: roles(material, node) reads the
@@ -30,6 +31,15 @@ export const LICENCE_URLS = Object.freeze({
 
 // 12 by 6 inches. Cars with a recess too low for it wear a long European plate.
 const US_PLATE = [0.305, 0.152];
+
+const helmetCredit = (changes) => ({
+  parts: "driver's helmet",
+  title: 'Helmet Redbull - Max Verstappen',
+  author: 'Maubian',
+  url: 'https://sketchfab.com/3d-models/helmet-redbull-max-verstappen-87eee96938ae415281a8aa8233eefba8',
+  licence: CC_BY,
+  changes,
+});
 
 function svjRole(material, node) {
   if (material === 'undercarriage') return null;
@@ -225,10 +235,29 @@ export const CAR_MODELS = Object.freeze({
     mirror: [0.5, 0.68, 0.5, 0.8],
     wing: [0.6, -1.9],
     printed: true,
+    driver: { file: 'driver-verstappen.glb', at: [0, 0.83, 0.13] },
+    wheelCredit: helmetCredit('With shoulders added, simplified.'),
     credit: {
       title: '2026 Redbull RB22',
       author: 'Tyler_Dave',
       url: 'https://sketchfab.com/3d-models/2026-redbull-rb22-0a3d24a58e0549d591a5a48c22eec383',
+      licence: CC_BY,
+      changes: 'New materials and wheel rig, simplified.',
+    },
+  },
+  sf26: {
+    label: 'Ferrari SF-26',
+    file: 'ferrari-sf26.glb',
+    exhaust: [0.01, 0.55, -2.3],
+    mirror: [0.5, 0.68, 0.5, 0.8],
+    wing: [0.6, -1.9],
+    printed: true,
+    driver: { file: 'driver-hamilton.glb', at: [0, 0.83, 0.13] },
+    wheelCredit: helmetCredit('Repainted for another driver, with shoulders added, simplified.'),
+    credit: {
+      title: '2026 Ferrari SF-26',
+      author: 'Tyler_Dave',
+      url: 'https://sketchfab.com/3d-models/2026-ferrari-sf-26-e5ca6cecdc42449283f4bed27360f2a7',
       licence: CC_BY,
       changes: 'New materials and wheel rig, simplified.',
     },

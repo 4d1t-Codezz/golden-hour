@@ -5,6 +5,7 @@ import bmwM4 from './bmwM4.js';
 import bugattiChiron from './bugattiChiron.js';
 import corvetteC8 from './corvetteC8.js';
 import ferrari488 from './ferrari488.js';
+import ferrariSf26 from './ferrariSf26.js';
 import ferrariSf90 from './ferrariSf90.js';
 import mclaren720s from './mclaren720s.js';
 import nissanGtr from './nissanGtr.js';
@@ -57,6 +58,7 @@ export const COCKPITS = Object.freeze({
   chiron: bugattiChiron,
   huayra: paganiHuayra,
   rb22: redBullRb22,
+  sf26: ferrariSf26,
   c8: corvetteC8,
   gt500: shelbyGt500,
   roadster: teslaRoadster,

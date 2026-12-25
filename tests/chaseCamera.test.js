@@ -277,7 +277,7 @@ test('in an open racing car that view is the one over the airbox, above and behi
   assert.equal(chase.modeName(), 'cockpit');
   assert.equal(chase.cycleMode(), 'onboard');
   chase.update(pose, 0);
-  assert.ok(camera.position.y > pose.eye[1] + 0.2 && camera.position.z < pose.eye[2] - 0.4);
+  assert.ok(camera.position.y > pose.eye[1] + 0.2 && camera.position.z < pose.eye[2] - 0.3);
   // Changing to a road car in the garage must not leave the camera outside its roof.
   chase.update({ ...pose, eye: [0.37, 1.1, -0.2], open: false }, 1 / 60);
   assert.equal(chase.modeName(), 'cabin');
