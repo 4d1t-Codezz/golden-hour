@@ -102,7 +102,7 @@ Pavement layPavement(vec2 world, vec2 road, vec2 pixel, bool concrete, float tra
   float oil = gaussian(fromLane / 0.36) * traffic * (0.85 + 1.4 * streak);
   // Grit and rubber drawn out along the lanes: the only grain that is left at speed.
   float grain = texture2D(uRoadWear, vec2(across / 0.71, along / 19.0)).g - 0.5;
-  float tone = 1.0 + 0.42 * streak + 0.34 * fineStreak + 0.3 * grain + 0.2 * p.cloud;
+  float tone = 1.0 + 0.3 * streak + 0.2 * fineStreak + 0.12 * grain + 0.4 * p.cloud;
 
   float boundary = abs(abs(fromLane) - LANE_WIDTH * 0.5);
   float slab = floor(along / SLAB_LENGTH);
@@ -126,7 +126,7 @@ Pavement layPavement(vec2 world, vec2 road, vec2 pixel, bool concrete, float tra
   repaired *= mix(1.0, 0.45, hash21(vec2(cell, lane + 7.0)));
   float patchTone = (1.0 + 1.1 * p.stone) * (1.0 + 0.3 * p.tracks);
   // Cracks filled with tar, on some stretches.
-  float tar = texture2D(uRoadWear, road / vec2(18.5, 37.0)).r * step(concrete ? 0.78 : 0.62, hash21(vec2(floor(along / 37.0), 3.0)));
+  float tar = texture2D(uRoadWear, road / vec2(18.5, 37.0)).r * step(concrete ? 0.55 : 0.35, hash21(vec2(floor(along / 37.0), 3.0)));
 
   if (concrete) {
     float slabTone = hash21(vec2(lane, slab)) - 0.5;

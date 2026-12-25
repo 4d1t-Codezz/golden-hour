@@ -7,7 +7,7 @@ import {
   meterSceneKey,
 } from '../src/render/autoExposure.js';
 import { inverseToneCurve, toneCurve } from '../src/render/sharedLighting.js';
-import { houstonLight } from '../src/render/weather.js';
+import { SUNSET, houstonLight } from '../src/render/weather.js';
 
 const WIDTH = 16;
 const HEIGHT = 9;
@@ -140,7 +140,7 @@ test('in full sun a car keeps its brightness whatever stands behind it', () => {
   // No sunlight gets into a tunnel, and there is little of it at dusk: the eye opens up as before.
   const unlimited = 2.18 * autoExposureMultiplier(0.05, 2.18);
   assert.ok(Math.abs(exposureAt(0.05, 0) - unlimited) < 1e-9);
-  houstonLight({ hour: 19, sky: 'clear' });
+  houstonLight({ hour: SUNSET, sky: 'clear' });
   assert.ok(Math.abs(exposureAt(0.05, 1) - unlimited) < 1e-9);
 });
 
@@ -153,5 +153,5 @@ test('at night the eye does not open up until dark road looks grey, and dusk sta
     return eye.update(0, { x: 0, y: 0, z: 0 }, 2.18, 1);
   };
   assert.equal(multiplierAt(22), AUTO_EXPOSURE.nightMaxMultiplier);
-  assert.equal(multiplierAt(19), AUTO_EXPOSURE.maxMultiplier);
+  assert.equal(multiplierAt(SUNSET), AUTO_EXPOSURE.maxMultiplier);
 });

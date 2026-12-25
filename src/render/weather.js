@@ -38,9 +38,10 @@ export function setWeather(preset, freeway) {
  */
 export const DUSK_PHOTO = Object.freeze({
   meanRadiance: Object.freeze([0.306, 0.309, 0.445]),
-  // Less blue than the photo and hardly less green: with less green its sky turned purple.
-  duskTint: Object.freeze([0.95, 0.85, 0.66]),
-  nightTint: Object.freeze([0.006, 0.0065, 0.008]),
+  // Less blue than the photo and more green than red: anything less turned the sky, and with it the
+  // whole street, purple.
+  duskTint: Object.freeze([0.84, 0.92, 0.72]),
+  nightTint: Object.freeze([0.0035, 0.0065, 0.0135]),
   // Share of the photo in the sky at full dusk; the rest is the analytic atmosphere.
   share: 0.91,
 });
@@ -90,10 +91,10 @@ function airMass(sine) {
   return 1 / (sine + 0.50572 * (degrees + 6.07995) ** -1.6364);
 }
 
-const SUNRISE = 6.5;
+const SUNRISE = 6.25;
 // Late enough that the default drive at 19:00 still has a low sun: without one nothing casts light or
 // shade, and the evening is an even grey.
-const SUNSET = 19.75;
+export const SUNSET = 19.75;
 
 /** Sets the sun, sky, ground, haze and road wetness for an hour of the day and a kind of sky. */
 export function houstonLight({ hour, sky }) {
@@ -118,7 +119,7 @@ export function houstonLight({ hour, sky }) {
     ...rgb((c) => SUN_ABOVE_AIR[c] * Math.exp(-AIR_EXTINCTION[c] * air) * sunUp + MOON[c] * (1 - day)),
   );
 
-  sun.setY(Math.max(sunHeight, MOON_HEIGHT * smoothstep(0.06, 0.45, -altitude))).normalize();
+  sun.setY(Math.max(sunHeight, MOON_HEIGHT * smoothstep(0.06, 0.28, -altitude))).normalize();
 
   const twilight = 1 - Math.min(1, Math.abs(altitude) * 4);
   const night = 1 - day * (1 - 0.37 * twilight);
@@ -157,7 +158,7 @@ export function houstonLight({ hour, sky }) {
   light.uZenithColor.value.setRGB(...DAY_ZENITH);
   light.uUpperSkyColor.value.setRGB(...DAY_UPPER_SKY);
   // A high sun shines through too little air for beams; all they would do is veil the view in grey.
-  light.uSunBeams.value = 1 - smoothstep(0.22, 0.5, sunHeight);
+  light.uSunBeams.value = 1 - smoothstep(0.3, 0.5, sunHeight);
   light.uFogDensity.value = 1 / (rain ? 720 : mist ? 970 : haze ? 1600 : 2350 + day * 1350);
   light.uRain.value = rain ? 1 : 0;
   light.uWetness.value = rain || mist ? 1 : 0;

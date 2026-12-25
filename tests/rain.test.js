@@ -19,11 +19,13 @@ test('rain soaks the road, darkens the sun and thickens the air more than mist',
   houstonLight({ hour: 13, sky: 'rain' });
   assert.equal(light.uRain.value, 1);
   assert.equal(light.uWetness.value, 1);
+  assert.equal(light.uPuddles.value, 0, 'the whole road is under water, not only its hollows');
   assert.ok(light.uFogDensity.value > mistFog);
   assert.ok(light.uSunColor.value.g < mistSun);
   houstonLight({ hour: 13, sky: 'clear' });
   assert.equal(light.uRain.value, 0);
   assert.equal(light.uWetness.value, 0);
+  assert.equal(light.uPuddles.value, 1, 'the last shower still stands in the hollows');
 });
 
 test('tyres raise spray only on a wet road at speed', () => {

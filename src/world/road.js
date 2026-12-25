@@ -222,13 +222,14 @@ void main() {
   // A narrow edge (in field units, widened to the pixel footprint) keeps puddle rims crisp up
   // close without aliasing far away.
   float puddleEdge = max(0.025, fwidth(puddleField));
-  float puddle = smoothstep(0.29 - puddleEdge, 0.29 + puddleEdge, puddleField);
+  float puddle = smoothstep(0.29 - puddleEdge, 0.33 + puddleEdge, puddleField);
   puddle = mix(puddle * max(0.08, uPuddles * openSky), smoothstep(0.18 - 0.12 * uRain, 0.55 - 0.13 * uRain, puddleField) * (0.6 + 0.22 * uRain), wetness);
   // Soaked rim: the asphalt around standing water stays darkest longest.
   float soaked = smoothstep(0.12, 0.38, puddleField);
   float dryness = smoothstep(-0.25, 0.3, wide + 0.4 * p.cloud - 0.2 * p.tracks);
   // A freeway drains and dries evenly under traffic: only faint damp patches remain when dry.
-  float damp = clamp(0.03 + mix(0.12, 1.0, wetness) * (0.26 * (1.0 - dryness) + 0.25 * soaked) + 0.38 * wetness + 0.5 * uRain * openSky, 0.0, 1.0);
+  float damp = clamp(0.03 + mix(0.12, 1.0, wetness) * (0.26 * (1.0 - dryness) + 0.25 * soaked) + 0.38 * wetness + 0.5 * uRain * openSky
+    + 0.6 * uPuddles * openSky * smoothstep(0.02, 0.3, puddleField), 0.0, 1.0);
   albedo *= soakedTone(concrete, paint, damp);
   albedo *= mix(1.0, 0.7, max(puddle, 0.8 * uRain * openSky));
 
