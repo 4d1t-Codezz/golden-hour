@@ -8,6 +8,11 @@ import {
   jointHits,
   jointThump,
   generateJointSound,
+  generateTrimSound,
+  trimRattle,
+  pillarWind,
+  windBuffet,
+  passingPath,
 } from '../src/audio/mixModel.js';
 import { createAudioStateTracker } from '../src/audio/audioState.js';
 
@@ -132,4 +137,56 @@ test('the tracker passes the barrier scrape speed and the camera view through', 
   const plain = tracker.update({ speed: 30, rpm: 6000 }, { throttle: 1 }, { grip: 1 });
   assert.equal(plain.scrape, 0);
   assert.equal(plain.view, 'chase');
+});
+
+test('the roar of the tyres gets brighter as well as louder with speed', () => {
+  assert.ok(rollingNoise(50, 'asphalt').cutoff > rollingNoise(15, 'asphalt').cutoff * 1.3);
+});
+
+test('the wind whistles round the pillars only above about 100 mph', () => {
+  const mph = 0.447;
+  assert.equal(pillarWind(80 * mph).gain, 0);
+  assert.ok(pillarWind(110 * mph).gain > 0);
+  assert.ok(pillarWind(150 * mph).gain > pillarWind(110 * mph).gain * 2);
+  assert.ok(pillarWind(150 * mph).frequency > pillarWind(110 * mph).frequency);
+});
+
+test('the wind buffets a driver in the open: not at rest, hard at speed, never steadily', () => {
+  assert.equal(windBuffet(0, 3), 0);
+  const at = (speed) => Array.from({ length: 200 }, (_, i) => windBuffet(speed, i / 20));
+  const mean = (values) => values.reduce((a, b) => a + b) / values.length;
+  assert.ok(mean(at(80)) > mean(at(30)) * 3);
+  assert.ok(Math.max(...at(80)) > Math.min(...at(80)) * 1.5);
+  assert.ok(at(80).every((gain) => gain >= 0));
+});
+
+test('trim keeps quiet on a smooth road and ticks on hard bumps and loose ground', () => {
+  assert.equal(trimRattle(0.03, 40, 'asphalt'), 0);
+  assert.ok(trimRattle(0.4, 40, 'asphalt') > trimRattle(0.2, 40, 'asphalt'));
+  assert.ok(trimRattle(0, 20, 'grass') > 0);
+  assert.equal(trimRattle(0, 0, 'grass'), 0);
+  const sound = generateTrimSound(48000);
+  assert.ok(sound.every((x) => Math.abs(x) <= 1));
+  assert.ok(Math.abs(sound[0]) < 0.05 && Math.abs(sound.at(-1)) < 0.02, 'starts and ends without a click');
+});
+
+test('a car that is passed drops in pitch by the Doppler shift and is loudest beside the listener', () => {
+  const path = passingPath({ speed: 54, otherSpeed: 24, ahead: 8 });
+  const beside = path.findIndex(({ offset }) => offset <= 0);
+  assert.ok(path[0].offset > 0 && beside > 0 && beside < path.length - 1);
+  // (c + v) / (c + u) closing in on it and (c - v) / (c - u) leaving it behind.
+  assert.ok(path[0].pitch > 1.06 && path[0].pitch < (343 + 54) / (343 + 24));
+  assert.ok(path.at(-1).pitch < 0.92 && path.at(-1).pitch > (343 - 54) / (343 - 24));
+  for (let i = 1; i < path.length; i++) {
+    assert.ok(path[i].pitch < path[i - 1].pitch, 'falling all the way');
+    assert.ok(path[i].seconds > path[i - 1].seconds);
+  }
+  const loudest = path.reduce((most, step, i) => (step.level > path[most].level ? i : most), 0);
+  assert.ok(Math.abs(loudest - beside) <= 1);
+  assert.ok(path.at(-1).level < 0.25, 'and gone at the end');
+});
+
+test('a car hardly slower than the player still goes by in a moment', () => {
+  const path = passingPath({ speed: 25, otherSpeed: 24, ahead: 8 });
+  assert.ok(path.at(-1).seconds < 3 && path.every(({ pitch }) => Number.isFinite(pitch)));
 });

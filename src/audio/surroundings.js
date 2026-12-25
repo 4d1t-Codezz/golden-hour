@@ -86,7 +86,7 @@ export function reflectionMix({ walls, tail }) {
 
 // ---- What the answer sounds like -----------------------------------------------------------------
 
-const SPEED_OF_SOUND = 343;
+export const SPEED_OF_SOUND = 343;
 // Inside of the tunnels as world/freewayTunnels.js builds them (m).
 const HALF_WIDTH = 11.1;
 const HEIGHT = 6.9;

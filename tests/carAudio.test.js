@@ -156,3 +156,69 @@ test('a hard hit breaks glass, a light one only thumps', async () => {
   assert.equal(await ringing(0.2), 0);
   assert.ok((await ringing(0.8)) > 3);
 });
+
+/** Nodes made while `act` runs. */
+const madeDuring = (act) => {
+  const { nodes } = FakeAudioContext.latest;
+  const before = nodes.length;
+  act();
+  return nodes.slice(before);
+};
+
+test('inside a car the body muffles the tyres and the wind, in the open it does not', async () => {
+  const { audio } = await drive();
+  const { nodes } = FakeAudioContext.latest;
+  // Starts wide open; nothing else in the graph has its corner there.
+  const body = nodes.find((node) => node.kind === 'BiquadFilter' && node.frequency.value === 20000);
+  const cornerIn = (view) => {
+    audio.update({ ...DRIVING, view }, FRAME);
+    return body.frequency.value;
+  };
+  assert.ok(cornerIn('cockpit') < 2000);
+  assert.equal(cornerIn('cabin'), cornerIn('cockpit'));
+  assert.equal(cornerIn('onboard'), 20000);
+  assert.equal(cornerIn('chase'), 20000);
+});
+
+test('from the middle of the car everything sounds as it does from the driver\'s seat', async () => {
+  const gainsIn = async (view) => {
+    const { audio } = await drive();
+    audio.update({ ...DRIVING, rain: 1, wipers: 1, view }, FRAME);
+    return FakeAudioContext.latest.nodes.filter((node) => node.kind === 'Gain').map((node) => node.gain.value);
+  };
+  assert.deepEqual(await gainsIn('cabin'), await gainsIn('cockpit'));
+  assert.notDeepEqual(await gainsIn('onboard'), await gainsIn('cockpit'));
+});
+
+test('a hard bump shakes the trim, once, and only for a listener inside', async () => {
+  const ticks = async (view, bump) => {
+    const { audio } = await drive();
+    audio.update({ ...DRIVING, view }, FRAME);
+    return madeDuring(() => {
+      for (let i = 0; i < 3; i++) audio.update({ ...DRIVING, view, bump }, FRAME);
+    }).filter((node) => node.kind === 'BufferSource').length;
+  };
+  assert.equal(await ticks('cockpit', 0.5), 1);
+  assert.equal(await ticks('cockpit', 0.02), 0);
+  assert.equal(await ticks('chase', 0.5), 0);
+});
+
+test('the air closes in on the driver at a tunnel mouth', async () => {
+  const pushes = async (view) => {
+    const { audio } = await drive(undefined, { tunnels: [{ start: 1000, end: 1500 }] });
+    audio.update({ ...DRIVING, view, along: 989 }, FRAME);
+    return madeDuring(() => {
+      for (let along = 990; along < 1060; along += 1) audio.update({ ...DRIVING, view, along }, FRAME);
+    }).filter((node) => node.kind === 'BiquadFilter').length;
+  };
+  assert.equal(await pushes('cockpit'), 1);
+  assert.equal(await pushes('chase'), 0);
+});
+
+test('an overtaken truck growls past with its diesel, falling in pitch; a car only rushes', async () => {
+  const { audio } = await drive();
+  const diesel = (model) => madeDuring(() => audio.passBy(1, 'Pass', model)).filter((node) => node.kind === 'Oscillator');
+  assert.equal(diesel('sedan').length, 0);
+  const [engine] = diesel('semi');
+  assert.ok(engine.frequency.value < 0.96 * 88, 'behind the listener by the end');
+});

@@ -85,6 +85,24 @@ test('in the driver\'s seat the wind and the road are quieter than out on the ho
   assert.ok(cockpit.exhaustCutoff < hood.exhaustCutoff && cockpit.boomDb >= hood.boomDb);
 });
 
+test('the camera inside the car hears what the driver hears, and both hear the outside muffled', () => {
+  assert.deepEqual(perspectiveMix('cabin'), perspectiveMix('cockpit'));
+  assert.deepEqual(perspectiveMix('cabin', true), perspectiveMix('cockpit', true));
+  for (const view of ['chase', 'far', 'hood', 'bumper', 'onboard']) {
+    assert.ok(perspectiveMix(view).outsideCutoff > perspectiveMix('cockpit').outsideCutoff * 4, view);
+    assert.equal(perspectiveMix(view).enclosed, 0, view);
+  }
+  assert.equal(perspectiveMix('cockpit').enclosed, 1);
+});
+
+test('behind an open cockpit the engine is right there and the wind is strongest', () => {
+  const onboard = perspectiveMix('onboard');
+  const cockpit = perspectiveMix('cockpit');
+  assert.ok(onboard.exhaustCutoff > cockpit.exhaustCutoff && onboard.bayCutoff > cockpit.bayCutoff);
+  assert.equal(onboard.boomDb, 0, 'no cabin to boom');
+  for (const view of ['chase', 'far', 'cockpit', 'hood', 'bumper']) assert.ok(onboard.wind > perspectiveMix(view).wind, view);
+});
+
 test('onboard a front-engined car the engine bay leads and the tailpipes are far behind', () => {
   for (const view of ['cockpit', 'hood', 'bumper']) {
     const behind = perspectiveMix(view);
