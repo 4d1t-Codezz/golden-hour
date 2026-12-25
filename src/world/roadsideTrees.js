@@ -1,42 +1,46 @@
 import * as THREE from 'three';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
-import { vergeHeightAt } from './freewayGround.js';
-import { EXIT_LENGTH, HOUSTON_EXITS, JUNCTION, RAMP, exitAt, rampAt, vergesAt } from './houstonExits.js';
 import { dataTexture } from './pavement.js';
-import { tunnelNear } from './freewayTunnels.js';
-import { soundWallAt } from './freewayStructures.js';
-import { ONCOMING, frontageAt } from './sideRoads.js';
+import { SPECIES, plantRoadside } from './roadsidePlanting.js';
 import { STREET_LIGHT_GLSL } from './streetLightGlsl.js';
 
 /**
- * Trees and shrubs along the freeway. Each is a photograph of a detailed model on a card that turns
- * to face the viewer, with the model's own normals, so thousands cost a few draw calls and still
- * shade as solid crowns. scripts/bake-trees.py takes the pictures and scripts/pack-trees.py lays
- * them out, in the order given here.
+ * Draws what roadsidePlanting.js plants along the freeway. Each plant is a photograph of a detailed model
+ * on a card that turns to face the viewer, with the model's own normals, so thousands cost a few draw calls
+ * and still shade as solid crowns. scripts/bake-trees.py takes the pictures and scripts/pack-trees.py lays
+ * them out in two atlases, in the order that SPECIES counts them.
  */
-const SPECIES = Object.freeze({
-  // Views in the atlas, side of the square picture in metres, how much of its width the tree needs,
-  // and range of sizes relative to the model.
-  oak: { first: 0, views: 6, frame: 15.6, width: 1, sizes: [0.72, 1.12] },
-  smallOak: { first: 6, views: 6, frame: 5.4, width: 1, sizes: [1.3, 2.1] },
-  myrtle: { first: 12, views: 4, frame: 5.3, width: 1, sizes: [0.85, 1.3] },
-  shrub: { first: 16, views: 4, frame: 2.5, width: 1, sizes: [0.7, 1.2] },
-  pine: { first: 20, views: 7, frame: 21.5, width: 0.52, sizes: [0.62, 1.05] },
-  palm: { first: 27, views: 3, frame: 11.5, width: 0.5, sizes: [0.75, 1.15] },
-});
-const LAYERS = 30;
+const ATLASES = [{ name: 'trees', layers: 30 }, { name: 'plants', layers: 18 }];
+const LAYERS = ATLASES.reduce((sum, { layers }) => sum + layers, 0);
 const TILE = 512;
 const COLUMNS = 6;
-const CHUNK_LENGTH = 480;
+
+/**
+ * Plants are drawn in groups: metres of road to a chunk, how far off the last of them are still drawn
+ * (they thin out before that), `low` for grass, and the passes that see them besides the main one. What is
+ * low, or stands behind other trees, shows neither in the wet road nor by its shadow on it, and those
+ * passes are costly.
+ */
+const GROUPS = [
+  { holds: ({ species }) => SPECIES[species].grass, chunk: 120, reach: 210, passes: [], low: 1 },
+  { holds: ({ species }) => !SPECIES[species].grass && !SPECIES[species].tree, chunk: 240, reach: 560, passes: [] },
+  { holds: ({ wood }) => wood, chunk: 240, reach: 2600, passes: [] },
+  { holds: ({ species, wood }) => SPECIES[species].tree && !wood, chunk: 240, reach: Infinity, passes: [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER] },
+];
 
 const vertexShader = /* glsl */ `
 ${LIGHTING_GLSL}
 // Foot of the tree and the side of its picture in metres.
 attribute vec4 place;
-// Picture, share of its width to show (negative to mirror it), and two random numbers for its colour.
+// Picture, shares of its width (negative to mirror it) and height to show, and a random number.
 attribute vec4 look;
+// Factors for the colour of its leaves, and how much of it is in blossom.
+attribute vec4 tint;
 // Metres right of the centre line and along the loop.
 attribute vec2 road;
+// Metres at which the last of these plants are gone.
+uniform float uReach;
+varying vec4 vTint;
 varying vec3 vWorld, vRight, vUp, vFacing;
 varying vec3 vPicture;
 varying vec4 vLook;
@@ -49,17 +53,22 @@ void main() {
   vFacing = normalize(vec3(toViewer.x, 0.0, toViewer.y) + vec3(1e-5, 0.0, 0.0));
   vRight = vec3(vFacing.z, 0.0, -vFacing.x);
   vUp = vec3(0.0, 1.0, 0.0);
-  vec2 corner = position.xy;
+  vec2 corner = position.xy * vec2(1.0, look.z);
   vec3 foot = place.xyz;
+  // Every plant shrinks away at a distance of its own, so they thin out rather than end in a line.
+  float reach = uReach * (0.5 + 0.5 * look.w);
+  float size = place.w * smoothstep(reach, 0.8 * reach, distance(cameraPosition.xz, place.xz));
   if (shadow) {
     // Tilted square to the light about the middle of the crown, so a high sun casts a round shadow.
     vUp = normalize(cross(uSunDir, vRight));
-    foot.y += place.w * 0.55;
-    foot -= vUp * place.w * 0.55;
+    size = place.w;
+    foot.y += size * 0.55;
+    foot -= vUp * size * 0.55;
   }
-  vWorld = foot + vRight * corner.x * abs(look.y) * place.w + vUp * corner.y * place.w;
+  vWorld = foot + vRight * corner.x * abs(look.y) * size + vUp * corner.y * size;
   vPicture = vec3(corner.x * look.y + 0.5, corner.y, look.x);
   vLook = look;
+  vTint = tint;
   vSize = place.w;
   vRoad = road;
   // The card stands in for a whole crown, so its shadow is looked up on the crown's sunny side.
@@ -76,12 +85,15 @@ ${STREET_LIGHT_GLSL}
 uniform sampler2DArray uTreeColor, uTreeShape;
 uniform sampler2D uGroundCover;
 uniform float uWetness;
+// 1 for grass, which takes the light as the ground below it does rather than as a round crown.
+uniform float uLow;
 varying vec3 vWorld, vRight, vUp, vFacing;
 varying vec3 vPicture;
 varying vec4 vLook;
 varying float vSize;
 varying vec2 vRoad;
 varying float vSun;
+varying vec4 vTint;
 // What a leaf lets through is yellower than what it reflects.
 const vec3 THROUGH_LEAVES = vec3(1.1, 1.38, 0.45);
 void main() {
@@ -90,7 +102,7 @@ void main() {
   float leaf = smoothstep(0.9, 1.04, albedo.g / max(albedo.r, 1e-3));
   // Sprays of leaves are finer than the picture. A photo of grass stands in for them: it frays the
   // outlines, opens gaps near the rim and breaks up flat clumps, and fades to its average with distance.
-  float leaves = texture2D(uGroundCover, vPicture.xy * vSize / 7.0 + vLook.zw).r - 0.5;
+  float leaves = texture2D(uGroundCover, vPicture.xy * vSize / 7.0 + vec2(vLook.w, fract(61.0 * vLook.w))).r - 0.5;
   texel.a += 3.0 * leaves * leaf * step(0.02, texel.a);
   // Averaging thin twigs in small versions of the picture would dissolve them; a lower threshold
   // for those keeps the crown as full from afar as it is up close.
@@ -98,19 +110,34 @@ void main() {
   if (texel.a < 0.5 / (1.0 + 0.12 * max(0.0, log2(max(shrink, 1.0))))) discard;
   if (uPass == PASS_SHADOW) { gl_FragColor = vec4(1.0); return; }
 
-  // No two trees are quite the same green.
-  albedo *= (0.37 + 0.32 * vLook.z) * max(0.2, 1.0 + 2.5 * leaves);
-  albedo.rb *= mix(vec2(1.0), mix(vec2(0.88, 1.05), vec2(1.08, 0.85), vLook.w), leaf);
+  // No two plants are quite the same green.
+  albedo *= 0.53 * max(0.2, 1.0 + 2.5 * leaves);
+  albedo *= mix(vec3(1.0), vTint.rgb, leaf);
   // Bark and dead fronds weather to grey.
   albedo = mix(albedo, vec3(1.0, 0.93, 0.84) * dot(albedo, vec3(0.3, 0.5, 0.2)), 0.6 * (1.0 - leaf));
+  if (vTint.a > 0.0) {
+    // Flowers sit in clusters among the leaves: crimson, pink or white, one kind to a bush.
+    vec3 petals = fract(17.0 * vLook.w) < 0.4 ? vec3(0.42, 0.06, 0.16) : fract(17.0 * vLook.w) < 0.7 ? vec3(0.5, 0.24, 0.3) : vec3(0.52, 0.5, 0.44);
+    float cluster = texture2D(uGroundCover, vPicture.xy * vSize / 1.9 + vLook.w).b;
+    albedo = mix(albedo, petals, leaf * smoothstep(0.62, 0.7, cluster + 0.14 * vTint.a) * smoothstep(0.1, 0.5, vPicture.y * vSize));
+  }
 
   vec2 lean = texture(uTreeShape, vPicture).xy * 2.0 - 1.0;
   lean.x *= sign(vLook.y);
   vec3 n = normalize(vRight * lean.x + vUp * lean.y + vFacing * sqrt(max(0.05, 1.0 - dot(lean, lean))));
 
+  n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.75 * uLow));
+
+  // How much foliage lies round this place, from a small version of the picture: it is dark deep inside
+  // a crown and below it, while light comes through the thin rim.
+  float thick = smoothstep(0.35, 1.0, textureLod(uTreeColor, vPicture, 4.5).a);
+  float foot = smoothstep(0.0, 0.3, vPicture.y / vLook.z);
+  float open = (1.0 - 0.62 * (1.0 - uLow) * thick * smoothstep(0.55, -0.45, lean.y)) * (0.45 + 0.55 * foot);
+  float rim = 1.7 - 1.2 * thick;
+
   vec3 ray = normalize(vWorld - cameraPosition);
   float front = max(dot(n, uSunDir) * 0.85 + 0.15, 0.0);
-  float through = leaf * (0.25 * max(-dot(n, uSunDir), 0.0) + 0.28 * pow(max(dot(ray, uSunDir), 0.0), 5.0));
+  float through = leaf * rim * (0.25 * max(-dot(n, uSunDir), 0.0) + 0.28 * pow(max(dot(ray, uSunDir), 0.0), 5.0));
   vec3 color = albedo * (ambientLightAt(n, vWorld) + uSunColor * front * vSun);
   // Without a strong sun the open sky lights a crown from all sides, and what is behind it glows
   // through the leaves. In full sun the eye adapts to the lit leaves, and the gaps stay dark.
@@ -123,21 +150,22 @@ void main() {
   // Leaves shade the ones below them.
   color += albedo * streetLight(vec3(vRoad.x, vWorld.y, vRoad.y), toRoad, 0.0) * mix(0.3, 0.9, vPicture.y);
   // Light off the pavement and the haze above it is all that reaches a crown higher than the lamps.
-  float fromRoad = vRoad.x / 24.0;
-  color += albedo * streetLampColor(vRoad.y) * uNight * 0.3 * (1.0 - 0.5 * lean.y) / (1.0 + fromRoad * fromRoad);
-  color *= mix(1.0, 0.75, uWetness);
+  float fromRoad = vRoad.x / 34.0;
+  color += albedo * streetLampColor(vRoad.y) * uNight * 0.42 * (1.0 - 0.5 * lean.y) / (1.0 + fromRoad * fromRoad);
+  color *= open * mix(1.0, 0.75, uWetness);
   gl_FragColor = finalColor(applyFog(color, vWorld), TAG_WORLD);
 }`;
 
-/** Uploads an atlas as one picture per layer, so that no picture bleeds into its neighbours. */
-function layered(atlases, tile, write) {
+/** Uploads atlases as one picture per layer, so that no picture bleeds into its neighbours. `sets` has the images of each. */
+function layered(sets, tile, write) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = tile;
   const context = canvas.getContext('2d', { willReadFrequently: true });
   const data = new Uint8Array(tile * tile * 4 * LAYERS);
-  for (let layer = 0; layer < LAYERS; layer++) {
-    const pixels = atlases.map((atlas) => {
-      context.drawImage(atlas, (layer % COLUMNS) * TILE, Math.floor(layer / COLUMNS) * TILE, TILE, TILE, 0, 0, tile, tile);
+  const slots = ATLASES.flatMap(({ layers }, set) => Array.from({ length: layers }, (_, slot) => ({ images: sets[set], slot })));
+  for (const [layer, { images, slot }] of slots.entries()) {
+    const pixels = images.map((image) => {
+      context.drawImage(image, (slot % COLUMNS) * TILE, Math.floor(slot / COLUMNS) * TILE, TILE, TILE, 0, 0, tile, tile);
       return context.getImageData(0, 0, tile, tile).data;
     });
     const out = data.subarray(layer * tile * tile * 4);
@@ -155,15 +183,16 @@ function layered(atlases, tile, write) {
 
 /** The pictures of every tree: { color, shape }, or null if they are missing. */
 export async function loadTreePictures() {
-  const load = (name) => new THREE.ImageLoader().loadAsync(new URL(`../../assets/environment/roadside-trees-${name}.webp`, import.meta.url).href);
+  const load = (part) => Promise.all(ATLASES.map(({ name }) =>
+    new THREE.ImageLoader().loadAsync(new URL(`../../assets/environment/roadside-${name}-${part}.webp`, import.meta.url).href)));
   try {
-    const [color, shape] = await Promise.all([load('color'), load('shape')]);
+    const [colors, shapes] = await Promise.all([load('color'), load('shape')]);
     return {
-      color: layered([color, shape], TILE, (out, to, [rgb, cover], from) => {
+      color: layered(colors.map((color, i) => [color, shapes[i]]), TILE, (out, to, [rgb, cover], from) => {
         for (let c = 0; c < 3; c++) out[to + c] = rgb[from + c];
         out[to + 3] = cover[from + 2];
       }),
-      shape: layered([shape], TILE / 2, (out, to, [normal], from) => {
+      shape: layered(shapes.map((shape) => [shape]), TILE / 2, (out, to, [normal], from) => {
         for (let c = 0; c < 2; c++) out[to + c] = normal[from + c];
       }),
     };
@@ -173,138 +202,55 @@ export async function loadTreePictures() {
   }
 }
 
-/**
- * Where everything grows: { species, s, lateral, ... } in groups that change along the route the way
- * planting does, from oaks to pine woods to rows of palms. `isBuilt(x, z)` marks ground taken by buildings.
- */
-export function plantTrees(track, crossings, isBuilt = () => false) {
-  let seed = 1451;
-  const random = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  const between = (a, b) => a + (b - a) * random();
-  const plants = [];
-  function plant(species, s, lateral, y = 0) {
-    const { first, views, frame, width, sizes } = SPECIES[species];
-    const at = track.lanePose(s, lateral);
-    // On the inside of a bend, or where the loop passes itself, this may be on another road.
-    if (track.project(at.x, at.z).distance < Math.abs(lateral) - 2 || isBuilt(at.x, at.z)) return;
-    plants.push({
-      species, s, lateral, x: at.x, y, z: at.z,
-      size: frame * between(...sizes),
-      layer: first + Math.floor(random() * views),
-      width: random() < 0.5 ? -width : width,
-      tint: random(),
-      warmth: random(),
-    });
-  }
-  /** The side streets at the exits' traffic lights leave the frontage road here. */
-  const inSideStreet = (s, side) => side > 0 && HOUSTON_EXITS.some(({ start }) => Math.abs(start + JUNCTION - s) < 9);
-  const underBridge = (s, margin) => crossings.some((station) => Math.abs(station - s) < margin);
-
-  for (let s = 0; s < track.length; s += 260) {
-    const downtown = s > 11900 && s < 15600;
-    for (const side of [-1, 1]) {
-      const theme = random();
-      const tall = downtown ? 'palm' : theme < 0.45 ? 'oak' : theme < 0.8 ? 'pine' : 'palm';
-      const spacing = { oak: 13, pine: 7.5, palm: 15 }[tall] * (downtown ? 1.6 : 1);
-      const rows = tall === 'palm' ? 1 : 2;
-      for (let row = 0; row < rows; row++) {
-        for (let along = between(0, spacing); along < 260; along += spacing * between(0.6, 1.6)) {
-          const station = s + along;
-          // The streets that cross come down to the ground here.
-          if (station >= track.length || underBridge(station, 13) || inSideStreet(station, side)) continue;
-          const wall = soundWallAt(side, station);
-          const edge = side < 0 ? -ONCOMING[0] + (wall ? 9 : 5.5) : frontageAt(station)[1] + (wall ? 8 : 4);
-          const species = tall === 'oak' && random() < 0.35 ? 'smallOak' : tall === 'pine' && random() < 0.22 ? 'oak' : tall;
-          plant(species, station, side * (edge + row * 7.5 + between(0, tall === 'palm' ? 0.8 : 6)));
-        }
-      }
-      // Undergrowth fills in below the tall trees.
-      if (tall !== 'palm') {
-        for (let along = between(0, 9); along < 260; along += between(3, 14)) {
-          const station = s + along;
-          if (station >= track.length || underBridge(station, 13) || soundWallAt(side, station) || inSideStreet(station, side)) continue;
-          plant(random() < 0.75 ? 'shrub' : 'myrtle', station, side * ((side < 0 ? -ONCOMING[0] : frontageAt(station)[1]) + between(3, 13)));
-        }
-      }
-    }
-    // Between the freeway and the frontage road, where there is room.
-    const strip = random();
-    for (let along = 0; along < 260 && strip < 0.75; along += strip < 0.3 ? between(9, 13) : between(2.4, 9)) {
-      const station = s + along;
-      const inner = 13.6;
-      const outer = frontageAt(station)[0] - 1.8;
-      if (station >= track.length || exitAt(station) || outer - inner < 1.5 || underBridge(station, 12) || tunnelNear(station, 8)) continue;
-      plant(strip < 0.3 ? 'myrtle' : strip < 0.38 ? 'palm' : 'shrub', station, between(inner, outer));
-    }
-    // Hedges in the median, with gaps.
-    if (random() < 0.7) {
-      for (let along = between(0, 60); along < between(150, 260); along += between(1.7, 3.4)) {
-        const station = s + along;
-        if (station >= track.length || underBridge(station, 5) || tunnelNear(station, 8)) continue;
-        plant('shrub', station, -13.7 + between(-0.35, 0.35));
-      }
-    }
-  }
-  for (const { start } of HOUSTON_EXITS) plantExit(start);
-  return plants;
-
-  /** Rows of crape myrtles in the wide verge, with beds of shrubs between them and on the banks of the ramps. */
-  function plantExit(start) {
-    const end = start + EXIT_LENGTH;
-    const sight = 30;
-    const put = (species, s, lateral) => {
-      if (!underBridge(s, 12)) plant(species, s, lateral, vergeHeightAt(track, s, lateral));
-    };
-    for (let s = start + RAMP.NOSE + sight; s < end - RAMP.NOSE - sight; s += between(8, 11)) {
-      const [[inner, outer]] = vergesAt(s);
-      if (outer - inner > 9) put('myrtle', s, (inner + outer) / 2 + between(-0.7, 0.7));
-    }
-    for (let s = start + RAMP.NOSE + sight; s < end - RAMP.NOSE - sight; s += between(1.3, 2.6)) {
-      // In beds, with grass between them.
-      if (Math.sin(s / 11) < -0.1) continue;
-      const [[inner, outer]] = vergesAt(s);
-      const lateral = between(inner + 1.6, inner + Math.max(1.8, (outer - inner) * 0.42));
-      if (outer - lateral > 1.8) put('shrub', s, lateral);
-    }
-    for (let s = start + 20; s < end - 20; s += between(2, 4.5)) {
-      const ramp = rampAt(s);
-      if (ramp.joined || Math.sin(s / 17) < 0.15) continue;
-      const [inner, outer] = vergesAt(s).at(-1);
-      const lateral = between(inner + (outer - inner) * 0.45, outer - 1.6);
-      if (lateral - inner > 1.6) put('shrub', s, lateral);
-    }
-  }
-}
-
-/** Everything plantTrees() chose, in stretches that can be culled. */
-export function createRoadsideTrees(track, crossings, pictures, isBuilt) {
+/** Everything that plantRoadside() plants with these arguments, in stretches that can be culled. */
+export function createRoadsideTrees(track, crossings, pictures, ground) {
   const group = new THREE.Group();
   group.name = 'trees';
-  const material = new THREE.ShaderMaterial({
-    uniforms: withShared({ uTreeColor: { value: pictures.color }, uTreeShape: { value: pictures.shape }, uGroundCover: { value: dataTexture('ground-cover.jpg') } }),
-    vertexShader,
-    fragmentShader,
-    // Cards turned toward the sun for the shadow pass may show it their back.
-    side: THREE.DoubleSide,
-  });
-  const chunks = Map.groupBy(plantTrees(track, crossings, isBuilt), ({ s }) => Math.floor(s / CHUNK_LENGTH));
-  for (const plants of chunks.values()) {
-    const geometry = new THREE.InstancedBufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3));
-    geometry.setIndex([0, 1, 2, 0, 2, 3]);
-    geometry.setAttribute('place', new THREE.InstancedBufferAttribute(new Float32Array(plants.flatMap(({ x, y, z, size }) => [x, y - 0.12, z, size])), 4));
-    geometry.setAttribute('look', new THREE.InstancedBufferAttribute(new Float32Array(plants.flatMap(({ layer, width, tint, warmth }) => [layer, width, tint, warmth])), 4));
-    geometry.setAttribute('road', new THREE.InstancedBufferAttribute(new Float32Array(plants.flatMap(({ lateral, s }) => [lateral, s])), 2));
-    geometry.instanceCount = plants.length;
-    const box = new THREE.Box3();
-    for (const { x, z, size } of plants) box.expandByPoint(new THREE.Vector3(x - size, 0, z - size)).expandByPoint(new THREE.Vector3(x + size, size, z + size));
-    geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
-    const mesh = new THREE.Mesh(geometry, material);
-    for (const layer of [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER]) mesh.layers.enable(layer);
-    group.add(mesh);
+  const shared = { uTreeColor: { value: pictures.color }, uTreeShape: { value: pictures.shape }, uGroundCover: { value: dataTexture('ground-cover.jpg') } };
+  const plants = plantRoadside(track, crossings, ground);
+  for (const { holds, chunk, reach, passes, low = 0 } of GROUPS) {
+    const material = new THREE.ShaderMaterial({
+      uniforms: withShared({ ...shared, uReach: { value: Math.min(reach, 1e6) }, uLow: { value: low } }),
+      vertexShader,
+      fragmentShader,
+      // Cards turned toward the sun for the shadow pass may show it their back.
+      side: THREE.DoubleSide,
+    });
+    const chunks = Map.groupBy(plants.filter(holds), ({ s }) => Math.floor(s / chunk));
+    for (const grown of chunks.values()) {
+      const { geometry, centre } = cards(grown);
+      const mesh = new THREE.Mesh(geometry, material);
+      // The cards have their own places in the world; this one is for sorting the chunks by distance.
+      mesh.position.copy(centre);
+      mesh.userData.reach = reach;
+      for (const layer of passes) mesh.layers.enable(layer);
+      group.add(mesh);
+    }
   }
   return group;
+}
+
+/** One card per plant, and the middle of them all. */
+function cards(plants) {
+  // Drivers travel along the loop, so the nearest are drawn first and hide the rest from the costly shader.
+  plants.sort((a, b) => a.s - b.s);
+  const geometry = new THREE.InstancedBufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3));
+  geometry.setIndex([0, 1, 2, 0, 2, 3]);
+  const perPlant = (name, size, values) => geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(plants.flatMap(values)), size));
+  perPlant('place', 4, ({ x, y, z, size }) => [x, y - Math.min(0.12, 0.03 * size), z, size]);
+  perPlant('look', 4, ({ layer, width, species, chance }) => [layer, width, SPECIES[species].height, chance]);
+  perPlant('tint', 4, ({ tint, bloom }) => [...tint, bloom]);
+  perPlant('road', 2, ({ lateral, s }) => [lateral, s]);
+  geometry.instanceCount = plants.length;
+  const box = new THREE.Box3();
+  for (const { x, y, z, size } of plants) box.expandByPoint(new THREE.Vector3(x - size, y, z - size)).expandByPoint(new THREE.Vector3(x + size, y + size, z + size));
+  const { center: centre, radius } = box.getBoundingSphere(new THREE.Sphere());
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), radius);
+  return { geometry, centre };
+}
+
+/** Leaves out the stretches of `trees` whose plants are all too far from `eye` to be drawn. Once per frame. */
+export function showNearPlants(trees, eye) {
+  for (const mesh of trees.children) mesh.visible = mesh.position.distanceTo(eye) - mesh.geometry.boundingSphere.radius < mesh.userData.reach;
 }

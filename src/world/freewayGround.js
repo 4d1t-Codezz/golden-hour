@@ -46,12 +46,17 @@ void main() {
 
   float dry = smoothstep(-0.26, 0.38, 1.7 * broad + 1.3 * patches + 0.7 * tufts);
   // Lusher and darker where water stands, thin and pale where it runs off.
-  vec3 lawn = vec3(0.080, 0.094, 0.036) * (0.25 + 1.5 * cover.r) * (1.0 + 1.6 * patches - 1.1 * broad);
-  vec3 withered = vec3(0.185, 0.158, 0.088) * (0.3 + 1.4 * cover.g) * (1.0 + 0.9 * tufts);
+  vec3 lawn = vec3(0.066, 0.080, 0.030) * (0.1 + 1.8 * cover.r) * (1.0 + 1.6 * patches - 1.1 * broad);
+  vec3 withered = vec3(0.158, 0.132, 0.074) * (0.15 + 1.7 * cover.g) * (1.0 + 0.9 * tufts);
   vec3 stones = vec3(0.235, 0.215, 0.185) * (0.4 + 1.2 * cover.b);
   vec3 soil = vec3(0.150, 0.112, 0.074) * (0.5 + cover.b);
   vec3 color = mix(lawn, withered, dry);
   color = mix(color, soil, smoothstep(0.16, 0.42, patches - 0.5 * broad + 0.6 * tufts) * 0.85);
+  // Fallen leaves gather in drifts, brown where they are old and ochre where they have just come down.
+  float drift = smoothstep(0.02, 0.3, 0.8 * tufts - 0.9 * patches + 0.4 * broad);
+  vec3 leaves = texture2D(uGroundCover, p.yx / 1.1).rgb;
+  vec3 litter = mix(vec3(0.085, 0.055, 0.032), vec3(0.24, 0.145, 0.045), smoothstep(0.45, 0.8, leaves.g)) * (0.4 + 1.2 * leaves.r);
+  color = mix(color, litter, drift * smoothstep(0.36, 0.6, leaves.b) * 0.8);
   // The banks of the ramps are sown, watered and mown in passes along the road, now one way and now the other.
   float kept = clamp(-vRoad.z, 0.0, 1.0);
   float pass = smoothstep(-0.15, 0.15, sin(vRoad.x * 3.6)) - 0.5;
@@ -89,7 +94,7 @@ function outerVerge(track, s) {
   const kerb = outer - 0.3;
   if (!exitAt(s)) {
     const bank = bankAt(track, s, inner + 0.45);
-    return [[inner + 0.45, bank, 1], [inner + 1.15, bank - 0.05, 0.8], [(inner + kerb) / 2, 0.0, 0], [kerb, street, 0]];
+    return [[inner + 0.45, bank, 1], [inner + 1.15, bank - 0.05, 0.2], [(inner + kerb) / 2, 0.0, 0], [kerb, street, 0]];
   }
   // At an exit there is always room for a bank of earth, however high the road.
   const top = track.groundHeightAt(s, inner) - 0.06;
@@ -116,7 +121,7 @@ function beyondFrontage(track, s) {
 
 function median(track, s) {
   const bank = bankAt(track, s, -ROAD_EDGE - 0.45);
-  return [[-ROAD_EDGE - 0.45, bank, 1], [-11.9, bank - 0.06, 0.8], [-13.6, 0.0, 0.1], [ONCOMING[1] + 0.1, oncomingHeightAt(track, s) - 0.02, 0.7]];
+  return [[-ROAD_EDGE - 0.45, bank, 1], [-11.9, bank - 0.06, 0.25], [-13.6, 0.0, 0.1], [ONCOMING[1] + 0.1, oncomingHeightAt(track, s) - 0.02, 0.7]];
 }
 
 function beyondOncoming(track, s) {
@@ -151,11 +156,16 @@ export function planGround(track) {
   return strips;
 }
 
-/** Height of the open ground on the right-hand side, between the freeway and the frontage road. */
-export function vergeHeightAt(track, s, lateral) {
+/** Height of the open ground beside the freeway: in the median, the verges and beyond the outermost roads. */
+export function openGroundHeightAt(track, s, lateral) {
   const ramp = rampAt(s);
-  const points = (ramp && !ramp.attached && lateral < ramp.left ? innerVerge : outerVerge)(track, s);
-  const next = Math.max(1, points.findIndex(([at], i) => at >= lateral || i === points.length - 1));
+  const profile = lateral < ONCOMING[0] ? beyondOncoming
+    : lateral < 0 ? median
+      : lateral > frontageAt(s)[1] ? beyondFrontage
+        : ramp && !ramp.attached && lateral < ramp.left ? innerVerge : outerVerge;
+  const points = profile(track, s);
+  const out = Math.abs(lateral);
+  const next = Math.max(1, points.findIndex(([at], i) => Math.abs(at) >= out || i === points.length - 1));
   const [[from, low], [to, high]] = [points[next - 1], points[next]];
   return THREE.MathUtils.lerp(low, high, THREE.MathUtils.clamp((lateral - from) / (to - from), 0, 1));
 }

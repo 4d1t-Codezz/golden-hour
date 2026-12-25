@@ -12,6 +12,11 @@ const PARKING_MODULE = 17.5;
 // The verge rolls a few centimetres; lots lie just above it.
 const LOT_Y = 0.08;
 const WALK_Y = 0.13;
+/** Stalls from one planted island to the next: as far apart as the lamps, and midway between them. */
+const ISLAND_EVERY = LOT_LAMP_SPACING / STALL_WIDTH;
+/** Metres between trees on a lawn. */
+const LAWN_TREES = 11;
+const ISLAND = Object.freeze({ width: STALL_WIDTH - 0.5, depth: 4.9, kerb: 0.15 });
 /** Plots, as cityPlan.js names them, with shop windows along the front. */
 const SHOPS = ['stripMall', 'bigBox', 'diner'];
 
@@ -31,16 +36,60 @@ export function lotRecords(add) {
 }
 
 /**
+ * Metres along the freeway (u) and away from it (v), both from the middle of a lot's kerb, to [x, z];
+ * with the direction of v.
+ */
+function lotPlan({ side, station, along, kerb }, track) {
+  const origin = track.lanePose(station, side * kerb);
+  const away = [-along[1] * side, along[0] * side];
+  return { away, at: (u, v) => [origin.x + along[0] * u + away[0] * v, origin.z + along[1] * u + away[1] * v] };
+}
+
+/** The car park in front of a building: how many modules deep, each how deep, and the middle of each row of stalls. */
+function lotRows({ set }) {
+  const paved = set - 1.8 - 1.9;
+  const modules = Math.max(1, Math.round(paved / PARKING_MODULE));
+  const module = paved / modules;
+  // Rows sit against the two long sides of each module, nose to the edge.
+  const rows = Array.from({ length: modules * 2 }, (_, row) => 1.9 + Math.floor(row / 2) * module + (row % 2 ? module * 0.845 : module * 0.155));
+  return { modules, module, rows };
+}
+
+/**
+ * Planted islands that take the place of a stall here and there in a car park, or a row of beds where a
+ * lawn lies in front of the building: { row, stall, centre }.
+ * `isTaken(x, z)` marks ground that must stay open, such as a driveway.
+ */
+export function planLotIslands(lot, track, isTaken) {
+  const { at } = lotPlan(lot, track);
+  const half = lot.width / 2;
+  if (!lot.cars) {
+    const beds = Math.floor(lot.width / LAWN_TREES);
+    return Array.from({ length: beds }, (_, stall) => ({ row: 0, stall, centre: at(-half + ((stall + 0.5) * lot.width) / beds, lot.set * 0.45) }))
+      .filter(({ centre }) => !isTaken(...centre));
+  }
+  const islands = [];
+  lotRows(lot).rows.forEach((v, row) => {
+    for (let stall = 0; stall < Math.floor(lot.width / STALL_WIDTH); stall += ISLAND_EVERY) {
+      const u = -half + (stall + 0.5) * STALL_WIDTH;
+      // The tall sign stands among the first row, near one end.
+      if (row === 0 && lot.pylon && Math.abs(Math.abs(u) - (half - 5)) < 3) continue;
+      const centre = at(u, v);
+      const ends = [-1, 0, 1].map((end) => at(u, v + (end * ISLAND.depth) / 2));
+      if (!ends.some((end) => isTaken(...end))) islands.push({ row, stall, centre });
+    }
+  });
+  return islands;
+}
+
+/**
  * Paves one plot in `geometry` and adds the cars that stand on it to `cars`. Tall signs go into
- * `signs`, since those show in the wet road as well.
+ * `signs`, since those show in the wet road as well. `lot.islands` are planLotIslands()'s.
  */
 export function layLot(lot, track, { geometry, signs, add, cars }, shared) {
   const random = sceneryRandom(lot.seed * 13 + 1);
-  const { kind, side, station, along, width, set, depth, kerb } = lot;
-  // Local plan: u runs along the freeway, v away from it, both in metres from the kerb's middle.
-  const origin = track.lanePose(station, side * kerb);
-  const away = [-along[1] * side, along[0] * side];
-  const at = (u, v) => [origin.x + along[0] * u + away[0] * v, origin.z + along[1] * u + away[1] * v];
+  const { kind, side, along, width, set, depth, islands = [] } = lot;
+  const { at, away } = lotPlan(lot, track);
   const flat = (u0, u1, v0, v1, y, record, cell = [1, 1]) => {
     const corners = [[u0, v0], [u1, v0], [u0, v1], [u1, v1]].map(([u, v]) => {
       const [x, z] = at(u, v);
@@ -55,31 +104,29 @@ export function layLot(lot, track, { geometry, signs, add, cars }, shared) {
   flat(-half - 1, half + 1, set - 1.8, set + depth + 3, WALK_Y, depth ? shared.walk : shared.apron);
   // Light from the shop windows and from under the canopy lies on the pavement in front of them.
   if (SHOPS.includes(kind)) flat(-half, half, set - 1.8, set, WALK_Y + 0.02, shared.shopWalk);
-  const paved = set - 1.8 - 1.9;
   if (!lot.cars) {
     // Apartments and garages keep their cars behind; a lawn lies in front.
     flat(-half - 1, half + 1, 1.9, set - 1.8, LOT_Y, shared.lawn);
     return;
   }
-  const modules = Math.max(1, Math.round(paved / PARKING_MODULE));
-  const module = paved / modules;
+  const { modules, module, rows } = lotRows(lot);
   const age = random.between(0.75, 1.5);
   const asphalt = add({ ...ASPHALT_LOT, scale: module, seed: lot.seed % 997, wall: ASPHALT_LOT.wall.map((share) => share * age) });
   flat(-half - 1, half + 1, 1.9, set - 1.8, LOT_Y, asphalt);
 
   const stalls = Math.floor(width / STALL_WIDTH);
-  for (let row = 0; row < modules * 2; row++) {
-    // Rows sit against the two long sides of each module, nose to the edge.
-    const v = 1.9 + Math.floor(row / 2) * module + (row % 2 ? module * 0.845 : module * 0.155);
+  for (const [row, v] of rows.entries()) {
     for (let stall = 0; stall < stalls; stall++) {
       // The rows behind the first two are hidden by them from the freeway.
       if (!random.chance(row < 2 ? lot.cars : lot.cars * 0.16)) continue;
+      if (islands.some((island) => island.row === row && island.stall === stall)) continue;
       const u = -half + (stall + 0.5) * STALL_WIDTH + random.between(-0.12, 0.12);
       const spot = at(u, v + random.between(-0.3, 0.3));
       const nose = random.chance(0.5) ? away : away.map((c) => -c);
       cars.push(inBay(spot, LOT_Y, nose, at(...nearestLamp(u, v, module, [-half, 1.9])), random));
     }
   }
+  for (const { centre } of islands) raiseIsland(geometry, centre, along, shared);
   const lampRow = 1.9 + Math.floor(modules / 2) * module;
   for (let u = LOT_LAMP_SPACING / 2; u < width; u += LOT_LAMP_SPACING) raiseLotLamp(geometry, at(u - half, lampRow), along, shared);
   if (lot.pylon) raisePylon(signs, at((random.chance(0.5) ? -1 : 1) * (half - 5), 4), along, random, shared);
@@ -117,7 +164,7 @@ export function layYard({ ring, seed, front, yard, height }, { geometry, add, is
     geometry.cap(outline, y, shared.walk);
     return;
   }
-  const hasStalls = margin >= YARD_WITH_STALLS;
+  const hasStalls = isPavedYard({ yard, height });
   if (hasStalls) parkOn(outline);
   else geometry.cap(outline, y, shared.lawn);
   if (hasStalls) geometry.cap(widened(ring, YARD_PLANTING), y + 0.045, shared.lawn);
@@ -153,6 +200,17 @@ export function layYard({ ring, seed, front, yard, height }, { geometry, add, is
     }
   }
 }
+
+/** A bed of grass inside a concrete kerb. */
+function raiseIsland(geometry, centre, along, { walk, lawn }) {
+  const outside = rectangle(centre, along, ISLAND.width, ISLAND.depth);
+  outside.forEach((a, i) => geometry.band(a, outside[(i + 1) % 4], LOT_Y, LOT_Y + ISLAND.kerb, walk));
+  geometry.cap(outside, LOT_Y + ISLAND.kerb, walk);
+  geometry.cap(rectangle(centre, along, ISLAND.width - 0.34, ISLAND.depth - 0.34), LOT_Y + ISLAND.kerb + 0.02, lawn);
+}
+
+/** Whether the ground round a surveyed building is paved for cars. */
+export const isPavedYard = ({ yard, height }) => Boolean(yard) && height <= 48 && yard.margin >= YARD_WITH_STALLS;
 
 /** A lamp over the stalls, where the lot shader puts its pools of light. */
 function raiseLotLamp(geometry, centre, along, { steel, lamp }) {
