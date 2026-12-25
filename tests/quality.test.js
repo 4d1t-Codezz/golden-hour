@@ -1,58 +1,101 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { QUALITY_TIERS, budgetScale, DynamicScale, gpuSampleUsable, frameCostSample, CPU_FALLBACK_TARGET_MS } from '../src/core/quality.js';
+import { PixelBudget, QUALITY_TIERS, largestBudget, shownPixels } from '../src/core/quality.js';
 
-test('tier budgets match the pixel budgets of the reference renderer', () => {
-  assert.equal(QUALITY_TIERS.auto.pixels, 2.1e6);
-  assert.equal(QUALITY_TIERS.ultra.pixels, 6.7e6);
+const MACBOOK_15 = 2880 * 1864;
+
+test('Ultra may draw every pixel of a 15-inch MacBook and shows them all', () => {
+  const largest = largestBudget(QUALITY_TIERS.ultra, MACBOOK_15);
+  assert.ok(largest >= MACBOOK_15);
+  assert.ok(shownPixels(QUALITY_TIERS.ultra, largest) >= MACBOOK_15);
 });
 
-test('a budget smaller than the display renders below native and lets TAA upscale', () => {
-  const scale = budgetScale(2560 * 1440, 2.1e6);
-  assert.ok(scale < 1);
-  const pixels = 2560 * scale * 1440 * scale;
-  assert.ok(pixels <= 2.1e6 * 1.01, `pixels ${pixels}`);
+test('a small window is supersampled, at most four times', () => {
+  assert.equal(largestBudget(QUALITY_TIERS.ultra, 800 * 600), 4 * 800 * 600);
 });
 
-test('a budget larger than the display supersamples, capped at 2x', () => {
-  assert.equal(budgetScale(1024 * 768, 6.7e6), 2);
+test('where few pixels can be drawn, fewer are shown', () => {
+  assert.ok(shownPixels(QUALITY_TIERS.ultra, 1.5e6) < 3e6);
+  assert.ok(shownPixels(QUALITY_TIERS.ultra, 1.5e6) >= 1.5e6);
 });
 
-test('dynamic scale backs off when the GPU is over budget and recovers when under', () => {
-  const dynamic = new DynamicScale(1);
-  for (let i = 0; i < 30; i++) dynamic.update(25);
-  const lowered = dynamic.scale;
-  assert.ok(lowered < 1);
-  for (let i = 0; i < 200; i++) dynamic.update(4);
-  assert.equal(dynamic.scale, 1);
+test('the size of the canvas changes far less often than the number of pixels drawn', () => {
+  const sizes = new Set();
+  let steps = 0;
+  for (let pixels = 0.7e6; pixels < 5.4e6; pixels *= 1.12, steps++) sizes.add(shownPixels(QUALITY_TIERS.ultra, pixels));
+  assert.ok(sizes.size <= steps / 2.5, `${sizes.size} sizes in ${steps} steps`);
 });
 
-test('dynamic scale is quantised so render targets are not reallocated every frame', () => {
-  const dynamic = new DynamicScale(1);
-  dynamic.update(25);
-  assert.equal(Math.round(dynamic.scale * 20), dynamic.scale * 20);
+/** A computer that takes `cost(pixels)` ms for a frame, shown by a 60 Hz screen. */
+function play(budget, cost, seconds) {
+  const seen = { late: 0, frames: 0, changes: 0 };
+  for (let time = 0; time < seconds * 1000;) {
+    const before = budget.pixels;
+    const frame = Math.ceil(cost(before) / 16.7) * 16.7;
+    budget.update(frame);
+    time += frame;
+    seen.frames++;
+    if (frame > 17) seen.late++;
+    if (budget.pixels !== before) seen.changes++;
+  }
+  return seen;
+}
+
+test('a fast computer reaches the full budget within seconds, without a late frame', () => {
+  const budget = new PixelBudget(5.4e6);
+  assert.ok(budget.pixels < 2.5e6, 'it starts small, to start smoothly');
+  assert.equal(play(budget, () => 9, 15).late, 0);
+  assert.equal(budget.pixels, 5.4e6);
 });
 
-test('a GPU reading longer than the frame interval is contention, not this page, and is ignored', () => {
-  // At a steady 60 fps the page's own GPU work cannot take 35 ms a frame.
-  assert.equal(gpuSampleUsable(35, 16.7), false);
-  assert.equal(gpuSampleUsable(11, 16.7), true);
-  // A genuinely GPU-bound page runs slower, and then its readings match the frame interval.
-  assert.equal(gpuSampleUsable(33, 33.4), true);
-  assert.equal(gpuSampleUsable(null, 16.7), false);
+test('a computer that cannot draw the full budget settles below its limit and stays smooth', () => {
+  const budget = new PixelBudget(5.4e6);
+  // In time up to 3.2 million pixels.
+  const cost = (pixels) => 3.9 + 4 * pixels / 1e6;
+  play(budget, cost, 60);
+  const { late, frames, changes } = play(budget, cost, 120);
+  assert.ok(budget.pixels > 2.6e6 && budget.pixels <= 3.2e6, `${budget.pixels}`);
+  assert.ok(late / frames < 0.003, `${late} of ${frames} late`);
+  assert.ok(changes <= 8, `${changes} changes`);
 });
 
-test('under GPU contention the frame interval decides, measured against the vsync-aware target', () => {
-  const scale = new DynamicScale(0.8);
-  // A page keeping up with a 60 Hz display may grow back even while the timer reads 35 ms.
-  for (let i = 0; i < 200; i++) scale.update(frameCostSample(35, 15, scale.targetMs));
-  assert.equal(scale.scale, 0.8);
-  // A page that falls well behind the refresh rate shrinks, whatever the timer says.
-  for (let i = 0; i < 200; i++) scale.update(frameCostSample(80, 30, scale.targetMs));
-  assert.ok(scale.scale < 0.8);
-  // Trustworthy readings are used as they are.
-  assert.equal(frameCostSample(9, 16.7, 12), 9);
-  assert.equal(frameCostSample(null, CPU_FALLBACK_TARGET_MS, 12), 12);
+test('a computer that slows down as it grows hot is not tried again and again', () => {
+  const budget = new PixelBudget(5.4e6);
+  let heat = 1;
+  const cost = (pixels) => {
+    // Heats up above 13 ms of work a frame and cools down below.
+    const work = heat * (3.9 + 4 * pixels / 1e6);
+    heat = Math.min(1.5, Math.max(1, heat + (work - 13) * 0.0001));
+    return work;
+  };
+  play(budget, cost, 120);
+  const { late, frames, changes } = play(budget, cost, 120);
+  assert.ok(late / frames < 0.005, `${late} of ${frames} late`);
+  assert.ok(changes <= 8, `${changes} changes`);
+});
+
+test('when frames begin to take far too long the count falls within a second', () => {
+  const budget = new PixelBudget(5.4e6);
+  play(budget, () => 9, 15);
+  const cost = (pixels) => 10 * pixels / 1e6;
+  play(budget, cost, 1);
+  assert.ok(cost(budget.pixels) < 34, `${budget.pixels}`);
+});
+
+test('a slow start does not keep the picture small', () => {
+  const budget = new PixelBudget(5.4e6);
+  play(budget, () => 45, 6);
+  assert.ok(budget.pixels < 1e6);
+  play(budget, () => 9, 25);
+  assert.equal(budget.pixels, 5.4e6);
+});
+
+test('a few hiccups and time spent in the background change nothing', () => {
+  const budget = new PixelBudget(5.4e6);
+  play(budget, () => 9, 15);
+  for (let i = 0; i < 600; i++) budget.update(i % 60 === 0 ? 34 : 16.7);
+  for (let i = 0; i < 10; i++) budget.update(4000);
+  assert.equal(budget.pixels, 5.4e6);
 });
 
 test('each tier shows at least as many pixels as it renders, and Ultra shows them all', () => {

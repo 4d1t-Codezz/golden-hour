@@ -263,12 +263,12 @@ test('the parked cockpit view is perfectly still', () => {
   assert.ok(position.equals(camera.position) && quaternion.equals(camera.quaternion));
 });
 
-test('between the seats the camera is behind the driver and nearer the middle of the car', () => {
+test('the camera in the cabin is held out behind the dashboard, on the side of the passenger', () => {
   const { camera, chase, pose } = cockpitRig();
   chase.cycleMode();
   chase.update(pose, 0);
   assert.equal(chase.modeName(), 'cabin');
-  assert.ok(Math.abs(camera.position.x) < 0.1 && camera.position.z < pose.eye[2]);
+  assert.ok(camera.position.x * pose.eye[0] < 0 && camera.position.z > pose.eye[2] + 0.2);
 });
 
 test('in an open racing car that view is the one over the airbox, above and behind the helmet', () => {

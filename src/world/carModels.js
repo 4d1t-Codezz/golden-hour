@@ -86,6 +86,8 @@ export const CAR_MODELS = Object.freeze({
     plate: { size: [0.51, 0.116], at: [0.552, -2.285], depth: 0.038 },
     mirror: [0.84, 0.88, 0.1, 0.65],
     wing: [0.99, -1.75],
+    // On the doors, in the stripes there.
+    lettering: { word: 'GT3 RS', style: 'wide', side: { at: [0.02, 0.485], size: [0.86, 0.135] } },
     credit: {
       title: 'Porsche 911 GT3 RS',
       author: 'musiss',
@@ -126,6 +128,8 @@ export const CAR_MODELS = Object.freeze({
     plate: { size: US_PLATE, at: [0.43, -2.164], depth: 0.09 },
     mirror: [0.85, 0.78, 0.5, 0.9],
     wing: [0.95, -1.75],
+    // Ahead of the rear wheels, and on the edge of the tail beside the left light.
+    lettering: { word: 'SVJ', style: 'edged', side: { at: [-0.02, 0.57], size: [0.5, 0.13] }, rear: { at: [0.31, 0.855], size: [0.18, 0.044] } },
     credit: {
       title: 'Aventador SVJ Black-Ghost',
       author: 'SDC Performance, cleaned up by BlackCube',

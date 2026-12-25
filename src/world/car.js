@@ -4,9 +4,10 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
-import { DEFAULT_LIVERY, finishParams, roundelColor, sanitizeLivery } from '../game/livery.js';
+import { DEFAULT_LIVERY, finishParams, letteringColor, roundelColor, sanitizeLivery } from '../game/livery.js';
 import { CAR_MODELS, carModelOrDefault } from './carModels.js';
 import { aheadOfCabin } from './cockpitFits.js';
+import { createLettering } from './carLettering.js';
 import { createDoorMirrors } from './doorMirrors.js';
 import { COCKPITS } from './cockpits/index.js';
 import { createVehicleLamps } from './vehicleLamps.js';
@@ -633,6 +634,7 @@ const LIVERY_GLSL = /* glsl */ `
 #define SIDE_STRIPE_HIGH 0.52
 #define SIDE_PIN_LOW 0.535
 #define SIDE_PIN_HIGH 0.547
+#define WORD_MARGIN 0.03
 #define ROUNDEL_Z 0.06
 #define ROUNDEL_Y 0.62
 #define ROUNDEL_RADIUS 0.19
@@ -644,6 +646,10 @@ uniform float uStripeMode;
 uniform vec4 uFinish;
 uniform sampler2D uDecal;
 uniform float uDecalEnabled;
+// The model name: middle and half size on the flanks (z, y) and on the tail (x, y), all 0 where there is none.
+uniform sampler2D uLettering;
+uniform vec4 uSideWord, uRearWord;
+uniform vec3 uLetteringColor;
 
 // 1 inside [lo, hi], with edges antialiased over a pixel.
 float band(float value, float lo, float hi) {
@@ -664,6 +670,8 @@ float stripeMask(vec3 p, vec3 localNormal) {
   if (mode == 4) return band(ax, STRIPE_TWIN_INNER, STRIPE_TWIN_OUTER) * smoothstep(STRIPE_BONNET_START, STRIPE_BONNET_START + 0.03, p.z);
   if (mode == 3) {
     float stripe = max(band(p.y, SIDE_STRIPE_LOW, SIDE_STRIPE_HIGH), band(p.y, SIDE_PIN_LOW, SIDE_PIN_HIGH));
+    // They make way for the name in their middle.
+    if (uSideWord.w > 0.0) stripe *= 1.0 - band(abs(p.z - uSideWord.x), -1.0, uSideWord.z + WORD_MARGIN);
     return stripe * sideFacing(p, localNormal);
   }
   return 0.0;
@@ -680,6 +688,20 @@ vec4 numberDecal(vec3 p, vec3 localNormal) {
   // texture clamps, so outside the square this is empty anyway.
   vec4 decal = texture2D(uDecal, uv);
   return vec4(srgbToLinear(decal.rgb), decal.a * facing);
+}
+
+float modelName(vec3 p, vec3 localNormal) {
+  float ink = 0.0;
+  if (uSideWord.w > 0.0) {
+    float side = p.x > 0.0 ? 1.0 : -1.0;
+    vec2 uv = vec2((uSideWord.x - p.z) * side, p.y - uSideWord.y) / (2.0 * uSideWord.zw) + 0.5;
+    ink = texture2D(uLettering, uv).r * sideFacing(p, localNormal);
+  }
+  if (uRearWord.w > 0.0) {
+    vec2 uv = vec2(uRearWord.x - p.x, p.y - uRearWord.y) / (2.0 * uRearWord.zw) + 0.5;
+    ink = max(ink, texture2D(uLettering, uv).r * smoothstep(0.3, 0.55, -localNormal.z) * step(p.z, -1.5));
+  }
+  return ink;
 }
 `;
 
@@ -712,9 +734,11 @@ void main() {
   vec3 color = accent ? uAccentColor : uPaintColor;
   float stripe = accent ? 0.0 : stripeMask(p, vLocalNormal);
   color = mix(color, uStripeColor, stripe);
+  float ink = accent ? 0.0 : modelName(p, vLocalNormal);
+  color = mix(color, uLetteringColor, ink);
   vec4 decal = accent ? vec4(0.0) : numberDecal(p, vLocalNormal);
   color = mix(color, decal.rgb, decal.a);
-  float solid = max(stripe, decal.a);
+  float solid = max(max(stripe, ink), decal.a);
 
   float coat = uFinish.x;
   float coatRoughness = uFinish.y;
@@ -760,7 +784,11 @@ void main() {
   float glinting = step(0.83, hash33(flakeCell + 17.0).x) * flakeDetail * flake * shadow;
   vec3 sparkle = specularLobe(flakeNormal, v, uSunDir, 0.09, mix(surface.f0, vec3(1.0), 0.15)) * uSunColor * glinting * 0.1;
 
-  gl_FragColor = carOutput(shadeVehicle(surface, n, v, occlusion, shadow, 1.0) + sparkle);
+  // The letters are cut from reflective film, which hands the headlamps behind back to whoever looks.
+  const float FILM_RETURN = 0.09;
+  vec3 film = FILM_RETURN * uNight * ink * (1.0 - bare) * color;
+
+  gl_FragColor = carOutput(shadeVehicle(surface, n, v, occlusion, shadow, 1.0) + sparkle + film);
 }
 `;
 
@@ -1278,6 +1306,10 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     uFinish: { value: new THREE.Vector4() },
     uDecal: { value: null },
     uDecalEnabled: { value: 0 },
+    uLettering: { value: null },
+    uLetteringColor: { value: new THREE.Color() },
+    uSideWord: { value: new THREE.Vector4() },
+    uRearWord: { value: new THREE.Vector4() },
   };
   // The gaps between panels: matt, and without the stripes and the number, which break off there.
   const gapUniforms = {
@@ -1287,9 +1319,12 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     uStripeMode: { value: STRIPE_MODE.none },
     uFinish: { value: new THREE.Vector4(0, 0.6, 0, 0) },
     uDecalEnabled: { value: 0 },
+    uSideWord: { value: new THREE.Vector4() },
+    uRearWord: { value: new THREE.Vector4() },
   };
   const glassBlendColor = new THREE.Color();
   const numberDecal = createNumberDecal();
+  const lettering = createLettering();
   paintUniforms.uDecal.value = numberDecal?.texture ?? null;
 
   const wheels = [];
@@ -1341,6 +1376,19 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     rollUniform.value = roll;
   }
 
+  function applyLettering() {
+    const worn = CAR_MODELS[shownModel].lettering;
+    const place = (word, spot) => {
+      if (lettering && spot) word.set(...spot.at, spot.size[0] / 2, spot.size[1] / 2);
+      else word.set(0, 0, 0, 0);
+    };
+    // A race number takes the place on the doors.
+    place(paintUniforms.uSideWord.value, livery.number ? null : worn?.side);
+    place(paintUniforms.uRearWord.value, worn?.rear);
+    if (lettering && worn) paintUniforms.uLettering.value = lettering.of(worn);
+    paintUniforms.uLetteringColor.value.set(letteringColor(livery));
+  }
+
   function applyLivery() {
     const finish = finishParams(livery);
     paintUniforms.uPaintColor.value.set(livery.paint);
@@ -1350,6 +1398,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     paintUniforms.uStripeMode.value = STRIPE_MODE[livery.stripes];
     paintUniforms.uFinish.value.set(finish.coat, finish.coatRoughness, finish.flake, finish.pearl);
     paintUniforms.uDecalEnabled.value = numberDecal?.draw(livery.number, livery.numberColor) ? 1 : 0;
+    applyLettering();
     partUniforms.uWheelColor.value.set(livery.wheelColor);
     partUniforms.uCaliperColor.value.set(livery.caliperColor);
     const transmission = windowTransmission(livery.windowTint);
@@ -1618,6 +1667,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
         if (selectedModel !== name) return;
       }
       shownModel = name;
+      applyLettering();
       shownBody = variants.get(name)?.children ?? stock;
       for (const mesh of stock) mesh.visible = !variants.has(name);
       for (const [key, shell] of variants) shell.visible = key === name;

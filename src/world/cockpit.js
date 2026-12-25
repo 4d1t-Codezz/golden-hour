@@ -116,7 +116,7 @@ const float LAMP_BOUNCE = 0.5;
 const float CABIN_ALBEDO = 0.3;
 // What the screens' light does by way of the driver and the wheel: it reaches what lies beside and behind
 // them. Far more than is measured, as eyes used to the dark see it.
-const float SPILL = 85.0;
+const float SPILL = 16.0;
 // Metres over which it fades, so that it stays near them and leaves the pale roof dark.
 const float SPILL_REACH = 0.25;
 // Of the metal in the maker's sign.
@@ -125,6 +125,11 @@ const float SIGN_METALLIC = 0.25;
 // More of the light inside comes from above, where the windows are, than from below; roof and pillars take
 // what the seats and the dashboard throw back.
 float insideFrom(vec3 along) { return 0.68 + (along.y > 0.0 ? 0.5 : 0.2) * along.y; }
+
+// Whoever looks at the road, or exposes for it, sees next to nothing of the cabin: share of the light from
+// outside that shows on it, by day and at night. The screens keep all of theirs.
+const float CABIN_BY_DAY = 0.34;
+const float CABIN_AT_NIGHT = 0.1;
 
 // clear: how much of the light from all around reaches the surface past what lies on it or beside it, 0..1.
 vec3 cabinLight(VehicleSurface s, vec3 n, float clear) {
@@ -172,6 +177,7 @@ vec3 cabinLight(VehicleSurface s, vec3 n, float clear) {
     // Mostly from the side the lamp stands on: that draws the shapes.
     color += filled * (s.diffuse * (0.4 + 0.9 * max(dot(n, uLampFrom), 0.0)) + CABIN_ALBEDO * envBRDF(s.f0, s.roughness, ndv) * s.layer);
   }
+  color *= mix(CABIN_BY_DAY, CABIN_AT_NIGHT, uNight);
   // Each screen is an area light a hand wide.
   for (int i = 0; i < 2; i++) {
     vec3 toGlow = uGlowAt[i] - vCabinPos;
@@ -645,7 +651,7 @@ const GLOW = 0.0016;
 // The middle screen's light is cooler than that of the instruments, which takes after the car's accent.
 const SCREEN_TINT = Object.freeze([0.84, 0.94, 1.06]);
 // The same for the light under the trim.
-const AMBIENT = 3.2;
+const AMBIENT = 0.96;
 // Share of the redline at which the first shift light comes on, and the last.
 const SHIFT_LIGHTS = Object.freeze([0.74, 0.98]);
 /** Metres of land from the lower to the upper edge of the map. */

@@ -40,7 +40,8 @@ export const CAMERA_MODES = [
   {
     name: 'cabin',
     mount: MOUNTS.cabin,
-    seat: ([x, y, z]) => [-0.12 * x, y + 0.02, z - 0.2],
+    // Held out just behind the dashboard, on the passenger's side of the middle.
+    seat: ([x, y, z]) => [-0.4 * x, y + 0.01, z + 0.3],
     restingFov: onboardFov,
     fovBoost: 3,
     shake: 0.3,

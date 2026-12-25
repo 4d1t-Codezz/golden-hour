@@ -10,13 +10,14 @@ import { BOOST_EDGES_GLSL, vanishingPoint } from './boostEdges.js';
 import { createSeatFocus } from './seatFocus.js';
 
 /**
- * Post chain, five fullscreen passes plus a tiny exposure meter:
+ * Post chain, six fullscreen passes plus a tiny exposure meter:
  *   1. bright-pass + downsample to quarter resolution; alpha gets the sun-shaft occlusion mask
  *   2. gaussian blur, horizontal
  *   3. gaussian blur, vertical
  *   4. glow: halos of three widths and the night streaks, gathered at quarter resolution, where
  *      their many taps cost a sixteenth of what they would on the canvas
- *   5. develop to the canvas: motion blur, bloom, sun shafts, sharpening, grade, vignette, grain
+ *   5. brightness around each pixel and the sun's shafts, at quarter resolution too
+ *   6. develop to the canvas: motion blur, bloom, sun shafts, sharpening, grade, vignette, grain
  *   +  contact shading at a third of the render resolution (ambientOcclusion.js)
  *   +  from the driver's seat: what is near the eyes goes out of focus (seatFocus.js)
  *   +  meter: the frame's luminance at 64x36, for the eye adaptation (exposureMeter.js)
@@ -134,10 +135,62 @@ void main() {
 }
 `;
 
+// What each pixel needs to know of a wide area around it. Both change slowly over the picture, so a quarter
+// of its resolution holds them, and their many taps cost a sixteenth of what they would on the canvas.
+const AROUND_GLSL = /* glsl */ `
+uniform sampler2D tColor;
+uniform sampler2D tBloom;
+uniform float uAspect;
+uniform vec2 uSunUv;
+uniform float uSunVisible;
+varying vec2 vUv;
+
+const float CLARITY_RADIUS = 0.022;
+const int SHAFT_STEPS = 28;
+
+// Brightness on two rings of taps.
+float surroundings() {
+  float sum = 0.0;
+  for (int i = 0; i < 16; i++) {
+    float angle = 0.3926991 * float(i);
+    float radius = CLARITY_RADIUS * (i % 2 == 0 ? 1.0 : 0.45);
+    sum += dot(texture(tColor, vUv + radius * vec2(cos(angle) / uAspect, sin(angle))).rgb, vec3(0.2126, 0.7152, 0.0722));
+  }
+  return sum / 16.0;
+}
+
+// Light shafts: a radial blur toward the sun of the quarter-res, pre-blurred "bright sky" mask
+// (bloom alpha), so light streams through gaps in the canopy and around ridgelines. Long, slowly
+// decaying marches and the blurred mask make them broad and soft, like light in hazy air rather
+// than hard spokes.
+float shafts() {
+  if (uSunVisible <= 0.0) return 0.0;
+  // Interleaved gradient noise turns the steps of the march into noise too fine to see.
+  float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  vec2 stepUv = (uSunUv - vUv) / float(SHAFT_STEPS);
+  vec2 uv = vUv + stepUv * noise;
+  float illumination = 0.0;
+  float totalWeight = 0.0;
+  float weight = 1.0;
+  for (int i = 0; i < SHAFT_STEPS; i++) {
+    illumination += texture(tBloom, clamp(uv, vec2(0.0), vec2(1.0))).a * weight;
+    totalWeight += weight;
+    weight *= 0.965;
+    uv += stepUv;
+  }
+  return illumination / totalWeight;
+}
+
+void main() {
+  gl_FragColor = vec4(surroundings(), shafts(), 0.0, 1.0);
+}
+`;
+
 const DEVELOP_GLSL = /* glsl */ `
 uniform sampler2D tColor;
 uniform sampler2D tDepth;
-uniform sampler2D tBloom;
+// From AROUND_GLSL: r = brightness around the pixel, g = light of the shafts.
+uniform sampler2D tAround;
 uniform sampler2D tGlow;
 uniform vec2 uDisplayTexel;
 uniform float uAspect;
@@ -161,7 +214,6 @@ uniform vec2 uPlanes;
 
 const int MOTION_TAPS = 8;
 const float MAX_BLUR_UV = 0.035;
-const int SHAFT_STEPS = 28;
 const float SHARPEN_AMOUNT = 0.3;
 const float DAY_BLOOM = 0.25;
 const float NIGHT_BLOOM = 0.55;
@@ -173,7 +225,6 @@ const float NIGHT_CONTRAST = 0.15;
 // How much a pixel is pushed away from the mean of what surrounds it: gives stone, leaves and asphalt
 // their relief, which an even evening light takes away.
 const float CLARITY = 0.32;
-const float CLARITY_RADIUS = 0.022;
 const float RELIEF_LIMIT = 0.13;
 const float VIGNETTE = 0.42;
 const vec3 NIGHT_SHADE = vec3(0.5, 0.96, 1.85);
@@ -209,17 +260,6 @@ vec3 sharpen(vec3 center) {
   vec3 hi = max(center, max(max(n, s), max(e, w)));
   vec3 sharpened = center + SHARPEN_AMOUNT * (center - 0.25 * (n + s + e + w));
   return clamp(sharpened, lo, hi);
-}
-
-// Brightness around this pixel on two rings of taps, turned from pixel to pixel so that they do not show.
-float surroundings(float noise) {
-  float sum = 0.0;
-  for (int i = 0; i < 8; i++) {
-    float angle = 0.7853982 * (float(i) + noise);
-    float radius = CLARITY_RADIUS * (i % 2 == 0 ? 1.0 : 0.45);
-    sum += luma(texture(tColor, vUv + radius * vec2(cos(angle) / uAspect, sin(angle))).rgb);
-  }
-  return 0.125 * sum;
 }
 
 // Screen-space velocity of the static world under camera motion. The car moves with the camera,
@@ -260,30 +300,14 @@ float viewDistance(float depth) {
   return length(farH.xyz / farH.w - nearH.xyz / nearH.w);
 }
 
-// Light shafts: a radial blur toward the sun of the quarter-res, pre-blurred "bright sky" mask
-// (bloom alpha), so light streams through gaps in the canopy and around ridgelines. Long, slowly
-// decaying marches and the blurred mask make them broad and soft, like light in hazy air rather
-// than hard spokes. They are scaled by the air in front of each pixel, so they hang in the space
+// The shafts marched by AROUND_GLSL, scaled by the air in front of each pixel, so they hang in the space
 // between the camera and the forest instead of being painted onto near surfaces.
-vec3 sunShafts(float noise, float depth) {
+vec3 sunShafts(float marched, float depth) {
   if (uSunVisible <= 0.0) return vec3(0.0);
-  vec2 toSun = uSunUv - vUv;
-  vec2 stepUv = toSun * (1.0 / float(SHAFT_STEPS));
-  vec2 uv = vUv + stepUv * noise;
-  float illumination = 0.0;
-  float totalWeight = 0.0;
-  float weight = 1.0;
-  for (int i = 0; i < SHAFT_STEPS; i++) {
-    illumination += texture(tBloom, clamp(uv, vec2(0.0), vec2(1.0))).a * weight;
-    totalWeight += weight;
-    weight *= 0.965;
-    uv += stepUv;
-  }
-  illumination /= totalWeight;
   // Squared so the march keeps contrast: a plain average turns the whole view toward the sun
   // into an even grey veil, while real shafts are bright streaks with darker air between them.
-  illumination = min(illumination * illumination * 2.2, 1.0);
-  float distanceToSun = length(toSun * vec2(uAspect, 1.0));
+  float illumination = min(marched * marched * 2.2, 1.0);
+  float distanceToSun = length((uSunUv - vUv) * vec2(uAspect, 1.0));
   // Wide falloff: shafts reach across most of the frame when looking toward a low sun.
   float falloff = 1.0 - smoothstep(0.0, 1.35, distanceToSun);
   float air = depth >= 0.99999 ? 1.0 : 1.0 - exp(-viewDistance(depth) / SHAFT_AIR_DISTANCE);
@@ -372,7 +396,8 @@ void main() {
 
   // By ratio, so that colours keep their hue. Only what differs a little from its surroundings gains: at
   // the edge of a white line or a roof against the sky the same push drew a dark rim.
-  float relief = luma(col) - surroundings(noise);
+  vec2 around = texture(tAround, vUv).rg;
+  float relief = luma(col) - around.r;
   relief *= exp(-relief * relief / (RELIEF_LIMIT * RELIEF_LIMIT));
   col *= 1.0 + CLARITY * relief / max(luma(col), 0.12);
 
@@ -406,7 +431,7 @@ void main() {
   bool cabin = uFromSeat > 0.5 && source.a < 0.25;
   if (uRain > 0.0 && !cabin) linearColor += rainfall(vUv) * uRain * (0.4 * mix(0.3, 1.0, uNight) * linearColor + 0.87 * glow + vec3(0.006, 0.007, 0.009));
   // Shafts are light added by the air: screen-like so they lift dark areas more than bright ones.
-  vec3 shafts = sunShafts(noise, depth);
+  vec3 shafts = sunShafts(around.g, depth);
   linearColor += shafts * (1.0 - 0.6 * clamp(linearColor, 0.0, 1.0));
 
   if (!cabin) linearColor = boostEdges(linearColor);
@@ -442,9 +467,9 @@ const SHUTTER_SECONDS = 1 / 260;
 // surfaces, so the air needs less than 1:1 to sit at the same brightness as the sunlit road.
 const VOLUMETRIC_STRENGTH = 0.5;
 
-function createQuarterTarget() {
+function createQuarterTarget(type = THREE.UnsignedByteType) {
   return new THREE.WebGLRenderTarget(1, 1, {
-    type: THREE.UnsignedByteType,
+    type,
     format: THREE.RGBAFormat,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
@@ -463,6 +488,8 @@ export function createPost(renderer, fullscreen) {
   const bloomA = createQuarterTarget();
   const bloomB = createQuarterTarget();
   const glow = createQuarterTarget();
+  // Half float: 8 bits would show as steps in a dark sky.
+  const around = createQuarterTarget(THREE.HalfFloatType);
 
   const brightMaterial = createFullscreenMaterial({
     fragmentShader: BRIGHT_PASS_GLSL,
@@ -495,7 +522,7 @@ export function createPost(renderer, fullscreen) {
   const developUniforms = {
     tColor: { value: null },
     tDepth: { value: null },
-    tBloom: { value: bloomA.texture },
+    tAround: { value: around.texture },
     tGlow: { value: glow.texture },
     uDisplayTexel: { value: new THREE.Vector2(1, 1) },
     uAspect: { value: 1 },
@@ -524,6 +551,16 @@ export function createPost(renderer, fullscreen) {
     uOcclusion: { value: OCCLUSION.strength },
     uPlanes: { value: new THREE.Vector2() },
   };
+  const aroundMaterial = createFullscreenMaterial({
+    fragmentShader: AROUND_GLSL,
+    uniforms: {
+      tColor: developUniforms.tColor,
+      tBloom: { value: bloomA.texture },
+      uAspect: developUniforms.uAspect,
+      uSunUv: developUniforms.uSunUv,
+      uSunVisible: developUniforms.uSunVisible,
+    },
+  });
   const volumetrics = createVolumetricLight(renderer, fullscreen);
   const beamLight = new THREE.Color();
   const occlusion = createAmbientOcclusion(renderer, fullscreen);
@@ -544,6 +581,7 @@ export function createPost(renderer, fullscreen) {
     bloomA.setSize(quarterWidth, quarterHeight);
     bloomB.setSize(quarterWidth, quarterHeight);
     glow.setSize(quarterWidth, quarterHeight);
+    around.setSize(quarterWidth, quarterHeight);
 
     brightMaterial.uniforms.uSourceTexel.value.set(1 / width, 1 / height);
     blurHorizontalMaterial.uniforms.uDirection.value.set(1 / quarterWidth, 0);
@@ -607,6 +645,7 @@ export function createPost(renderer, fullscreen) {
     developUniforms.uFromSeat.value = params.fromSeat ? 1 : 0;
     developUniforms.uRain.value = params.rain ?? 0;
     developUniforms.uRainRush.value = params.rainRush ?? 0;
+    fullscreen.render(renderer, aroundMaterial, around);
     fullscreen.render(renderer, developMaterial, null);
   }
 

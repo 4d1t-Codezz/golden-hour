@@ -8,7 +8,7 @@ import { openGraphics } from './render/context.js';
 import * as THREE from 'three';
 import { sharedUniforms } from './render/sharedLighting.js';
 import { jitterSequence } from './core/halton.js';
-import { CPU_FALLBACK_TARGET_MS, QUALITY_TIERS, budgetScale, DynamicScale, frameCostSample } from './core/quality.js';
+import { QUALITY_TIERS, PixelBudget, largestBudget, shownPixels } from './core/quality.js';
 import { upcomingBend } from './game/bends.js';
 import { createVehicle, resetVehicle, setVehicleSpec, stepVehicle, RECOVERY_SPEED } from './game/vehicle.js';
 import { carSpec } from './game/carSpecs.js';
@@ -28,7 +28,7 @@ import { createNavigation } from './game/navigation.js';
 import { createCockpit } from './world/cockpit.js';
 import { createWindscreen } from './world/windscreen.js';
 import { createShadowAtlas } from './render/shadows.js';
-import { PROBE_FACES_PER_FRAME_BY_TIER, PROBE_SIZE_BY_TIER, createReflectionProbe } from './render/probe.js';
+import { PROBE_SIZE_BY_TIER, createReflectionProbe } from './render/probe.js';
 import { nearestLamps, rateLamps } from './render/nightLights.js';
 import { createRun, loadRuns, rankRuns, saveRuns } from './game/run.js';
 import { DRY_WETNESS, createPlanarMirror, mirrorScale } from './render/mirror.js';
@@ -43,7 +43,7 @@ import { createGpuTimer } from './render/gpuTimer.js';
 import { createSparks } from './render/sparks.js';
 import { createWreck } from './world/wreck.js';
 import { createSectionExposure } from './render/exposure.js';
-import { createCanvasSizeTracker } from './render/canvasSize.js';
+import { createCanvasSizeTracker, shrinkToPixels } from './render/canvasSize.js';
 import { createUI } from './ui/menu.js';
 import { createLapTimer } from './ui/lapTimer.js';
 import { outsideShowcase, showcaseCameraPose } from './ui/showcaseCamera.js';
@@ -347,26 +347,21 @@ async function main() {
   // Rain the camera sees (none under a tunnel roof) and how far it streams at the screen with speed.
   let rainFall = 0;
   let rainRush = 0;
-  let dynamicScale = null;
-  let lastGpuSample = null;
+  let pixelBudget = null;
   let smoothedFrameMs = 16.7;
 
-  function targetScale() {
-    const tier = QUALITY_TIERS[tierKey];
-    const budget = budgetScale(size.displayWidth * size.displayHeight, tier.pixels);
-    if (!tier.dynamic) {
-      dynamicScale = null;
-      return budget;
-    }
-    if (!dynamicScale || dynamicScale.maxScale !== budget) {
-      dynamicScale = new DynamicScale(budget, gpuTimer.supported ? undefined : CPU_FALLBACK_TARGET_MS);
-    }
-    return dynamicScale.scale;
+  /** How many pixels of the scene to draw on a screen of that size, with the quality of this moment. */
+  function pixelsToDraw(screen) {
+    const largest = largestBudget(QUALITY_TIERS[tierKey], screen.width * screen.height);
+    if (pixelBudget?.largest !== largest) pixelBudget = new PixelBudget(largest);
+    return pixelBudget.pixels;
   }
 
   /** Returns true when anything was reallocated (the accumulated image is then stale). */
   function applySizes() {
-    const { width: displayWidth, height: displayHeight } = canvasSize.size(QUALITY_TIERS[tierKey].displayPixels);
+    const screen = canvasSize.size();
+    const drawn = pixelsToDraw(screen);
+    const { width: displayWidth, height: displayHeight } = shrinkToPixels(screen, shownPixels(QUALITY_TIERS[tierKey], drawn));
     let changed = false;
     if (displayWidth !== size.displayWidth || displayHeight !== size.displayHeight) {
       size.displayWidth = displayWidth;
@@ -377,7 +372,7 @@ async function main() {
       camera.aspect = displayWidth / displayHeight;
       changed = true;
     }
-    const scale = targetScale();
+    const scale = Math.sqrt(drawn / (displayWidth * displayHeight));
     const renderWidth = Math.max(1, Math.round(displayWidth * scale));
     const renderHeight = Math.max(1, Math.round(displayHeight * scale));
     if (renderWidth !== size.renderWidth || renderHeight !== size.renderHeight) {
@@ -553,7 +548,7 @@ async function main() {
   function setTier(key) {
     if (!QUALITY_TIERS[key]) return;
     tierKey = key;
-    dynamicScale = null;
+    pixelBudget = null;
     if (probe.setSize(PROBE_SIZE_BY_TIER[key])) {
       carModel.setEnvMap(probe.texture, probe);
       cockpit.setEnvMap(probe.texture, probe);
@@ -757,17 +752,6 @@ async function main() {
     }
   }
 
-  function updateDynamicScale(frameMs) {
-    if (!dynamicScale || parked) return;
-    if (gpuTimer.supported) {
-      if (gpuTimer.lastMs == null || gpuTimer.lastMs === lastGpuSample) return;
-      lastGpuSample = gpuTimer.lastMs;
-      dynamicScale.update(frameCostSample(gpuTimer.lastMs, frameMs, dynamicScale.targetMs));
-    } else {
-      dynamicScale.update(frameMs);
-    }
-  }
-
   function sunScreenPosition() {
     const sunDir = sharedUniforms.uSunDir.value;
     sunClip.set(
@@ -928,7 +912,7 @@ async function main() {
     if (wantParked && !parked) accumulated = ACCUMULATION_START;
     parked = wantParked;
 
-    updateDynamicScale(smoothedFrameMs);
+    if (!parked) pixelBudget?.update(frameMs);
     // Reallocated targets hold nothing worth accumulating: start the parked wait over.
     if (applySizes() && parked) {
       parked = false;
@@ -986,8 +970,7 @@ async function main() {
       measurePass('shadow tile', '2048²', () =>
         shadows.update(scene, car.x + forwardX * SHADOW_FOCUS_AHEAD, car.z + forwardZ * SHADOW_FOCUS_AHEAD, dt, car.y),
       );
-      const probeFaces = PROBE_FACES_PER_FRAME_BY_TIER[tierKey];
-      measurePass(`probe ${probeFaces}x face`, `${probe.getSize()}²`, () => probe.update(scene, probePosition(), probeFaces));
+      measurePass('probe face', `${probe.getSize()}²`, () => probe.update(scene, probePosition()));
       if (seated) {
         driverEye.copy(camera.position).applyMatrix4(bodyFrameInverse);
         cockpit.update(car, driverEye, sharedUniforms.uNight.value, sharedUniforms.uExposure.value, navigation.guide(car), ui.units, dt);
@@ -1103,13 +1086,13 @@ async function main() {
       setMotionBlur(amount) {
         motionBlurAmount = amount;
       },
-      // Pins Auto's dynamic scale (null releases it), so GPU costs compare at one resolution.
+      // Draws this share of the screen's width and height (null: as many pixels as the computer manages),
+      // so that costs compare at one resolution.
       pinScale(scale) {
-        targetScale();
-        if (!dynamicScale) return;
-        const pinned = scale == null ? null : Math.min(scale, dynamicScale.maxScale);
-        dynamicScale.update = pinned == null ? DynamicScale.prototype.update : () => pinned;
-        if (pinned != null) dynamicScale.raw = dynamicScale.scale = pinned;
+        const screen = canvasSize.size();
+        pixelsToDraw(screen);
+        pixelBudget.update = scale == null ? PixelBudget.prototype.update : () => {};
+        if (scale != null) pixelBudget.pixels = Math.min(scale * scale * screen.width * screen.height, pixelBudget.largest);
       },
       // Puts the car in the right lane at arc length s, for checking each section of the lap.
       teleport: placeOnRoad,

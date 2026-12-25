@@ -6,6 +6,8 @@ import {
   LIVERY_PRESETS,
   STRIPE_STYLES,
   finishParams,
+  letteringColor,
+  luminance,
   roundelColor,
   sanitizeColor,
   sanitizeLivery,
@@ -101,6 +103,12 @@ test('finishes: gloss coats are sharp, matte has little and blurred coat, pearl 
   assert.equal(finishParams({ finish: 'pearl' }).pearl, 1);
   assert.equal(gloss.pearl, 0);
   assert.ok(finishParams({ finish: 'metallic', flake: 0.8 }).flake > finishParams({ finish: 'gloss', flake: 0.8 }).flake);
+});
+
+test('the model name on the flanks belongs to the side stripes, or else stands out from the paint', () => {
+  assert.equal(letteringColor({ paint: '#c9bbaf', stripes: 'side', stripeColor: '#8f1420' }), '#8f1420');
+  assert.ok(luminance(letteringColor({ paint: '#17489b', stripes: 'none', stripeColor: '#17489b' })) > 0.5);
+  assert.ok(luminance(letteringColor({ paint: '#ecebe5', stripes: 'twin', stripeColor: '#ecebe5' })) < 0.05);
 });
 
 test('a race number sits on a disc that contrasts with it', () => {

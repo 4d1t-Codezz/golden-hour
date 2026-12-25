@@ -213,6 +213,12 @@ export function luminance(hex) {
   return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
 }
 
+/** The model name on a car's flanks: part of the side stripes if there are any, or else plain against the paint. */
+export function letteringColor({ paint, stripes, stripeColor }) {
+  if (stripes === 'side') return stripeColor;
+  return luminance(paint) > 0.4 ? '#101113' : '#d5d8da';
+}
+
 /** The disc behind a race number: off-white under dark digits, near-black under light ones. */
 export function roundelColor(numberColor) {
   return luminance(numberColor) > 0.35 ? '#141414' : '#f1f0ea';

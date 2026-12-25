@@ -10,9 +10,6 @@ const PROBE_FAR = 8000;
 /** Probe face size per quality tier. Powers of two, so the prefiltered mip chain is exact. */
 export const PROBE_SIZE_BY_TIER = Object.freeze({ low: 128, auto: 256, high: 512, ultra: 512 });
 
-/** Faces re-rendered per frame per tier: more keeps the reflection current at speed. */
-export const PROBE_FACES_PER_FRAME_BY_TIER = Object.freeze({ low: 1, auto: 1, high: 2, ultra: 2 });
-
 // Cube face indices in WebGL order.
 const FACE = { PX: 0, NX: 1, PY: 2, NY: 3, PZ: 4, NZ: 5 };
 

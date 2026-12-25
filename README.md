@@ -118,7 +118,7 @@ To publish installers, set the same version in `package.json` and `src/ui/releas
 | Rejoin the track at 20 mph and repair the car | R | B |
 
 | Boost | Shift | RB / R1 |
-| Change camera: chase, wide chase, cockpit, cabin (Formula One cars: over the helmet), hood, bumper | C | Y |
+| Change camera: chase, wide chase, cockpit, passenger seat (Formula One cars: over the helmet), hood, bumper | C | Y |
 | Pause / resume | Esc | Start |
 | Damage report | Tab | View / Select |
 | Menus: move, select, back | Arrows or Tab, Enter, Esc | D-pad or left stick, A, B |

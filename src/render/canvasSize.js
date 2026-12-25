@@ -1,6 +1,5 @@
 /**
- * Drawing-buffer size for the canvas, in device pixels, capped at maxPixelRatio and, by an even
- * shrink that the browser stretches back, at maxPixels.
+ * Drawing-buffer size for the canvas, in device pixels, capped at maxPixelRatio.
  *
  * `deviceBox` is a ResizeObserver devicePixelContentBoxSize entry when the browser reports one:
  * the exact number of physical pixels the canvas covers, which no CSS size times
@@ -8,17 +7,19 @@
  * width). Without it the CSS size is rounded, not floored: flooring left the buffer a pixel short
  * and the browser stretched it across the canvas.
  */
-export function canvasPixelSize(cssWidth, cssHeight, devicePixelRatio, maxPixelRatio, deviceBox = null, maxPixels = Infinity) {
+export function canvasPixelSize(cssWidth, cssHeight, devicePixelRatio, maxPixelRatio, deviceBox = null) {
   const ratio = devicePixelRatio > 0 ? devicePixelRatio : 1;
   const hasBox = deviceBox && deviceBox.inlineSize > 0 && deviceBox.blockSize > 0;
   const cap = Math.min(1, maxPixelRatio / ratio);
   const width = (hasBox ? deviceBox.inlineSize : cssWidth * ratio) * cap;
   const height = (hasBox ? deviceBox.blockSize : cssHeight * ratio) * cap;
-  const shrink = Math.min(1, Math.sqrt(maxPixels / Math.max(1, width * height)));
-  return {
-    width: Math.max(1, Math.round(width * shrink)),
-    height: Math.max(1, Math.round(height * shrink)),
-  };
+  return { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) };
+}
+
+/** `size` or, if it has more than maxPixels, an even shrink of it, which the browser stretches back. */
+export function shrinkToPixels({ width, height }, maxPixels) {
+  const shrink = Math.min(1, Math.sqrt(maxPixels / (width * height)));
+  return { width: Math.max(1, Math.round(width * shrink)), height: Math.max(1, Math.round(height * shrink)) };
 }
 
 /**
@@ -69,15 +70,15 @@ export function createCanvasSizeTracker(canvas, maxPixelRatio, onChange = () => 
   window.addEventListener('resize', onChange);
 
   return {
-    /** Current drawing-buffer size in device pixels, at most `maxPixels` of them. */
-    size(maxPixels) {
+    /** Current size in device pixels. Makes the browser lay out the page: once a frame is enough. */
+    size() {
       const rect = canvas.getBoundingClientRect();
       const boxIsCurrent =
         deviceBoxCss !== null &&
         Math.abs(deviceBoxCss.width - rect.width) < 0.01 &&
         Math.abs(deviceBoxCss.height - rect.height) < 0.01;
       const ratio = window.devicePixelRatio || 1;
-      return canvasPixelSize(rect.width, rect.height, ratio, maxPixelRatio, boxIsCurrent ? deviceBox : null, maxPixels);
+      return canvasPixelSize(rect.width, rect.height, ratio, maxPixelRatio, boxIsCurrent ? deviceBox : null);
     },
     dispose() {
       observer?.disconnect();

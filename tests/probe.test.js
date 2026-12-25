@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PROBE_FACE_ORDER,
-  PROBE_FACES_PER_FRAME_BY_TIER,
   PROBE_SIZE_BY_TIER,
   prefilterLevels,
   prefilterMaxLod,
@@ -36,10 +35,9 @@ test('the face schedule covers every face and refreshes the sky face most often'
   for (const [face, count] of counts) if (face !== skyFace) assert.ok(counts.get(skyFace) > count);
 });
 
-test('every quality tier has a probe size, an update rate and a mirror scale that grow with quality', () => {
+test('every quality tier has a probe size and a mirror scale that grow with quality', () => {
   for (const tier of TIERS) {
     assert.ok(Number.isInteger(Math.log2(PROBE_SIZE_BY_TIER[tier])), `${tier} probe size is a power of two`);
-    assert.ok(PROBE_FACES_PER_FRAME_BY_TIER[tier] >= 1);
     assert.ok(MIRROR_SCALE_BY_TIER[tier] > 0 && MIRROR_SCALE_BY_TIER[tier] <= 1);
   }
   assert.equal(PROBE_SIZE_BY_TIER.auto, 256);

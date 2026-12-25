@@ -87,7 +87,7 @@ export function updateMirrorCamera(camera, virtualCamera, textureMatrix, clipBia
 }
 
 /** Mirror resolution relative to the render resolution on a wet road, per quality tier. */
-export const MIRROR_SCALE_BY_TIER = Object.freeze({ low: 0.35, auto: 0.5, high: 0.6, ultra: 0.7 });
+export const MIRROR_SCALE_BY_TIER = Object.freeze({ low: 0.35, auto: 0.5, high: 0.55, ultra: 0.6 });
 // Dry pavement returns under 2% of what it mirrors, so drawing the scene twice for it is wasted.
 export const DRY_WETNESS = 0.05;
 // A merely damp road blurs its reflection over some thirty pixels, which half the size still holds.
