@@ -21,17 +21,18 @@ const CURL = Object.freeze({
   ring: { grip: [55, 57, 39], paddle: [55, 57, 39], spread: -2 },
   pinky: { grip: [45, 60, 39], paddle: [45, 60, 39], spread: -5 },
 });
-// The thumb lies along the front of the rim: turns of its three joints about x, y and z.
-const THUMB = [[3, -14, -2], [-2, -11, 0], [-2, -6, 0]];
+// The thumb lies over the front of the rim, toward the spoke: turns of its three joints about x, y and z.
+const THUMB = [[3, -19, -2], [-2, -16, 0], [-2, -11, 0]];
 
 // The hands hold a round wheel a little above its middle: how far round from the horizontal (radians).
 const HELD_AT = 0.3;
 // Half as thick as the rims of the wheels are, in metres.
 export const RIM = 0.0165;
 // Where the middle of the rim lies in the hand, from the wrist: x, y, z in metres.
-const RIM_IN_HAND = vector(-0.004, -0.0495, -0.0785);
-// How the hand comes to the rim, about the wheel's own axes: the thumb comes to lie on its front.
-const TILT = Object.freeze({ up: 0.42, out: 0.75 });
+const RIM_IN_HAND = vector(-0.001, -0.0474, -0.0764);
+// How the hand comes to the rim, about the wheel's own axes: from outside, the thumb on its front, so far round it
+// that the driver sees the fingertips come out on the inside.
+const TILT = Object.freeze({ up: 0.34, out: 0.45 });
 
 // The elbow, from the driver's eyes: to the side, down and forward.
 const ELBOW = Object.freeze([0.27, -0.44, 0.06]);
@@ -217,11 +218,11 @@ function armRings(from, to, count, part, size, twist = () => 0) {
 /** The sleeve, with the folds of cloth pushed up it, and the glove's cuff with its rolled hem around its end. */
 function forearm() {
   const folds = (t) => 1 + 0.016 * Math.sin(t * 41) * Math.sin(t * 13 + 1) + 0.012 * Math.sin(t * 77 + 2);
-  const sleeve = armRings(SLEEVE_FROM, ARM_LENGTH, 34, PART.SLEEVE, (t) => (0.034 + 0.013 * Math.min(1, t * 1.5)) * folds(t), (t) => 0.08 * Math.sin(t * 19));
+  const sleeve = armRings(SLEEVE_FROM, ARM_LENGTH, 34, PART.SLEEVE, (t) => (0.031 + 0.01 * Math.min(1, t * 1.5)) * folds(t), (t) => 0.08 * Math.sin(t * 19));
   const cuff = armRings(...CUFF, 25, PART.GLOVE, (t) => {
     const hem = Math.sqrt(Math.max(0, 1 - ((t - 0.88) / 0.12) ** 2));
     // A dip before the hem, as if a band held it, and the cuff's end turned in to the sleeve.
-    return 0.0315 + 0.0065 * Math.min(1, t * 1.6) - 0.0012 * Math.exp(-(((t - 0.68) / 0.06) ** 2)) + 0.0026 * hem - 0.006 * Math.max(0, t - 0.97) / 0.03;
+    return 0.0295 + 0.0055 * Math.min(1, t * 1.6) - 0.0012 * Math.exp(-(((t - 0.68) / 0.06) ** 2)) + 0.0026 * hem - 0.006 * Math.max(0, t - 0.97) / 0.03;
   });
   return merge([cuff, sleeve]);
 }
