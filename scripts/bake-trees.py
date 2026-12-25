@@ -2,8 +2,8 @@
 
 usage: blender -b -t 4 -P scripts/bake-trees.py -- <models> <out> <species>
 
-<models> holds the unpacked 1K glTFs of the Poly Haven (CC0) trees, each with the leaf mask saved as
-alpha.jpg. Live oaks, pines and palms are grown here. Every view becomes two square pictures in <out>:
+<models> holds the unpacked 1K glTFs of the Poly Haven (CC0) plants named in SPECIES, each with the leaf
+mask saved as alpha.jpg. Live oaks, pines and palms are grown here. Every view becomes two square pictures in <out>:
 <species>-<view>-color.png, and -data.png with the camera-space normal in red and green and ambient
 occlusion in blue. Pack them with scripts/pack-trees.py.
 """
@@ -104,9 +104,11 @@ def material(name, color, mask=None, foliage=None):
 
 def load(folder, only):
     base = models / folder
+    before = set(scene.objects)
     bpy.ops.import_scene.gltf(filepath=str(base / f'{folder}.gltf'))
     made = {}
-    for o in [o for o in scene.objects if o.type == 'MESH']:
+    kept = []
+    for o in [o for o in scene.objects if o.type == 'MESH' and o not in before]:
         if only and only not in o.name:
             bpy.data.objects.remove(o)
             continue
@@ -117,9 +119,33 @@ def load(folder, only):
                 picture = base / 'textures' / f'{folder}{"_" + part if part else ""}_diff_1k.jpg'
                 if not picture.exists():
                     picture = base / 'textures' / f'{folder}_diff_1k.jpg'
-                cut = part in ('leaves', 'twigs')
-                made[name] = material(name + ' unlit', picture, base / 'alpha.jpg' if cut else None, 'centre' if part == 'leaves' else None)
+                # Small plants have one picture for stems and leaves alike.
+                leafy = part == 'leaves' or folder in ONE_PICTURE
+                made[name] = material(name + ' unlit', picture, base / 'alpha.jpg' if leafy or part == 'twigs' else None, 'centre' if leafy else None)
             slot.material = made[name]
+        kept.append(o)
+    return kept
+
+
+ONE_PICTURE = ('didelta_spinosa', 'grass_medium_02')
+
+
+def clump(radius, kinds):
+    """Plants standing close together on a round patch: `kinds` lists (folder, only, how many, sizes)."""
+    for folder, only, count, sizes in kinds:
+        models_ = load(folder, only)
+        for i in range(count):
+            source = models_[i % len(models_)]
+            twin = bpy.data.objects.new('twin', source.data)
+            angle, reach = rng.uniform(0, math.tau), radius * math.sqrt((i + rng.random()) / count)
+            size = rng.uniform(*sizes)
+            # glTF counts height along y; the importer has turned the meshes upright.
+            twin.matrix_world = Matrix.LocRotScale(
+                Vector((reach * math.cos(angle), reach * math.sin(angle), 0)),
+                Matrix.Rotation(rng.uniform(0, math.tau), 3, 'Z').to_quaternion(), Vector((size,) * 3))
+            scene.collection.objects.link(twin)
+        for o in models_:
+            bpy.data.objects.remove(o)
 
 
 def unit(v):
@@ -317,6 +343,13 @@ SPECIES = {
     'pine-c': (pine, (23, 0.55, 4.3, 0.5, 0.25), 2),
     'palm-a': (palm, (9.6, 44, 0), 2),
     'palm-b': (palm, (9.2, 38, 34), 1),
+    'grass-a': (clump, (0.85, [('grass_medium_02', '', 260, (0.9, 1.7))]), 2),
+    'grass-b': (clump, (0.6, [('grass_medium_02', '', 150, (1.1, 2.4))]), 2),
+    'weeds': (clump, (0.75, [('grass_medium_02', '', 110, (0.9, 2.0)), ('wild_rooibos_bush', '', 9, (0.9, 1.7)), ('didelta_spinosa', 'small', 6, (0.5, 0.9))]), 3),
+    'hedge': (clump, (0.55, [('othonna_cerarioides', '', 7, (0.8, 1.15))]), 3),
+    'bush': (clump, (0.75, [('didelta_spinosa', 'large', 2, (0.75, 0.95)), ('didelta_spinosa', 'medium', 4, (0.8, 1.2)), ('didelta_spinosa', 'small', 8, (0.7, 1.2)), ('grass_medium_02', '', 70, (0.9, 1.8))]), 3),
+    'elm': (load, ('tree_small_02', ''), 3),
+    'spreading': (load, ('jacaranda_tree', ''), 2),
 }
 grow, details, views = SPECIES[species]
 grow(*details)

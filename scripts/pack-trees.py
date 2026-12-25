@@ -1,10 +1,10 @@
-"""Pack the tree pictures of scripts/bake-trees.py into the two atlases the game loads.
+"""Pack the pictures of scripts/bake-trees.py into the atlases the game loads.
 
-usage: python3 scripts/pack-trees.py <pictures>
+usage: python3 scripts/pack-trees.py <pictures> <trees | plants>
 needs: numpy, ffmpeg and cwebp
 
-Writes assets/environment/roadside-trees-color.webp (colour, darkened by its occlusion) and
-roadside-trees-shape.webp (camera-space normal in red and green, coverage in blue). Neither has an
+Writes assets/environment/roadside-<set>-color.webp (colour, darkened by its occlusion) and
+roadside-<set>-shape.webp (camera-space normal in red and green, coverage in blue). Neither has an
 alpha channel: colours carry on past the leaves' outlines, so no dark fringe appears when the
 pictures are scaled down.
 """
@@ -18,9 +18,12 @@ import numpy as np
 SIZE = 512
 COLUMNS = 6
 # Must match SPECIES in src/world/roadsideTrees.js.
-VIEWS = {
-    'oak-a': 2, 'oak-b': 2, 'oak-c': 2, 'small-oak': 6, 'myrtle': 4, 'shrub-a': 2, 'shrub-b': 2,
-    'pine-a': 3, 'pine-b': 2, 'pine-c': 2, 'palm-a': 2, 'palm-b': 1,
+SETS = {
+    'trees': {
+        'oak-a': 2, 'oak-b': 2, 'oak-c': 2, 'small-oak': 6, 'myrtle': 4, 'shrub-a': 2, 'shrub-b': 2,
+        'pine-a': 3, 'pine-b': 2, 'pine-c': 2, 'palm-a': 2, 'palm-b': 1,
+    },
+    'plants': {'grass-a': 2, 'grass-b': 2, 'weeds': 3, 'hedge': 3, 'bush': 3, 'elm': 3, 'spreading': 2},
 }
 
 # These scanned trees have yellower leaves than the live oaks they stand beside. This brings them to
@@ -28,7 +31,8 @@ VIEWS = {
 YELLOW_LEAVES = ('small-oak', 'myrtle')
 LESS_YELLOW = np.array([0.965, 1, 1.21], np.float32)
 
-pictures = Path(sys.argv[1])
+pictures, chosen = Path(sys.argv[1]), sys.argv[2]
+VIEWS = SETS[chosen]
 target = Path(__file__).resolve().parent.parent / 'assets/environment'
 
 
@@ -74,4 +78,4 @@ for name, atlas, quality in [('color', color_atlas, '84'), ('shape', shape_atlas
         subprocess.run(
             ['ffmpeg', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{atlas.shape[1]}x{atlas.shape[0]}', '-i', '-', png.name],
             input=(np.clip(atlas, 0, 1) * 255 + 0.5).astype(np.uint8).tobytes(), check=True)
-        subprocess.run(['cwebp', '-quiet', '-sharp_yuv', '-q', quality, png.name, '-o', str(target / f'roadside-trees-{name}.webp')], check=True)
+        subprocess.run(['cwebp', '-quiet', '-sharp_yuv', '-q', quality, png.name, '-o', str(target / f'roadside-{chosen}-{name}.webp')], check=True)

@@ -151,11 +151,16 @@ export function planGround(track) {
   return strips;
 }
 
-/** Height of the open ground on the right-hand side, between the freeway and the frontage road. */
-export function vergeHeightAt(track, s, lateral) {
+/** Height of the open ground beside the freeway: in the median, the verges and beyond the outermost roads. */
+export function openGroundHeightAt(track, s, lateral) {
   const ramp = rampAt(s);
-  const points = (ramp && !ramp.attached && lateral < ramp.left ? innerVerge : outerVerge)(track, s);
-  const next = Math.max(1, points.findIndex(([at], i) => at >= lateral || i === points.length - 1));
+  const profile = lateral < ONCOMING[0] ? beyondOncoming
+    : lateral < 0 ? median
+      : lateral > frontageAt(s)[1] ? beyondFrontage
+        : ramp && !ramp.attached && lateral < ramp.left ? innerVerge : outerVerge;
+  const points = profile(track, s);
+  const out = Math.abs(lateral);
+  const next = Math.max(1, points.findIndex(([at], i) => Math.abs(at) >= out || i === points.length - 1));
   const [[from, low], [to, high]] = [points[next - 1], points[next]];
   return THREE.MathUtils.lerp(low, high, THREE.MathUtils.clamp((lateral - from) / (to - from), 0, 1));
 }
