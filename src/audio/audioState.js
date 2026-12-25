@@ -45,6 +45,7 @@ export function createAudioStateTracker() {
         wheelbase: car.spec?.wheelbase,
         along: env.along,
         surface: env.surface ?? surfaceFromGrip(env.grip ?? 1),
+        bump: finite(car.verticalLoad) ? Math.abs(car.verticalLoad - 1) : 0,
         tunnel: finite(env.tunnel) ? env.tunnel : 0,
         rain: finite(env.rain) ? env.rain : 0,
         wipers: finite(env.wipers) ? env.wipers : 0,

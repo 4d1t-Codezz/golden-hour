@@ -16,6 +16,11 @@ import {
   jointHits,
   jointThump,
   generateJointSound,
+  generateTrimSound,
+  trimRattle,
+  pillarWind,
+  windBuffet,
+  passingPath,
   perspectiveMix,
   scrapeNoise,
   softClipCurve,
@@ -60,6 +65,16 @@ const WALL_DRIFT_HZ = 0.45;
 // The tunnel's long echo is detached after nothing has been sent into it for this long, so its FFT
 // work only runs where it can be heard.
 const ECHO_IDLE_SECONDS = 3;
+// Where the rush of the wind ends, above the middle of its band.
+const WIND_TOP = 3;
+// Mean speed (m/s) of the traffic, which a pass does not tell.
+const TRAFFIC_SPEED = 24;
+// The front of a passing vehicle, where its engine and most of its noise are, as a share of half its length.
+const NOISY_END = 0.7;
+// The trim settles for this long (s) before it can tick again: at least, and at most.
+const TRIM_REST = [0.12, 0.5];
+// How enclosed the road has to become (createSurroundings' `walls`) for the air to be felt closing in.
+const PRESSURE_WALLS = 0.4;
 // menuSounds.js keeps its sounds far below full scale; this sets them against the mix.
 // Players set the volume by the engine, about 24 LU above these at idle; much lower and the
 // softest ticks would be lost on laptop speakers.
@@ -97,8 +112,7 @@ function createGravelBuffer(context) {
   return buffer;
 }
 
-function createJointBuffer(context) {
-  const data = generateJointSound(context.sampleRate);
+function createSoundBuffer(context, data) {
   const buffer = context.createBuffer(1, data.length, context.sampleRate);
   buffer.copyToChannel(data, 0);
   return buffer;
@@ -171,6 +185,10 @@ function buildGraph(context, engineNode) {
   const engineDirect = g(1);
   engineBus.connect(engineVolume).connect(engineDirect).connect(world);
   effectsBus.connect(effectsVolume).connect(world);
+  // Everything that happens outside the car goes through its body on the way to a listener inside.
+  const outsideBus = g(1);
+  const outsideTone = filter('lowpass', 20000, 0.5);
+  outsideBus.connect(outsideTone).connect(effectsBus);
 
   // ---- What comes back off the walls: the first reflections and, in a tunnel, the long echo. The
   // walls hear one source, wherever it is panned, and answer from both sides. ----
@@ -213,15 +231,16 @@ function buildGraph(context, engineNode) {
   const squealBGain = g(0.5);
   squealSource.connect(squealA).connect(squealGain);
   squealSource.connect(squealB).connect(squealBGain).connect(squealGain);
-  squealGain.connect(effectsBus);
+  squealGain.connect(outsideBus);
 
   const roadSource = noiseSource(noise, 0.9);
   const asphaltGain = g(0);
-  roadSource.connect(filter('lowpass', 420, 0.9)).connect(filter('peaking', 110, 1.4, 6)).connect(asphaltGain).connect(effectsBus);
+  const asphaltTone = filter('lowpass', 420, 0.9);
+  roadSource.connect(asphaltTone).connect(filter('peaking', 110, 1.4, 6)).connect(asphaltGain).connect(outsideBus);
   const grassGain = g(0);
-  roadSource.connect(filter('lowpass', 260, 0.7)).connect(grassGain).connect(effectsBus);
+  roadSource.connect(filter('lowpass', 260, 0.7)).connect(grassGain).connect(outsideBus);
   const swishGain = g(0);
-  roadSource.connect(filter('bandpass', 1700, 0.8)).connect(swishGain).connect(effectsBus);
+  roadSource.connect(filter('bandpass', 1700, 0.8)).connect(swishGain).connect(outsideBus);
   const gravelGain = g(0);
   roadSource.connect(filter('bandpass', 2300, 0.7)).connect(gravelGain);
   const gravelClicks = context.createBufferSource();
@@ -230,16 +249,24 @@ function buildGraph(context, engineNode) {
   gravelClicks.start();
   const gravelClickGain = g(0);
   gravelClicks.connect(filter('highpass', 900)).connect(gravelClickGain).connect(gravelGain);
-  gravelGain.connect(effectsBus);
+  gravelGain.connect(outsideBus);
 
   const windSource = noiseSource(noise, 1.8);
   const windBand = filter('bandpass', 400, 0.55);
   const windGain = g(0);
-  windSource.connect(windBand).connect(windGain).connect(effectsBus);
+  // Rushing air has no hiss: without this the band's skirt stays level all the way up.
+  const windTop = filter('lowpass', 1200);
+  windSource.connect(windBand).connect(windTop).connect(windGain).connect(outsideBus);
+  const buffetGain = g(0);
+  windSource.connect(filter('lowpass', 75, 1.4)).connect(buffetGain).connect(outsideBus);
+  // Off the pillars it comes straight through the edge of the glass.
+  const pillarBand = filter('bandpass', 800, 2.5);
+  const pillarGain = g(0);
+  windSource.connect(pillarBand).connect(pillarGain).connect(effectsBus);
 
   // Rain on the bodywork and road: a broad, bright hiss.
   const rainGain = g(0);
-  noiseSource(noise, 1.3).connect(filter('bandpass', 4800, 0.35)).connect(rainGain).connect(effectsBus);
+  noiseSource(noise, 1.3).connect(filter('bandpass', 4800, 0.35)).connect(rainGain).connect(outsideBus);
   // From the seat it also drums on the glass, and the wipers' rubber rushes over it.
   const glassRainGain = g(0);
   noiseSource(noise, 0.8).connect(filter('bandpass', 1150, 0.6)).connect(glassRainGain).connect(effectsBus);
@@ -254,7 +281,7 @@ function buildGraph(context, engineNode) {
   const scrapeHigh = filter('bandpass', 2300, 3);
   scrapeSource.connect(scrapeLow).connect(scrapeGain);
   scrapeSource.connect(scrapeHigh).connect(scrapeGain);
-  scrapeGain.connect(effectsBus);
+  scrapeGain.connect(outsideBus);
 
   return {
     master,
@@ -270,6 +297,9 @@ function buildGraph(context, engineNode) {
     squealGain,
     squealA,
     squealB,
+    outsideBus,
+    outsideTone,
+    asphaltTone,
     asphaltGain,
     grassGain,
     swishGain,
@@ -277,7 +307,11 @@ function buildGraph(context, engineNode) {
     gravelClicks,
     gravelClickGain,
     windBand,
+    windTop,
     windGain,
+    buffetGain,
+    pillarBand,
+    pillarGain,
     rainGain,
     glassRainGain,
     wiperGain,
@@ -286,7 +320,8 @@ function buildGraph(context, engineNode) {
     scrapeHigh,
     effectsBus,
     noise,
-    jointSound: createJointBuffer(context),
+    jointSound: createSoundBuffer(context, generateJointSound(context.sampleRate)),
+    trimSound: createSoundBuffer(context, generateTrimSound(context.sampleRate)),
   };
 }
 
@@ -329,6 +364,9 @@ export function createCarAudio(road) {
   let echoConnected = false;
   let clock = 0;
   let along = NaN;
+  let speed = 0;
+  let walls = 0;
+  let trimRest = 0;
 
   const set = (param, value, tau) => param.setTargetAtTime(value, context.currentTime, tau);
 
@@ -379,11 +417,17 @@ export function createCarAudio(road) {
     return starting;
   }
 
+  /** Lets a parameter follow what passingPath() says: `value(step)` at each step, from `start` on. */
+  function follow(param, path, start, value) {
+    param.setValueAtTime(value(path[0]), start);
+    for (const step of path.slice(1)) param.linearRampToValueAtTime(value(step), start + step.seconds);
+  }
+
   /**
    * The driver you just buzzed leans on the horn: two reedy notes that drop in pitch as the
    * car falls behind (Doppler) and fade toward the side it was passed on. Trucks sound deeper.
    */
-  function horn(side, model) {
+  function horn(side, model, path) {
     const now = context.currentTime;
     const [low, high] = TRAFFIC_TYPES[model].heavy ? [185, 233] : model === 'van' ? [350, 440] : [415, 520];
     const out = context.createGain();
@@ -401,34 +445,73 @@ export function createCarAudio(road) {
     for (const frequency of [low, high]) {
       const reed = context.createOscillator();
       reed.type = 'sawtooth';
-      reed.frequency.setValueAtTime(frequency * 1.04, now);
-      reed.frequency.exponentialRampToValueAtTime(frequency * 0.9, now + 0.6);
+      follow(reed.frequency, path, now, ({ pitch }) => frequency * pitch);
       reed.connect(tone);
       reed.start(now);
       reed.stop(now + 0.8);
     }
-    tone.connect(out).connect(pan).connect(nodes.effectsBus);
+    tone.connect(out).connect(pan).connect(nodes.outsideBus);
   }
 
+  /**
+   * A vehicle that has just been overtaken goes by the camera, which may still be behind it: the
+   * noise of its tyres and, of a truck, its diesel, both falling in pitch, and then the slap of
+   * the air between the two.
+   */
   function passBy(side, kind, model) {
     if (!nodes || context.state !== 'running') return;
-    if (kind === 'Near miss') horn(side, model);
     const now = context.currentTime;
-    const wind = context.createBufferSource();
-    wind.buffer = nodes.noise;
-    const filter = context.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1350, now);
-    filter.frequency.exponentialRampToValueAtTime(235, now + .35);
+    const { halfZ, heavy } = TRAFFIC_TYPES[model];
+    const perspective = perspectiveMix(view);
+    const path = passingPath({ speed, otherSpeed: TRAFFIC_SPEED, ahead: perspective.behind + NOISY_END * halfZ });
+    const end = now + path.at(-1).seconds;
+    const pan = context.createStereoPanner();
+    follow(pan.pan, path, now, ({ level }) => 0.85 * side * level);
+    pan.connect(nodes.outsideBus);
     const gain = context.createGain();
     gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(kind === 'Pass' ? .16 : .29, now + .045);
-    gain.gain.exponentialRampToValueAtTime(.001, now + .43);
-    const pan = context.createStereoPanner();
-    pan.pan.value = .82 * side;
-    wind.connect(filter).connect(gain).connect(pan).connect(nodes.effectsBus);
-    wind.start(now, Math.random());
-    wind.stop(now + .45);
+    // Squared: the rest of the traffic drowns it soon.
+    path.slice(1).forEach(({ seconds, level }, i, { length }) => {
+      gain.gain.linearRampToValueAtTime(i === length - 1 ? 0 : (heavy ? 0.7 : 0.5) * level * level, now + seconds);
+    });
+    gain.connect(pan);
+
+    const tyres = context.createBufferSource();
+    tyres.buffer = nodes.noise;
+    tyres.loop = true;
+    const tread = context.createBiquadFilter();
+    tread.type = 'bandpass';
+    tread.Q.value = 1.6;
+    const treadHz = heavy ? 430 : 760;
+    follow(tread.frequency, path, now, ({ pitch }) => treadHz * pitch);
+    tyres.connect(tread).connect(gain);
+    tyres.start(now, Math.random());
+    tyres.stop(end);
+    if (heavy) {
+      const diesel = context.createOscillator();
+      diesel.type = 'sawtooth';
+      follow(diesel.frequency, path, now, ({ pitch }) => 88 * pitch);
+      const muffled = context.createBiquadFilter();
+      muffled.type = 'lowpass';
+      muffled.frequency.value = 420;
+      const share = context.createGain();
+      share.gain.value = 0.35;
+      diesel.connect(muffled).connect(share).connect(gain);
+      diesel.start(now);
+      diesel.stop(end);
+    }
+
+    const beside = path.find(({ offset }) => offset <= 0).seconds;
+    noiseSweep({ from: heavy ? 900 : 1350, to: heavy ? 150 : 235, seconds: heavy ? 0.6 : 0.43, peak: kind === 'Pass' ? 0.2 : 0.29, q: 0.9, delay: beside, side: 0.82 * side });
+    if (heavy) pressureWave(0.5, beside);
+    if (kind === 'Near miss') horn(side, model, path);
+  }
+
+  /** The air that a wall or a truck pushes against the panes: felt more than heard, and only inside. */
+  function pressureWave(strength, delay = 0) {
+    if (!perspectiveMix(view).enclosed) return;
+    const pace = Math.min(1, speed / 60);
+    noiseSweep({ from: 170, to: 48, seconds: 0.32, peak: 0.9 * strength * pace * pace, type: 'lowpass', delay });
   }
 
   function triggerImpact(strength) {
@@ -491,36 +574,39 @@ export function createCarAudio(road) {
     }
   }
 
-  /** One axle crossing a pour joint, `delay` seconds from now. */
-  function playJoint(delay, level) {
+  /** One of the short prepared sounds, `delay` seconds from now. */
+  function playSound(buffer, bus, level, delay = 0, rate = 1) {
     const source = context.createBufferSource();
-    source.buffer = nodes.jointSound;
+    source.buffer = buffer;
+    source.playbackRate.value = rate;
     const gain = context.createGain();
     gain.gain.value = level;
-    source.connect(gain).connect(nodes.effectsBus);
+    source.connect(gain).connect(bus);
     source.start(context.currentTime + delay);
   }
 
   let boosting = false;
   let boostHiss = null;
 
-  /** One shaped noise burst into the effects bus: a filter sweep from `from` to `to` Hz. */
-  function noiseSweep(from, to, seconds, peak, type = 'bandpass', q = 1.2) {
-    const now = context.currentTime;
+  /** One shaped noise burst: a filter sweep from `from` to `to` Hz, `delay` seconds from now. */
+  function noiseSweep({ from, to, seconds, peak, type = 'bandpass', q = 1.2, delay = 0, side = 0, bus = nodes.outsideBus }) {
+    const at = context.currentTime + delay;
     const source = context.createBufferSource();
     source.buffer = nodes.noise;
     const filter = context.createBiquadFilter();
     filter.type = type;
     filter.Q.value = q;
-    filter.frequency.setValueAtTime(from, now);
-    filter.frequency.exponentialRampToValueAtTime(to, now + seconds);
+    filter.frequency.setValueAtTime(from, at);
+    filter.frequency.exponentialRampToValueAtTime(to, at + seconds);
     const gain = context.createGain();
-    gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(peak, now + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + seconds);
-    source.connect(filter).connect(gain).connect(nodes.effectsBus);
-    source.start(now, Math.random() * 2);
-    source.stop(now + seconds + 0.05);
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(peak, at + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, at + seconds);
+    const pan = context.createStereoPanner();
+    pan.pan.value = side;
+    source.connect(filter).connect(gain).connect(pan).connect(bus);
+    source.start(at, Math.random() * 2);
+    source.stop(at + seconds + 0.05);
   }
 
   /**
@@ -532,7 +618,7 @@ export function createCarAudio(road) {
     boosting = active;
     const now = context.currentTime;
     if (active) {
-      noiseSweep(300, 4200, 0.55, 0.42, 'bandpass', 0.9);
+      noiseSweep({ from: 300, to: 4200, seconds: 0.55, peak: 0.42, q: 0.9, bus: nodes.effectsBus });
       const kick = context.createOscillator();
       kick.frequency.setValueAtTime(70, now);
       kick.frequency.exponentialRampToValueAtTime(32, now + 0.35);
@@ -559,7 +645,7 @@ export function createCarAudio(road) {
       boostHiss.gain.setTargetAtTime(0.13, now, 0.08);
     } else {
       boostHiss?.gain.setTargetAtTime(0, now, 0.05);
-      if (!isElectric) noiseSweep(3200, 900, 0.38, 0.3, 'bandpass', 1.6);
+      if (!isElectric) noiseSweep({ from: 3200, to: 900, seconds: 0.38, peak: 0.3, q: 1.6, bus: nodes.effectsBus });
     }
   }
 
@@ -590,7 +676,10 @@ export function createCarAudio(road) {
 
     // ---- The walls around the car. They are as near as the car is fast, so nothing here is slower
     // than the drive past them ----
-    const reflections = reflectionMix(surroundings.at(state.along));
+    const enclosure = surroundings.at(state.along);
+    const reflections = reflectionMix(enclosure);
+    if (walls < PRESSURE_WALLS && enclosure.walls >= PRESSURE_WALLS) pressureWave(1);
+    walls = enclosure.walls;
     set(nodes.engineDirect.gain, reflections.direct, FAST);
     set(nodes.earlySend.gain, reflections.early, FAST);
     set(nodes.tailSend.gain, reflections.tail, MEDIUM);
@@ -613,7 +702,8 @@ export function createCarAudio(road) {
     const perspective = perspectiveMix(view);
 
     // ---- Tyres, surface and wind ----
-    const speed = Math.abs(state.speed ?? 0);
+    speed = Math.abs(state.speed ?? 0);
+    set(nodes.outsideTone.frequency, perspective.outsideCutoff, MEDIUM);
     const surface = state.surface ?? 'asphalt';
     const squeal = tyreSqueal(state.wheelSlip ?? 0, speed, surface);
     // Stick-slip makes a squealing tyre warble rather than whistle at one pitch.
@@ -624,6 +714,7 @@ export function createCarAudio(road) {
 
     const rolling = rollingNoise(speed, surface);
     set(nodes.asphaltGain.gain, rolling.asphalt * perspective.road, MEDIUM);
+    set(nodes.asphaltTone.frequency, rolling.cutoff, MEDIUM);
     set(nodes.grassGain.gain, rolling.grass * 0.9 * perspective.road, MEDIUM);
     set(nodes.swishGain.gain, rolling.grass * 0.25 * perspective.road, MEDIUM);
     set(nodes.gravelGain.gain, rolling.gravel * 0.5 * perspective.road, MEDIUM);
@@ -631,8 +722,14 @@ export function createCarAudio(road) {
     set(nodes.gravelClicks.playbackRate, 0.5 + speed / 25, MEDIUM);
 
     if (surface === 'asphalt') {
-      const level = jointThump(speed) * perspective.road;
-      for (const delay of jointHits(along, state.along, dt, state.wheelbase)) playJoint(delay, level);
+      const level = jointThump(speed) * perspective.road * perspective.joints;
+      for (const delay of jointHits(along, state.along, dt, state.wheelbase)) playSound(nodes.jointSound, nodes.outsideBus, level, delay);
+    }
+    trimRest -= dt;
+    const rattle = perspective.enclosed * trimRattle(state.bump ?? 0, speed, surface);
+    if (rattle > 0 && trimRest <= 0) {
+      playSound(nodes.trimSound, nodes.effectsBus, 0.09 * rattle, 0, 0.8 + 0.5 * Math.random());
+      trimRest = TRIM_REST[0] + (TRIM_REST[1] - TRIM_REST[0]) * Math.random();
     }
     along = state.along;
 
@@ -641,11 +738,17 @@ export function createCarAudio(road) {
     const gust = 1 + 0.22 * Math.sin(clock * 0.71) * Math.sin(clock * 0.23 + 1);
     // Quiet enough at 200 km/h to leave the overrun of a lifted throttle audible through it.
     set(nodes.windGain.gain, wind.gain * 0.35 * gust * reflections.wind * perspective.wind, MEDIUM);
+    const windHz = wind.frequency * reflections.windPitch * perspective.windPitch;
+    set(nodes.windBand.frequency, windHz, MEDIUM);
+    set(nodes.windTop.frequency, WIND_TOP * windHz, MEDIUM);
     const rain = rainNoise(state.rain ?? 0, state.tunnel ?? 0);
     set(nodes.rainGain.gain, rain * 0.1, SLOW);
-    const inCabin = view === 'cockpit';
-    set(nodes.glassRainGain.gain, inCabin ? rain * 0.06 : 0, SLOW);
-    set(nodes.wiperGain.gain, inCabin ? (state.wipers ?? 0) * 0.05 : 0, FAST);
+    set(nodes.glassRainGain.gain, perspective.enclosed * rain * 0.06, SLOW);
+    set(nodes.wiperGain.gain, perspective.enclosed * (state.wipers ?? 0) * 0.05, FAST);
+    const pillars = pillarWind(speed);
+    set(nodes.pillarGain.gain, perspective.enclosed * pillars.gain * 0.06 * gust * reflections.wind, MEDIUM);
+    set(nodes.pillarBand.frequency, pillars.frequency * (0.9 + 0.1 * gust), MEDIUM);
+    set(nodes.buffetGain.gain, windBuffet(speed, clock) * perspective.buffet * 1.6 * reflections.wind, FAST);
 
     // ---- Scraping along a barrier ----
     if ((state.scrape ?? 0) > 0) {
@@ -658,7 +761,6 @@ export function createCarAudio(road) {
     set(nodes.scrapeGain.gain, scrape.gain * 0.6 * judder, scrapeSpeed > 0 ? 0.012 : MEDIUM);
     set(nodes.scrapeLow.frequency, scrape.frequency, FAST);
     set(nodes.scrapeHigh.frequency, scrape.frequency * 2.6, FAST);
-    set(nodes.windBand.frequency, wind.frequency * reflections.windPitch, MEDIUM);
 
     // ---- Impacts ----
     impactCooldown = Math.max(0, impactCooldown - dt);

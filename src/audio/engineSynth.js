@@ -66,7 +66,9 @@ const EXHAUST_TRIM = 0.42;
 const INTAKE_TRIM = 0.25;
 // The level follows the pedal this quickly, too fast to hear and too slow to click.
 const GAIN_SECONDS = 0.03;
-const BLOW_OFF_LEVEL = 2;
+const BLOW_OFF_LEVEL = 3;
+// A compressor swallows far more air than an engine draws by itself: how much louder the intake rushes for it.
+const BOOST_RUSH = 60;
 // Blow-off: lifting off this far with the compressors spun up this much vents the boost.
 const BLOW_OFF_THROTTLE = 0.15;
 const BLOW_OFF_SPOOL = 0.35;
@@ -395,7 +397,7 @@ export class EngineSynth {
 
   /** The shift crack: always short and hard, so it reads as a crack rather than a bang. */
   triggerCrack(amount) {
-    this.triggerAfterfire(Math.min(1.2, amount), 0.00025, 0.0022);
+    this.triggerAfterfire(Math.min(1.2, amount) * (this.layout.crack.level ?? 1), 0.00025, 0.0022);
   }
 
   /** A bang is as loud whether the engine around it is being turned up or down (outputGain). */
@@ -491,7 +493,8 @@ export class EngineSynth {
     const raspRoughness = 0.35 * layout.turbulence;
     const throttleR = throttleReflection(params.throttle);
     const throttleTransmission = 1 - throttleR;
-    const hissLevel = 0.012 * rpmFrac ** 1.5 * (0.3 + 0.7 * params.throttle);
+    const boostRush = BOOST_RUSH * layout.turbo.level * (params.spool ?? 0) ** 2 * params.load;
+    const hissLevel = 0.012 * rpmFrac ** 1.5 * (0.3 + 0.7 * params.throttle) + boostRush;
     const whineLevel = gearWhine(rpmFrac, params.load) * layout.gearWhine.level;
     const whineIncrement = (targetRpm / 60) * layout.gearWhine.order * dt;
     const whineHarmonic = whineIncrement * 2 < 0.45 ? 0.3 : 0;

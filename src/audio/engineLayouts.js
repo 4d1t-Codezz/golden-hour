@@ -20,7 +20,8 @@
 //   roughness  cycle-to-cycle combustion variation, relative to the flat-six
 //   mechanical loudness of the valvetrain and block clatter
 //   overrun    how much it burbles and pops off the throttle
-//   crack      rpm from which an upshift under power cracks, and where it is loudest
+//   crack      rpm from which an upshift under power cracks, and where it is loudest; level: how much louder
+//              than the flat-six's, 1 if left out
 //   gearWhine  gearbox mesh order and loudness
 //   turbo      whistle (Hz, slow to fast), its loudness and that of the blow-off; surge: 1 if the boost
 //              flutters back through the compressors when the throttle closes; null without
@@ -308,28 +309,32 @@ export const ENGINE_LAYOUTS = Object.freeze({
     levels: ENGINE_LEVELS.v6Turbo,
   },
 
-  // The same kind of engine without a road car's silencers: one open pipe, straight-cut gears that howl
-  // along with it, and overrun that crackles into every corner.
+  // The same kind of engine without a road car's silencers: straight-cut gears howl along with it, and the
+  // overrun crackles into every corner. Every cylinder's pipe reaches the one turbine by a way of its own, so
+  // the pulses arrive out of step: every half order sounds, close together and rough, where even pipes would
+  // leave three clean notes. The turbine swallows the edge of it, which is why the car growls and does not scream.
   v6Formula: {
     ...FLAT_SIX,
     idleRpm: 4000,
     banks: 'LRLRLR',
     intervals: [90, 150],
     offsets: [0, 1, -1, 1.5, 0.5, -1],
-    bankLevel: [1, 0.95],
-    pipes: { leftHeader: 0.37, rightHeader: 0.42, collector: 0.8, intakeRunner: 0.16 },
-    muffler: { closed: 3200, opening: 7600, body: 150 },
+    bankLevel: [1, 0.66],
+    primaries: [0.09, 0.13, 0.27, 0.1, 0.21, 0.2],
+    pipes: { leftHeader: 0.37, rightHeader: 0.4, collector: 1.24, intakeRunner: 0.16 },
+    muffler: { closed: 2300, opening: 3900, body: 180 },
     softness: 1.1,
-    turbulence: 0.85,
-    rasp: { frequency: 3200, amount: 1.1 },
+    turbulence: 1.1,
+    rasp: { frequency: 2700, amount: 0.42 },
     airbox: 700,
-    roughness: 1.2,
+    roughness: 1.4,
     mechanical: 1.1,
     overrun: 1.3,
-    crack: { from: 6500, full: 11500 },
-    gearWhine: { order: 23, level: 2.6 },
+    crack: { from: 6500, full: 11500, level: 2 },
+    // The gear train sits on shafts slower than the crank, so its whine falls between the engine's orders.
+    gearWhine: { order: 11.7, level: 3 },
     turbo: { whistle: [5000, 11000], level: 0.014, blowOff: 0.15 },
-    motors: { hzPerSpeed: 48, level: 0.012 },
+    motors: { hzPerSpeed: 31, level: 0.018 },
     levels: ENGINE_LEVELS.v6Formula,
   },
 
