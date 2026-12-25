@@ -218,6 +218,46 @@ test('turbochargers whistle with their speed and vent when the throttle closes',
   assert.ok(venting(lift(1)) > venting(lift(0)) + 3, 'boost vents on a lift');
 });
 
+test('boost rushes through the intake as the turbochargers spin up', () => {
+  const layout = ENGINE_LAYOUTS.inlineSixTurbo;
+  const pull = { ...PULL, rpm: 3500, maxRpm: 7200 };
+  // Between the engine's orders, and well below the whistle, there is only the noise of the air.
+  const air = (spool) => {
+    const signal = render(layout, 0.8, { ...pull, spool });
+    const powers = [22.25, 26.25, 30.25, 34.25, 38.25].map((order) => 10 ** (levelAt(signal, (pull.rpm / 60) * order) / 10));
+    return 10 * Math.log10(powers.reduce((a, b) => a + b));
+  };
+  assert.ok(air(1) > air(0) + 2, `${air(1).toFixed(1)} over ${air(0).toFixed(1)}`);
+  assert.ok(rmsDb(render(layout, 0.8, { ...pull, spool: 1 })) < rmsDb(render(layout, 0.8, { ...pull, spool: 0 })) + 0.5, 'behind the engine');
+});
+
+test('the Formula 1 engine is dense and rough where the road car it resembles is clean, and never shrill', () => {
+  const { rb22, amgone } = CAR_SPECS;
+  // The half orders between the three clean notes that evenly piped engines of this rhythm have.
+  const between = (spec) => {
+    const levels = [1, 2, 3.5].map((order) => 10 ** (orderLevel(spec, order) / 10));
+    return 10 * Math.log10(levels.reduce((a, b) => a + b)) - orderLevel(spec, 3);
+  };
+  assert.ok(between(rb22) > between(amgone) + 6, `${between(rb22).toFixed(0)} dB against ${between(amgone).toFixed(0)}`);
+  // 3 to 5 kHz is where the ear tires first.
+  const pull = render(ENGINE_LAYOUTS.v6Formula, 0.8, { ...PULL, rpm: 11500, maxRpm: rb22.maxRpm, spool: 1, speed: 80 });
+  let shrill = 0;
+  for (let hz = 3000; hz < 5000; hz += 5) shrill += 10 ** (levelAt(pull, hz) / 10);
+  let body = 0;
+  for (let hz = 100; hz < 2000; hz += 5) body += 10 ** (levelAt(pull, hz) / 10);
+  assert.ok(10 * Math.log10(shrill / body) < -10, `${(10 * Math.log10(shrill / body)).toFixed(1)} dB`);
+});
+
+test('a Formula 1 upshift cracks through its own exhaust and is over at once', () => {
+  const pull = { ...PULL, rpm: 12000, maxRpm: 13000, spool: 1, speed: 70 };
+  const shift = render(ENGINE_LAYOUTS.v6Formula, 0.8, (t) => ({ ...pull, cut: t > 0.5 && t < 0.55 ? 1 : 0 }), (synth, t) => {
+    if (Math.abs(t - 0.5) < BLOCK / RATE / 2) synth.crack(1);
+  });
+  const loudest = (from, to) => peak(shift.subarray(Math.round(from * RATE), Math.round(to * RATE)));
+  assert.ok(loudest(0.5, 0.53) > 2 * loudest(0.4, 0.49), `${loudest(0.5, 0.53).toFixed(2)} over ${loudest(0.4, 0.49).toFixed(2)}`);
+  assert.ok(loudest(0.62, 0.75) < 1.2 * loudest(0.4, 0.49), 'and pulls on as before');
+});
+
 test('a supercharger whines with the crankshaft, once the throttle opens', () => {
   const layout = ENGINE_LAYOUTS.crossPlaneV8Supercharged;
   const rpm = 5000;
