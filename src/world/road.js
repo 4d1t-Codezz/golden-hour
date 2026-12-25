@@ -65,6 +65,7 @@ uniform float uMirrorEnabled;
 uniform float uHalfWidth;
 uniform float uDashPeriod;
 uniform float uWetness;
+uniform float uPuddles;
 uniform float uRain;
 
 varying vec3 vWorldPos;
@@ -222,7 +223,7 @@ void main() {
   // close without aliasing far away.
   float puddleEdge = max(0.025, fwidth(puddleField));
   float puddle = smoothstep(0.29 - puddleEdge, 0.29 + puddleEdge, puddleField);
-  puddle = mix(puddle * 0.08, smoothstep(0.18 - 0.12 * uRain, 0.55 - 0.13 * uRain, puddleField) * (0.6 + 0.22 * uRain), wetness);
+  puddle = mix(puddle * max(0.08, uPuddles * openSky), smoothstep(0.18 - 0.12 * uRain, 0.55 - 0.13 * uRain, puddleField) * (0.6 + 0.22 * uRain), wetness);
   // Soaked rim: the asphalt around standing water stays darkest longest.
   float soaked = smoothstep(0.12, 0.38, puddleField);
   float dryness = smoothstep(-0.25, 0.3, wide + 0.4 * p.cloud - 0.2 * p.tracks);

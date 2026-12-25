@@ -45,6 +45,8 @@ export const sharedUniforms = {
   uDuskPhoto: { value: 0 },
   uDuskTint: { value: new THREE.Color(1, 1, 1) },
   uWetness:{value:0},
+  // Water left standing in the hollows of a road that has otherwise dried since the last shower, 0..1.
+  uPuddles: { value: 0 },
   // 1 while rain is falling (the road is then fully wet as well).
   uRain:{value:0},
   // Lamps nearest the car, and those under the bridge nearest to it: world position and strength,

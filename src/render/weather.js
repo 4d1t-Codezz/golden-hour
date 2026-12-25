@@ -90,9 +90,14 @@ function airMass(sine) {
   return 1 / (sine + 0.50572 * (degrees + 6.07995) ** -1.6364);
 }
 
+const SUNRISE = 6.5;
+// Late enough that the default drive at 19:00 still has a low sun: without one nothing casts light or
+// shade, and the evening is an even grey.
+const SUNSET = 19.75;
+
 /** Sets the sun, sky, ground, haze and road wetness for an hour of the day and a kind of sky. */
 export function houstonLight({ hour, sky }) {
-  const phase = ((hour - 6.5) * Math.PI) / 12.5;
+  const phase = ((hour - SUNRISE) * Math.PI) / (SUNSET - SUNRISE);
   const altitude = Math.sin(phase);
   const day = clamp01((altitude + 0.1) * 4.4);
   const rain = sky === 'rain';
@@ -156,4 +161,5 @@ export function houstonLight({ hour, sky }) {
   light.uFogDensity.value = 1 / (rain ? 720 : mist ? 970 : haze ? 1600 : 2350 + day * 1350);
   light.uRain.value = rain ? 1 : 0;
   light.uWetness.value = rain || mist ? 1 : 0;
+  light.uPuddles.value = rain || mist ? 0 : 1;
 }

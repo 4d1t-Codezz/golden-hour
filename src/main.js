@@ -74,6 +74,8 @@ const ACCUMULATION_TARGET = 64;
 const ACCUMULATION_START = 4;
 
 const GRAIN_AMOUNT = 0.35;
+// Puddles on a dry road mirror as finely as a road that is damp all over.
+const PUDDLE_WETNESS = 0.4;
 const TIER_KEYS = ['low', 'auto', 'high', 'ultra'];
 
 const CAR_WORLD_LIMIT = 20;
@@ -389,7 +391,7 @@ async function main() {
     size.scale = scale;
     sharedUniforms.uPixelScale.value = scale;
     // No-op unless the size changed (render size, tier or how wet the road is).
-    size.mirrorScale = mirrorScale(tierKey, sharedUniforms.uWetness.value);
+    size.mirrorScale = mirrorScale(tierKey, Math.max(sharedUniforms.uWetness.value, PUDDLE_WETNESS * sharedUniforms.uPuddles.value));
     mirror.setSize(size.renderWidth * size.mirrorScale, size.renderHeight * size.mirrorScale);
     road.showMirror(size.mirrorScale > 0);
     return changed;
@@ -1044,6 +1046,7 @@ async function main() {
         sunVisible,
         time: sharedUniforms.uTime.value,
         motionBlur: parked ? 0 : motionBlurAmount,
+        dt,
         grain: GRAIN_AMOUNT,
         boost: parked ? null : { ...boostEffect, still: reducedMotion.matches, electric: Boolean(car.spec.electric) },
         fromSeat: seated,

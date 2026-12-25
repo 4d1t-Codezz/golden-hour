@@ -213,8 +213,7 @@ vec2 cameraVelocity(float centerTag) {
   vec4 prevClip = uPrevViewProj * vec4(worldH.xyz / worldH.w, 1.0);
   if (prevClip.w <= 0.0) return vec2(0.0);
   vec2 prevUv = prevClip.xy / prevClip.w * 0.5 + 0.5;
-  // Half a frame of motion: roughly a 180 degree shutter.
-  vec2 velocity = (vUv - prevUv) * 0.5 * uMotionBlur;
+  vec2 velocity = (vUv - prevUv) * uMotionBlur;
   float len = length(velocity * vec2(uAspect, 1.0));
   return len > MAX_BLUR_UV ? velocity * (MAX_BLUR_UV / len) : velocity;
 }
@@ -409,6 +408,10 @@ void main() {
 }
 `;
 
+// How long the camera's shutter stands open: enough to soften what rushes past, and short enough that the
+// stones, cracks and patches of the road still show.
+const SHUTTER_SECONDS = 1 / 260;
+
 // Display-referred gain on the scene-linear beams; the scene's own filmic curve compresses
 // surfaces, so the air needs less than 1:1 to sit at the same brightness as the sunlit road.
 const VOLUMETRIC_STRENGTH = 0.5;
@@ -565,7 +568,8 @@ export function createPost(renderer, fullscreen) {
     developUniforms.uSunUv.value.copy(params.sunUv);
     developUniforms.uSunVisible.value = beams * params.sunVisible;
     developUniforms.uTime.value = params.time;
-    developUniforms.uMotionBlur.value = params.motionBlur;
+    // By the clock rather than by the frame, or a slow computer would smear the road the most.
+    developUniforms.uMotionBlur.value = params.motionBlur * Math.min(SHUTTER_SECONDS / Math.max(params.dt, 1e-3), 0.5);
     developUniforms.uGrain.value = params.grain;
     const { level = 0, kick = 0, flow = 0, still = false, electric = false } = params.boost ?? {};
     developUniforms.uBoost.value = level;
