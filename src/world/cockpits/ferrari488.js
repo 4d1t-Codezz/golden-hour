@@ -34,7 +34,7 @@ function instruments(fit) {
   return [
     frame(left), frame(right),
     plate(disc(DIAL.radius + 0.0075, 48), { depth: 0.045, bevel: 0.003, hole: 0.0078 }, PART.CARBON, moved(dial, 0, 0, 0.007)),
-    plate(disc(DIAL.radius + 0.0012, 48), { depth: 0.008, bevel: 0.0006, hole: 0.0016 }, PART.METAL, moved(dial, 0, 0, 0.0035)),
+    plate(disc(DIAL.radius + 0.0022, 48), { depth: 0.008, bevel: 0.0008, hole: 0.0026 }, PART.METAL, moved(dial, 0, 0, 0.0035)),
     plate(disc(DIAL.radius + 0.004, 20), { depth: 0.03, bevel: 0.001, reach: DIAL.radius }, PART.GLOSS, moved(dial, 0, 0, -0.001)),
   ];
 }
@@ -155,7 +155,7 @@ export default Object.freeze({
     dash: { y: 0.845, z: 0.56, hood: 0.2 },
     wheel: { at: [0.757, 0.34], radius: 0.178, lean: 0.4 },
     trim: 'CARBON',
-    colors: { leather: '#38383b', stitching: '#c4161c', accent: '#f2c200' },
+    colors: { leather: '#38383b', second: '#7d1a14', stitching: '#c4161c', accent: '#f2c200' },
   },
   interior,
   dialRpm: LAST_RPM,

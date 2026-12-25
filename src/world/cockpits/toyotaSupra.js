@@ -71,7 +71,7 @@ function interior(space) {
   const wide = { ...space, fit: { ...fit, eye: [HOOD.x, ...fit.eye.slice(1)] }, shape: { ...shape, hood: HOOD.half } };
   return {
     cabin: [
-      ...dashboard(space, { band: PART.SOFT, lower: PART.SOFT }), ...hood(wide, { outline: roundArch(0.5) }), ...instruments(fit), ...middlePanel(space),
+      ...dashboard(space, { band: PART.SOFT }), ...hood(wide, { outline: roundArch(0.5) }), ...instruments(fit), ...middlePanel(space),
       ...[-0.17, 0.06 - shape.half].flatMap((x) => slatVent(onBand(shape, x, 0.095), 0.07, 0.074, { frame: PART.SOFT })),
     ],
     displays: [
@@ -136,7 +136,7 @@ export default Object.freeze({
     dash: { y: 0.891, z: 0.18, hood: 0.3 },
     wheel: { at: [0.793, 0], radius: 0.185, lean: 0.4, held: 0 },
     trim: 'SOFT',
-    colors: { leather: '#38383b', stitching: '#4a4a4e', accent: '#ff8b2e' },
+    colors: { leather: '#38383b', second: '#7a1c1e', stitching: '#4a4a4e', accent: '#ff8b2e' },
   },
   interior,
   wheel: 'toyota-supra-wheel.glb',

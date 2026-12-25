@@ -22,6 +22,9 @@ const PANE_COUNT = 3;
 const PLANES_PER_PANE = 5;
 // Most hands that a car's instruments have.
 const NEEDLES = 2;
+/** Metres from one street of the map to the next, and after which its land repeats: the shader counts from there. */
+const MAP_BLOCK = 104;
+const MAP_TILE = MAP_BLOCK * 64;
 // Drawn before the sky and the rest of the world, the nearest first: the cabin covers half of the picture, and
 // what lies behind it then costs nothing.
 const DRAW_ORDER = Object.freeze({ hands: -1004, wheel: -1003, displays: -1002, cabin: -1001 });
@@ -72,12 +75,12 @@ uniform vec3 uEye;
 // The windscreen and the side windows, each as its own plane and its four edges looking inward.
 uniform vec4 uPanes[${PANE_COUNT * PLANES_PER_PANE}];
 // Middle of the instruments and of the middle screen, the way each shines, and the light it throws into the cabin.
-uniform vec3 uGlowAt[2], uGlowDir[2], uGlowColor;
+uniform vec3 uGlowAt[2], uGlowDir[2], uGlowTint[2], uGlowColor;
 // The light that some cars have under the trim of doors and dashboard; the height it shines down from, and
 // the metres over which it sets in and fades.
 uniform vec3 uAmbient, uAmbientSpan;
 // Light of the street lamps that has come in and fills the cabin (cockpitLight.js).
-uniform vec3 uLampFill;
+uniform vec3 uLampFill, uLampFrom;
 varying float vPart;
 varying vec2 vUv;
 varying vec3 vCabinPos;
@@ -105,17 +108,17 @@ float opening(vec3 from, vec3 along, float softness) {
 // Light bounced about inside, as a share of what falls on the roof. More at night, when eyes used to the
 // dark still make out the wheel and its keys.
 const float BOUNCE = 0.75;
-const float NIGHT_BOUNCE = 1.9;
+const float NIGHT_BOUNCE = 0.8;
 // Share of a street lamp's light that finds its way in through the glass and then fills the cabin: what makes
 // the dashboard come and go as the lamps pass, also where none shines on it. Seen by eyes used to the dark.
-const float LAMP_BOUNCE = 0.6;
+const float LAMP_BOUNCE = 0.5;
 // How bright the cabin is, on average, that shiny parts mirror.
 const float CABIN_ALBEDO = 0.3;
 // What the screens' light does by way of the driver and the wheel: it reaches what lies beside and behind
 // them. Far more than is measured, as eyes used to the dark see it.
-const float SPILL = 50.0;
+const float SPILL = 85.0;
 // Metres over which it fades, so that it stays near them and leaves the pale roof dark.
-const float SPILL_REACH = 0.3;
+const float SPILL_REACH = 0.25;
 // Of the metal in the maker's sign.
 const float SIGN_METALLIC = 0.25;
 
@@ -166,16 +169,17 @@ vec3 cabinLight(VehicleSurface s, vec3 n, float clear) {
     }
     // Metal and lacquer mirror the lit cabin around them.
     vec3 filled = uLampFill * (reaches * LAMP_BOUNCE * around * (0.45 + 0.55 * smoothstep(0.0, 0.3, open)));
-    color += filled * (s.diffuse * insideFrom(n) + CABIN_ALBEDO * envBRDF(s.f0, s.roughness, ndv) * s.layer);
+    // Mostly from the side the lamp stands on: that draws the shapes.
+    color += filled * (s.diffuse * (0.4 + 0.9 * max(dot(n, uLampFrom), 0.0)) + CABIN_ALBEDO * envBRDF(s.f0, s.roughness, ndv) * s.layer);
   }
   // Each screen is an area light a hand wide.
   for (int i = 0; i < 2; i++) {
     vec3 toGlow = uGlowAt[i] - vCabinPos;
     float away = length(toGlow);
     toGlow /= away;
-    vec3 glow = uGlowColor / (away * away + 0.02);
+    vec3 glow = uGlowColor * uGlowTint[i] / (away * away + 0.02);
     color += directLight(s, n, v, toGlow, 0.2) * glow * max(dot(uGlowDir[i], -toGlow), 0.0);
-    color += s.diffuse * clear * glow * SPILL * exp(-away / SPILL_REACH) * uNight * (0.65 + 0.35 * dot(n, toGlow));
+    color += s.diffuse * clear * glow * SPILL * exp(-away / SPILL_REACH) * uNight * (0.5 + 0.5 * dot(n, toGlow));
   }
   float below = uAmbientSpan.x - vCabinPos.y;
   color += s.diffuse * uAmbient * uNight * smoothstep(-0.004, uAmbientSpan.y, below) * exp(-max(below, 0.0) / uAmbientSpan.z);
@@ -193,6 +197,8 @@ uniform sampler2D uPicture;
 uniform sampler2D uFinish;
 // Radius of the rim that this mesh is, from the hub to its outer edge, or 0; and where the driver's hands hold it.
 uniform float uRim;
+// Whether that rim has a mark in the accent's colour at its top, which this shader draws.
+uniform bool uMarked;
 uniform vec3 uHandAt[2];
 varying vec3 vSeam;
 varying vec3 vOwn;
@@ -275,6 +281,8 @@ void main() {
 
   // The rim is sewn together of four pieces; those the hands hold are perforated.
   float hole = 0.0;
+  bool isMark = false;
+  if (uMarked && vOwn.y > uRim - 0.04) isMark = abs(vOwn.x) < 0.0075;
   if (uRim > 0.0 && (isLeather || part == ${PART.SUEDE})) {
     float reach = length(vOwn.xy);
     float around = atan(vOwn.y, abs(vOwn.x));
@@ -346,7 +354,7 @@ void main() {
     roughness = 0.95;
     sheen = 0.15;
   } else if (part == ${PART.LINING}) {
-    albedo = vec3(0.2, 0.196, 0.19) * (0.85 + 0.3 * finish.a);
+    albedo = vec3(0.12, 0.118, 0.115) * (0.85 + 0.3 * finish.a);
     roughness = 0.95;
     sheen = 0.1;
   } else if (part == ${PART.CARBON}) {
@@ -354,7 +362,7 @@ void main() {
     roughness = 0.6;
   } else if (part == ${PART.METAL}) {
     // Hardly more than half metallic: a mirror of the dark cabin alone would be black.
-    albedo = vec3(0.5, 0.51, 0.53) * (0.92 + 0.16 * finish.a);
+    albedo = vec3(0.62, 0.63, 0.65) * (0.92 + 0.16 * finish.a);
     metallic = 0.6;
     roughness = 0.36;
     sheen = 1.0;
@@ -416,6 +424,7 @@ void main() {
     emitted = albedo * 0.35 * smoothstep(0.3, 0.6, bright) * uNight;
   }
 
+  if (isMark) albedo = uAccent * 0.8;
   albedo *= 1.0 + 0.5 * edge;
   sheen *= 1.0 + 0.5 * edge;
   VehicleSurface surface = plainSurface(albedo, metallic, roughness, n);
@@ -451,6 +460,8 @@ uniform float uSongPlace;
 // the drawing; and its roads in metres right of and ahead of the car (game/navigation.js).
 uniform vec4 uMap;
 uniform vec3 uMapSize;
+// Where the car is on the land, in metres that start anew every MAP_TILE, and the way it faces.
+uniform vec4 uMapAt;
 uniform vec2 uRoute[${ROUTE_POINTS}], uBranch[${BRANCH_POINTS}], uStreet[2];
 uniform vec3 uAccent;
 uniform float uBrightness;
@@ -515,9 +526,43 @@ float toRoad(vec2 p, vec2 a, vec2 b, out float t) {
   return length(p - a - along * t);
 }
 
-// The roads ahead with the car's nose up, over the ground drawn on the canvas.
+float mapHash(vec2 cell, float cells) {
+  vec3 q = fract(vec3(mod(cell, cells).xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+// Smooth hills between 0 and 1 that repeat after so many cells.
+float mapHills(vec2 at, float cells) {
+  vec2 cell = floor(at), f = at - cell;
+  f *= f * (3.0 - 2.0 * f);
+  return mix(mix(mapHash(cell, cells), mapHash(cell + vec2(1.0, 0.0), cells), f.x),
+    mix(mapHash(cell + vec2(0.0, 1.0), cells), mapHash(cell + 1.0, cells), f.x), f.y);
+}
+
+// The land from above, by a place on it and the metres that a pixel covers: blocks of houses between streets, parks
+// and a bayou. It suits the city without being a survey of it.
+vec3 mapLand(vec2 at, float blur) {
+  const float BLOCK = ${MAP_BLOCK.toFixed(1)}, BLOCKS = ${(MAP_TILE / MAP_BLOCK).toFixed(1)};
+  vec2 cell = floor(at / BLOCK), inside = at - cell * BLOCK;
+  float kind = mapHash(cell, BLOCKS);
+  float hills = mapHills(at / (BLOCK * 8.0), BLOCKS / 8.0);
+  float grain = mapHills(at / (BLOCK / 8.0), BLOCKS * 8.0);
+  float fromBayou = abs(hills - 0.5) * 900.0;
+  float green = max(step(0.86, kind), smoothstep(110.0, 80.0, fromBayou));
+  // Four lots to a block, some built on more densely.
+  float lot = mapHash(floor(at / (BLOCK / 4.0)) + 17.0, BLOCKS * 4.0);
+  vec3 land = mix(vec3(0.05, 0.056, 0.06), vec3(0.085, 0.084, 0.078), lot);
+  land = mix(land, mix(vec3(0.018, 0.05, 0.022), vec3(0.04, 0.095, 0.036), grain), green);
+  vec2 edge = min(inside, BLOCK - inside);
+  float street = smoothstep(4.0 + blur, 4.0, min(edge.x, edge.y));
+  land = mix(land, vec3(0.15, 0.155, 0.16), street * (1.0 - 0.8 * green) * min(8.0 / blur, 1.0));
+  return mix(land, vec3(0.012, 0.055, 0.105), smoothstep(34.0 + blur, 34.0, fromBayou));
+}
+
+// The roads ahead with the car's nose up, over the land.
 vec3 withMap(vec3 color, vec2 uv) {
-  const vec3 ROAD = vec3(0.05, 0.08, 0.115);
+  const vec3 ROAD = vec3(0.23, 0.24, 0.25);
+  const vec3 CASING = vec3(0.012, 0.018, 0.026);
   float blur = fwidth(uv.y) / uMap.w * uMapSize.y;
   vec2 at;
   if (within(uMap, uv, at) < 0.5) return color;
@@ -526,7 +571,8 @@ vec3 withMap(vec3 color, vec2 uv) {
   vec2 p = (at - vec2(0.5, 0.24)) * uMapSize.xy;
   float t;
   float street = toRoad(p, uStreet[0], uStreet[1], t);
-  color = mix(color, ROAD * 0.45, smoothstep(2.2 * unit + blur, 2.2 * unit, street));
+  color = mapLand(uMapAt.xy + p.y * uMapAt.zw + p.x * vec2(-uMapAt.w, uMapAt.z), blur);
+  color = mix(color, ROAD * 0.8, smoothstep(2.2 * unit + blur, 2.2 * unit, street));
   float branch = 1e9;
   for (int i = 1; i < ${BRANCH_POINTS}; i++) branch = min(branch, toRoad(p, uBranch[i - 1], uBranch[i], t));
   color = mix(color, ROAD, smoothstep(2.2 * unit + blur, 2.2 * unit, branch));
@@ -535,8 +581,9 @@ vec3 withMap(vec3 color, vec2 uv) {
     float away = toRoad(p, uRoute[i - 1], uRoute[i], t);
     if (away < route) { route = away; station = float(i - 1) + t; }
   }
-  color = mix(color, ROAD, smoothstep(5.5 * unit + blur, 5.5 * unit, route));
+  color = mix(color, CASING, smoothstep(5.5 * unit + blur, 5.5 * unit, route));
   // Behind the car the way is grey.
+  color = mix(color, ROAD, smoothstep(3.4 * unit + blur, 3.4 * unit, route));
   if (station > ${(MAP_BEHIND / ROUTE_STEP).toFixed(2)}) color = mix(color, uAccent, smoothstep(3.4 * unit + blur, 3.4 * unit, route));
   // The car: an arrow head with a notch in its tail.
   vec2 q = vec2(abs(p.x), p.y) / unit;
@@ -595,6 +642,8 @@ const DAY_BRIGHTNESS = 0.85;
 const NIGHT_BRIGHTNESS = 0.5;
 // Light the instruments throw into the cabin for their brightness on screen: mean picture level times area.
 const GLOW = 0.0016;
+// The middle screen's light is cooler than that of the instruments, which takes after the car's accent.
+const SCREEN_TINT = Object.freeze([0.62, 0.85, 1.15]);
 // The same for the light under the trim.
 const AMBIENT = 3.2;
 // Share of the redline at which the first shift light comes on, and the last.
@@ -631,10 +680,12 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     uPanes: { value: Array.from({ length: PANE_COUNT * PLANES_PER_PANE }, () => new THREE.Vector4()) },
     uGlowAt: { value: [new THREE.Vector3(), new THREE.Vector3()] },
     uGlowDir: { value: [new THREE.Vector3(), new THREE.Vector3()] },
+    uGlowTint: { value: [new THREE.Color(), new THREE.Color(...SCREEN_TINT)] },
     uGlowColor: { value: new THREE.Color() },
     uAmbient: { value: new THREE.Color() },
     uAmbientSpan: { value: new THREE.Vector3() },
     uLampFill: { value: new THREE.Color() },
+    uLampFrom: { value: new THREE.Vector3() },
     uAccent: { value: new THREE.Color() },
     uBrightness: { value: DAY_BRIGHTNESS },
   };
@@ -674,6 +725,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     uSongPlace: { value: 0 },
     uMap: { value: new THREE.Vector4() },
     uMapSize: { value: new THREE.Vector3() },
+    uMapAt: { value: new THREE.Vector4(0, 0, 0, 1) },
     uRoute: { value: new Float32Array(2 * ROUTE_POINTS) },
     uBranch: { value: new Float32Array(2 * BRANCH_POINTS) },
     uStreet: { value: new Float32Array(4) },
@@ -697,8 +749,9 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     return mesh;
   }
   const rim = { value: 0 };
+  const marked = { value: false };
   const cabin = part('cockpitCabin', DRAW_ORDER.cabin, cabinUniforms, CABIN_FRAGMENT_SHADER);
-  const wheel = part('cockpitWheel', DRAW_ORDER.wheel, { ...cabinUniforms, uRim: rim }, CABIN_FRAGMENT_SHADER);
+  const wheel = part('cockpitWheel', DRAW_ORDER.wheel, { ...cabinUniforms, uRim: rim, uMarked: marked }, CABIN_FRAGMENT_SHADER);
   const screens = part('cockpitDisplays', DRAW_ORDER.displays, displayUniforms, DISPLAY_FRAGMENT_SHADER, `aPart > ${DISPLAY.BADGE}.0 - 0.5 || (uFaceTurns && aPart < ${DISPLAY.CLUSTER}.0 + 0.5) ? uTurned : mat4(1.0)`);
   const hands = createDriverHands({ makeMesh: (name) => part(name, DRAW_ORDER.hands, cabinUniforms, CABIN_FRAGMENT_SHADER), loadModel, holdsAt: cabinUniforms.uHandAt.value });
   const turn = new THREE.Matrix4();
@@ -778,6 +831,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
       hands.setCar(fit);
       // A yoke and a racing car's wheel have no rim to sew together.
       rim.value = fit.open || fit.wheel.held !== undefined ? 0 : fit.wheel.radius;
+      marked.value = Boolean(fit.wheel.marked);
 
       const { leather, second = leather, stitching, accent, light = '#000000', sign = '#e2e4e6' } = fit.colors;
       cabinUniforms.uLeather.value.set(leather);
@@ -788,6 +842,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
       cabinUniforms.uLedsInThirds.value = Boolean(fit.open);
       displayUniforms.uFaceTurns.value = Boolean(fit.open);
       shared.uAccent.value.set(accent);
+      shared.uGlowTint.value[0].set(0xffffff).lerp(shared.uAccent.value, 0.45);
       ({ screenLights } = parts);
       screenLights.forEach(({ at, toward }, i) => {
         shared.uGlowAt.value[i].copy(at);
@@ -818,10 +873,12 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
       const wheelAngle = steering.update(vehicle, dt);
       turnWheel(wheelAngle);
       hands.update(vehicle, wheelAngle, dt);
-      if (night > 0) lampFill(sharedUniforms.uStreetLamps.value, bodyMatrix, eye, panes, shared.uLampFill.value);
+      if (night > 0) lampFill(sharedUniforms.uStreetLamps.value, bodyMatrix, eye, panes, shared.uLampFill.value, shared.uLampFrom.value);
       const reading = instrumentReading(vehicle, dialRpm);
       displays.show(reading);
       displays.showWay({ road, next, distance: next.distance > 0 ? formatDistance(next.distance, units) : 'Now' });
+      const { x = 0, z = 0, heading = 0 } = vehicle;
+      displayUniforms.uMapAt.value.set(THREE.MathUtils.euclideanModulo(x, MAP_TILE), THREE.MathUtils.euclideanModulo(z, MAP_TILE), Math.sin(heading), Math.cos(heading));
       displayUniforms.uRoute.value = map.route;
       displayUniforms.uBranch.value = map.branch;
       displayUniforms.uStreet.value = map.street;
@@ -834,7 +891,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
       cabinUniforms.uLeds.value = (reading.revs / displayUniforms.uRedline.value - first) / (last - first);
       const brightness = DAY_BRIGHTNESS + (NIGHT_BRIGHTNESS - DAY_BRIGHTNESS) * night;
       shared.uBrightness.value = brightness;
-      shared.uGlowColor.value.set(0xffffff).lerp(shared.uAccent.value, 0.4).multiplyScalar((GLOW * brightness) / exposure);
+      shared.uGlowColor.value.setScalar((GLOW * brightness) / exposure);
       shared.uAmbient.value.copy(ambient).multiplyScalar((AMBIENT * brightness) / exposure);
     },
     setEnvMap(texture, probe) {

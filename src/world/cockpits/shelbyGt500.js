@@ -119,7 +119,7 @@ export default Object.freeze({
     dash: { y: 0.955, z: 0.37 },
     wheel: { at: [0.859, 0.178], radius: 0.185, lean: 0.3 },
     trim: 'CARBON',
-    colors: { leather: '#17181a', stitching: '#c9ccd1', accent: '#2f6fd0', light: '#4a7fd6' },
+    colors: { leather: '#17181a', second: '#4a4d54', stitching: '#c9ccd1', accent: '#2f6fd0', light: '#4a7fd6' },
   },
   interior,
   wheel: 'ford-mustang-gt500-wheel.glb',

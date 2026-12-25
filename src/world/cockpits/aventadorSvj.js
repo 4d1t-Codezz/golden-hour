@@ -77,7 +77,7 @@ function interior(space) {
   const paddles = [-1, 1].map((side) => paddle(side, PART.CARBON, 1.35).applyMatrix4(moved(wheelPlace(fit), 0, -0.02, 0)));
   return {
     cabin: [
-      ...dashboard(space, { band: PART.SUEDE, lower: PART.SUEDE }), ...hood(space, { cover: PART.SUEDE, outline: hexagonArch }), ...console(space), ...paddles,
+      ...dashboard(space, { band: PART.SUEDE }), ...hood(space, { cover: PART.SUEDE, outline: hexagonArch }), ...console(space), ...paddles,
       ...vents.flatMap(([x, width, height]) => hexVent(onBand(shape, x, 0.098), width, height)),
       plate(hexagon(CLUSTER.width + 0.05, CLUSTER.height + 0.016, 0.03), { depth: 0.02, bevel: 0.004, reach: 0.064 }, PART.GLOSS, cluster),
     ],
@@ -136,7 +136,7 @@ export default Object.freeze({
     dash: { y: 0.785, z: 0.66 },
     wheel: { at: [0.694, 0.47], radius: 0.18, lean: 0.45 },
     trim: 'CARBON',
-    colors: { leather: '#38383b', stitching: '#d8d8d4', accent: AMBER, sign: '#d8a53a' },
+    colors: { leather: '#38383b', second: '#a34a12', stitching: '#d8d8d4', accent: AMBER, sign: '#d8a53a' },
   },
   interior,
   wheel: 'lamborghini-wheel.glb',

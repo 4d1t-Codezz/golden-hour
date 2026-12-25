@@ -9,12 +9,24 @@ const { fit } = COCKPITS['488'];
 const { panes } = buildCockpit(COCKPITS['488']);
 const eye = new THREE.Vector3(...fit.eye);
 const lampAt = (x, y, z, strength = 1) => ({ at: new THREE.Vector4(x, y, z, strength), color: new THREE.Vector3(1, 0.8, 0.5) });
-const fill = (lamps, matrix = new THREE.Matrix4()) => lampFill(lamps, matrix, eye, panes, new THREE.Color());
+const whence = new THREE.Vector3();
+const fill = (lamps, matrix = new THREE.Matrix4()) => lampFill(lamps, matrix, eye, panes, new THREE.Color(), whence);
 
 test('a lamp ahead lights the cabin, one straight above the roof hardly does', () => {
   const [ahead, above] = [fill([lampAt(0, 9, 10)]), fill([lampAt(eye.x, 9, -1.5)])];
   assert.ok(ahead.r > 0 && ahead.r > ahead.b, 'in its own colour');
   assert.ok(above.r < ahead.r * 0.7, `${above.r} against ${ahead.r}`);
+});
+
+test('the light comes from the side of the lamp, and from no side in the middle between two', () => {
+  const [left, right] = [lampAt(eye.x + 6, 9, 8), lampAt(eye.x - 6, 9, 8)];
+  fill([left]);
+  assert.ok(whence.x > 0.2 && whence.y > 0.2);
+  const alone = whence.length();
+  fill([right]);
+  assert.ok(whence.x < -0.2);
+  fill([left, right]);
+  assert.ok(whence.length() < alone);
 });
 
 test('without a lamp no light, and a lamp far off gives little', () => {

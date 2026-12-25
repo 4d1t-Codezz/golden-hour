@@ -127,7 +127,7 @@ export default Object.freeze({
     dash: { y: 0.995, z: 0.36, hood: 0.185 },
     wheel: { at: [0.904, 0.148], radius: 0.182, lean: 0.4 },
     trim: 'CARBON',
-    colors: { leather: '#38383b', stitching: '#b4bac2', accent: '#e0262c' },
+    colors: { leather: '#38383b', second: '#74201c', stitching: '#b4bac2', accent: '#e0262c' },
   },
   interior,
   badge: { width: 0.05, at: [0, 0.006, 0.0128] },

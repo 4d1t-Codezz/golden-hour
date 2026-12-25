@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COCKPIT_PART as PART, DISPLAY, badge, dashShape, displayFace, facing, moved, range, roundedSection, tipped, vector, wheelPlace } from './cockpitParts.js';
+import { COCKPIT_PART as PART, DISPLAY, badge, dashShape, displayFace, facing, moved, range, roundedSection, secondLeather, tipped, vector, wheelPlace } from './cockpitParts.js';
 import { merge, oval, plate, rectangle, sheet, stitches, sweep } from './cockpitShapes.js';
 
 // The cabin around a car's interior: door tops, windscreen pillars, roof edge with sun visors, rear-view
@@ -8,6 +8,8 @@ import { merge, oval, plate, rectangle, sheet, stitches, sweep } from './cockpit
 // or behind the seat.
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
+// The metal frame of a middle screen that stands by itself, metres wide.
+const FRAME = 0.0028;
 const MIRROR = Object.freeze({ width: 0.225, height: 0.056 });
 
 function doorTop(fit, side, viewer) {
@@ -22,7 +24,7 @@ function doorTop(fit, side, viewer) {
     strip(PART.SOFT, [[-0.05, -0.05], [-0.01, 0.002], [0, 0.006], [0.006, 0.004]]),
     strip(PART.LEATHER, [[0.006, 0], [0.009, 0.008], [0.018, 0.0125], [0.032, 0.014], [0.045, 0.0125], [0.055, 0.007], [0.061, -0.003], [0.063, -0.016], [0.06, -0.028], [0.052, -0.036]]),
     strip(PART[fit.trim], [[0.052, -0.035], [0.047, -0.04], [0.045, -0.06], [0.046, -0.085], [0.05, -0.095]]),
-    strip(PART.LEATHER, [[0.05, -0.094], [0.058, -0.098], [0.066, -0.11], [0.07, -0.13], [0.082, -0.15], [0.105, -0.163], [0.12, -0.175], [0.124, -0.195], [0.112, -0.22], [0.08, -0.26], [0.066, -0.33], [0.066, -0.45]]),
+    strip(secondLeather(fit), [[0.05, -0.094], [0.058, -0.098], [0.066, -0.11], [0.07, -0.13], [0.082, -0.15], [0.105, -0.163], [0.12, -0.175], [0.124, -0.195], [0.112, -0.22], [0.08, -0.26], [0.066, -0.33], [0.066, -0.45]]),
     // The handle to pull the door shut by.
     sweep(range(22, (t) => {
       const z = lerp(dash.z - 0.1, dash.z - 0.36, t);
@@ -121,6 +123,14 @@ function floorPan(fit, cabin, viewer) {
     sheet([front, back].map((z) => across.map(([x, y]) => [x, y, z])), PART.SOFT, { viewer }),
     sheet([top, floor].map((y) => [side, -side].map((x) => [x, y, front])), PART.SOFT, { viewer }),
   ];
+}
+
+/** A thin metal frame around the middle screen, unless it is one of the instruments' own faces. */
+function screenFrame(displays) {
+  const [instruments, middle] = lightsOf(displays);
+  if (instruments.at.distanceTo(middle.at) < 0.2) return [];
+  const { width, height, radius, place } = displays.find(({ userData }) => userData.shows === DISPLAY.CENTRE).userData;
+  return [plate(rectangle(width + 2 * FRAME, height + 2 * FRAME, radius + FRAME), { depth: 0.005, bevel: 0.0008, hole: FRAME }, PART.METAL, moved(place, 0, 0, 0.0012))];
 }
 
 function column(fit) {
@@ -315,7 +325,7 @@ export function buildCockpit({ fit: carFit, interior, badge: sign }, modelled = 
   const surroundings = () => [doorTop(fit, -1, viewer), doorTop(fit, 1, viewer), pillarsAndRoof(fit, viewer), column(fit)].flat();
   const hasMirror = displays.some(({ attributes: { aPart } }) => aPart.getX(0) === DISPLAY.MIRROR);
   const mirror = hasMirror ? [] : [displayFace({ ...MIRROR, radius: 0.022, shows: DISPLAY.MIRROR }, moved(mirrorPlace(fit), 0, 0, 0.0006))];
-  const built = [...cabin, ...(modelledCabin ? floorPan(fit, modelledCabin, viewer) : surroundings()), ...(hasMirror ? [] : [mirrorBody(fit)].flat())];
+  const built = [...cabin, ...(modelledCabin ? floorPan(fit, modelledCabin, viewer) : [...surroundings(), ...screenFrame(displays)]), ...(hasMirror ? [] : [mirrorBody(fit)].flat())];
   const light = (geometries, place) => bakeOpenness(merge(geometries), panes, blocked, place);
   return {
     panes,
