@@ -1,12 +1,14 @@
 export const release = {
-  version: '1.20.0',
-  title: 'Eyes on the Road',
+  version: '1.21.0',
+  title: 'After the Rain',
   notes: [
-    'The cockpit looks more like a photo: what is close to your eyes is softly out of focus, and the road is sharp.',
-    'Your hands wear leather gloves and turn the wheel smoothly. It no longer snaps back.',
-    'Steering with the keys returns gently to the middle.',
-    'The whole picture is a little darker.',
-    'The buildings along the highway have more detail: wall lamps, weathering, stores, and equipment on the roofs.',
-    'The Drive button in the garage works every time.',
+    'The evening has a real low sun: warm light, long shadows and a sky with deep clouds.',
+    'Puddles stand on the road after the last shower and mirror the sky, the buildings and the cars.',
+    'Asphalt shows its patches and stains, and no longer smears at speed.',
+    'Paint and windows reflect more, and the other cars wear some road dust.',
+    'Nights are blue against the warm lamps.',
+    'The cockpit is sharp and well lit: grained leather, stitched seams, metal trim and new gloves.',
+    'Trees, shrubs and grass grow in layers along the highway.',
+    'A new app icon.',
   ],
 };
