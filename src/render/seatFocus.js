@@ -46,10 +46,11 @@ void main() {
   vec2 texel = vec2(1.0 / uAspect, 1.0) / uHeight;
   if (own * uHeight < 0.4) {
     // The car's outline against the road is a staircase: the two move apart too fast for TAA to smooth it.
+    // Its steps are larger than these pixels, as the scene is drawn smaller: each of the four reads covers four.
     vec4 mean = vec4(middle.rgb * middle.rgb, middle.a);
     float least = middle.a, most = middle.a;
     for (int i = 0; i < 4; i++) {
-      vec4 there = texture(tColor, vUv + texel * (vec2(i & 1, i >> 1) * 2.0 - 1.0));
+      vec4 there = texture(tColor, vUv + texel * (vec2(i & 1, i >> 1) * 3.0 - 1.5));
       mean += vec4(there.rgb * there.rgb, there.a);
       least = min(least, there.a);
       most = max(most, there.a);
