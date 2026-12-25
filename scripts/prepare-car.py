@@ -13,7 +13,7 @@ x to the driver's right, y up, z toward the driver, origin in the middle of the 
 in COCKPIT_PART (src/world/cockpitParts.js), with metres as texture coordinates for the grain, and 'BADGE'
 for a sign that is a picture, the only one kept.
 
-A cabin goes there too and is what the driver sees from the seat, in car space, with the same roles and
+A cabin goes there too and is what the driver and the cabin camera see, in car space, with the same roles and
 'PICTURE' for what keeps its texture. Its vertex colours say how much light from outside reaches a place.
 """
 import math
@@ -2141,7 +2141,8 @@ def load_cabin(source, cabin):
     solid = [(role, mesh, material) for role, mesh, material in pieces if role not in ('WHEEL', 'GLASS')]
     tree = mesh_tree([mesh for _, mesh, _ in solid])
     x, y, z = cabin['eye']
-    eye = Vector((x, -z, y))
+    # The driver looks around; the cabin camera, at cabinSeat() of src/game/chaseCamera.js, never looks up.
+    eyes = [(Vector((x, -z, y)), math.pi / 2), (Vector((-.4 * x, -(z + .3), y + .01)), CAMERA_TOP)]
     meshes, pictures = {}, []
     for role, mesh, material in solid:
         if role and role.startswith('SCREEN:'):
@@ -2150,7 +2151,7 @@ def load_cabin(source, cabin):
             # Dark glass around the picture that the game lays over it.
             role = 'GLOSS'
         if role:
-            for piece in seen_from_seat(mesh, tree, eye):
+            for piece in seen_from_seats(mesh, tree, eyes):
                 if role == 'PICTURE':
                     pictures.append((piece, material))
                 else:
@@ -2186,13 +2187,17 @@ def print_place(role, mesh):
           f'lean {math.asin(normal.z):.4f}, yaw {math.atan2(-normal.x, normal.y):.4f}')
 
 
-# How far the driver's head moves about, and how far to the side the widest screen shows, with the look into a bend.
+# How far a head moves about, and how far to the side the widest screen shows, with the look into a bend.
 HEAD = [Vector(p) for p in ((0, 0, 0), (.07, 0, 0), (-.07, 0, 0), (0, -.06, .03), (0, .06, -.03))]
 WIDEST_LOOK = math.radians(75)
+# The upper edge of the cabin camera's picture at its widest, above the horizon.
+CAMERA_TOP = math.radians(30)
 
 
-def seen_from_seat(mesh, tree, eye):
-    """What the driver sees of a mesh, in up to two pieces: as modelled, and what was modelled facing away."""
+def seen_from_seats(mesh, tree, eyes):
+    """What is seen of a mesh from `eyes`, pairs of a place and how far up it looks, in up to two pieces: as
+    modelled, and what was modelled facing away."""
+    heads = [(eye + moved, top) for eye, top in eyes for moved in HEAD]
     facing = {}
     for polygon in mesh.polygons:
         corners = [mesh.vertices[v].co for v in polygon.vertices]
@@ -2201,11 +2206,11 @@ def seen_from_seat(mesh, tree, eye):
         spots = [corners[0].lerp(corners[i].lerp(corners[i + 1], b / steps), a / steps).lerp(polygon.center, .1)
                  for i in range(1, len(corners) - 1) for a in range(1, steps + 1) for b in range(steps + 1)]
         toward = 0
-        for spot, head in product([polygon.center, *spots], HEAD):
-            ray = spot - eye - head
-            if ray.angle(Vector((0, -1, 0)), 0) > WIDEST_LOOK:
+        for spot, (head, top) in product([polygon.center, *spots], heads):
+            ray = spot - head
+            if ray.angle(Vector((0, -1, 0)), 0) > WIDEST_LOOK or math.atan2(ray.z, -ray.y) > top:
                 continue
-            if tree.ray_cast(eye + head, ray.normalized(), ray.length - .002)[0] is None:
+            if tree.ray_cast(head, ray.normalized(), ray.length - .002)[0] is None:
                 toward = -polygon.normal.dot(ray.normalized()) or 1
                 break
         if toward:
@@ -2213,7 +2218,7 @@ def seen_from_seat(mesh, tree, eye):
     touched = {v for i in facing for v in mesh.polygons[i].vertices}
     for polygon in mesh.polygons:
         if polygon.index not in facing and any(v in touched for v in polygon.vertices):
-            facing[polygon.index] = polygon.normal.dot(eye - polygon.center) > 0
+            facing[polygon.index] = polygon.normal.dot(eyes[0][0] - polygon.center) > 0
     for faces_driver in (True, False):
         piece = mesh.copy()
         keep_faces(piece, lambda face: facing.get(face.index) == faces_driver)

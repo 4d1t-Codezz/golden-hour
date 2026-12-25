@@ -11,6 +11,8 @@ import { createCar } from '../src/world/car.js';
 import { CAR_MODELS } from '../src/world/carModels.js';
 import { createCockpit } from '../src/world/cockpit.js';
 import { readCabin } from '../src/world/cockpitCabin.js';
+import { cabinSeat } from '../src/game/chaseCamera.js';
+import { passesMirror } from '../src/world/cockpitFits.js';
 import { buildCockpit, leavesThrough } from '../src/world/cockpitGeometry.js';
 import { COCKPIT_PART, DISPLAY, wheelPlace } from '../src/world/cockpitParts.js';
 import { cockpitFileUrl, readWheel } from '../src/world/cockpitWheel.js';
@@ -398,4 +400,11 @@ test('each part gives its shader all it asks for: materials share a program, whi
     assert.ok(asked.length > 10, name);
     assert.deepEqual(asked.filter((uniform) => !(uniform in material.uniforms)), [], name);
   }
+});
+
+test('the camera in the cabin sees the mirror whole or, held right at it, not at all', () => {
+  const passes = (name) => passesMirror(build(name).mirrorAt, cabinSeat(COCKPITS[name].fit.eye));
+  assert.deepEqual(['m4', 'sf90', 'c8', 'chiron'].map(passes), [true, true, true, true]);
+  assert.deepEqual(['gt3', 'svj', '720s', 'huayra'].map(passes), [false, false, false, false]);
+  assert.equal(passes('rb22'), false, 'a car without one');
 });

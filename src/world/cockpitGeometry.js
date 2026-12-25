@@ -323,12 +323,15 @@ export function buildCockpit({ fit: carFit, interior, badge: sign }, modelled = 
   // A modelled wheel has its own sign, as a picture or as a part of itself, unless the car names one.
   const signs = [modelled?.badge ?? (sign || !modelled ? badge(sign) : null)].filter(Boolean);
   const surroundings = () => [doorTop(fit, -1, viewer), doorTop(fit, 1, viewer), pillarsAndRoof(fit, viewer), column(fit)].flat();
-  const hasMirror = displays.some(({ attributes: { aPart } }) => aPart.getX(0) === DISPLAY.MIRROR);
+  const ownMirror = displays.find(({ userData }) => userData.shows === DISPLAY.MIRROR);
+  const hasMirror = Boolean(ownMirror);
   const mirror = hasMirror ? [] : [displayFace({ ...MIRROR, radius: 0.022, shows: DISPLAY.MIRROR }, moved(mirrorPlace(fit), 0, 0, 0.0006))];
   const built = [...cabin, ...(modelledCabin ? floorPan(fit, modelledCabin, viewer) : [...surroundings(), ...screenFrame(displays)]), ...(hasMirror ? [] : [mirrorBody(fit)].flat())];
   const light = (geometries, place) => bakeOpenness(merge(geometries), panes, blocked, place);
   return {
     panes,
+    // The middle of the rear-view mirror.
+    mirrorAt: vector(0, 0, 0).setFromMatrixPosition((ownMirror ?? mirror[0]).userData.place),
     screenLights: lightsOf(displays),
     cabin: merge([modelledCabin, light(built)].filter(Boolean)),
     wheel: light(modelled ? [modelled.wheel, ...wheel] : wheel, wheelPlace(fit)),

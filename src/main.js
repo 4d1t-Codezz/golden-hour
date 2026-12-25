@@ -51,8 +51,8 @@ import { createCarAudio } from './audio/carAudio.js';
 import { createAudioStateTracker } from './audio/audioState.js';
 
 const CAMERA_NEAR = 0.25;
-// The roof lining and the pillar are closer than that to the driver's eyes.
-const CABIN_NEAR = 0.15;
+// The roof lining, the pillar and the mirror are closer than that to the eyes in the car.
+const CABIN_NEAR = 0.1;
 const CAMERA_FAR = 8000;
 // The views of chaseCamera.js: what the player reads, and which of them show the inside of the car.
 const VIEW_NAMES = Object.freeze({ chase: 'Chase', far: 'Wide chase', cockpit: 'Cockpit', cabin: 'Cabin', onboard: 'Onboard', hood: 'Hood', bumper: 'Bumper' });

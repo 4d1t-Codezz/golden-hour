@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { createLean } from './cameraLean.js';
 import { MOUNTS, createDriverHead, driverFov, onboardFov } from './driverView.js';
 
+/** Where the camera of the cabin view rests: held out just behind the dashboard, on the passenger's side of the middle. */
+export const cabinSeat = ([x, y, z]) => [-0.4 * x, y + 0.01, z + 0.3];
+
 // Follow modes trail the car on a spring; rigid modes are bolted to the body (positions in the
 // car's local frame: +z forward, +y up). fovBoost is the extra vertical FOV (degrees) at top speed,
 // lean how far the view may tip into a bend (radians). The cockpit view sits where the car's driver
@@ -40,8 +43,7 @@ export const CAMERA_MODES = [
   {
     name: 'cabin',
     mount: MOUNTS.cabin,
-    // Held out just behind the dashboard, on the passenger's side of the middle.
-    seat: ([x, y, z]) => [-0.4 * x, y + 0.01, z + 0.3],
+    seat: cabinSeat,
     restingFov: onboardFov,
     fovBoost: 3,
     shake: 0.3,

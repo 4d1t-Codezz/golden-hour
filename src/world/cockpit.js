@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { LIGHTING_GLSL, sharedUniforms, withShared } from '../render/sharedLighting.js';
 import { REAR_VIEW } from '../render/rearView.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
+import { cabinSeat } from '../game/chaseCamera.js';
 import { createSteeringWheel, dialRpmFor, instrumentReading } from '../game/driverView.js';
 import { songPosition } from '../music/musicPlayer.js';
 import { BRANCH_POINTS, MAP_BEHIND, ROUTE_POINTS, ROUTE_STEP } from '../game/navigation.js';
@@ -9,6 +10,7 @@ import { formatDistance, speedInUnits } from '../ui/format.js';
 import { WEAVE_GLSL, loadCarModel } from './car.js';
 import { FACE, SIGN, createCockpitDisplays } from './cockpitDisplays.js';
 import { FINISH, createFinishTexture } from './cockpitFinish.js';
+import { passesMirror } from './cockpitFits.js';
 import { buildCockpit } from './cockpitGeometry.js';
 import { inShares, navigationPlaces, shareOut, songPlaces } from './cockpitLayout.js';
 import { lampFill } from './cockpitLight.js';
@@ -87,6 +89,16 @@ varying vec3 vCabinPos;
 varying vec3 vCabinNormal;
 // Direction in which this point mostly sees out of the car, and the share of the outside light that arrives.
 varying vec4 vOpen;
+
+// The rear-view mirror's middle; w: 1 when the camera is held so close to it that only shreds would show.
+uniform vec4 uMirror;
+// The mirror with what it hangs from, from its middle.
+const vec3 MIRROR_FROM = vec3(-0.25, -0.055, -0.035);
+const vec3 MIRROR_TO = vec3(0.25, 0.09, 0.19);
+bool isPassedMirror() {
+  vec3 at = vCabinPos - uMirror.xyz;
+  return uMirror.w > 0.5 && all(greaterThan(at, MIRROR_FROM)) && all(lessThan(at, MIRROR_TO));
+}
 
 // How much of a ray leaves the cabin through the glass; softness widens the edge with the distance.
 float opening(vec3 from, vec3 along, float softness) {
@@ -208,6 +220,20 @@ uniform bool uMarked;
 uniform vec3 uHandAt[2];
 varying vec3 vSeam;
 varying vec3 vOwn;
+// The line of light along the passenger's side of the dashboard and the doors that some cars have: its height,
+// 0 for none, and how far it falls with each metre back along the doors.
+uniform vec2 uLightLine;
+uniform vec3 uLightLineColor;
+const float LIGHT_LINE_HALF_WIDTH = 0.0018;
+// Metres over which the panels around it catch its light.
+const float LIGHT_LINE_REACH = 0.018;
+vec3 lightLine(vec3 at, vec3 diffuse, float pixel) {
+  float onDoor = step(0.71, abs(at.x));
+  if (uLightLine.x <= 0.0 || (at.x > -0.15 && onDoor < 0.5)) return vec3(0.0);
+  float away = abs(at.y - uLightLine.x + onDoor * uLightLine.y * max(0.45 - at.z, 0.0));
+  float line = 1.0 - smoothstep(LIGHT_LINE_HALF_WIDTH, LIGHT_LINE_HALF_WIDTH + max(pixel, 0.0004), away);
+  return uLightLineColor * (line + 1.6 * diffuse * exp(-away / LIGHT_LINE_REACH));
+}
 // How far up the shift lights are lit.
 uniform float uLeds;
 // Green, red and blue from left to right, as on a racing car.
@@ -259,6 +285,7 @@ float bending(vec3 n) {
 }
 
 void main() {
+  if (isPassedMirror()) discard;
   int part = int(vPart + 0.5);
   vec3 n = normalize(vCabinNormal);
   vec3 v = normalize(uEye - vCabinPos);
@@ -444,6 +471,7 @@ void main() {
     surface.coatRoughness = COAT_ROUGHNESS;
     surface.coatAlpha = coatAlpha;
   }
+  emitted += lightLine(vCabinPos, surface.diffuse, pixel) * mix(0.5, 1.0, uNight);
   gl_FragColor = finalColor(cabinLight(surface, n, clear) + emitted * uBrightness / uExposure, TAG_CAR);
 }
 `;
@@ -625,6 +653,7 @@ vec3 makersSign(vec3 n) {
 }
 
 void main() {
+  if (isPassedMirror()) discard;
   int shows = int(vPart + 0.5);
   vec3 n = normalize(vCabinNormal);
   if (shows == ${DISPLAY.BADGE}) {
@@ -678,6 +707,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
   let song = null;
   let needles = [];
   const ambient = new THREE.Color();
+  let mirrorIsPassed = false;
 
   const shared = {
     ...env,
@@ -692,6 +722,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     uAmbientSpan: { value: new THREE.Vector3() },
     uLampFill: { value: new THREE.Color() },
     uLampFrom: { value: new THREE.Vector3() },
+    uMirror: { value: new THREE.Vector4() },
     uAccent: { value: new THREE.Color() },
     uBrightness: { value: DAY_BRIGHTNESS },
   };
@@ -707,6 +738,8 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     uMarked: { value: false },
     uHandAt: { value: [new THREE.Vector3(), new THREE.Vector3()] },
     uLeds: { value: 0 },
+    uLightLine: { value: new THREE.Vector2() },
+    uLightLineColor: { value: new THREE.Color() },
     uLedsInThirds: { value: false },
   };
   const eachNeedle = (value) => Array.from({ length: NEEDLES }, value);
@@ -855,7 +888,12 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
         shared.uGlowAt.value[i].copy(at);
         shared.uGlowDir.value[i].copy(toward);
       });
+      const { mirrorAt = null } = parts;
+      mirrorIsPassed = passesMirror(mirrorAt, cabinSeat(fit.eye));
+      if (mirrorAt) shared.uMirror.value.set(...mirrorAt, 0);
       ambient.set(light);
+      cabinUniforms.uLightLine.value.set(...(fit.lightLine ?? [0, 0]));
+      cabinUniforms.uLightLineColor.value.set(light);
       // A built cabin has its trim at one height; in a modelled one the footwells glow, without an edge.
       const [setsIn, fades] = cabins.has(name) ? [0.16, 0.16] : [0.012, 0.07];
       shared.uAmbientSpan.value.set((fit.dash?.y ?? 0) - 0.15, setsIn, fades);
@@ -877,6 +915,8 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
      */
     update(vehicle, eye, night, exposure, { road, next, map }, units, dt = 0) {
       shared.uEye.value.copy(eye);
+      // The driver, across from that camera, sees the mirror.
+      shared.uMirror.value.w = Number(mirrorIsPassed && eye.x * car.fit.eye[0] < 0);
       const wheelAngle = steering.update(vehicle, dt);
       turnWheel(wheelAngle);
       hands.update(vehicle, wheelAngle, dt);

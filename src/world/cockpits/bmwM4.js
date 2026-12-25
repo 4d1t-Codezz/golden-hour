@@ -68,7 +68,9 @@ export default Object.freeze({
     dash: { y: 1.0, z: 0.4, hood: 0 },
     wheel: { at: [0.911, 0.239], radius: 0.185, lean: 0.256 },
     trim: 'CARBON',
-    colors: { leather: '#4f4e51', second: '#a8a49d', stitching: '#3b78c4', accent: '#e23a2e', light: '#3f6fd0' },
+    // Along the upper edge of the carbon.
+    lightLine: [0.853, 0.04],
+    colors: { leather: '#4f4e51', second: '#a8a49d', stitching: '#3b78c4', accent: '#e23a2e', light: '#ff1408' },
   },
   interior,
   wheel: 'bmw-m4-wheel.glb',

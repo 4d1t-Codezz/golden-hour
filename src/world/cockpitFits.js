@@ -16,6 +16,8 @@ import { Vector3 } from 'three';
 //            far above its middle the hands hold it (radians), if not as driverHands.js has it;
 //            marked: whether a modelled rim has a mark in the accent's colour at its top
 //   trim     what the band along the doors is made of (a key of COCKPIT_PART)
+//   lightLine  height of a line of light along the dashboard and the doors, in the colour colors.light, and how
+//            far it falls with each metre back along the doors; none if left out
 //   colors   leather, second (leather in the second colour), stitching, and the accent of the instruments
 //            and small parts; light: the colour of the light under the trim at night, if the car has any;
 //            sign: the metal of a sign that is part of a modelled wheel, if not silver
@@ -67,3 +69,9 @@ export function reachesCabin({ screen, belt, open, eye }, middle, quaternion, ha
   const ahead = (middle.y - base[0]) * normal.y + (middle.z - base[1]) * normal.z;
   return ahead < thickness(normal);
 }
+
+// Metres ahead of the cabin's camera, which swings forward under braking, that a mirror needs to be seen whole.
+const MIRROR_ROOM = 0.17;
+
+/** Whether a camera at `seat` [x, y, z] is as good as past the rear-view mirror, if there is one. */
+export const passesMirror = (mirrorAt, seat) => Boolean(mirrorAt) && mirrorAt.z - seat[2] < MIRROR_ROOM;
