@@ -14,22 +14,30 @@ const SETTING_SHARE = 0.25;
  */
 export const driverFov = (setting) => clamp(RESTING_FOV + (setting - DEFAULT_SETTING) * SETTING_SHARE, 50, 56);
 
-// Radians: the eyes rest on the road a little below the horizon, so that the instruments stay in view.
-const LOOK_DOWN = 0.122;
-// The eyes go where the car will be in so many seconds, no farther than MAX_LOOK (radians).
-const LOOK_AHEAD = 0.22;
-const MAX_LOOK = 0.11;
+/** The wider view of a camera in the middle of the cabin, or over the airbox of a racing car. */
+export const onboardFov = (setting) => driverFov(setting) + 7;
+
+/**
+ * How a pair of eyes is carried by the car. lookDown: radians they rest below the horizon. lookAhead: they
+ * turn to where the car will be in so many seconds (maxLook at most, radians). What the car's acceleration
+ * does to them, per g: sway to the side and surge along the car (metres), nod, tip (a tilt to the side) and
+ * trail (staying behind as the car turns away), all radians, and no more than at maxG. They swing on a
+ * spring of that frequency (rad/s) and damping, as a head on its neck does: past the place and back.
+ */
+export const MOUNTS = Object.freeze({
+  // The driver holds on to the wheel and looks into the bend.
+  wheel: Object.freeze({ lookDown: 0.122, lookAhead: 0.22, maxLook: 0.11, sway: 0.021, surge: 0.028, nod: 0.012, tip: 0.008, trail: 0, maxG: 1.4, frequency: 10, damping: 0.62 }),
+  // Nobody holds the camera between the seats: the car moves around it.
+  cabin: Object.freeze({ lookDown: 0.15, lookAhead: 0, maxLook: 0, sway: 0.05, surge: 0.055, nod: 0.03, tip: 0.04, trail: 0.035, maxG: 1.4, frequency: 7.5, damping: 0.48 }),
+  // Bolted to the car.
+  mast: Object.freeze({ lookDown: 0.2, lookAhead: 0, maxLook: 0, sway: 0, surge: 0, nod: 0, tip: 0, trail: 0, maxG: 1, frequency: 10, damping: 1 }),
+});
 // The neck evens out what the springs do to the body: how fast the view follows the body's pitch and
 // roll (1/s), and how much of its roll. The rest shows as the cabin moving around the view.
 const FOLLOW = 9;
 const ROLL_SHARE = 0.6;
-// Metres per g that the head sways against the car, and the most it may.
-const SWAY = 0.013;
-const SURGE = 0.018;
-const MAX_SWAY = 0.03;
-// Radians per g that the head nods forward as the car brakes.
-const NOD = 0.007;
 const LOOK_FOLLOW = 4;
+const SWING_STEP = 1 / 120;
 const REST = 1e-6;
 
 // The driver on the seat is a weight on a stiff spring (rad/s): the road shakes it a millimetre or two.
@@ -91,15 +99,33 @@ export function createSeat() {
 }
 
 /**
- * The driver's head. update() takes the vehicle.js state and the body's pitch (+ nose up) and roll
- * (+ left side up) on the road, radians, and returns the view: yaw to the left of the car's heading,
- * pitch, roll, and how far the head has moved to the left (x), up (y) and forward (z), metres. A steady
- * head, for players who asked their system for less motion, only stays level with the car.
+ * The driver's head, or a camera carried like one (see MOUNTS). update() takes the vehicle.js state and
+ * the body's pitch (+ nose up) and roll (+ left side up) on the road, radians, and returns the view: yaw to
+ * the left of the car's heading, pitch, roll, and how far the head has moved to the left (x), up (y) and
+ * forward (z), metres. A steady head, for players who asked their system for less motion, only stays level
+ * with the car.
  */
-export function createDriverHead() {
+export function createDriverHead(mount = MOUNTS.wheel) {
   const view = { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, z: 0 };
+  const follow = { look: 0, pitch: 0, roll: 0 };
+  // Shares of a g that the head has given way to, to the left and forward, and how fast that changes.
+  const swing = { left: 0, forward: 0 };
+  const rate = { left: 0, forward: 0 };
   const seat = createSeat();
   let settled = false;
+
+  function swingTo(key, target, dt) {
+    const steps = Math.ceil(dt / SWING_STEP);
+    for (let i = 0; i < steps; i++) {
+      rate[key] += (mount.frequency ** 2 * (target - swing[key]) - 2 * mount.damping * mount.frequency * rate[key]) * (dt / steps);
+      swing[key] += rate[key] * (dt / steps);
+    }
+    // A parked car's picture has to come to a full stop.
+    if (settled && (Math.abs(target - swing[key]) > 1e-5 || Math.abs(rate[key]) > 1e-4)) return;
+    swing[key] = target;
+    rate[key] = 0;
+  }
+
   return {
     /** The next update starts at rest, for a new car, place or camera. */
     reset() {
@@ -110,19 +136,25 @@ export function createDriverHead() {
       const { yawRate = 0, latG = 0, longG = 0 } = steady ? {} : vehicle;
       const target = {
         // A positive yaw rate and lateral g are to the right; the head sways the other way.
-        yaw: clamp(-yawRate * LOOK_AHEAD, -MAX_LOOK, MAX_LOOK),
-        pitch: bodyPitch - LOOK_DOWN + clamp(longG * NOD, -NOD, NOD),
+        look: clamp(-yawRate * mount.lookAhead, -mount.maxLook, mount.maxLook),
+        pitch: bodyPitch,
         roll: bodyRoll * ROLL_SHARE,
-        x: clamp(latG * SWAY, -MAX_SWAY, MAX_SWAY),
-        z: clamp(-longG * SURGE, -MAX_SWAY, MAX_SWAY),
       };
       for (const key of Object.keys(target)) {
-        const step = target[key] - view[key];
-        const share = settled ? 1 - Math.exp(-(key === 'yaw' ? LOOK_FOLLOW : FOLLOW) * dt) : 1;
-        view[key] = Math.abs(step) < REST ? target[key] : view[key] + step * share;
+        const step = target[key] - follow[key];
+        const share = settled ? 1 - Math.exp(-(key === 'look' ? LOOK_FOLLOW : FOLLOW) * dt) : 1;
+        follow[key] = Math.abs(step) < REST ? target[key] : follow[key] + step * share;
       }
+      swingTo('left', clamp(latG, -mount.maxG, mount.maxG), dt);
+      swingTo('forward', clamp(-longG, -mount.maxG, mount.maxG), dt);
       settled = true;
+      view.x = swing.left * mount.sway;
+      view.z = swing.forward * mount.surge;
       view.y = steady ? 0 : seat.update(vehicle, dt);
+      view.yaw = follow.look + swing.left * mount.trail;
+      view.pitch = follow.pitch - mount.lookDown - swing.forward * mount.nod;
+      // The head falls to the outside of the bend: its left side goes down when it is thrown to the left.
+      view.roll = follow.roll - swing.left * mount.tip;
       return view;
     },
   };

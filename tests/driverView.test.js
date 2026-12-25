@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDriverHead, createSeat, createSteeringWheel, dialRpmFor, driverFov, instrumentReading, steeringWheelAngle } from '../src/game/driverView.js';
+import { MOUNTS, createDriverHead, createSeat, createSteeringWheel, dialRpmFor, driverFov, instrumentReading, steeringWheelAngle } from '../src/game/driverView.js';
 
 const FRAME = 1 / 60;
 const sameView = (a, b) => Object.keys(b).every((key) => a[key] === b[key]);
@@ -124,4 +124,30 @@ test('a steady head neither sways nor shakes', () => {
   const head = createDriverHead();
   const still = { ...head.update({}, 0, 0, FRAME, true) };
   for (let i = 0; i < 60; i++) assert.ok(sameView(head.update({ speed: 50, yawRate: 0.3, latG: 1, longG: -1, body: { heave: 0.01 * (i % 2) } }, 0, 0, FRAME, true), still));
+});
+
+test('a camera that nobody holds swings further than the driver\'s head, past its place and back', () => {
+  const right = { yawRate: 0.2, latG: 1, longG: -1 };
+  const [head, camera] = [createDriverHead(), createDriverHead(MOUNTS.cabin)];
+  head.update({}, 0, 0, FRAME);
+  camera.update({}, 0, 0, FRAME);
+  const swing = Array.from({ length: 120 }, () => camera.update(right, 0, 0, FRAME).x);
+  const rest = settle(camera, right);
+  assert.ok(Math.max(...swing) > rest.x * 1.1 && Math.min(...swing.slice(20)) < rest.x, 'it overshoots and comes back');
+  const driver = settle(head, right);
+  for (const key of ['x', 'z']) assert.ok(rest[key] > driver[key] * 1.5, `${key}: ${rest[key]} and ${driver[key]}`);
+  assert.ok(rest.yaw > 0, 'the car turns away under it');
+  assert.ok(rest.pitch < driver.pitch - 0.01, 'and it nods as the car brakes');
+  const still = settle(camera, right);
+  assert.ok(sameView(camera.update(right, 0, 0, FRAME), still));
+});
+
+test('a camera bolted to the car stays where it is, and so does a steady one', () => {
+  const hard = { yawRate: 0.3, latG: 2, longG: -4 };
+  for (const view of [settle(createDriverHead(MOUNTS.mast), hard), (() => {
+    const camera = createDriverHead(MOUNTS.cabin);
+    let last;
+    for (let i = 0; i < 60; i++) last = camera.update(hard, 0, 0, FRAME, true);
+    return last;
+  })()]) assert.ok(Math.abs(view.x) + Math.abs(view.z) + Math.abs(view.yaw) + Math.abs(view.roll) < 1e-9);
 });

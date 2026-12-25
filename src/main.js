@@ -54,6 +54,9 @@ const CAMERA_NEAR = 0.25;
 // The roof lining and the pillar are closer than that to the driver's eyes.
 const CABIN_NEAR = 0.15;
 const CAMERA_FAR = 8000;
+// The views of chaseCamera.js: what the player reads, and which of them show the inside of the car.
+const VIEW_NAMES = Object.freeze({ chase: 'Chase', far: 'Wide chase', cockpit: 'Cockpit', cabin: 'Cabin', onboard: 'Onboard', hood: 'Hood', bumper: 'Bumper' });
+const VIEWS_FROM_INSIDE = new Set(['cockpit', 'cabin', 'onboard']);
 // From the seat, most of the falling rain that is seen is the rain on the glass.
 const RAIN_PAST_GLASS = 0.5;
 const MAX_PIXEL_RATIO = 2;
@@ -469,7 +472,7 @@ async function main() {
   }
 
   function carPose() {
-    return { x: car.x, y: carModel.group.position.y, z: car.z, heading: car.heading, matrix: bodyFrame, eye: cockpit.eye(), vehicle: car };
+    return { x: car.x, y: carModel.group.position.y, z: car.z, heading: car.heading, matrix: bodyFrame, eye: cockpit.eye(), open: !windscreen.isThere(), vehicle: car };
   }
 
   function probePosition() {
@@ -739,7 +742,7 @@ async function main() {
 
   function cycleCamera() {
     const name = chase.cycleMode();
-    ui.toast(({chase: 'Chase', far: 'Wide chase', cockpit: 'Cockpit', hood: 'Hood', bumper: 'Bumper'})[name], { about: 'camera' });
+    ui.toast(VIEW_NAMES[name], { about: 'camera' });
     invalidated = true;
   }
 
@@ -848,8 +851,8 @@ async function main() {
         wipers: Math.abs(windscreen.motion.pace),
         impact: Math.min(1, impactSpeed / IMPACT_FULL_SPEED),
         scrape: scrapeSpeed,
-        // Without a windscreen the wind and the engine are as loud as out on the bonnet.
-        view: seated && !windscreen.isThere() ? 'hood' : chase.modeName(),
+        // Without a windscreen the driver hears the wind and the engine as the camera behind the helmet does.
+        view: seated && !windscreen.isThere() ? 'onboard' : chase.modeName(),
       }),
       dt,
     );
@@ -883,7 +886,7 @@ async function main() {
     if (!paused) {
       simulate(dt);
       chase.update(carPose(), dt);
-      setSeated(chase.modeName() === 'cockpit');
+      setSeated(VIEWS_FROM_INSIDE.has(chase.modeName()));
       if (seated && windscreen.isThere()) windscreen.update(dt, { rain: rainFall, speed: Math.abs(car.speed) }, tierKey === 'low');
     } else if (isShowcase()) {
       showcaseTime += dt;
@@ -1049,7 +1052,7 @@ async function main() {
         dt,
         grain: GRAIN_AMOUNT,
         boost: parked ? null : { ...boostEffect, still: reducedMotion.matches, electric: Boolean(car.spec.electric) },
-        fromSeat: seated,
+        fromSeat: seated && chase.modeName() !== 'onboard',
         throughGlass: seated && windscreen.isThere() ? ((picture) => windscreen.render({
           ...picture,
           depth: sceneTarget.depthTexture,

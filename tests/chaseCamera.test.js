@@ -26,12 +26,13 @@ const vehicleAt = (speed, extra = {}) => ({
   ...extra,
 });
 
-test('camera modes cycle through chase, far, cockpit, hood and bumper', () => {
+test('camera modes cycle through chase, far, cockpit, cabin, hood and bumper', () => {
   const { chase } = rig();
-  assert.deepEqual(CAMERA_MODES.map((m) => m.name), ['chase', 'far', 'cockpit', 'hood', 'bumper']);
+  assert.deepEqual(CAMERA_MODES.map((m) => m.name), ['chase', 'far', 'cockpit', 'cabin', 'hood', 'bumper']);
   assert.equal(chase.modeName(), 'chase');
   assert.equal(chase.cycleMode(), 'far');
   assert.equal(chase.cycleMode(), 'cockpit');
+  assert.equal(chase.cycleMode(), 'cabin');
   chase.cycleMode();
   chase.cycleMode();
   assert.equal(chase.cycleMode(), 'chase');
@@ -260,4 +261,25 @@ test('the parked cockpit view is perfectly still', () => {
   const [position, quaternion] = [camera.position.clone(), camera.quaternion.clone()];
   chase.update(pose, 1 / 60);
   assert.ok(position.equals(camera.position) && quaternion.equals(camera.quaternion));
+});
+
+test('between the seats the camera is behind the driver and nearer the middle of the car', () => {
+  const { camera, chase, pose } = cockpitRig();
+  chase.cycleMode();
+  chase.update(pose, 0);
+  assert.equal(chase.modeName(), 'cabin');
+  assert.ok(Math.abs(camera.position.x) < 0.1 && camera.position.z < pose.eye[2]);
+});
+
+test('in an open racing car that view is the one over the airbox, above and behind the helmet', () => {
+  const { camera, chase, pose } = cockpitRig({ eye: [0, 0.83, 0.2], open: true });
+  chase.update(pose, 0);
+  assert.equal(chase.modeName(), 'cockpit');
+  assert.equal(chase.cycleMode(), 'onboard');
+  chase.update(pose, 0);
+  assert.ok(camera.position.y > pose.eye[1] + 0.2 && camera.position.z < pose.eye[2] - 0.4);
+  // Changing to a road car in the garage must not leave the camera outside its roof.
+  chase.update({ ...pose, eye: [0.37, 1.1, -0.2], open: false }, 1 / 60);
+  assert.equal(chase.modeName(), 'cabin');
+  assert.ok(camera.position.y < 1.2);
 });

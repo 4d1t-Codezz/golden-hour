@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { createLean } from './cameraLean.js';
-import { createDriverHead, driverFov } from './driverView.js';
+import { MOUNTS, createDriverHead, driverFov, onboardFov } from './driverView.js';
 
 // Follow modes trail the car on a spring; rigid modes are bolted to the body (positions in the
 // car's local frame: +z forward, +y up). fovBoost is the extra vertical FOV (degrees) at top speed,
 // lean how far the view may tip into a bend (radians). The cockpit view sits where the car's driver
-// does (carPose.eye); restingFov turns the player's FOV setting into its own, and calm is the share of
-// the jolts and the boost's effects that reaches a driver strapped into the seat.
+// does (carPose.eye), the cabin view between the seats, and in an open racing car (carPose.open) that one
+// gives way to the camera over the airbox, behind the driver's helmet; seat() tells where from the driver's
+// eyes. restingFov turns the player's FOV setting into the mode's own, and calm is the share of the jolts
+// and the boost's effects that reaches a driver strapped into the seat.
 export const CAMERA_MODES = [
   {
     name: 'chase',
@@ -34,7 +36,27 @@ export const CAMERA_MODES = [
     shake: 0.15,
     lean: 0.035,
   },
-  { name: 'cockpit', driver: true, restingFov: driverFov, fovBoost: 2, shake: 0.12, calm: 0.3, lean: 0.018 },
+  { name: 'cockpit', mount: MOUNTS.wheel, seat: (eye) => eye, restingFov: driverFov, fovBoost: 2, shake: 0.12, calm: 0.3, lean: 0.018 },
+  {
+    name: 'cabin',
+    mount: MOUNTS.cabin,
+    seat: ([x, y, z]) => [-0.12 * x, y + 0.02, z - 0.2],
+    restingFov: onboardFov,
+    fovBoost: 3,
+    shake: 0.3,
+    calm: 0.5,
+    lean: 0.018,
+    inOpenCar: {
+      name: 'onboard',
+      mount: MOUNTS.mast,
+      seat: ([, y, z]) => [0, y + 0.36, z - 0.72],
+      restingFov: onboardFov,
+      fovBoost: 5,
+      shake: 0.7,
+      calm: 0.6,
+      lean: 0,
+    },
+  },
   { name: 'hood', rigid: true, local: [0, 1.12, 0.8], lookLocal: [0, 0.95, 20.8], fovBoost: 10, shake: 0.6, lean: 0.045 },
   { name: 'bumper', rigid: true, local: [0, 0.62, 2.45], lookLocal: [0, 0.62, 22.45], fovBoost: 10, shake: 1, lean: 0.045 },
 ];
@@ -117,6 +139,7 @@ export function fovFor(baseFov, mode, speed, longG = 0, aspect = Infinity, boost
  */
 export function createChaseCamera(camera, heightAt) {
   let modeIndex = 0;
+  let inOpenCar = false;
   let followHeading = 0;
   let initialised = false;
   let baseFov = camera.fov;
@@ -127,7 +150,7 @@ export function createChaseCamera(camera, heightAt) {
   let leans = false;
   let steady = false;
   const lean = createLean();
-  const driverHead = createDriverHead();
+  const heads = new Map(Object.values(MOUNTS).map((mount) => [mount, createDriverHead(mount)]));
   const driverTurn = new THREE.Euler(0, 0, 0, 'YXZ');
 
   let followY = 0;
@@ -167,10 +190,15 @@ export function createChaseCamera(camera, heightAt) {
     steady = on;
   }
 
+  function currentMode() {
+    const mode = CAMERA_MODES[modeIndex];
+    return (inOpenCar && mode.inOpenCar) || mode;
+  }
+
   function cycleMode() {
     modeIndex = (modeIndex + 1) % CAMERA_MODES.length;
     snap();
-    return CAMERA_MODES[modeIndex].name;
+    return currentMode().name;
   }
 
   function trackCarMotion(carPose, vehicle, dt) {
@@ -297,13 +325,15 @@ export function createChaseCamera(camera, heightAt) {
     camera.lookAt(lookTarget);
   }
 
-  function updateDriver(carPose, vehicle, dt) {
-    const { eye, matrix, heading } = carPose;
+  function updateSeated(mode, carPose, vehicle, dt) {
+    const { matrix, heading } = carPose;
+    const seat = mode.seat(carPose.eye);
+    const head = heads.get(mode.mount);
     // How far the body's nose and its left side point up.
     const [, leftY, , , , , , , , noseY] = matrix.elements;
-    if (!initialised) driverHead.reset();
-    const view = driverHead.update(vehicle ?? {}, Math.asin(noseY), Math.asin(leftY), dt, steady);
-    camera.position.set(eye[0] + view.x, eye[1] + view.y, eye[2] + view.z).applyMatrix4(matrix);
+    if (!initialised) head.reset();
+    const view = head.update(vehicle ?? {}, Math.asin(noseY), Math.asin(leftY), dt, steady);
+    camera.position.set(seat[0] + view.x, seat[1] + view.y, seat[2] + view.z).applyMatrix4(matrix);
     // The car looks along +z, a camera along -z.
     camera.quaternion.setFromEuler(driverTurn.set(view.pitch, heading + view.yaw + Math.PI, -view.roll));
   }
@@ -334,16 +364,20 @@ export function createChaseCamera(camera, heightAt) {
 
   /**
    * `carPose` holds x, y, z, heading, the car body's world matrix (for the views from the car), the
-   * driver's eye in it (for the cockpit view) and optionally `vehicle`, the vehicle.js state. Sets
-   * camera.fov: call updateProjectionMatrix after.
+   * driver's eye in it (for the views from inside), whether the car is an open racing car, and
+   * optionally `vehicle`, the vehicle.js state. Sets camera.fov: call updateProjectionMatrix after.
    */
   function update(carPose, dt) {
-    const mode = CAMERA_MODES[modeIndex];
+    if (inOpenCar !== Boolean(carPose.open)) {
+      inOpenCar = !inOpenCar;
+      if (CAMERA_MODES[modeIndex].inOpenCar) snap();
+    }
+    const mode = currentMode();
     const vehicle = carPose.vehicle || null;
     trackCarMotion(carPose, vehicle, dt);
     const speed = vehicle ? Math.hypot(vehicle.speed || 0, vehicle.lateralSpeed || 0) : Math.hypot(carVelocity.x, carVelocity.z);
 
-    if (mode.driver) updateDriver(carPose, vehicle, dt);
+    if (mode.seat) updateSeated(mode, carPose, vehicle, dt);
     else if (mode.rigid) updateRigid(mode, carPose);
     else updateFollow(mode, carPose, vehicle, speed, dt);
     if (leans && vehicle) camera.rotateZ(-lean.update(vehicle, dt) * mode.lean);
@@ -361,5 +395,5 @@ export function createChaseCamera(camera, heightAt) {
   const jolt = (amount) => {
     impactShake = Math.min(1.5, impactShake + amount);
   };
-  return { update, jolt, cycleMode, snap, setBaseFov, setLean, setSteady, modeName: () => CAMERA_MODES[modeIndex].name };
+  return { update, jolt, cycleMode, snap, setBaseFov, setLean, setSteady, modeName: () => currentMode().name };
 }
