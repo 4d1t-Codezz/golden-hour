@@ -79,8 +79,8 @@ test('the gloves are sewn along the fingers and fold at their joints', async () 
   assert.equal(aSeam.count, aPart.count);
   const sewn = Array.from({ length: aSeam.count }, (_, i) => i).filter((i) => aSeam.getZ(i) > 0);
   assert.ok(sewn.length > aSeam.count * 0.4 && sewn.length < aSeam.count, `${sewn.length} of ${aSeam.count}`);
-  // On both sides of joints and seams, and no farther from them than a finger is long or thick.
-  for (const [axis, most] of [['getX', 0.08], ['getY', 0.03]]) {
+  // On both sides of joints and seams, and no farther from them than a finger is long, or the ball of the thumb thick.
+  for (const [axis, most] of [['getX', 0.08], ['getY', 0.035]]) {
     const away = sewn.map((i) => aSeam[axis](i));
     assert.ok(Math.min(...away) < -0.003 && Math.max(...away) > 0.003, axis);
     assert.ok(away.every((value) => Math.abs(value) < most), `${axis}: ${Math.min(...away)} to ${Math.max(...away)}`);

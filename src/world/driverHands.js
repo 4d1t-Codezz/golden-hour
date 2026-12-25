@@ -109,9 +109,11 @@ export function seamsOf({ skeleton, geometry }) {
     p.fromBufferAttribute(position, i).applyMatrix4(skeleton.boneInverses[bone]);
     // -z runs along the finger and y out of its back.
     if (joint === 'metacarpal') {
-      const isSewn = p.y > 0 && FINGERS.slice(0, 3).includes(finger);
-      const knuckle = finger === 'thumb' ? NO_SEAM : p.z + lengthOf(bone, names.indexOf(`${finger}-finger-phalanx-proximal`));
-      seams.set([knuckle, isSewn ? p.x : NO_SEAM, isSewn ? 1 : 0], i * 3);
+      // The thumb's is sewn along its side, as its other bones are.
+      const isThumb = finger === 'thumb';
+      const isSewn = isThumb || (p.y > 0 && FINGERS.slice(0, 3).includes(finger));
+      const knuckle = p.z + lengthOf(bone, names.indexOf(`${finger}${isThumb ? '' : '-finger'}-phalanx-proximal`));
+      seams.set([knuckle, isThumb ? p.y : isSewn ? p.x : NO_SEAM, isSewn ? 1 : 0], i * 3);
     } else seams.set([p.z, p.y, 1], i * 3);
   }
   return seams;

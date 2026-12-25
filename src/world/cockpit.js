@@ -104,23 +104,24 @@ float opening(vec3 from, vec3 along, float softness) {
 
 // Light bounced about inside, as a share of what falls on the roof. More at night, when eyes used to the
 // dark still make out the wheel and its keys.
-const float BOUNCE = 0.26;
-const float NIGHT_BOUNCE = 0.75;
+const float BOUNCE = 0.75;
+const float NIGHT_BOUNCE = 1.9;
 // Share of a street lamp's light that finds its way in through the glass and then fills the cabin: what makes
 // the dashboard come and go as the lamps pass, also where none shines on it. Seen by eyes used to the dark.
-const float LAMP_BOUNCE = 0.8;
+const float LAMP_BOUNCE = 0.6;
 // How bright the cabin is, on average, that shiny parts mirror.
 const float CABIN_ALBEDO = 0.3;
 // What the screens' light does by way of the driver and the wheel: it reaches what lies beside and behind
 // them. Far more than is measured, as eyes used to the dark see it.
-const float SPILL = 38.0;
+const float SPILL = 50.0;
 // Metres over which it fades, so that it stays near them and leaves the pale roof dark.
-const float SPILL_REACH = 0.24;
+const float SPILL_REACH = 0.3;
 // Of the metal in the maker's sign.
 const float SIGN_METALLIC = 0.25;
 
-// More of the light inside comes from above, where the windows are, than from the footwells.
-float insideFrom(vec3 along) { return 0.72 + 0.42 * along.y; }
+// More of the light inside comes from above, where the windows are, than from below; roof and pillars take
+// what the seats and the dashboard throw back.
+float insideFrom(vec3 along) { return 0.68 + (along.y > 0.0 ? 0.5 : 0.2) * along.y; }
 
 // clear: how much of the light from all around reaches the surface past what lies on it or beside it, 0..1.
 vec3 cabinLight(VehicleSurface s, vec3 n, float clear) {
@@ -204,6 +205,8 @@ const vec3 SHIFT_LIGHT = vec3(1.0, 0.05, 0.03);
 vec3 shiftLightAt(float share) {
   return share < 0.34 ? vec3(0.04, 0.9, 0.08) : share < 0.67 ? SHIFT_LIGHT : vec3(0.1, 0.2, 1.0);
 }
+// Leather that hands hold all day is darker than that of a dashboard in the sun.
+const float HANDLED = 0.6;
 const vec3 SYMBOL = vec3(0.86, 0.9, 1.0);
 
 // A symbol a few millimetres across in the middle of a key: 1 on its lines. at: metres from the middle.
@@ -258,13 +261,15 @@ void main() {
   float pebble = isLeather ? 0.0024 : isGlove ? 0.0015 : 0.0012;
   float relief = isLeather ? 0.13 : isGlove ? 0.06 : part == ${PART.SOFT} || part == ${PART.GRILLE} ? 0.1 : 0.0;
   // Brushed metal: the noise drawn out into fine lines.
-  vec2 finishAt = isMetal ? vUv * vec2(3.0, 0.06) : vUv / (${FINISH.pebbles}.0 * pebble);
+  vec2 finishAt = isMetal ? vUv * vec2(6.0, 0.08) : vUv / (${FINISH.pebbles}.0 * pebble);
   vec4 finish = texture(uFinish, finishAt, texelBias());
   vec2 slope = isMetal ? vec2((finish.a - 0.5) * 0.22, 0.0) : (finish.rg * 2.0 - 1.0) * (${FINISH.steepest}.0 * relief);
   vec2 rise = perPixel(slope.x, vUv.x) + perPixel(slope.y, vUv.y);
   float crease = finish.b;
   // Patches a few centimetres wide, where hands and sun have worn the surface.
-  float worn = texture(uFinish, vUv * 0.09).a - 0.5;
+  float worn = texture(uFinish, vUv * (isGlove ? 0.16 : 0.09)).a - 0.5;
+  // Soft leather is never quite flat.
+  rise += (isGlove ? 0.0016 : isLeather ? 0.0006 : 0.0) * vec2(dFdx(worn), dFdy(worn));
   // Of the light from all around, what the shapes themselves let through: less in corners, and none in seams.
   float clear = 1.0 - 0.6 * smoothstep(40.0, 260.0, -bend);
 
@@ -291,9 +296,9 @@ void main() {
     const float FOLD = 0.0034;
     float over = vSeam.z * exp(-vSeam.x * vSeam.x / 0.00003);
     rise += perPixel(0.0005 * over * 6.2831853 / FOLD * sin(vSeam.x * 6.2831853 / FOLD), vSeam.x);
-    vec2 sewn = groove(vSeam.y, 0.0013) * vSeam.z;
-    rise -= perPixel(0.0009 * sewn.y, vSeam.y);
-    clear *= (1.0 - 0.45 * sewn.x) * (1.0 - 0.25 * over * (0.5 + 0.5 * cos(vSeam.x * 6.2831853 / FOLD)));
+    vec2 sewn = groove(vSeam.y, 0.0014) * vSeam.z;
+    rise -= perPixel(0.0012 * sewn.y, vSeam.y);
+    clear *= (1.0 - 0.7 * sewn.x) * (1.0 - 0.25 * over * (0.5 + 0.5 * cos(vSeam.x * 6.2831853 / FOLD)));
   } else if (part != ${PART.SLEEVE}) {
     // The hands keep the light from what they hold.
     for (int i = 0; i < 2; i++) {
@@ -310,7 +315,7 @@ void main() {
   // Light catches on edges, where the surface is also worn smoother.
   float edge = smoothstep(120.0, 500.0, bend) * (1.0 - smoothstep(0.001, 0.003, pixel));
 
-  vec3 albedo = vec3(0.052, 0.052, 0.054) * mix(0.7, 1.1, crease) * (1.0 + 0.25 * worn);
+  vec3 albedo = vec3(0.065, 0.065, 0.068) * mix(0.7, 1.1, crease) * (1.0 + 0.25 * worn);
   float metallic = 0.0;
   // The grain hides most of the surface's own sheen: smoother, the dashboard, seen at a low angle, turned
   // nearly as bright as the road whenever a street lamp came toward it.
@@ -319,11 +324,11 @@ void main() {
   vec3 emitted = vec3(0.0);
   if (isLeather) {
     // Dyed through, but never as black as a hole.
-    albedo = ((part == ${PART.SECOND} ? uSecond : uLeather) + 0.012) * mix(0.62, 1.12, crease) * (1.0 + 0.2 * worn) * (1.0 - 0.85 * hole);
+    albedo = ((part == ${PART.SECOND} ? uSecond : uLeather) + 0.02) * (uRim > 0.0 ? HANDLED : 1.0) * mix(0.62, 1.12, crease) * (1.0 + 0.2 * worn) * (1.0 - 0.85 * hole);
     roughness = 0.54;
     sheen = 0.75 * (1.0 - hole);
   } else if (isGlove) {
-    albedo = vec3(0.075, 0.077, 0.082) * mix(0.75, 1.1, crease) * (1.0 + 0.3 * worn);
+    albedo = vec3(0.085, 0.088, 0.095) * mix(0.75, 1.1, crease) * (1.0 + 0.3 * worn);
     roughness = 0.6;
     sheen = 0.6;
   } else if (part == ${PART.SLEEVE}) {
@@ -349,7 +354,7 @@ void main() {
     roughness = 0.6;
   } else if (part == ${PART.METAL}) {
     // Hardly more than half metallic: a mirror of the dark cabin alone would be black.
-    albedo = vec3(0.5, 0.51, 0.53) * (0.88 + 0.24 * finish.a);
+    albedo = vec3(0.5, 0.51, 0.53) * (0.92 + 0.16 * finish.a);
     metallic = 0.6;
     roughness = 0.36;
     sheen = 1.0;
