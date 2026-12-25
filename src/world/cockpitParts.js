@@ -26,7 +26,7 @@ export const COCKPIT_PART = Object.freeze({
   SIGN: 15, // the raised sign on a modelled wheel, in the same metal as badge()
   PICTURE: 16, // of a modelled cabin: looks as its texture does, whose bright symbols are lit at night
   GRILLE: 17, // plastic full of small holes, over a loudspeaker
-  GLOVE: 18, // thin black leather of the driver's gloves
+  GLOVE: 18, // grey leather of the driver's gloves
   SLEEVE: 19, // ribbed grey cloth
 });
 /** The symbols on lit keys. */

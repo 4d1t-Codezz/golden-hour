@@ -24,10 +24,10 @@ function doorTop(fit, side, viewer) {
     strip(PART[fit.trim], [[0.052, -0.035], [0.047, -0.04], [0.045, -0.06], [0.046, -0.085], [0.05, -0.095]]),
     strip(PART.LEATHER, [[0.05, -0.094], [0.058, -0.098], [0.066, -0.11], [0.07, -0.13], [0.082, -0.15], [0.105, -0.163], [0.12, -0.175], [0.124, -0.195], [0.112, -0.22], [0.08, -0.26], [0.066, -0.33], [0.066, -0.45]]),
     // The handle to pull the door shut by.
-    sweep(range(12, (t) => {
+    sweep(range(22, (t) => {
       const z = lerp(dash.z - 0.1, dash.z - 0.36, t);
       return vector(side * (beltX - 0.05 - 0.024 * smoothstep(Math.sin(t * Math.PI), 0, 0.5)), height(z) - 0.075, z);
-    }), () => oval(0.005, 0.008, 8), PART.METAL, vector(0, 1, 0)),
+    }), () => oval(0.005, 0.008, 10), PART.METAL, vector(0, 1, 0)),
     stitches(stations.map((z) => vector(side * (beltX - 0.0415), height(z) + 0.0135, z)), PART.STITCHING, vector(0, 1, 0)),
   ];
 }

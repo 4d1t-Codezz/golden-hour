@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { createPaddleFingers, handAngle } from '../game/grip.js';
 import { COCKPIT_PART as PART, range, vector, wheelPlace } from './cockpitParts.js';
-import { sweep } from './cockpitShapes.js';
+import { merge, sweep } from './cockpitShapes.js';
 
-// The driver's hands on the wheel, in thin black gloves, and forearms in dark sleeves. The hand is the
+// The driver's hands on the wheel, in grey leather gloves, and forearms in dark sleeves. The hand is the
 // rigged one of the WebXR Input Profiles (MIT): it is bent around the rim once when it loads, and is a
 // plain mesh from then on. Its joints follow the WebXR convention: -z along the finger, y out of the
 // back of the hand, x to the right of a left hand laid flat, where its thumb is.
@@ -35,8 +35,10 @@ const TILT = Object.freeze({ up: 0.42, out: 0.75 });
 
 // The elbow, from the driver's eyes: to the side, down and forward.
 const ELBOW = Object.freeze([0.27, -0.44, 0.06]);
-// Metres that the cuff of the sleeve reaches past the wrist, over the glove.
-const CUFF = 0.012;
+// Where the glove's cuff begins and ends, in metres from the wrist toward the elbow, and where the sleeve
+// comes out of it.
+const CUFF = Object.freeze([-0.012, 0.036]);
+const SLEEVE_FROM = 0.026;
 const ARM_LENGTH = 0.27;
 
 /**
@@ -70,9 +72,8 @@ export function creases(geometry) {
   });
 }
 
-function setAttributes(geometry, part, openness, seen = null) {
+function setOpenness(geometry, openness, seen = null) {
   const { position, normal } = geometry.attributes;
-  geometry.setAttribute('aPart', new THREE.BufferAttribute(new Float32Array(position.count).fill(part), 1));
   // Hands on the wheel see the sky through the windscreen from above and ahead; their undersides see none.
   const toward = vector(0, 0.75, 0.66);
   const open = new Float32Array(position.count * 4);
@@ -84,6 +85,40 @@ function setAttributes(geometry, part, openness, seen = null) {
   geometry.setAttribute('aOpen', new THREE.BufferAttribute(open, 4));
   return geometry;
 }
+
+// Metres from a seam or a joint at which nothing of it is seen any more.
+const NO_SEAM = 0.03;
+
+/**
+ * Where the glove is sewn and where it folds, for each vertex of the hand as the file has it: metres to the nearest
+ * joint of its finger, metres to the seam along the finger's side or, on the back of the hand, along the bone
+ * under it; and whether there are any here, 0 or 1. All lie in planes, so that they are exact between the vertices.
+ */
+export function seamsOf({ skeleton, geometry }) {
+  const names = skeleton.bones.map(({ name }) => name);
+  const middleOf = (bone) => vector(0, 0, 0).setFromMatrixPosition(skeleton.boneInverses[bone].clone().invert());
+  const lengthOf = (bone, next) => middleOf(bone).distanceTo(middleOf(next));
+  const { position, skinIndex, skinWeight } = geometry.attributes;
+  const seams = new Float32Array(position.count * 3);
+  const p = vector(0, 0, 0);
+  for (let i = 0; i < position.count; i++) {
+    const most = [0, 1, 2, 3].reduce((best, k) => (skinWeight.getComponent(i, k) > skinWeight.getComponent(i, best) ? k : best), 0);
+    const bone = skinIndex.getComponent(i, most);
+    const [, finger, joint] = names[bone].match(/^(\w+?)(?:-finger)?-(metacarpal|phalanx-\w+)$/) ?? [];
+    if (!joint) continue;
+    p.fromBufferAttribute(position, i).applyMatrix4(skeleton.boneInverses[bone]);
+    // -z runs along the finger and y out of its back.
+    if (joint === 'metacarpal') {
+      const isSewn = p.y > 0 && FINGERS.slice(0, 3).includes(finger);
+      const knuckle = finger === 'thumb' ? NO_SEAM : p.z + lengthOf(bone, names.indexOf(`${finger}-finger-phalanx-proximal`));
+      seams.set([knuckle, isSewn ? p.x : NO_SEAM, isSewn ? 1 : 0], i * 3);
+    } else seams.set([p.z, p.y, 1], i * 3);
+  }
+  return seams;
+}
+
+/** How freely light reaches the glove past the rim in it: `gap`, metres from the rim's surface. */
+const pastRim = (gap) => 0.35 + 0.65 * THREE.MathUtils.smoothstep(gap, 0, 0.018);
 
 /** Bends the hand of the file (a GLTF scene): the positions of its vertices from the wrist, with the finger at the paddle or not. */
 export function bendHand(scene, pose) {
@@ -130,7 +165,7 @@ export function bendHand(scene, pose) {
     }
     result.set([sum.x / total, sum.y / total, sum.z / total], i * 3);
   }
-  return { positions: result, index: [...geometry.index.array], uv: geometry.attributes.uv };
+  return { positions: result, index: [...geometry.index.array], uv: geometry.attributes.uv, seams: seamsOf(mesh) };
 }
 
 /** From the left hand's wrist to the wheel's frame (x to the driver's right, z toward them), at rest. */
@@ -142,6 +177,13 @@ function gripPlace(radius, held = HELD_AT) {
     .multiply(new THREE.Matrix4().makeRotationY(TILT.out))
     .multiply(hand)
     .multiply(new THREE.Matrix4().makeTranslation(-RIM_IN_HAND.x, -RIM_IN_HAND.y, -RIM_IN_HAND.z));
+}
+
+/** Metres from the surface of an ordinary rim to a vertex of the hand that holds it. */
+function rimGap(positions, i) {
+  const RADIUS = 0.165;
+  const { x, y, z } = vector(0, 0, 0).fromArray(positions, i * 3).applyMatrix4(gripPlace(RADIUS));
+  return Math.hypot(Math.hypot(x, y) - RADIUS, z) - RIM;
 }
 
 /** The hands' surface, smooth over the seams of the texture, where the file splits its vertices. */
@@ -163,22 +205,31 @@ function smoothNormals(geometry) {
   }
 }
 
-function sleeve() {
-  // From the cuff at the wrist (0) back along +z to the elbow, with the folds of cloth pushed up it.
-  const path = range(34, (t) => vector(0, -0.004 * Math.sin(t * Math.PI), -CUFF + ARM_LENGTH * t));
+/** Rings around the arm, along +z from the wrist to the elbow: size(t) half its width at the share t of the way. */
+function armRings(from, to, count, part, size, twist = () => 0) {
+  const path = range(count, (t) => vector(0, -0.004 * Math.sin(t * Math.PI), from + (to - from) * t));
+  return sweep(path, (t) => range(25, (u) => u * Math.PI * 2).slice(0, -1)
+    .map((angle) => [size(t) * 1.1 * Math.cos(angle), size(t) * 0.92 * Math.sin(angle + twist(t))]), part, vector(1, 0, 0));
+}
+
+/** The sleeve, with the folds of cloth pushed up it, and the glove's cuff with its rolled hem around its end. */
+function forearm() {
   const folds = (t) => 1 + 0.016 * Math.sin(t * 41) * Math.sin(t * 13 + 1) + 0.012 * Math.sin(t * 77 + 2);
-  return sweep(path, (t) => {
-    const cuff = t < 0.035 ? 0.93 + 0.07 * Math.sin((t / 0.035) * Math.PI) : 1;
-    const size = (0.034 + 0.013 * Math.min(1, t * 1.5)) * folds(t) * cuff;
-    return range(21, (u) => u * Math.PI * 2).slice(0, -1).map((angle) => [size * 1.1 * Math.cos(angle), size * 0.92 * Math.sin(angle + 0.08 * Math.sin(t * 19))]);
-  }, PART.SLEEVE, vector(1, 0, 0));
+  const sleeve = armRings(SLEEVE_FROM, ARM_LENGTH, 34, PART.SLEEVE, (t) => (0.034 + 0.013 * Math.min(1, t * 1.5)) * folds(t), (t) => 0.08 * Math.sin(t * 19));
+  const cuff = armRings(...CUFF, 25, PART.GLOVE, (t) => {
+    const hem = Math.sqrt(Math.max(0, 1 - ((t - 0.88) / 0.12) ** 2));
+    // A dip before the hem, as if a band held it, and the cuff's end turned in to the sleeve.
+    return 0.0315 + 0.0065 * Math.min(1, t * 1.6) - 0.0012 * Math.exp(-(((t - 0.68) / 0.06) ** 2)) + 0.0026 * hem - 0.006 * Math.max(0, t - 0.97) / 0.03;
+  });
+  return merge([cuff, sleeve]);
 }
 
 /**
  * makeMesh(name): an empty mesh in the cabin's material that shows what lies in its `matrix`, in car space.
+ * holdsAt: two vectors that keep where on the rim the hands are, in car space.
  * load() once, then setCar() for each car and update() for each frame.
  */
-export function createDriverHands({ makeMesh, loadModel }) {
+export function createDriverHands({ makeMesh, loadModel, holdsAt = [vector(0, 0, 0), vector(0, 0, 0)] }) {
   const sides = [{ name: 'left', side: 1 }, { name: 'right', side: -1 }].map((entry) => ({
     ...entry, hand: makeMesh(`${entry.name}Hand`), arm: makeMesh(`${entry.name}Arm`), pulled: 0, elbow: vector(0, 0, 0),
   }));
@@ -226,10 +277,12 @@ export function createDriverHands({ makeMesh, loadModel }) {
         for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.34, uv.getY(i) * 0.34);
         geometry.setAttribute('uv', uv);
         smoothNormals(geometry);
-        seen ??= creases(geometry);
-        setAttributes(geometry, PART.GLOVE, toCar, seen);
+        geometry.setAttribute('aPart', new THREE.BufferAttribute(new Float32Array(uv.count).fill(PART.GLOVE), 1));
+        geometry.setAttribute('aSeam', new THREE.BufferAttribute(held.seams, 3));
+        seen ??= creases(geometry).map((share, i) => share * pastRim(rimGap(held.positions, i)));
+        setOpenness(geometry, toCar, seen);
         hand.geometry = geometry;
-        arm.geometry = setAttributes(sleeve(), PART.SLEEVE, armToCar);
+        arm.geometry = setOpenness(forearm(), armToCar);
       }
       shapes = { grip: held.positions, paddle: atPaddle.positions };
     },
@@ -243,13 +296,14 @@ export function createDriverHands({ makeMesh, loadModel }) {
       if (!shapes) return;
       const pulled = fingers.update(vehicle, dt);
       turn.makeRotationZ(-handAngle(wheelAngle));
-      for (const entry of sides) {
+      sides.forEach((entry, i) => {
         const { name, side, hand, arm, elbow } = entry;
         pull(entry, pulled[name]);
         turned.multiplyMatrices(atRest, turn);
         if (side < 0) turned.multiply(mirrored);
         turned.multiply(grip);
         place(hand, turned);
+        holdsAt[i].copy(RIM_IN_HAND).applyMatrix4(turned);
         wrist.setFromMatrixPosition(turned);
         // The forearm goes from the wrist to the elbow, and turns half as much as the hand does.
         back.subVectors(elbow, wrist).normalize();
@@ -258,7 +312,7 @@ export function createDriverHands({ makeMesh, loadModel }) {
         right.crossVectors(up, back);
         turned.makeBasis(right, up, back).setPosition(wrist);
         place(arm, turned);
-      }
+      });
     },
   };
 }
