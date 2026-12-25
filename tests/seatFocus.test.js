@@ -10,7 +10,13 @@ test('from the seat the nearest parts are the softest, and the road beyond the c
   assert.equal(focusRadius(0.05), SEAT_FOCUS.widest);
 });
 
-test('the instruments stay easy to read', () => {
-  // Their smallest text is some 14 pixels high on a picture of 1290.
-  assert.ok(focusRadius(0.75, true) * 1290 < 1.5);
+test('the blur is barely felt at the wheel, where leather and stitches must stay visible', () => {
+  // On a picture 1290 pixels high.
+  const pixels = focusRadius(0.45) * 1290;
+  assert.ok(pixels > 0.5 && pixels < 2, `${pixels} pixels`);
+});
+
+test('the instruments are sharp', () => {
+  assert.equal(focusRadius(0.75, true), 0);
+  assert.equal(focusRadius(0.3, true), 0);
 });
