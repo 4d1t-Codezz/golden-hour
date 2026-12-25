@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DUSK_PHOTO, houstonLight } from '../src/render/weather.js';
+import { DUSK_PHOTO, SUNSET, houstonLight } from '../src/render/weather.js';
 import { sharedUniforms as light } from '../src/render/sharedLighting.js';
+import { sessionSettings } from '../src/game/session.js';
 
 const luminance = ({ r, g, b }) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 const at = (hour, sky = 'clear') => {
@@ -31,7 +32,7 @@ test('midday: a warm sun over a cool sky, bright enough against it for clear sha
 });
 
 test('at dusk the ground gets as much light as the sky on screen gives off', () => {
-  const dusk = at(19);
+  const dusk = at(SUNSET);
   for (const [channel, i] of [['r', 0], ['g', 1], ['b', 2]]) {
     const shown = DUSK_PHOTO.meanRadiance[i] * light.uDuskTint.value[channel];
     assert.ok(Math.abs(dusk.sky[channel] / shown - 1) < 0.35, `${channel}: ${dusk.sky[channel]} against ${shown}`);
@@ -65,7 +66,15 @@ test('at night the moon stands well above the horizon and is fainter than the gl
     assert.ok(night.sunHeight > 0.35, `moon at ${night.sunHeight.toFixed(2)} at ${hour}`);
     assert.ok(luminance(night.sunOnGround) < luminance(night.sky) * 0.5);
   }
-  assert.ok(at(19).sunHeight < 0.1, 'the setting sun still sits on the horizon');
+  assert.ok(at(SUNSET).sunHeight < 0.1, 'the setting sun still sits on the horizon');
+});
+
+test('the default evening drive has a low warm sun that still casts light and shade', () => {
+  const evening = at(sessionSettings({}).hour);
+  assert.ok(evening.sunHeight > 0.12 && evening.sunHeight < 0.35, `sun at ${evening.sunHeight.toFixed(2)}`);
+  assert.ok(evening.sunColor.r > evening.sunColor.b * 2);
+  // A wall facing the sun gets far more light than one in the shade.
+  assert.ok(luminance(evening.sunColor) > 1.5 * luminance(evening.sky));
 });
 
 test('light changes smoothly through the day', () => {
@@ -120,5 +129,6 @@ test('a white card in the sun is nearly white around noon and gold in the evenin
   for (const hour of [11, 12.5, 14]) {
     assert.ok(redOverBlue(hour) > 1 && redOverBlue(hour) < 1.2, `${hour}: ${redOverBlue(hour)}`);
   }
-  assert.ok(redOverBlue(17.5) > 1.4, `${redOverBlue(17.5)}`);
+  const evening = SUNSET - 1.5;
+  assert.ok(redOverBlue(evening) > 1.4, `${redOverBlue(evening)}`);
 });

@@ -176,6 +176,7 @@ const float CLARITY = 0.32;
 const float CLARITY_RADIUS = 0.022;
 const float RELIEF_LIMIT = 0.13;
 const float VIGNETTE = 0.42;
+const vec3 NIGHT_SHADE = vec3(0.5, 0.96, 1.85);
 // Warm, slightly desaturated sunlight colour of the shafts (display-referred).
 const vec3 SHAFT_COLOR = vec3(1.0, 0.86, 0.66);
 const float SHAFT_STRENGTH = 0.52;
@@ -321,7 +322,9 @@ vec3 grade(vec3 col) {
   // in colour: more than this tinted black trim and asphalt teal.
   float shadowAmount = 1.0 - smoothstep(0.0, 0.3, l);
   float highlightAmount = smoothstep(0.25, 0.9, l);
-  col *= mix(vec3(1.0), vec3(0.95, 1.0, 1.05), shadowAmount * 0.6);
+  // At night the shade goes to blue: against it the lamps, windows and signs look warm, where everything
+  // used to be one grey.
+  col *= mix(vec3(1.0), mix(vec3(0.95, 1.0, 1.05), NIGHT_SHADE, uNight), shadowAmount * 0.6);
   col *= mix(vec3(1.0), vec3(1.06, 1.0, 0.93), highlightAmount * 0.5);
 
   return max(col, vec3(0.0));
