@@ -43,9 +43,18 @@ float radiusAt(vec2 uv, float tag) {
 void main() {
   vec4 middle = texture(tColor, vUv);
   float own = radiusAt(vUv, middle.a);
-  // So small a blur need not spread over the sharp road beside it, which therefore costs nothing.
+  vec2 texel = vec2(1.0 / uAspect, 1.0) / uHeight;
   if (own * uHeight < 0.4) {
-    gl_FragColor = middle;
+    // The car's outline against the road is a staircase: the two move apart too fast for TAA to smooth it.
+    vec4 mean = vec4(middle.rgb * middle.rgb, middle.a);
+    float least = middle.a, most = middle.a;
+    for (int i = 0; i < 4; i++) {
+      vec4 there = texture(tColor, vUv + texel * (vec2(i & 1, i >> 1) * 2.0 - 1.0));
+      mean += vec4(there.rgb * there.rgb, there.a);
+      least = min(least, there.a);
+      most = max(most, there.a);
+    }
+    gl_FragColor = most - least > 0.5 ? vec4(sqrt(mean.rgb / 5.0), middle.a) : middle;
     return;
   }
   // The colours are gamma-encoded; light adds up as their squares, nearly.
@@ -54,7 +63,7 @@ void main() {
   for (int i = 0; i < ${TAPS}; i++) {
     float away = own * sqrt((float(i) + 0.5) / ${TAPS}.0);
     float angle = float(i) * 2.3999632;
-    vec4 there = texture(tColor, vUv + vec2(cos(angle), sin(angle)) * away * vec2(1.0 / uAspect, 1.0));
+    vec4 there = texture(tColor, vUv + vec2(cos(angle), sin(angle)) * away * uHeight * texel);
     // What is lit up in a screen stays in it.
     sum += there.a > ${glsl(TAG.SCREEN / 2)} && there.a < 0.25 ? light : there.rgb * there.rgb;
   }
