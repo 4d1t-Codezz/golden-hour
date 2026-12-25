@@ -25,7 +25,7 @@ const GROUPS = [
   { holds: ({ species }) => SPECIES[species].grass, chunk: 120, reach: 210, passes: [], low: 1 },
   { holds: ({ species }) => !SPECIES[species].grass && !SPECIES[species].tree, chunk: 240, reach: 560, passes: [] },
   { holds: ({ wood }) => wood, chunk: 240, reach: 2600, passes: [] },
-  { holds: ({ species, wood }) => SPECIES[species].tree && !wood, chunk: 240, reach: Infinity, passes: [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER] },
+  { holds: ({ species, wood }) => SPECIES[species].tree && !wood, chunk: 240, reach: Infinity, passes: [LAYER.WET_MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER] },
 ];
 
 const vertexShader = /* glsl */ `

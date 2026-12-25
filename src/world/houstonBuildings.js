@@ -19,7 +19,7 @@ const LOW_HEIGHT = 20;
 const TILES = {
   tall: { size: 1200, capacity: 1024, reach: Infinity, layers: [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER] },
   low: { size: 800, capacity: 2048, reach: 4000, layers: [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER] },
-  detail: { size: 600, capacity: 2048, reach: 1700, layers: [LAYER.MIRROR, LAYER.SHADOW_CASTER] },
+  detail: { size: 600, capacity: 2048, reach: 1700, layers: [LAYER.WET_MIRROR, LAYER.SHADOW_CASTER] },
   lots: { size: 600, capacity: 4096, reach: 900, layers: [] },
 };
 /** Low buildings are a few pixels tall this many times their own height away. */

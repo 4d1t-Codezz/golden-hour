@@ -31,7 +31,7 @@ import { createShadowAtlas } from './render/shadows.js';
 import { PROBE_FACES_PER_FRAME_BY_TIER, PROBE_SIZE_BY_TIER, createReflectionProbe } from './render/probe.js';
 import { nearestLamps, rateLamps } from './render/nightLights.js';
 import { createRun, loadRuns, rankRuns, saveRuns } from './game/run.js';
-import { createPlanarMirror, mirrorScale } from './render/mirror.js';
+import { DRY_WETNESS, createPlanarMirror, mirrorScale } from './render/mirror.js';
 import { createRearView } from './render/rearView.js';
 import { createFullscreen } from './render/fullscreen.js';
 import { createTAA } from './render/taa.js';
@@ -996,7 +996,7 @@ async function main() {
       if (size.mirrorScale > 0) {
         measurePass('mirror', `${Math.round(size.renderWidth * size.mirrorScale)}x${Math.round(size.renderHeight * size.mirrorScale)}`, () =>
           // Reflect about the road under the car: the track is not flat.
-          mirror.render(scene, camera, car.y),
+          mirror.render(scene, camera, car.y, sharedUniforms.uWetness.value >= DRY_WETNESS),
         );
       }
     }

@@ -37,6 +37,7 @@ export function createRearView(renderer) {
   camera.layers.set(LAYER.PROBE);
   // Traffic takes no part in the probe.
   camera.layers.enable(LAYER.MIRROR);
+  camera.layers.enable(LAYER.WET_MIRROR);
   const lookAt = new THREE.Vector3();
   let frame = 0;
 

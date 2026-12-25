@@ -89,7 +89,7 @@ export function updateMirrorCamera(camera, virtualCamera, textureMatrix, clipBia
 /** Mirror resolution relative to the render resolution on a wet road, per quality tier. */
 export const MIRROR_SCALE_BY_TIER = Object.freeze({ low: 0.35, auto: 0.5, high: 0.6, ultra: 0.7 });
 // Dry pavement returns under 2% of what it mirrors, so drawing the scene twice for it is wasted.
-const DRY_WETNESS = 0.05;
+export const DRY_WETNESS = 0.05;
 // A merely damp road blurs its reflection over some thirty pixels, which half the size still holds.
 const SOAKED_WETNESS = 0.7;
 
@@ -131,8 +131,12 @@ export function createPlanarMirror(renderer) {
 
   // planeY: road height under the car. The track climbs and dips, and a plane left at y = 0 would
   // reflect the wrong part of the scene (or clip everything) once the road leaves sea level.
-  function render(scene, camera, planeY = 0) {
+  // wet: the road is wet all over, rather than dry with puddles.
+  function render(scene, camera, planeY = 0, wet = true) {
     if (!updateMirrorCamera(camera, virtualCamera, textureMatrix, 0, planeY)) return;
+
+    if (wet) virtualCamera.layers.enable(LAYER.WET_MIRROR);
+    else virtualCamera.layers.disable(LAYER.WET_MIRROR);
 
     const previousTarget = renderer.getRenderTarget();
     const previousCubeFace = renderer.getActiveCubeFace();

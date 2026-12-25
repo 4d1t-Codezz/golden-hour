@@ -1604,7 +1604,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       });
       for (const wheel of set) {
         wheel.pivot.visible = false;
-        wheel.pivot.traverse((object) => object.layers.enable(LAYER.MIRROR));
+        wheel.pivot.traverse((object) => object.layers.enable(LAYER.WET_MIRROR));
       }
       importedWheels.set(name, set);
     }
@@ -1690,7 +1690,8 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     }
     wheels.push(...stockWheels);
 
-    group.traverse((object) => object.layers.enable(LAYER.MIRROR));
+    body.traverse((object) => object.layers.enable(LAYER.MIRROR));
+    for (const wheel of stockWheels) wheel.pivot.traverse((object) => object.layers.enable(LAYER.WET_MIRROR));
     applyInside();
     applyDamage();
   }

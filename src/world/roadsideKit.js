@@ -354,7 +354,7 @@ export function createRoadsideKit(stationAt = () => 0) {
         mesh.setMatrixAt(i, matrix.multiplyMatrices(toCell, item.matrix));
         mesh.setColorAt(i, item.color);
       });
-      if (!small) for (const layer of [LAYER.MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER]) mesh.layers.enable(layer);
+      if (!small) for (const layer of [LAYER.WET_MIRROR, LAYER.PROBE, LAYER.SHADOW_CASTER]) mesh.layers.enable(layer);
       mesh.position.copy(centre);
       mesh.userData.reach = reach ?? Infinity;
       group.add(mesh);
