@@ -222,7 +222,8 @@ void main() {
   // A narrow edge (in field units, widened to the pixel footprint) keeps puddle rims crisp up
   // close without aliasing far away.
   float puddleEdge = max(0.025, fwidth(puddleField));
-  float puddle = smoothstep(0.29 - puddleEdge, 0.33 + puddleEdge, puddleField);
+  // What is left of a shower thins out into damp asphalt: with a rim all round it looked cut out of paper.
+  float puddle = smoothstep(0.31 - puddleEdge, 0.54 + puddleEdge, puddleField);
   puddle = mix(puddle * max(0.08, uPuddles * openSky), smoothstep(0.18 - 0.12 * uRain, 0.55 - 0.13 * uRain, puddleField) * (0.6 + 0.22 * uRain), wetness);
   // Soaked rim: the asphalt around standing water stays darkest longest.
   float soaked = smoothstep(0.12, 0.38, puddleField);
