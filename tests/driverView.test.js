@@ -151,3 +151,12 @@ test('a camera bolted to the car stays where it is, and so does a steady one', (
     return last;
   })()]) assert.ok(Math.abs(view.x) + Math.abs(view.z) + Math.abs(view.yaw) + Math.abs(view.roll) < 1e-9);
 });
+
+test('the camera in the cabin rocks to the outside as a bend begins and comes back to level within it', () => {
+  const head = createDriverHead(MOUNTS.cabin);
+  const right = { speed: 40, yawRate: 0, latG: 1, longG: 0 };
+  head.update({ ...right, latG: 0 }, 0, 0, FRAME);
+  const rolls = Array.from({ length: 240 }, () => head.update(right, 0, 0, FRAME).roll);
+  assert.ok(Math.min(...rolls) < -0.015);
+  assert.ok(Math.abs(rolls.at(-1)) < 1e-4);
+});

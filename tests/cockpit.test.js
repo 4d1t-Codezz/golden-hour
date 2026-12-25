@@ -107,6 +107,7 @@ test('in an open car the driver sees all of the car, wheels included, and the ro
 });
 
 test('in an open car nothing but its own body is around the driver, who has the wheel below the eyes', async () => {
+  car.setDriver(false, { pitch: 0, yaw: 0, roll: 0 });
   for (const name of open) {
     await car.setModel(name);
     car.group.updateMatrixWorld(true);

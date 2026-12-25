@@ -20,19 +20,20 @@ export const onboardFov = (setting) => driverFov(setting) + 7;
 /**
  * How a pair of eyes is carried by the car. lookDown: radians they rest below the horizon. lookAhead: they
  * turn to where the car will be in so many seconds (maxLook at most, radians). What the car's acceleration
- * does to them, per g: sway to the side and surge along the car (metres), nod, tip (a tilt to the side) and
+ * does to them, per g: sway to the side and surge along the car (metres), nod, tip (a tilt to the side), rock
+ * (one only while they swing) and
  * trail (staying behind as the car turns away), all radians, and no more than at maxG. They swing on a
  * spring of that frequency (rad/s) and damping, as a head on its neck does: past the place and back.
  */
 export const MOUNTS = Object.freeze({
   // The driver holds on to the wheel and looks into the bend.
-  wheel: Object.freeze({ lookDown: 0.122, lookAhead: 0.22, maxLook: 0.11, sway: 0.021, surge: 0.028, nod: 0.012, tip: 0.008, trail: 0, maxG: 1.4, frequency: 10, damping: 0.62 }),
+  wheel: Object.freeze({ lookDown: 0.122, lookAhead: 0.22, maxLook: 0.11, sway: 0.021, surge: 0.028, nod: 0.012, tip: 0, rock: 0.013, trail: 0, maxG: 1.4, frequency: 10, damping: 0.62 }),
   // Nobody holds the camera between the seats: the car moves around it.
-  cabin: Object.freeze({ lookDown: 0.15, lookAhead: 0, maxLook: 0, sway: 0.05, surge: 0.055, nod: 0.03, tip: 0.04, trail: 0.035, maxG: 1.4, frequency: 7.5, damping: 0.48 }),
+  cabin: Object.freeze({ lookDown: 0.15, lookAhead: 0, maxLook: 0, sway: 0.05, surge: 0.055, nod: 0.03, tip: 0, rock: 0.065, trail: 0.035, maxG: 1.4, frequency: 7.5, damping: 0.48 }),
   // A racing driver's helmet as others see it, held by a collar.
-  helmet: Object.freeze({ lookDown: 0, lookAhead: 0.35, maxLook: 0.25, sway: 0, surge: 0, nod: 0.05, tip: 0.055, trail: 0, maxG: 4, frequency: 11, damping: 0.45 }),
+  helmet: Object.freeze({ lookDown: 0, lookAhead: 0.35, maxLook: 0.25, sway: 0, surge: 0, nod: 0.05, tip: 0.055, rock: 0, trail: 0, maxG: 4, frequency: 11, damping: 0.45 }),
   // Bolted to the car.
-  mast: Object.freeze({ lookDown: 0.2, lookAhead: 0, maxLook: 0, sway: 0, surge: 0, nod: 0, tip: 0, trail: 0, maxG: 1, frequency: 10, damping: 1 }),
+  mast: Object.freeze({ lookDown: 0.2, lookAhead: 0, maxLook: 0, sway: 0, surge: 0, nod: 0, tip: 0, rock: 0, trail: 0, maxG: 1, frequency: 10, damping: 1 }),
 });
 // The neck evens out what the springs do to the body: how fast the view follows the body's pitch and
 // roll (1/s), and how much of its roll. The rest shows as the cabin moving around the view.
@@ -156,7 +157,8 @@ export function createDriverHead(mount = MOUNTS.wheel) {
       view.yaw = follow.look + swing.left * mount.trail;
       view.pitch = follow.pitch - mount.lookDown - swing.forward * mount.nod;
       // The head falls to the outside of the bend: its left side goes down when it is thrown to the left.
-      view.roll = follow.roll - swing.left * mount.tip;
+      // A camera only rocks that way while it swings: in a long bend the horizon comes back to level.
+      view.roll = follow.roll - swing.left * mount.tip - (rate.left / mount.frequency) * mount.rock;
       return view;
     },
   };

@@ -91,12 +91,14 @@ test('the car fits a draw-call and triangle budget', async () => {
   assert.ok(total <= 260000, `${total} triangles`);
 });
 
-test('every car part is a ShaderMaterial in the mirror set only', async () => {
+test('every car part is a ShaderMaterial in the mirror sets only, the wheels in that of a wet road', async () => {
   const { group } = await loadCar();
   for (const mesh of meshes(group)) {
     assert.ok(mesh.material.isShaderMaterial, mesh.name);
     assert.ok(mesh.layers.isEnabled(LAYER.MAIN));
-    assert.ok(mesh.layers.isEnabled(LAYER.MIRROR));
+    const isWheel = mesh.material.name === 'carWheel';
+    assert.equal(mesh.layers.isEnabled(LAYER.MIRROR), !isWheel, mesh.name);
+    assert.equal(mesh.layers.isEnabled(LAYER.WET_MIRROR), isWheel, mesh.name);
     assert.ok(!mesh.layers.isEnabled(LAYER.PROBE));
     assert.ok(!mesh.layers.isEnabled(LAYER.SHADOW_CASTER));
   }
