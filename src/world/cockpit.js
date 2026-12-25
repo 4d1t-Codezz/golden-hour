@@ -361,9 +361,9 @@ void main() {
     albedo = vec3(0.012);
     roughness = 0.6;
   } else if (part == ${PART.METAL}) {
-    // Hardly more than half metallic: a mirror of the dark cabin alone would be black.
-    albedo = vec3(0.62, 0.63, 0.65) * (0.92 + 0.16 * finish.a);
-    metallic = 0.6;
+    // Not all metallic: a mirror of the dark cabin alone would be black.
+    albedo = vec3(0.62, 0.63, 0.65) * (0.8 + 0.4 * finish.a);
+    metallic = 0.74;
     roughness = 0.36;
     sheen = 1.0;
   } else if (part == ${PART.SIGN}) {
@@ -643,7 +643,7 @@ const NIGHT_BRIGHTNESS = 0.5;
 // Light the instruments throw into the cabin for their brightness on screen: mean picture level times area.
 const GLOW = 0.0016;
 // The middle screen's light is cooler than that of the instruments, which takes after the car's accent.
-const SCREEN_TINT = Object.freeze([0.62, 0.85, 1.15]);
+const SCREEN_TINT = Object.freeze([0.84, 0.94, 1.06]);
 // The same for the light under the trim.
 const AMBIENT = 3.2;
 // Share of the redline at which the first shift light comes on, and the last.
@@ -698,6 +698,7 @@ export function createCockpit({ bodyMatrix, rearTexture = null, loadModel = load
     uPicture: { value: null },
     uFinish: { value: createFinishTexture() },
     uRim: { value: 0 },
+    uMarked: { value: false },
     uHandAt: { value: [new THREE.Vector3(), new THREE.Vector3()] },
     uLeds: { value: 0 },
     uLedsInThirds: { value: false },
