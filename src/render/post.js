@@ -165,11 +165,17 @@ const int SHAFT_STEPS = 28;
 const float SHARPEN_AMOUNT = 0.3;
 const float DAY_BLOOM = 0.25;
 const float NIGHT_BLOOM = 0.55;
-const float VIBRANCE = 0.04;
-// Display-space S-curve strength: midtone punch on top of the tone curve's own toe. The same day and
-// night: a night frame is dark already, and a stronger curve there only buried cars and asphalt.
-const float CONTRAST = 0.15;
-const float VIGNETTE = 0.3;
+const float VIBRANCE = 0.2;
+// Display-space S-curve strength: midtone punch on top of the tone curve's own toe. Much less at night:
+// that frame is dark already, and a strong curve only buried cars and asphalt.
+const float DAY_CONTRAST = 0.42;
+const float NIGHT_CONTRAST = 0.15;
+// How much a pixel is pushed away from the mean of what surrounds it: gives stone, leaves and asphalt
+// their relief, which an even evening light takes away.
+const float CLARITY = 0.32;
+const float CLARITY_RADIUS = 0.022;
+const float RELIEF_LIMIT = 0.13;
+const float VIGNETTE = 0.42;
 // Warm, slightly desaturated sunlight colour of the shafts (display-referred).
 const vec3 SHAFT_COLOR = vec3(1.0, 0.86, 0.66);
 const float SHAFT_STRENGTH = 0.52;
@@ -202,6 +208,17 @@ vec3 sharpen(vec3 center) {
   vec3 hi = max(center, max(max(n, s), max(e, w)));
   vec3 sharpened = center + SHARPEN_AMOUNT * (center - 0.25 * (n + s + e + w));
   return clamp(sharpened, lo, hi);
+}
+
+// Brightness around this pixel on two rings of taps, turned from pixel to pixel so that they do not show.
+float surroundings(float noise) {
+  float sum = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float angle = 0.7853982 * (float(i) + noise);
+    float radius = CLARITY_RADIUS * (i % 2 == 0 ? 1.0 : 0.45);
+    sum += luma(texture(tColor, vUv + radius * vec2(cos(angle) / uAspect, sin(angle))).rgb);
+  }
+  return 0.125 * sum;
 }
 
 // Screen-space velocity of the static world under camera motion. The car moves with the camera,
@@ -304,8 +321,8 @@ vec3 grade(vec3 col) {
   // in colour: more than this tinted black trim and asphalt teal.
   float shadowAmount = 1.0 - smoothstep(0.0, 0.3, l);
   float highlightAmount = smoothstep(0.25, 0.9, l);
-  col *= mix(vec3(1.0), vec3(0.97, 1.0, 1.03), shadowAmount * 0.6);
-  col *= mix(vec3(1.0), vec3(1.04, 1.0, 0.96), highlightAmount * 0.35);
+  col *= mix(vec3(1.0), vec3(0.95, 1.0, 1.05), shadowAmount * 0.6);
+  col *= mix(vec3(1.0), vec3(1.06, 1.0, 0.93), highlightAmount * 0.5);
 
   return max(col, vec3(0.0));
 }
@@ -349,6 +366,12 @@ void main() {
   vec4 source = texture(tColor, vUv);
   vec3 center = sharpen(source.rgb);
   vec3 col = motionBlur(center, cameraVelocity(source.a), noise);
+
+  // By ratio, so that colours keep their hue. Only what differs a little from its surroundings gains: at
+  // the edge of a white line or a roof against the sky the same push drew a dark rim.
+  float relief = luma(col) - surroundings(noise);
+  relief *= exp(-relief * relief / (RELIEF_LIMIT * RELIEF_LIMIT));
+  col *= 1.0 + CLARITY * relief / max(luma(col), 0.12);
 
   vec3 linearColor = pow(col, vec3(2.2));
 
@@ -394,7 +417,7 @@ void main() {
   vec3 display = pow(graded, vec3(1.0 / 2.2));
   // S-curve in display space for punch in the mid-tones.
   display = clamp(display, 0.0, 1.0);
-  display = mix(display, display * display * (3.0 - 2.0 * display), CONTRAST);
+  display = mix(display, display * display * (3.0 - 2.0 * display), mix(DAY_CONTRAST, NIGHT_CONTRAST, uNight));
 
   // Luminance-shaped grain, strongest in the mid-tones like real film; plus a 1/255 dither that
   // hides 8-bit banding in the sky gradient and bloom.

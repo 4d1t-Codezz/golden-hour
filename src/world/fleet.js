@@ -258,7 +258,11 @@ void main() {
   }
   if(signalSide*local.x>.46 && (k==5 || k==7)) emission=vec3(2.6,.62,.02);
 
-  VehicleSurface painted=paintSurface(paint,flake,1.,.05,N);
+  // Cars in daily use wear a film of road dust, thickest along the sills and behind the wheels. Clean
+  // ones, the white ones above all, looked like unpainted plastic.
+  float dust=smoothstep(1.05,.25,local.y+.1*sin(local.z*5.3)*sin(local.z*2.1+local.x*3.7));
+  vec3 worn=mix(paint*.86,vec3(.085,.078,.068),.1+.4*dust);
+  VehicleSurface painted=paintSurface(worn,flake*(1.-.5*dust),1.-.45*dust,.05+.3*dust,N);
   VehicleSurface surface=plainSurface(base,metallic,rough,N);
   if(k==1) surface.f0=TINTED_GLASS_F0;
   if(k==2) surface.layer=TRIM_SHEEN;

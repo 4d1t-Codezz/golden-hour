@@ -52,6 +52,9 @@ uniform vec3 uEnvCenter;
 // unbounded value that TAA's history clamp turns into sparkles.
 #define SPECULAR_PEAK 120.0
 #define COAT_F0 vec3(0.04)
+// The clear coat over paint. Lacquer alone gives back 0.04 head-on, but the probe is too coarse to hold the
+// bright edges and gaps that make a real one look wet, so it counts for more here.
+#define PAINT_COAT_F0 vec3(0.07)
 
 struct VehicleSurface {
   vec3 diffuse;
@@ -173,8 +176,8 @@ vec3 directLight(VehicleSurface s, vec3 n, vec3 v, vec3 l, float minAlpha) {
   vec3 base = s.diffuse * ndl + specularLobe(n, v, l, max(s.alpha, minAlpha), s.f0) * s.layer;
   if (s.coat <= 0.0) return base;
   // What the coat reflects is taken from the light that reaches the layers below.
-  vec3 coat = specularLobe(n, v, l, max(s.coatAlpha, minAlpha), COAT_F0) * s.coat;
-  return base * (1.0 - fresnelSchlick(COAT_F0.x, ndl) * s.coat) + coat;
+  vec3 coat = specularLobe(n, v, l, max(s.coatAlpha, minAlpha), PAINT_COAT_F0) * s.coat;
+  return base * (1.0 - fresnelSchlick(PAINT_COAT_F0.x, ndl) * s.coat) + coat;
 }
 
 vec3 sunLight(VehicleSurface s, vec3 n, vec3 v, float shadow) {
@@ -196,7 +199,7 @@ vec3 environmentLight(VehicleSurface s, vec3 n, vec3 v, float occlusion, vec3 wo
   base += envSpecular(n, v, s.roughness, worldPos, height) * envBRDF(s.f0, s.roughness, ndv)
     * (specularOcclusion(ndv, occlusion, s.roughness) * s.layer);
   if (s.coat <= 0.0) return base;
-  float fresnel = envBRDF(COAT_F0, s.coatRoughness, ndv).x * s.coat;
+  float fresnel = envBRDF(PAINT_COAT_F0, s.coatRoughness, ndv).x * s.coat;
   vec3 reflected = envSpecular(n, v, s.coatRoughness, worldPos, height) * specularOcclusion(ndv, occlusion, s.coatRoughness);
   return base * (1.0 - fresnel) + reflected * fresnel;
 }
@@ -233,9 +236,9 @@ VehicleSurface paintSurface(vec3 color, float flake, float coat, float coatRough
     coat, coatRough, specularAlpha(n, FLAKE_ROUGHNESS), specularAlpha(n, coatRough));
 }
 
-// Tinted window. The tint swallows most of what the pane's second face reflects, so this is hardly
-// above a single surface's 0.04: some 5 % until the view gets grazing, and the dark cabin wins.
-const vec3 TINTED_GLASS_F0 = vec3(0.045);
+// Tinted window: both faces of the pane and the film between them. With only one face's 0.04 the
+// windows of the traffic were black holes instead of glass with the sky in it.
+const vec3 TINTED_GLASS_F0 = vec3(0.085);
 
 // Glass and clear lamp covers are blended over what is behind them in a target that already holds
 // tone-mapped, gamma-encoded colour. Adding an encoded reflection to that brightens far too much

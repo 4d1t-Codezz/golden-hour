@@ -321,6 +321,9 @@ const float DOME_RANGE = 5000.0;
 const vec3 LOW_CITY_GLOW = vec3(0.05, 0.034, 0.022);
 const vec3 HIGH_CITY_GLOW = vec3(0.0019, 0.0019, 0.0025);
 
+const float PHOTO_MEAN = 0.32;
+const float PHOTO_CONTRAST = 1.5;
+
 void main() {
   vec3 dir = normalize(vDirection);
   float elevation = clamp(dir.y, 0.0, 1.0);
@@ -378,7 +381,8 @@ void main() {
   float dusk = uDuskPhoto * uPhotoReady;
   float night = smoothstep(.8,1.,uNight);
   vec2 photoUV = vec2(.63-atan(dir.x,dir.z)/(2.*PI), .5+asin(elevation)/PI);
-  vec3 sunset = textureLod(uSunset,photoUV,0.).rgb * uDuskTint;
+  // The photo was exposed for its shadows. Steeper about its mean, its clouds have bodies again.
+  vec3 sunset = pow(textureLod(uSunset,photoUV,0.).rgb / PHOTO_MEAN, vec3(PHOTO_CONTRAST)) * PHOTO_MEAN * uDuskTint;
   sunset += uSunColor * pow(towardSun, 64.) * .29 * (1.-night);
   sunset += disk * .54 * (1.-night);
   color = mix(color,sunset,dusk*smoothstep(-.05,.09,dir.y));

@@ -38,8 +38,9 @@ export function setWeather(preset, freeway) {
  */
 export const DUSK_PHOTO = Object.freeze({
   meanRadiance: Object.freeze([0.306, 0.309, 0.445]),
-  // Less blue than the photo and hardly less green: with less green its sky turned purple.
-  duskTint: Object.freeze([0.95, 0.85, 0.66]),
+  // Less blue than the photo and more green than red: anything less turned the sky, and with it the
+  // whole street, purple.
+  duskTint: Object.freeze([0.84, 0.92, 0.72]),
   nightTint: Object.freeze([0.006, 0.0065, 0.008]),
   // Share of the photo in the sky at full dusk; the rest is the analytic atmosphere.
   share: 0.91,
