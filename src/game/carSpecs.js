@@ -778,7 +778,8 @@ export const CAR_SPECS = Object.freeze({
     brakeFrontBias: 0.58,
     // Carbon brakes for the grip that the wings add at speed.
     brakeForcePerWeight: 4.5,
-    dragArea: 0.95,
+    // On the straights the 2026 cars lay both wings flat.
+    dragArea: 0.7,
     drivetrainEfficiency: 0.92,
     downforce: 2.6,
     downforceFrontShare: 0.44,
@@ -805,17 +806,18 @@ export const CAR_SPECS = Object.freeze({
     redline: 12500,
     maxRpm: 13000,
     launchRpm: 8500,
-    // Eight gears are the rule; the ratios are not published: spaced for 350 km/h in eighth.
-    ratios: [3.7, 2.9, 2.36, 1.98, 1.7, 1.48, 1.31, 1.17],
+    // Eight gears are the rule; the ratios are not published: spaced for 400 km/h in eighth.
+    ratios: [3.7, 2.86, 2.29, 1.89, 1.6, 1.38, 1.19, 1.03],
     reverseRatio: 3.6,
     finalDrive: 4,
     // Seamless shifts: the next gear is in before the last one lets go.
     shift: { upMargin: 300, upTimeFull: 0.05, upTimeLight: 0.07, downTime: 0.07, upTorqueFloor: 0.5, kick: 1.1 },
     steerResponse: 32,
-    topSpeed: 98,
+    topSpeed: 111.8,
     body: { pitchPerG: 0.005, rollPerG: 0.007, rollHz: 4, rollDamping: 0.8, pitchHz: 3.8, pitchDamping: 0.75 },
-    // Teams publish no road tests: these are the figures commonly given for the 2026 cars.
-    published: { hp: 1000, zeroTo100: 2.6, zeroTo200: 4.9, topMph: 217 },
+    // Teams publish no road tests: these are the figures commonly given for the 2026 cars, but for the
+    // top speed: about 217 mph on their tracks, and raised for a freeway that never ends.
+    published: { hp: 1000, zeroTo100: 2.6, zeroTo200: 4.9, topMph: 250 },
   }),
 
   // Nearly two tonnes with most of it on the front wheels, and 847 Nm for the rear ones.

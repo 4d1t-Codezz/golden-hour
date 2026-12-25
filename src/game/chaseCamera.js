@@ -49,7 +49,7 @@ export const CAMERA_MODES = [
     inOpenCar: {
       name: 'onboard',
       mount: MOUNTS.mast,
-      seat: ([, y, z]) => [0, y + 0.36, z - 0.72],
+      seat: ([, y, z]) => [0, y + 0.33, z - 0.34],
       restingFov: onboardFov,
       fovBoost: 5,
       shake: 0.7,
