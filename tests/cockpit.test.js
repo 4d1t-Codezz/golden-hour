@@ -285,6 +285,25 @@ test('the sign lies on the hub in front of the driver, all of it in the picture'
   }
 });
 
+test('a car with a second leather has it low on the dashboard and in both doors, and none above the dashboard', () => {
+  const second = names.filter((name) => COCKPITS[name].fit.colors.second && !COCKPITS[name].fit.open && !modelledCabins[name]);
+  assert.ok(second.length >= 8);
+  for (const name of second) {
+    const { fit } = COCKPITS[name];
+    const { aPart, position } = build(name).cabin.attributes;
+    const box = new THREE.Box3();
+    const at = new THREE.Vector3();
+    let onDashboard = 0;
+    for (let i = 0; i < position.count; i++) {
+      if (aPart.getX(i) !== COCKPIT_PART.SECOND) continue;
+      box.expandByPoint(at.fromBufferAttribute(position, i));
+      if (Math.abs(at.x) < 0.4) onDashboard++;
+    }
+    assert.ok(onDashboard > 0 && box.min.x < -0.5 && box.max.x > 0.5, `${name}: ${box.min.x} to ${box.max.x}`);
+    assert.ok(box.max.y < fit.dash.y + 1e-6, `${name}: up to ${box.max.y}`);
+  }
+});
+
 test('the light of each screen starts at the screen and shines at the driver', () => {
   for (const name of names) {
     const { eye, dash, wheel: { at: [y, z] } } = COCKPITS[name].fit;
