@@ -1,8 +1,9 @@
 // Car livery: the paint scheme a player picks in the livery editor. Plain data, so it can be
 // stored in localStorage and shared; car.setLivery() turns it into shader uniforms.
 
-export const FINISHES = Object.freeze(['gloss', 'metallic', 'pearl', 'matte', 'satin']);
+export const FINISHES = Object.freeze(['gloss', 'metallic', 'pearl', 'matte', 'satin', 'crystal']);
 export const STRIPE_STYLES = Object.freeze(['none', 'center', 'twin', 'side', 'hood']);
+export const PATTERNS = Object.freeze(['none', 'blossom']);
 export const MAX_NUMBER_LENGTH = 3;
 
 /** A blue-grey metallic, for whatever a stored livery leaves out. */
@@ -18,6 +19,14 @@ export const DEFAULT_LIVERY = Object.freeze({
   wheelColor: '#65666a',
   caliperColor: '#98342b',
   windowTint: 0.55,
+  pattern: 'none',
+  // Bumpers, sills and arches of black plastic, and black rubber.
+  trimColor: '#1d1d1d',
+  tyreColor: '#343434',
+  // The maker's name across the rear wing, on cars that have one.
+  wingName: false,
+  // Bonnet, roof and wing panels of carbon fibre without paint, on cars that have them.
+  bareCarbon: true,
 });
 
 const preset = (id, name, overrides) => Object.freeze({ id, name, livery: Object.freeze({ ...DEFAULT_LIVERY, ...overrides }) });
@@ -99,6 +108,79 @@ export const LIVERY_PRESETS = Object.freeze([
     wheelColor: '#18191b',
     caliperColor: '#f08a00',
   }),
+  preset('crystal-blue', 'Crystal Blue', {
+    paint: '#27427c',
+    finish: 'crystal',
+    flake: 0,
+    accent: '#dfe9f6',
+    stripeColor: '#dfe9f6',
+    wheelColor: '#121315',
+    caliperColor: '#1b1b1d',
+    windowTint: 0.1,
+    trimColor: '#30415f',
+  }),
+  preset('sakura', 'Sakura', {
+    paint: '#efecee',
+    finish: 'gloss',
+    flake: 0,
+    accent: '#a81f63',
+    stripes: 'side',
+    stripeColor: '#a81f63',
+    wheelColor: '#a81f63',
+    caliperColor: '#efecee',
+    windowTint: 0.25,
+    pattern: 'blossom',
+    bareCarbon: false,
+    trimColor: '#a81f63',
+    tyreColor: '#d9ccd3',
+  }),
+  preset('matte-black-red', 'Matte Black & Red', {
+    paint: '#1b1c1e',
+    finish: 'matte',
+    flake: 0,
+    accent: '#121315',
+    stripes: 'side',
+    stripeColor: '#d8121b',
+    wheelColor: '#d8121b',
+    caliperColor: '#1b1b1d',
+    windowTint: 0.6,
+    wingName: true,
+  }),
+  preset('star-ruby', 'Star Ruby', {
+    paint: '#b1166f',
+    finish: 'gloss',
+    flake: 0.1,
+    accent: '#121315',
+    stripes: 'side',
+    stripeColor: '#0f1012',
+    wheelColor: '#18191b',
+    caliperColor: '#1b1b1d',
+    windowTint: 0.75,
+  }),
+  preset('white-weissach', 'White Weissach', {
+    paint: '#ecebe5',
+    finish: 'gloss',
+    flake: 0,
+    accent: '#121315',
+    stripes: 'side',
+    stripeColor: '#0f1012',
+    wheelColor: '#121315',
+    caliperColor: '#c9cacc',
+    windowTint: 0.95,
+    trimColor: '#ecebe5',
+    wingName: true,
+  }),
+  preset('pearl-turquoise', 'Pearl Turquoise', {
+    paint: '#35c0d6',
+    finish: 'pearl',
+    flake: 0.45,
+    accent: '#35c0d6',
+    stripes: 'side',
+    stripeColor: '#0f1012',
+    wheelColor: '#121315',
+    caliperColor: '#e8c400',
+    windowTint: 0.75,
+  }),
 ]);
 
 const paintJob = (paint, overrides) => Object.freeze({ ...DEFAULT_LIVERY, paint, accent: paint, wheelColor: '#1b1c1f', ...overrides });
@@ -178,6 +260,11 @@ export function sanitizeLivery(input) {
     wheelColor: sanitizeColor(source.wheelColor, d.wheelColor),
     caliperColor: sanitizeColor(source.caliperColor, d.caliperColor),
     windowTint: sanitizeUnit(source.windowTint, d.windowTint),
+    pattern: sanitizeChoice(source.pattern, PATTERNS, d.pattern),
+    trimColor: sanitizeColor(source.trimColor, d.trimColor),
+    tyreColor: sanitizeColor(source.tyreColor, d.tyreColor),
+    wingName: source.wingName === true,
+    bareCarbon: source.bareCarbon !== false,
   };
 }
 
@@ -192,6 +279,7 @@ export function finishParams(livery) {
   const { finish, flake } = sanitizeLivery(livery);
   switch (finish) {
     case 'gloss':
+    case 'crystal':
       return { coat: 1, coatRoughness: 0.03, flake: flake * 0.5, pearl: 0 };
     case 'metallic':
       return { coat: 1, coatRoughness: 0.03, flake, pearl: 0 };
@@ -206,6 +294,20 @@ export function finishParams(livery) {
   }
 }
 
+/**
+ * The share of red, green and blue that one crystal panel of this colour lets through, as the
+ * gamma-encoded factors the blend applies to what is behind it. Clear resin is a filter: its
+ * strongest channel passes nearly whole, however deep the colour, and the others in proportion.
+ */
+export function crystalTint(hex) {
+  const value = parseInt(sanitizeColor(hex, '#000000').slice(1), 16);
+  const channels = [16, 8, 0].map((shift) => ((value >> shift) & 255) / 255);
+  const strongest = Math.max(...channels);
+  // Black has no strongest channel: smoked resin.
+  if (strongest < 0.15) return channels;
+  return channels.map((channel) => (0.92 * channel) / strongest);
+}
+
 /** Relative luminance (0..1) of an sRGB '#rrggbb' colour. */
 export function luminance(hex) {
   const value = parseInt(sanitizeColor(hex, '#000000').slice(1), 16);
@@ -215,8 +317,16 @@ export function luminance(hex) {
 
 /** The model name on a car's flanks: part of the side stripes if there are any, or else plain against the paint. */
 export function letteringColor({ paint, stripes, stripeColor }) {
-  if (stripes === 'side') return stripeColor;
-  return luminance(paint) > 0.4 ? '#101113' : '#d5d8da';
+  return stripes === 'side' ? stripeColor : plainLettering(paint);
+}
+
+const plainLettering = (background) => (luminance(background) > 0.4 ? '#101113' : '#d5d8da');
+
+/** The maker's name on the rear wing: like the side stripes, unless they would vanish on it. */
+export function wingNameColor({ accent, stripes, stripeColor }) {
+  const [darker, lighter] = [luminance(accent), luminance(stripeColor)].sort((a, b) => a - b);
+  const shows = (lighter + 0.05) / (darker + 0.05) > 1.8;
+  return stripes === 'side' && shows ? stripeColor : plainLettering(accent);
 }
 
 /** The disc behind a race number: off-white under dark digits, near-black under light ones. */

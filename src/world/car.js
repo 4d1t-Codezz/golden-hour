@@ -4,9 +4,10 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LAYER, LIGHTING_GLSL, withShared } from '../render/sharedLighting.js';
 import { VEHICLE_GLSL, createEnvironmentUniforms, setEnvironment } from '../render/vehicleGlsl.js';
-import { DEFAULT_LIVERY, finishParams, letteringColor, roundelColor, sanitizeLivery } from '../game/livery.js';
+import { DEFAULT_LIVERY, crystalTint, finishParams, letteringColor, roundelColor, sanitizeLivery, wingNameColor } from '../game/livery.js';
 import { CAR_MODELS, carModelOrDefault } from './carModels.js';
 import { aheadOfCabin } from './cockpitFits.js';
+import { BLOSSOM_GLSL, createBlossom } from './carBlossom.js';
 import { createLettering, maskSize } from './carLettering.js';
 import { createDoorMirrors } from './doorMirrors.js';
 import { COCKPITS } from './cockpits/index.js';
@@ -80,9 +81,8 @@ const PAINT_PART = { BODY: 0, ACCENT: 1 };
 /**
  * How each part of the model is drawn, matched against "<part group>/<material>". The model's
  * glTF material names are shuffled, so the material is read from the node names, which keep the
- * original one. The first matching rule wins; anything unmatched (engine, suspension, the
- * cabin's small detail) is left out: the underbody hides the mechanicals, and behind tinted glass
- * only the cabin's big shapes read.
+ * original one. The first matching rule wins; anything unmatched (the cabin's small detail) is left
+ * out: behind tinted glass only its big shapes read. The mechanicals ('works') show in a crystal body only.
  */
 const BODY_RULES = [
   // Duplicates of other parts in the same place (alternate chrome trims, inner glass skins) and
@@ -101,9 +101,9 @@ const BODY_RULES = [
   // red blob; it stays as black trim (it covers a hole) and a strip on the ducktail takes its job.
   [/tailgate_\d+\/brakelight_1001/, 'trim', PART.GLOSS_BLACK],
   // Wing top and mirror caps take the livery's accent colour.
-  [/(carbon_Wing|mirror_[LR])_\d+\/carPaint003/, 'paint', PAINT_PART.ACCENT],
+  [/(carbon_Wing|mirror_[LR])_\d+\/carPaint003/, 'accent', PAINT_PART.ACCENT],
   [/\/carPaint003/, 'paint', PAINT_PART.BODY],
-  [/\/carbon_roof/, 'carbon'],
+  [/\/carbon_roof/, 'carbon', PAINT_PART.BODY],
   [/\/carPaint_secondary/, 'crest'],
   [/\/metal_radiator/, 'grille'],
   [/(windshield|backlight|doorglass|quarterglass)[^/]*\/glass004/, 'glass'],
@@ -113,6 +113,8 @@ const BODY_RULES = [
   [/\/(blackGlass|carPaint008)/, 'trim', PART.GLOSS_BLACK],
   [/\/(chrome003|antichrome00)/, 'trim', PART.DARK_CHROME],
   [/\/exhausttip_antich/, 'trim', PART.EXHAUST],
+  // The plate in the middle of the wing gives way to the name across it (wingLettering).
+  [/carbon_Wing_\d+\/CSR2_Badge/, null],
   [/\/CSR2_Badge/, 'trim', PART.BADGE],
   [/\/mirror002/, 'trim', PART.MIRROR_GLASS],
   [/\/(headlight_high|headlight_1001)/, 'trim', PART.DRL],
@@ -121,6 +123,8 @@ const BODY_RULES = [
   [/\/brakelight_100[12]/, 'trim', PART.BRAKE_LIGHT],
   [/\/red001/, 'trim', PART.REFLECTOR_RED],
   [/\/(signal_L_bumper|headlight001)/, 'trim', PART.LAMP],
+  [/_992_(engine|exhaust|muffler|heatshield)_\d+\//, 'works', PART.EXHAUST],
+  [/_992_(coolantlines|hub_[FR]|(lower|upper|trailing)arm_[FR]|subframe_[FR]|transaxle|radiator|radiators_small)_\d+\//, 'works', PART.DARK_CHROME],
 ];
 
 const WHEEL_RULES = [
@@ -649,7 +653,13 @@ uniform float uDecalEnabled;
 uniform sampler2D uLettering;
 uniform vec4 uSideWord;
 uniform vec3 uLetteringColor;
-
+// The maker's name across the wing: middle of the blade (z), half its span and half its chord, all 0 where there is none.
+uniform sampler2D uWingLettering;
+uniform vec3 uWingWord;
+uniform vec3 uWingNameColor;
+// 1 for a body of clear resin, see CRYSTAL_BLENDING.
+uniform float uCrystal;
+${BLOSSOM_GLSL}
 // 1 inside [lo, hi], with edges antialiased over a pixel.
 float band(float value, float lo, float hi) {
   float w = fwidth(value) + 1e-4;
@@ -693,6 +703,14 @@ float modelName(vec3 p, vec3 localNormal) {
   // It follows the shoulder further round than a stripe does.
   return texture2D(uLettering, uv).r * smoothstep(0.08, 0.2, localNormal.x * side) * step(0.6, abs(p.x));
 }
+
+// It reads from behind the car on both faces of the blade: the upper one falls away from there, the lower one rises.
+float wingName(vec3 p, vec3 localNormal) {
+  if (uWingWord.y <= 0.0) return 0.0;
+  float up = localNormal.y > 0.0 ? 1.0 : -1.0;
+  vec2 uv = vec2(-p.x, (p.z - uWingWord.x) * up) / (2.0 * uWingWord.yz) + 0.5;
+  return texture2D(uWingLettering, uv).r * step(0.5, abs(localNormal.y)) * step(abs(p.z - uWingWord.x), uWingWord.z);
+}
 `;
 
 /**
@@ -724,11 +742,16 @@ void main() {
   vec3 color = accent ? uAccentColor : uPaintColor;
   float stripe = accent ? 0.0 : stripeMask(p, vLocalNormal);
   color = mix(color, uStripeColor, stripe);
+  vec4 bloom = accent ? vec4(0.0) : blossom(p, vLocalNormal);
+  color = mix(color, bloom.rgb, bloom.a);
   float ink = accent ? 0.0 : modelName(p, vLocalNormal);
   color = mix(color, uLetteringColor, ink);
+  float name = accent ? wingName(p, vLocalNormal) : 0.0;
+  color = mix(color, uWingNameColor, name);
+  ink = max(ink, name);
   vec4 decal = accent ? vec4(0.0) : numberDecal(p, vLocalNormal);
   color = mix(color, decal.rgb, decal.a);
-  float solid = max(max(stripe, ink), decal.a);
+  float solid = max(max(stripe, ink), max(decal.a, bloom.a));
 
   float coat = uFinish.x;
   float coatRoughness = uFinish.y;
@@ -756,6 +779,10 @@ void main() {
     color = mix(color, color.gbr * 0.35 + color * 0.75 + 0.01, grazing * 0.7);
   }
 
+#ifndef LOOSE
+  // Resin scatters little of its colour back where we look straight through it, more along its edges.
+  if (uCrystal > 0.5) color *= mix(mix(0.03, 0.22, pow(1.0 - abs(dot(n, v)), 2.5)), 1.0, max(solid, bare));
+#endif
   VehicleSurface surface = paintSurface(color, flake, coat, coatRoughness, n);
   if (bare > 0.6) surface = plainSurface(vec3(0.33, 0.33, 0.34), 0.6, 0.45, n);
   if (tornAway(p) || pieceFromBehind(v)) {
@@ -778,7 +805,15 @@ void main() {
   const float FILM_RETURN = 0.09;
   vec3 film = FILM_RETURN * uNight * ink * (1.0 - bare) * color;
 
-  gl_FragColor = carOutput(shadeVehicle(surface, n, v, occlusion, shadow, 1.0) + sparkle + film);
+  vec3 seen = shadeVehicle(surface, n, v, occlusion, shadow, 1.0) + sparkle + film;
+#ifndef LOOSE
+  if (uCrystal > 0.5) {
+    const float WORKS_BRIGHTNESS = 0.05;
+    gl_FragColor = vec4(overlay(seen, WORKS_BRIGHTNESS * uSkyAmbient.g), TAG_CAR);
+    return;
+  }
+#endif
+  gl_FragColor = carOutput(seen);
 }
 `;
 
@@ -907,6 +942,10 @@ const GLASS_BLENDING = {
   blendDstAlpha: THREE.ZeroFactor,
 };
 
+// A crystal body is drawn like a window tinted in its own colour; every other finish covers what is behind.
+const CRYSTAL_BLENDING = GLASS_BLENDING;
+const PAINT_BLENDING = { transparent: false, depthWrite: true, blending: THREE.NormalBlending };
+
 /**
  * Share of light a window lets through for a tint 0..1, as the gamma-encoded factor the blend
  * applies to the gamma-encoded scene behind it (exact for a pure multiply).
@@ -1009,6 +1048,8 @@ uniform sampler2D uPlate;
 uniform vec2 uLampHealth;
 uniform vec3 uWheelColor;
 uniform vec3 uCaliperColor;
+uniform vec3 uTrimColor;
+uniform vec3 uTyreColor;
 
 void main() {
   ${shadowPassEarlyOut}
@@ -1018,7 +1059,10 @@ void main() {
   int part = int(vPart + 0.5);
 
   // Satin black plastic (bumpers, splitter, skirts).
-  vec3 albedo = TRIM_ALBEDO;
+  // The window frames, the cabin above the belt line and the air intake's inside stay black.
+  bool dyed = vLocalPos.y < 0.95 || vLocalPos.z < -1.6;
+  if (abs(vLocalPos.x) < 0.47 && vLocalPos.y > 0.25 && vLocalPos.y < 0.43 && vLocalPos.z > 1.5 && vLocalPos.z < 2.13) dyed = false;
+  vec3 albedo = dyed ? uTrimColor : TRIM_ALBEDO;
   float metallic = 0.0;
   float roughness = TRIM_ROUGHNESS;
   float occlusion = 1.0;
@@ -1109,7 +1153,8 @@ void main() {
     roughness = 0.2;
     emission = vec3(0.35, 0.36, 0.4) * uLights.z * frontLamps;
   } else if (part == ${PART.TYRE}) {
-    albedo = vec3(0.034, 0.034, 0.035);
+    // Only the wall and the tread are dyed, not what the spokes show of the inside.
+    albedo = mix(vec3(0.034), uTyreColor, smoothstep(0.262, 0.268, length(vLocalPos.yz)));
     roughness = 0.8;
   } else if (part == ${PART.RIM}) {
     albedo = uWheelColor;
@@ -1287,6 +1332,8 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     uLampHealth: { value: new THREE.Vector2(1, 1) },
     uWheelColor: { value: new THREE.Color() },
     uCaliperColor: { value: new THREE.Color() },
+    uTrimColor: { value: new THREE.Color() },
+    uTyreColor: { value: new THREE.Color() },
   };
   const paintUniforms = {
     uPaintColor: { value: new THREE.Color() },
@@ -1299,6 +1346,12 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     uLettering: { value: null },
     uLetteringColor: { value: new THREE.Color() },
     uSideWord: { value: new THREE.Vector4() },
+    uWingLettering: { value: null },
+    uWingWord: { value: new THREE.Vector3() },
+    uWingNameColor: { value: new THREE.Color() },
+    uBlossom: { value: null },
+    uBlossomOn: { value: 0 },
+    uCrystal: { value: 0 },
   };
   // The gaps between panels: matt, and without the stripes and the number, which break off there.
   const gapUniforms = {
@@ -1309,6 +1362,9 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     uFinish: { value: new THREE.Vector4(0, 0.6, 0, 0) },
     uDecalEnabled: { value: 0 },
     uSideWord: { value: new THREE.Vector4() },
+    uWingWord: { value: new THREE.Vector3() },
+    uBlossomOn: { value: 0 },
+    uCrystal: { value: 0 },
   };
   const glassBlendColor = new THREE.Color();
   const numberDecal = createNumberDecal();
@@ -1374,6 +1430,14 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       paintUniforms.uLettering.value = lettering.of(worn);
     } else word.set(0, 0, 0, 0);
     paintUniforms.uLetteringColor.value.set(letteringColor(livery));
+    const { wingLettering } = CAR_MODELS[shownModel];
+    const wingWord = paintUniforms.uWingWord.value.set(0, 0, 0);
+    if (lettering && livery.wingName && wingLettering) {
+      const [long, tall] = maskSize(wingLettering.size);
+      wingWord.set(wingLettering.at, long / 2, tall / 2);
+      paintUniforms.uWingLettering.value = lettering.of(wingLettering);
+      paintUniforms.uWingNameColor.value.set(wingNameColor(livery));
+    }
     // A car with a decal of its own wears that instead of the plain side stripes.
     paintUniforms.uStripeMode.value = STRIPE_MODE[worn && livery.stripes === 'side' ? 'none' : livery.stripes];
   }
@@ -1389,6 +1453,11 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     applyLettering();
     partUniforms.uWheelColor.value.set(livery.wheelColor);
     partUniforms.uCaliperColor.value.set(livery.caliperColor);
+    partUniforms.uTrimColor.value.set(livery.trimColor);
+    partUniforms.uTyreColor.value.set(livery.tyreColor);
+    if (livery.pattern === 'blossom') paintUniforms.uBlossom.value ??= createBlossom();
+    paintUniforms.uBlossomOn.value = livery.pattern === 'blossom' && paintUniforms.uBlossom.value ? 1 : 0;
+    applyCrystal();
     const transmission = windowTransmission(livery.windowTint);
     glassBlendColor.setRGB(transmission, transmission, transmission, THREE.NoColorSpace);
   }
@@ -1434,6 +1503,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
   const doorMirrors = createDoorMirrors();
   let applyInside = () => {};
   let applyDriver = () => {};
+  let applyCrystal = () => {};
   let driverShown = true;
   const driverHead = { pitch: 0, yaw: 0, roll: 0 };
   let setModel = () => {};
@@ -1494,6 +1564,8 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     bodyParts.get('trim').geometries.push(rollCageGeometry(), thirdBrakeLightGeometry(), plateGeometry(CAR_MODELS.gt3.plate));
 
     const paintMaterial = makeMaterial('carPaint', PAINT_FRAGMENT_SHADER, { uniforms: paintUniforms });
+    // The same paint, for the parts in the accent colour: in crystal they are tinted differently.
+    const accentMaterial = makeMaterial('carPaint', PAINT_FRAGMENT_SHADER, { uniforms: paintUniforms });
     const gapMaterial = makeMaterial('carGap', PAINT_FRAGMENT_SHADER, { uniforms: gapUniforms });
     const trimMaterial = makeMaterial('carTrim', PART_FRAGMENT_SHADER, { uniforms: partUniforms });
     const glassMaterial = makeMaterial('carGlass', GLASS_FRAGMENT_SHADER, GLASS_BLENDING);
@@ -1502,7 +1574,8 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     const lensMaterial = makeMaterial('carLens', LENS_FRAGMENT_SHADER, LENS_BLENDING);
     const materialFor = ({ look, map }) => {
       if (look === 'paint') return paintMaterial;
-      if (look === 'trim') return trimMaterial;
+      if (look === 'accent') return accentMaterial;
+      if (look === 'trim' || look === 'works') return trimMaterial;
       if (look === 'glass') return glassMaterial;
       if (look === 'lens') return lensMaterial;
       if (!map) throw new Error(`The car model has no texture for its ${look} parts`);
@@ -1532,7 +1605,9 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       return printMaterials.get(map);
     }
 
-    const stock = [...body.children];
+    // Not a part of the bodywork: crashes neither bend it nor tear it off.
+    const works = body.getObjectByName('car_works');
+    const stock = body.children.filter((mesh) => mesh !== works);
     shownBody = stock;
     const lampsOf = new Map([['gt3', lampPlaces(bodyParts.get('trim').geometries)]]);
     lampsAt = lampsOf.get('gt3');
@@ -1576,7 +1651,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       scene.updateMatrixWorld(true);
       const toCar = new THREE.Matrix4();
       if (entry.scale) toCar.makeScale(...entry.scale).multiply(new THREE.Matrix4().makeTranslation(...entry.shift));
-      const looks = { paint: [], gap: [], trim: entry.plate ? [plateGeometry(entry.plate)] : [], glass: [], lens: [] };
+      const looks = { paint: [], accent: [], gap: [], trim: entry.plate ? [plateGeometry(entry.plate)] : [], glass: [], lens: [] };
       const prints = [];
       const wheelPieces = new Map(WHEEL_NAMES.map((wheel) => [wheel, []]));
       const wheelPrints = new Map(WHEEL_NAMES.map((wheel) => [wheel, []]));
@@ -1591,7 +1666,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
         if (printed && !WHEEL_ROLES.has(printed)) {
           prints.push(new THREE.Mesh(bakeGeometry(object, transform, 0), printMaterial(object.material, printed)));
         } else if (role === 'paint' || role === 'accent') {
-          looks.paint.push(bakeGeometry(object, transform, role === 'accent' ? PAINT_PART.ACCENT : PAINT_PART.BODY));
+          looks[role].push(bakeGeometry(object, transform, role === 'accent' ? PAINT_PART.ACCENT : PAINT_PART.BODY));
         } else if (role === 'gap' || role === 'accent_gap') {
           looks.gap.push(bakeGeometry(object, transform, role === 'accent_gap' ? PAINT_PART.ACCENT : PAINT_PART.BODY));
         } else if (role === 'glass' || role === 'lens') {
@@ -1617,7 +1692,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       const shell = new THREE.Group();
       shell.name = `car_${name}`;
       shell.visible = false;
-      const materials = { paint: paintMaterial, gap: gapMaterial, trim: trimMaterial, glass: glassMaterial, lens: lensMaterial };
+      const materials = { paint: paintMaterial, accent: accentMaterial, gap: gapMaterial, trim: trimMaterial, glass: glassMaterial, lens: lensMaterial };
       for (const [look, geometries] of Object.entries(looks)) {
         if (geometries.length) shell.add(new THREE.Mesh(mergeOrThrow(geometries, `${name} ${look}`), materials[look]));
       }
@@ -1665,9 +1740,29 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
       wheels.splice(0, wheels.length, ...selected);
       lampsAt = lampsOf.get(name);
       applyLamps();
+      applyCrystal();
       applyInside();
       mendTyres();
       applyDamage();
+    };
+
+    const carbon = stock.filter((mesh) => mesh.name === 'car_carbon').map((mesh) => [mesh, mesh.material]);
+    let isCrystal = false;
+    applyCrystal = () => {
+      const crystal = livery.finish === 'crystal';
+      paintMaterial.blendColor.setRGB(...crystalTint(livery.paint), THREE.NoColorSpace);
+      accentMaterial.blendColor.setRGB(...crystalTint(livery.accent), THREE.NoColorSpace);
+      works.visible = crystal && !inside && shownModel === 'gt3';
+      const isPainted = crystal || !livery.bareCarbon;
+      for (const [mesh, weave] of carbon) mesh.material = isPainted ? paintMaterial : weave;
+      if (crystal === isCrystal) return;
+      isCrystal = crystal;
+      paintUniforms.uCrystal.value = crystal ? 1 : 0;
+      for (const material of [paintMaterial, accentMaterial]) {
+        Object.assign(material, crystal ? CRYSTAL_BLENDING : PAINT_BLENDING);
+        material.needsUpdate = true;
+      }
+      applyInside();
     };
 
     applyDriver = () => {
@@ -1685,6 +1780,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
     const aheadOf = new WeakMap();
     applyInside = () => {
       const { fit } = COCKPITS[shownModel];
+      works.visible = isCrystal && !inside && shownModel === 'gt3';
       seatView.clear();
       const showMirrors = (geometry) => {
         doorMirrors.fit(geometry, PART.MIRROR_GLASS, fit.eye);
@@ -1730,6 +1826,7 @@ export function createCar({ onProgress = null, model = loadCarModel(CAR_MODEL_UR
 
     body.traverse((object) => object.layers.enable(LAYER.MIRROR));
     for (const wheel of stockWheels) wheel.pivot.traverse((object) => object.layers.enable(LAYER.WET_MIRROR));
+    applyCrystal();
     applyInside();
     applyDamage();
   }

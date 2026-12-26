@@ -90,6 +90,10 @@ export const CAR_MODELS = Object.freeze({
     wing: [0.99, -1.75],
     // Along the foot of the doors, from wheel to wheel: middle (z, y) and size.
     lettering: { word: 'GT3 RS', at: [-0.06, 0.375], size: [1.44, 0.16] },
+    // The garage may paint them (car_carbon in car.js).
+    carbonPanels: true,
+    // Across the wing's blade: the middle of its chord (z) and size.
+    wingLettering: { word: 'PORSCHE', at: -1.965, size: [1.18, 0.15] },
     credit: {
       title: 'Porsche 911 GT3 RS',
       author: 'musiss',

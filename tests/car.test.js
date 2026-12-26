@@ -85,7 +85,8 @@ test('wheel pivots sit on the axles used for terrain sampling, at rolling radius
 
 test('the car fits a draw-call and triangle budget', async () => {
   const { group } = await loadCar();
-  const list = meshes(group);
+  // The mechanicals are hidden, and so cost nothing, until a crystal body shows them.
+  const list = meshes(group).filter((mesh) => mesh.visible);
   const total = list.reduce((sum, mesh) => sum + triangles(mesh), 0);
   assert.ok(list.length <= 20, `${list.length} meshes`);
   assert.ok(total <= 260000, `${total} triangles`);
@@ -221,6 +222,35 @@ test('lights are clamped to 0..1 and reach the trim and wheel materials', async 
   assert.equal(group.getObjectByName('wheelRearLeftMesh').material.uniforms.uLights.value, trim);
   setLights();
   assert.deepEqual(trim.toArray(), [0, 0, 0]);
+});
+
+test('a crystal body is see-through and shows the mechanicals; any other finish hides them again', async () => {
+  const { group, setLivery } = await loadCar();
+  const panels = ['car_paint', 'car_accent', 'car_carbon'].map((name) => group.getObjectByName(name));
+  const works = group.getObjectByName('car_works');
+  const seenThrough = () => panels.map(({ material }) => material.transparent && !material.depthWrite);
+  assert.deepEqual(seenThrough(), [false, false, false]);
+  assert.equal(works.visible, false);
+  const carbon = panels[2].material;
+  setLivery({ finish: 'crystal', paint: '#14307f', accent: '#dfe9f6' });
+  assert.deepEqual(seenThrough(), [true, true, true]);
+  assert.equal(works.visible, true);
+  const [body, wing] = panels.map(({ material }) => material.blendColor);
+  assert.ok(body.b > 2 * body.r && wing.r > 0.75, 'a blue body with a clear wing');
+  setLivery({ finish: 'gloss' });
+  assert.deepEqual(seenThrough(), [false, false, false]);
+  assert.equal(panels[2].material, carbon);
+  assert.equal(works.visible, false);
+});
+
+test('the carbon panels can be painted like the body, and bared again', async () => {
+  const { group, setLivery } = await loadCar();
+  const panels = group.getObjectByName('car_carbon');
+  const carbon = panels.material;
+  setLivery({ bareCarbon: false });
+  assert.equal(panels.material, group.getObjectByName('car_paint').material);
+  setLivery({});
+  assert.equal(panels.material, carbon);
 });
 
 test('setLivery sanitizes and drives paint, wheel and caliper colours', async () => {

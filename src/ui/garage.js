@@ -1,11 +1,11 @@
 // Car and livery editor panel. Every edit is applied through onChange (the car repaints at once) and
 // saved; Undo returns to the livery the car had when the garage was opened.
-import { FINISHES, LIVERY_PRESETS, MAX_NUMBER_LENGTH, STRIPE_STYLES, factoryLivery, sanitizeLivery, sanitizeNumber } from '../game/livery.js';
+import { FINISHES, LIVERY_PRESETS, MAX_NUMBER_LENGTH, PATTERNS, STRIPE_STYLES, factoryLivery, sanitizeLivery, sanitizeNumber } from '../game/livery.js';
 import { CAR_SPECS } from '../game/carSpecs.js';
 import { carFigures } from './format.js';
 import { CAR_MODELS, DEFAULT_CAR, carModelOrDefault } from '../world/carModels.js';
 import { loadLivery, randomLivery, saveLivery } from './liveryStore.js';
-import { button, cards, colorField, el, group, row, segmented, slider, stackedRow } from './widgets.js';
+import { button, cards, colorField, el, group, row, segmented, slider, stackedRow, toggle } from './widgets.js';
 
 const PAINT_SWATCHES = [
   '#f1f0ea',
@@ -67,6 +67,8 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
       el('div', {}, el('dt', { text: figure.name }), el('dd', {}, figure.value, el('small', { text: figure.unit })))));
     editor.hidden = Boolean(CAR_MODELS[model].printed);
     teamNote.hidden = !editor.hidden;
+    wingNameRow.hidden = !CAR_MODELS[model].wingLettering;
+    carbonRow.hidden = !CAR_MODELS[model].carbonPanels;
     bringIntoView('smooth');
   }
 
@@ -135,9 +137,19 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
     ),
     stripeColor: colorField(PAINT_SWATCHES, livery.stripeColor, edit('stripeColor'), 'Stripe colour'),
     number: { element: number, set: (value) => (number.value = value) },
+    pattern: segmented(
+      PATTERNS.map((value) => ({ value, label: capitalise(value) })),
+      livery.pattern,
+      edit('pattern'),
+      'Pattern',
+    ),
+    bareCarbon: toggle(livery.bareCarbon, edit('bareCarbon'), 'Bare carbon'),
+    wingName: toggle(livery.wingName, edit('wingName'), 'Name on the wing'),
     numberColor: colorField(DETAIL_SWATCHES, livery.numberColor, edit('numberColor'), 'Number colour'),
     wheelColor: colorField(DETAIL_SWATCHES, livery.wheelColor, edit('wheelColor'), 'Wheels'),
     caliperColor: colorField(DETAIL_SWATCHES, livery.caliperColor, edit('caliperColor'), 'Brake calipers'),
+    trimColor: colorField(DETAIL_SWATCHES, livery.trimColor, edit('trimColor'), 'Bumpers and sills'),
+    tyreColor: colorField(DETAIL_SWATCHES, livery.tyreColor, edit('tyreColor'), 'Tyres'),
     windowTint: slider({
       min: 0,
       max: 1,
@@ -150,6 +162,8 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
     }),
   };
 
+  const carbonRow = row('Bare carbon', controls.bareCarbon.element, 'Bonnet, roof and wing');
+  const wingNameRow = row('Name on the wing', controls.wingName.element);
   const undoButton = button('Undo', () => {
     if (isChanged()) replace(before[model]);
   });
@@ -174,6 +188,9 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
       'Stripes and number',
       stackedRow('Stripes', controls.stripes.element),
       stackedRow('Stripe colour', controls.stripeColor.element),
+      wingNameRow,
+      carbonRow,
+      stackedRow('Pattern', controls.pattern.element),
       row('Race number', number, 'Up to 3 letters or digits'),
       stackedRow('Number colour', controls.numberColor.element),
     ),
@@ -181,6 +198,8 @@ export function createGaragePanel({ storage, onChange, onModel, onToast }) {
       'Details',
       stackedRow('Wheels', controls.wheelColor.element),
       stackedRow('Brake calipers', controls.caliperColor.element),
+      stackedRow('Tyres', controls.tyreColor.element),
+      stackedRow('Bumpers and sills', controls.trimColor.element),
       row('Window tint', controls.windowTint.element),
     ),
   );

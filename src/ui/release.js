@@ -1,9 +1,9 @@
 export const release = {
-  version: '1.23.0',
-  title: 'Passenger Seat',
+  version: '1.24.0',
+  title: 'Six New Looks',
   notes: [
-    'A new passenger’s view: you sit further to the side, see the gauges, the middle screen and the road at once, and lean with every change of lanes.',
-    'The 911 GT3 RS has its real stripe along the doors, with the name cut out of it.',
-    'The Aventador SVJ has its big letters over the rear wheel.',
+    'Six new looks for the 911 GT3 RS in the garage: Crystal Blue, Sakura, Matte Black & Red, Star Ruby, White Weissach and Pearl Turquoise.',
+    'The crystal body is see-through: the engine, the exhaust and the suspension show under it.',
+    'New in the livery editor: a name on the wing, cherry blossom, coloured tyres, and your own colour for bumpers and sills.',
   ],
 };
