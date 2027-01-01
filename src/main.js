@@ -1,6 +1,8 @@
 import { createExhaust } from './render/exhaust.js';
 import { createSpray } from './render/spray.js';
 import { createRooms } from './game/rooms.js';
+import { DEFAULT_NAME } from './game/roomProtocol.js';
+import { createFriendCars } from './world/friendCars.js';
 import { HOUSTON_START } from './world/houstonTrack.js';
 import {loadSession,saveSession,sessionSettings} from './game/session.js';
 import {houstonLight} from './render/weather.js';
@@ -22,7 +24,7 @@ import {createFleet, TRAFFIC_RANGE} from './world/fleet.js';
 import { createParkedCars } from './world/parkedCars.js';
 import {createHouston} from './world/houston.js';
 import { FREEWAY_TUNNELS } from './world/freewayTunnels.js';
-import { BODY_PIVOT_HEIGHT, TRACK_HALF, WHEELBASE_HALF, createCar } from './world/car.js';
+import { BODY_PIVOT_HEIGHT, CAR_MODEL_URL, TRACK_HALF, WHEELBASE_HALF, createCar, loadCarModel } from './world/car.js';
 import { CAR_MODELS } from './world/carModels.js';
 import { createNavigation } from './game/navigation.js';
 import { createCockpit } from './world/cockpit.js';
@@ -113,6 +115,16 @@ function createSceneTarget(width, height) {
   return target;
 }
 
+// Friends drawn with their full car at once; the others are simple coupes (friendCars.js).
+const FULL_FRIENDS = { low: 1, medium: 2 };
+const MAX_FULL_FRIENDS = 3;
+// A friend this close (m), at about the same speed (m/s), drives together with the player.
+const TOGETHER_WITHIN = 60;
+const TOGETHER_SPEED = 20;
+// Where catching up puts the player: this far (m) behind the friend.
+const CATCH_UP_GAP = 30;
+const LIVERY_SEND_MS = 400;
+
 async function main() {
   document.body.classList.add('is-houston');
   document.querySelector('#loading .ui-loading-label').textContent = 'Starting graphics';
@@ -127,20 +139,87 @@ async function main() {
   houstonLight(session);
   let friends = [];
   let wasInRoom = false;
-  const rooms = createRooms(
-    state => {
+  const rooms = createRooms({
+    onStatus(state) {
+      announcePeople(state);
       ui.updateRoom(state);
+      friendCars?.keep(state.people.map(({ id }) => id));
       if (wasInRoom && !state.active) applyFreeway(loadSession(), false);
       wasInRoom = state.active;
     },
-    (config, hostPose) => {
+    onConfig(config, hostPose) {
       applyFreeway(sessionSettings(config), false);
-      if (hostPose) {
-        const near = track.project(hostPose.x, hostPose.z);
-        placeOnRoad(near.s - 16, near.lateral > 2 ? 0 : 3.7);
-      }
+      if (hostPose) placeBehind(hostPose);
     },
-  );
+    onKnock: (knock) => traffic.receiveKnock(knock),
+  });
+
+  // ---- Friends ------------------------------------------------------------------------------
+  let friendCars = null;
+  let companions = [];
+  let ownCrashes = 0;
+  const friendsSeen = new Map();
+  let liverySender;
+
+  const introduce = () => rooms.setProfile({ name: ui.playerName || DEFAULT_NAME, car: ui.model, livery: ui.livery });
+
+  function announcePeople({ active, people }) {
+    const others = people.filter(({ isYou }) => !isYou);
+    if (active && wasInRoom) {
+      for (const { id, name } of others) if (!companions.some((known) => known.id === id)) ui.toast(`${name} joined`);
+      for (const { id, name } of companions) if (!others.some((known) => known.id === id)) ui.toast(`${name} left`);
+    }
+    companions = others;
+    for (const id of friendsSeen.keys()) if (!others.some((known) => known.id === id)) friendsSeen.delete(id);
+  }
+
+  /** Puts the car on the road behind a friend, at their speed, in the lane with the most room. */
+  function placeBehind({ x, z, speed }) {
+    const s = track.project(x, z).s - CATCH_UP_GAP;
+    traffic.update(0, car, rooms.seconds());
+    placeOnRoad(s, traffic.recoveryPose(s), Math.max(0, speed));
+  }
+
+  function catchUp() {
+    const nearest = friends.reduce((best, friend) => (best && best.distance < friend.distance ? best : friend), null);
+    if (!nearest) {
+      if (rooms.active) ui.toast('None of your friends are driving right now');
+      return;
+    }
+    placeBehind(nearest);
+    repairCar();
+    endRun();
+    placeWaitingTraffic();
+    ui.toast(`Caught up with ${nearest.name}`);
+  }
+
+  /** Tells the room where the own car is and finds where the friends are now. */
+  function updateFriends(dt, isAway) {
+    const { points, chain } = traffic.score();
+    const present = rooms.update(dt, {
+      x: car.x, y: car.y, z: car.z,
+      heading: Math.atan2(Math.sin(car.heading), Math.cos(car.heading)),
+      pitch: -carGround.slope, bank: carGround.bank,
+      speed: isAway ? 0 : car.speed, turn: isAway ? 0 : -car.yawRate, steer: car.steerAngle,
+      points, chain, crashes: ownCrashes,
+      braking: car.brake > 0.05, boosting: car.boostActive, away: isAway,
+    });
+    for (const friend of present) {
+      const before = friendsSeen.get(friend.id);
+      if (before && friend.crashes > before.crashes && before.points) ui.toast(`${friend.name} crashed and lost ${before.points.toLocaleString()}`);
+      friendsSeen.set(friend.id, friend);
+    }
+    ui.setRoomScores(rooms.active ? [{ id: -1, name: ui.playerName || 'You', points, chain, isYou: true }, ...present] : null);
+    // Whoever is in a menu is off the road: their parked car would only stand in everyone's way.
+    friends = present
+      .filter(({ away }) => !away)
+      .map((friend) => ({ ...friend, lane: 0, friend: true, distance: Math.hypot(friend.x - car.x, friend.z - car.z) }));
+    const detailed = friendCars.update(friends, { dt, headlights: Math.max(DRL_LEVEL, sharedUniforms.uNight.value), limit: FULL_FRIENDS[tierKey] ?? MAX_FULL_FRIENDS });
+    for (const friend of friends) friend.isDetailed = detailed.has(friend.id);
+  }
+
+  const isTogether = () =>
+    friends.some(({ distance, speed }) => distance < TOGETHER_WITHIN && speed > TOGETHER_SPEED && Math.abs(speed - car.speed) < TOGETHER_SPEED);
 
   function applyFreeway(next, save) {
     const newTraffic = next.density !== session.density || next.pace !== session.pace;
@@ -172,7 +251,12 @@ async function main() {
       if (rooms?.active) rooms.setConfig(next);
       applyFreeway(next, true);
     },
-    onRoomConnect: code => rooms.connect(code, {...session}),
+    onRoomConnect: code => {
+      introduce();
+      rooms.connect(code, {...session});
+    },
+    onRoomName: () => introduce(),
+    onCatchUp: () => catchUp(),
     onRoomLeave: () => rooms.leave(),
     getDamageReport: () => damage.report(),
     onDrive: startDriving,
@@ -186,6 +270,7 @@ async function main() {
     onModel: async model => {
       try {
         await selectCar(model);
+        introduce();
         invalidated = true;
       } catch (error) {
         console.warn('Could not load the selected car', error);
@@ -194,6 +279,9 @@ async function main() {
     },
     onLiveryChange: (livery) => {
       carModel.setLivery(livery);
+      // A colour slider changes the paint many times a second.
+      clearTimeout(liverySender);
+      liverySender = setTimeout(introduce, LIVERY_SEND_MS);
       // The parked image is converged and no longer re-rendered: the new paint must restart it.
       invalidated = true;
     },
@@ -224,11 +312,10 @@ async function main() {
 
   // Start fetching the car model first so the download overlaps the world generation below.
   let worldBuilt = false;
-  const carModel = createCar({
-    onProgress: (fraction) => {
-      if (worldBuilt) ui.setLoadingProgress(0.75 + 0.25 * fraction, 'Loading car');
-    },
+  const defaultCar = loadCarModel(CAR_MODEL_URL, (fraction) => {
+    if (worldBuilt) ui.setLoadingProgress(0.75 + 0.25 * fraction, 'Loading car');
   });
+  const carModel = createCar({ model: defaultCar });
   ui.setLoadingProgress(.32,'Building West Loop');
   await yieldToPaint();
   const world = await createHouston(renderer);
@@ -254,6 +341,7 @@ async function main() {
   await yieldToPaint();
   const probe = createReflectionProbe(renderer, PROBE_SIZE_BY_TIER[ui.settings.quality] ?? PROBE_SIZE_BY_TIER.auto);
   carModel.setEnvMap(probe.texture, probe);
+  friendCars = createFriendCars({ model: defaultCar, probe, scene });
   const mirror = createPlanarMirror(renderer);
   road.setMirror(mirror.texture, mirror.textureMatrix);
   const shadows = createShadowAtlas(renderer);
@@ -508,14 +596,19 @@ async function main() {
     ui.showRun(summary, isBest);
   }
 
+  /** Returns whether there was anything to repair. */
+  function repairCar() {
+    const wasDamaged = damage.report().length > 0;
+    clearDamage();
+    ui.showDamage(damage.report());
+    return wasDamaged;
+  }
+
   function resetToRoad() {
     const s = track.project(car.x, car.z).s;
     placeOnRoad(s, traffic.recoveryPose(s), RECOVERY_SPEED);
     // Rejoining is the recovery from a wreck, so it also fixes the car (the run already ends).
-    const wasDamaged = damage.report().length > 0;
-    clearDamage();
-    ui.showDamage(damage.report());
-    ui.toast(wasDamaged ? 'Back on the freeway · car repaired' : 'Back on the freeway');
+    ui.toast(repairCar() ? 'Back on the freeway · car repaired' : 'Back on the freeway');
     endRun();
     placeWaitingTraffic();
   }
@@ -551,6 +644,7 @@ async function main() {
     pixelBudget = null;
     if (probe.setSize(PROBE_SIZE_BY_TIER[key])) {
       carModel.setEnvMap(probe.texture, probe);
+      friendCars.setEnvMap(probe.texture, probe);
       cockpit.setEnvMap(probe.texture, probe);
       fleet.setEnvMap(probe.texture, probe);
       parkedCars.setEnvMap(probe.texture, probe);
@@ -745,6 +839,7 @@ async function main() {
   function handlePressedKeys() {
     for (const code of input.takePressed()) {
       if (code === 'KeyR') resetToRoad();
+      else if (code === 'KeyT') catchUp();
       else if (code === 'KeyC') cycleCamera();
       else if (code === 'KeyH') ui.toggleHud();
       else if (code.startsWith('Digit')) setTier(TIER_KEYS[Number(code.slice(5)) - 1]);
@@ -783,14 +878,18 @@ async function main() {
     let impactSpeed = 0;
     let scrapeSpeed = 0;
     const previousPass = traffic.lastPass;
-    const moving = traffic.update(dt, car, rooms?.active ? rooms.seconds() : null);
+    const moving = traffic.update(dt, car, rooms.active ? rooms.seconds() : null, isTogether());
     // The rear-view mirror shows the cars behind the camera too.
     fleet.update([...moving, ...friends], seated ? null : camera);
     run.update(dt, car.speed, traffic.score());
     const impacts = collision.step(car, dt, moving.filter(vehicle => vehicle.kind === 'traffic'));
     for (const impact of impacts) {
+      if (traffic.score().points) ownCrashes++;
       endRun();
-      if (impact.other) traffic.knock(impact.other, impact);
+      if (impact.other) {
+        traffic.knock(impact.other, impact);
+        rooms.sendKnock(impact.other.id, impact.other.knocked);
+      }
       damage.applyImpact(impact);
       sparks.emit(impact, car, dt);
       impactSpeed = Math.max(impactSpeed, impact.speed);
@@ -858,12 +957,10 @@ async function main() {
 
     // Menus freeze the simulation; scripted ?debug steps always simulate.
     const paused = ui.isPaused() && !scriptedClock;
-    if (rooms) {
-      friends = rooms.update(now, [car.x, car.y, car.z, Math.atan2(Math.sin(car.heading), Math.cos(car.heading)), -carGround.slope, carGround.bank]);
-      if (paused && rooms.active) {
-        placeWaitingTraffic();
-        invalidated = true;
-      }
+    updateFriends(dt, paused);
+    if (paused && rooms.active) {
+      placeWaitingTraffic();
+      invalidated = true;
     }
     if (paused) input.takePressed();
     else handlePressedKeys();
@@ -886,6 +983,7 @@ async function main() {
       invalidated = true;
     }
     camera.updateMatrixWorld();
+    ui.placeFriendTags(friends, camera);
     const handSetExposure = baseExposure * sectionExposure.update(camera.position, dt) * tunnel.update(camera.position, dt);
     // The metered eye adaptation partly evens out what the hand-set exposure leaves too dark or bright.
     const { x, y, z } = camera.position;
@@ -954,6 +1052,7 @@ async function main() {
     // between accumulated samples.
     if (!parked) sharedUniforms.uTime.value += dt;
     carModel.group.updateMatrixWorld();
+    friendCars.updateMatrices();
     fleet.group.updateMatrixWorld();
     world.prepareView(camera.position);
 

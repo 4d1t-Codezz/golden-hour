@@ -42,7 +42,8 @@ const CAPACITY = 96;
 // Farther than this a car's shadow on the road is a few pixels.
 const SUN_SHADOW_RANGE = 140;
 // Another player's car.
-const FRIEND_LOOK = { paint: '#1d3559', flake: 0.35, option: 0, wheel: 1 };
+/** A friend too far away for the full car (friendCars.js): a coupe in the paint they chose. */
+const friendLook = ({ livery }) => ({ paint: livery.paint, flake: 0.35, option: 0, wheel: 1 });
 // What the shader draws each material as. The CR-V uses the first names; the Model 3 and the M4 come
 // from scripts/prepare-car.py, which names materials after the roles of the garage cars.
 const PART_BY_MATERIAL = {
@@ -462,24 +463,6 @@ export async function createFleet(probe, track) {
 
   const dippedBeams = createDippedBeams(track);
   group.add(dippedBeams.mesh);
-  const marker = document.createElement('canvas');
-  marker.width = 192;
-  marker.height = 36;
-  const label = marker.getContext('2d');
-  label.fillStyle = '#142333';
-  label.fillRect(0, 0, 192, 36);
-  label.fillStyle = '#cce8ff';
-  label.font = 'bold 20px system-ui';
-  label.textAlign = 'center';
-  label.fillText('ROOM DRIVER', 96, 26);
-  const markerMap = new T.CanvasTexture(marker);
-  const markerMaterial = new T.SpriteMaterial({ map: markerMap, depthTest: true, depthWrite: false });
-  const markers = Array.from({ length: 5 }, () => {
-    const sprite = new T.Sprite(markerMaterial);
-    sprite.scale.set(2.05, 0.38, 1);
-    group.add(sprite);
-    return sprite;
-  });
   const dummy = new T.Object3D();
   const color = new T.Color();
   const toCar = new T.Vector3();
@@ -498,8 +481,6 @@ export async function createFleet(probe, track) {
     lamps.clear();
     dippedBeams.begin();
     const sunny = sharedUniforms.uNight.value < MOONLIT;
-    let markerCount = 0;
-    for (const sprite of markers) sprite.visible = false;
     for (const car of cars) {
       if (Math.abs(car.distance) > TRAFFIC_RANGE) continue;
       const seed = trafficSeed(car.id);
@@ -511,11 +492,6 @@ export async function createFleet(probe, track) {
       // Even a car behind the camera lights road that is in view.
       dippedBeams.add(car, place, halfZ - CAR_HALF_LENGTH, VEHICLE_LAMPS[headlamp].color);
       if (camera && outOfView(car, camera)) continue;
-      if (car.friend && car.distance < 110 && markerCount < markers.length) {
-        const sprite = markers[markerCount++];
-        sprite.visible = true;
-        sprite.position.set(car.x, car.y + 2.22, car.z);
-      }
       const { levels, reflections, height } = models[index];
       const key = car.friend ? 'friend ' + car.id : car.id;
       const level = Math.min(levelAt(car.distance, lastLevel.get(key)), levels.length - 1);
@@ -524,13 +500,14 @@ export async function createFleet(probe, track) {
       dummy.position.set(car.x, car.y, car.z);
       dummy.rotation.set(car.pitch, car.heading, car.bank, 'YXZ');
       dummy.updateMatrix();
-      const { paint, flake, option, wheel } = car.friend ? FRIEND_LOOK : trafficLook(car.id, name);
-      const brakeLight = car.friend ? 0.12 : Number(Boolean(car.braking));
+      const { paint, flake, option, wheel } = car.friend ? friendLook(car) : trafficLook(car.id, name);
+      const brakeLight = Number(Boolean(car.braking));
       const wheelAngle = ((-(car.s || 0) * (car.dir || 1)) / wheelRadius) % (Math.PI * 2);
       const flash = car.merge && car.merge.time % 0.76 < 0.39;
       const indicator = flash ? Math.sign(car.lane - car.merge.lane) : 0;
       const { ahead, right, gap, next, behind, rows } = streetLampFrame(place);
-      for (const mesh of new Set([levels[level], reflections[level]])) {
+      // A friend close by is drawn in full (friendCars.js) and only needs the shadows from here.
+      for (const mesh of car.isDetailed ? [] : new Set([levels[level], reflections[level]])) {
         const i = mesh.count++;
         mesh.setMatrixAt(i, dummy.matrix);
         mesh.setColorAt(i, color.set(paint));
@@ -539,9 +516,11 @@ export async function createFleet(probe, track) {
         mesh.geometry.attributes.lanterns.setXYZW(i, next, behind, ...rows);
         mesh.geometry.attributes.look.setXYZ(i, option, flake, wheel);
       }
-      const [tailX, tailY, tailZ, headX, headY, headZ] = MODELS[index].lamps;
-      lamps.add(dummy.matrix, 'tail', [tailX, tailY, tailZ], { stopping: Number(Boolean(car.braking)) });
-      lamps.add(dummy.matrix, headlamp, [headX, headY, headZ]);
+      if (!car.isDetailed) {
+        const [tailX, tailY, tailZ, headX, headY, headZ] = MODELS[index].lamps;
+        lamps.add(dummy.matrix, 'tail', [tailX, tailY, tailZ], { stopping: brakeLight });
+        lamps.add(dummy.matrix, headlamp, [headX, headY, headZ]);
+      }
       if (sunny && Math.abs(car.distance) < SUN_SHADOW_RANGE && sunShadows.count < CAPACITY) {
         const shadow = sunShadows.count++;
         castSize.setXYZ(shadow, halfX, height, halfZ);

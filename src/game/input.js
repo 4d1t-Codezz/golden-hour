@@ -9,7 +9,7 @@ const RIGHT_KEYS = ['KeyD', 'ArrowRight'];
 const HANDBRAKE_KEYS = ['Space'];
 const BOOST_KEYS = ['ShiftLeft', 'ShiftRight'];
 const DRIVING_KEYS = new Set([...THROTTLE_KEYS, ...BRAKE_KEYS, ...LEFT_KEYS, ...RIGHT_KEYS, ...HANDBRAKE_KEYS, ...BOOST_KEYS]);
-const ACTION_KEYS = new Set(['KeyR', 'KeyC', 'KeyH', 'Digit1', 'Digit2', 'Digit3', 'Digit4']);
+const ACTION_KEYS = new Set(['KeyR', 'KeyT', 'KeyC', 'KeyH', 'Digit1', 'Digit2', 'Digit3', 'Digit4']);
 
 // Standard Gamepad API layout (https://w3c.github.io/gamepad/#remapping).
 const PAD_STEER_AXIS = 0;

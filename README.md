@@ -2,13 +2,13 @@
 
 [Play in your browser](https://4d1t-codezz.github.io/golden-hour/) or [install the desktop app](#install-the-desktop-app).
 
-Golden Hour is a Three.js freeway driving game for keyboard, controller and touchscreen. Start from rest with **Drive** or enter traffic at 50 mph with **Rolling start**. Drive solo or join up to five friends in a private room.
+Golden Hour is a Three.js freeway driving game for keyboard, controller and touchscreen. Start from rest with **Drive** or enter traffic at 50 mph with **Rolling start**. Drive solo, or cut through the same traffic with up to five friends in a private room.
 
 ![Downtown Houston at dusk from the freeway, driving the AMG Project ONE](screenshots/houston-dusk-1.13.jpg)
 
 ## Install the desktop app
 
-The app stores the whole game on your computer, so it skips the website's large first download. It uses the same graphics engine as Chrome, so expect about the same frame rate. Solo driving works offline. Multiplayer needs a connection.
+The app stores the whole game on your computer, so it skips the website's large first download. It uses the same graphics engine as Chrome, so expect about the same frame rate. Solo driving works offline. Playing with friends needs a connection.
 
 | Computer | Download |
 | --- | --- |
@@ -70,17 +70,17 @@ Open **Time, weather, traffic** from the title or pause menu. Every change shows
 
 Pass close to a slower car to score. Make another pass within six seconds to increase the multiplier up to 10×. Any contact ends the run: the score goes back to zero, and a summary shows points, best combo, average speed, distance and time. The five best runs are saved on your device and listed under **Time, weather, traffic**. Changing density or pace starts a fresh scoring run. Changing the time or weather preserves the score. A near miss earns extra points. For a weave bonus, move at least 1.8 metres across the road and pass on the opposite side within 2.5 seconds. Listen for the passing car on your left or right.
 
-Solo traffic brakes for slower vehicles and signals during lane changes. Room traffic keeps a fixed lane and follows a shared clock. Oncoming traffic travels beyond the median. New players start with 70% traffic density.
+Solo traffic brakes for slower vehicles and signals during lane changes. Room traffic does the same on a shared clock, so everyone in the room sees every car in the same place. Oncoming traffic travels beyond the median. New players start with 70% traffic density.
 
 ![The 720S on a wet freeway at night](screenshots/houston-rain-1.13.jpg)
 
-## Multiplayer
+## Play with friends
 
-1. Open Houston and choose **Multiplayer → Create room** from the title or pause menu.
-2. Choose **Copy invite** and share the link. Friends can also enter the room code manually.
-3. Join the room and drive. Guests spawn near the host, and room cars are labeled in the scene.
+1. Choose **Play with friends** from the title or pause menu, enter your name and choose **Create room**.
+2. Choose **Copy invite link** and share it. Friends can also enter the room code manually.
+3. Drive. Guests start behind the host. Press `T`, or choose **Catch up with friends**, to rejoin the nearest friend with a repaired car; this ends your run.
 
-Rooms support six drivers including the host. The host chooses the weather and traffic settings. Players see the same AI traffic and can pass through each other's cars. Each driver keeps a local score. Rooms close when the host leaves. Connections use WebRTC and [PeerServer Cloud](https://peerjs.com/server/cloud) for signaling. Some networks can block peer connections.
+Rooms support six drivers including the host. The host chooses the weather and traffic settings. Friends appear in their own car and paint, with their name above it, and a board shows everyone's running score. Passes count half as much again while a friend drives beside you. Everyone sees the same traffic, including cars that were hit. Friends' cars pass through each other, because the delay of a connection would make contact unfair. Connecting usually takes a few seconds, and up to half a minute when the free service that introduces the players is busy. Everyone needs the same version of the game. Rooms close when the host leaves. Connections use WebRTC and [PeerServer Cloud](https://peerjs.com/server/cloud) for signaling. Some networks can block peer connections.
 
 ## Cars and handling
 

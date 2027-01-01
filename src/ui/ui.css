@@ -952,6 +952,100 @@ body {
   grid-template-columns: 1fr auto;
   gap: 8px;
 }
+.ui-room-controls .ui-text:is(.is-name, .is-link) {
+  letter-spacing: 0 !important;
+  text-transform: none;
+}
+.ui-room-code {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-align: center;
+  user-select: text;
+}
+.ui-room-people {
+  margin: 0;
+  padding: 4px 16px;
+  list-style: none;
+}
+.ui-room-people li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+}
+.ui-room-people li + li {
+  border-top: 1px solid var(--ui-line);
+}
+.ui-room-people span {
+  color: var(--ui-muted);
+}
+
+/* Running scores of the room, and the names over friends' cars. */
+.ui-board {
+  position: absolute;
+  bottom: var(--ui-edge);
+  left: var(--ui-edge);
+  min-width: 210px;
+  padding: 9px 16px;
+  border-radius: 22px;
+}
+/* Clear of the pedals. */
+.ui[data-device='touch'] .ui-board {
+  top: 190px;
+  bottom: auto;
+}
+.ui-board ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ui-board li {
+  display: grid;
+  grid-template-columns: 1fr 30px auto;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  color: var(--ui-muted);
+}
+.ui-board .is-you {
+  font-weight: 700;
+  color: var(--ui-text);
+}
+.ui-board-name {
+  overflow: hidden;
+  max-width: 130px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-board-chain {
+  font-weight: 650;
+  color: var(--ui-accent);
+}
+.ui-board-points {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.ui-tags {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ui-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-size: 14px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85), 0 0 10px rgba(0, 0, 0, 0.5);
+  white-space: nowrap;
+}
+.ui-tag span:not(:empty) {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--ui-muted);
+}
 .ui-room-controls p {
   margin: 0;
   text-align: center;

@@ -1,9 +1,9 @@
 export const release = {
-  version: '1.24.0',
-  title: 'Six New Looks',
+  version: '1.25.0',
+  title: 'Play With Friends',
   notes: [
-    'Six new looks for the 911 GT3 RS in the garage: Crystal Blue, Sakura, Matte Black & Red, Star Ruby, White Weissach and Pearl Turquoise.',
-    'The crystal body is see-through: the engine, the exhaust and the suspension show under it.',
-    'New in the livery editor: a name on the wing, cherry blossom, coloured tyres, and your own colour for bumpers and sills.',
+    'Cut up with up to five friends: choose Play with friends, create a room and send the link.',
+    'You see your friends’ real cars, paint and names, and everyone weaves through the same traffic, lane changes included.',
+    'A board shows everyone’s score, passes count half as much again beside a friend, and T brings you back to the nearest one.',
   ],
 };

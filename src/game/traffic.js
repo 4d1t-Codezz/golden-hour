@@ -1,3 +1,4 @@
+import { createRoomTraffic } from './roomTraffic.js';
 import { CAR_HALF_LENGTH, FIRST_HEAVY_LANE, TRAFFIC_TYPES, trafficModel } from './trafficTypes.js';
 
 // A car hit harder than this (m/s) pulls up and stays there; one hit more softly drives on.
@@ -11,6 +12,8 @@ const MAX_KNOCK_SPIN = 2.2;
 const SLIDE_GRIP = 6;
 const SPIN_GRIP = 2.2;
 const RECOVERY_RATE = 0.9;
+// What a pass is worth more with a friend alongside.
+const TOGETHER_BONUS = 1.5;
 
 /** Height of the oncoming carriageway, which stays near the ground where ours is raised. */
 export const oncomingHeightAt = (track, s) => Math.max(0.05, track.roadHeightAt(s) * 0.15);
@@ -122,6 +125,14 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
 
   // Reserve a gap through the whole crossing, including space for a fast car coming up behind.
   const duration = 3.2;
+  const roomTraffic = createRoomTraffic({
+    cars,
+    lanes,
+    speedOf: (lane) => ((28 - lane * 2.7) * pace) / 100,
+    gap,
+    mayCross: ({ model }) => !TRAFFIC_TYPES[model].heavy,
+    extraLength,
+  });
   function planMerge(c, ahead, near, player) {
     const distance = gap(c.s - near.s);
     if (TRAFFIC_TYPES[c.model].heavy || c.knocked || c.merge || c.cooldown > 0 || distance < 22 || distance > 255) return;
@@ -206,6 +217,12 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
     other.knocked.disabled ||= impact.speed > DISABLING_HIT;
   }
 
+  /** A friend's game saw its car strike one of the shared traffic; `id` may be out of sight here. */
+  function receiveKnock({ id, ...motion }) {
+    const struck = cars.find((car) => car.id === id);
+    if (struck) struck.knocked = { ...motion, disabled: false };
+  }
+
   function recoveryPose(s) {
     let best = -Infinity;
     let lane = 0;
@@ -224,7 +241,8 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
     }
     return lane;
   }
-  function update(dt, player, roomSeconds = null) {
+  /** roomSeconds: the shared clock in a room, where isTogether says whether a friend drives alongside. */
+  function update(dt, player, roomSeconds = null, isTogether = false) {
     const near = track.project(player.x, player.z);
     const visible = [];
     if (freeway && dt > 0 && roomSeconds === null) advanceMerges(dt, near, player);
@@ -235,13 +253,12 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
         const c = group[i];
         const ahead = group[(i + 1) % group.length];
         if (roomSeconds !== null) {
-          // Equal speed within each lane keeps the shared stream deterministic and collision-free.
-          c.speed = ((28 - c.lane * 2.7) * pace) / 100;
-          c.s = wrap(c.initial + c.speed * roomSeconds);
+          roomTraffic.place(c, roomSeconds);
+          c.s = wrap(c.s);
         }
         let clearance = ahead === c ? track.length : wrap((ahead.s - c.s) * c.dir);
         if (ahead !== c) clearance -= extraLength(c, ahead);
-        if (c.merge) {
+        if (c.merge && roomSeconds === null) {
           for (const other of groups[c.merge.lane]) clearance = Math.min(clearance, wrap(other.s - c.s) - extraLength(c, other));
         }
         const delta = gap(c.s - near.s);
@@ -296,10 +313,10 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
           const weave = lastPass && lastPass.side !== side && remaining > 3.5 && Math.abs(lastPass.lateral - near.lateral) > 1.8;
           const tight = lateral < 2.7;
           const bonus = weave ? 100 : tight ? 60 : 0;
-          const earned = chain * Math.round((4.6 - lateral) * 50 + player.speed + bonus);
+          const earned = Math.round(chain * Math.round((4.6 - lateral) * 50 + player.speed + bonus) * (isTogether ? TOGETHER_BONUS : 1));
           points += earned;
           remaining = 6;
-          lastPass = { side, lateral: near.lateral, earned, model: c.model, kind: weave ? 'Weave' : tight ? 'Near miss' : 'Pass' };
+          lastPass = { side, lateral: near.lateral, earned, model: c.model, kind: weave ? 'Weave' : tight ? 'Near miss' : 'Pass', together: isTogether };
         }
         c.previous = delta;
       }
@@ -314,6 +331,7 @@ export function createTraffic(track, start, freeway, { density = 55, pace = 100 
     reset,
     recoveryPose,
     knock,
+    receiveKnock,
     /** Contact ends the run: the score starts again from zero. */
     crash() {
       points = chain = remaining = 0;

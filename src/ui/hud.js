@@ -1,5 +1,6 @@
 import { QUALITY_TIERS } from '../core/quality.js';
 import { el } from './widgets.js';
+import { createRoomBoard } from './roomBoard.js';
 import { createSilhouette } from './damagePanel.js';
 import { icon } from './icons.js';
 import { gearLabel } from '../game/driverView.js';
@@ -145,7 +146,7 @@ export function createHud(container, { glass, onTierChange }) {
       streak.style.transform = 'scaleX(' + remaining / 6 + ')';
       if (previousPass !== lastPass) {
         previousPass = lastPass;
-        setPass(lastPass ? lastPass.kind + '  +' + lastPass.earned.toLocaleString() : '');
+        setPass(lastPass ? (lastPass.together ? `${lastPass.kind} together` : lastPass.kind) + '  +' + lastPass.earned.toLocaleString() : '');
         if (lastPass && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
           pass.animate([{transform:'translateY(5px)'}, {transform:'translateY(0)'}], {duration:170, easing:'ease-out'});
         }
@@ -223,11 +224,13 @@ export function createHud(container, { glass, onTierChange }) {
     glass.show(cluster, visible);
     glass.show(runPanel, visible);
     if (visible) return;
+    board.update(null);
     glass.show(advisory, false);
     glass.show(result, false);
   }
 
   container.append(score, instruments, statsPanel);
+  const board = createRoomBoard(container, glass);
   glass.add(cluster, { density: 0.35, from: [0, 30], flows: true });
   glass.add(advisory, { density: 0.35, from: [0, 20] });
   // Grows and shrinks with what it has to say.
@@ -240,6 +243,10 @@ export function createHud(container, { glass, onTierChange }) {
     update,
     updateDriving,
     setDamage: silhouette.set,
+    /** Everyone in the room with their running score, or null; see roomBoard.js. */
+    setRoomScores(drivers) {
+      board.update(glass.isShown(cluster) ? drivers : null);
+    },
     setUnits(next) {
       unitSetting = next;
     },

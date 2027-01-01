@@ -6,6 +6,7 @@ import { release } from './release.js';
 import { freewayPanel, freewaySummary } from './freewayPanel.js';
 import { createGlass } from './glass.js';
 import { createHud } from './hud.js';
+import { createFriendTags } from './friendTags.js';
 import { icon } from './icons.js';
 import { createMusicCard } from './musicCard.js';
 import { createSettingsPanel } from './settings.js';
@@ -57,6 +58,7 @@ const DRIVING_KEYS = [
   ['Handbrake', 'Space'],
   ['Boost', 'Shift'],
   ['Rejoin freeway and repair', 'R'],
+  ['Catch up with friends online', 'T'],
   ['Change camera', 'C'],
   ['Pause', 'Esc'],
   ['Damage report', 'Tab'],
@@ -166,6 +168,7 @@ export function createUI(options = {}) {
   root.append(loading);
 
   // ---- HUD and toasts ------------------------------------------------------------------------
+  const friendTags = createFriendTags(root);
   const hud = createHud(root, { glass, onTierChange: (key) => setSetting('quality', key) });
   hud.setUnits(settings.units);
   hud.setTier(settings.quality);
@@ -305,7 +308,7 @@ export function createUI(options = {}) {
   const destinations = () => [
     destination('Garage', 'garage', 'car', () => CAR_MODELS[garagePanel.model].label),
     destination('Time, weather, traffic', 'freeway', 'weather', () => freewaySummary(options.session)),
-    destination('Multiplayer', 'room', 'people', () => (room?.active ? `Room ${room.code}` : '')),
+    destination('Play with friends', 'room', 'people', () => (room?.active ? `${room.people.length} in the room` : '')),
     destination('Settings', 'settings', 'sliders'),
     destination('Help', 'help', 'help'),
   ];
@@ -324,6 +327,13 @@ export function createUI(options = {}) {
   }
 
   const roomPanel = createRoomPanel({
+    storage,
+    rename: name => call('onRoomName', name),
+    catchUp: () => {
+      call('onCatchUp');
+      if (mode === 'title') drive();
+      else resume();
+    },
     create: () => call('onRoomConnect', ''),
     join: code => call('onRoomConnect', code),
     leave: () => call('onRoomLeave'),
@@ -372,7 +382,7 @@ export function createUI(options = {}) {
   panelScreen('freeway', 'Time, weather, traffic', freeway.element, driveButton());
   let bestRuns = [];
 
-  panelScreen('room', 'Multiplayer', [el('p', { class: 'ui-note', text: 'Up to 6 drivers on the same freeway.' }), roomPanel.element]);
+  panelScreen('room', 'Play with friends', [el('p', { class: 'ui-note', text: 'Up to 6 drivers in the same traffic. Passes count half as much again while a friend is beside you.' }), roomPanel.element], driveButton());
 
   const settingsPanel = createSettingsPanel({ settings, musicSources: music.available, onChange: (key, value) => setSetting(key, value) });
   panelScreen('settings', 'Settings', settingsPanel.element, button('Restore defaults', () => {
@@ -906,6 +916,16 @@ export function createUI(options = {}) {
     /** Per-frame driving state; see hud.js updateDriving. Ignored while a menu is open. */
     updateHud(state) {
       if (mode === 'driving') hud.updateDriving(state);
+    },
+    /** The name to show to friends; empty until one was chosen. */
+    get playerName() {
+      return roomPanel.name;
+    },
+    /** Names over the cars of `friends`, as `camera` sees them. */
+    placeFriendTags: (friends, camera) => friendTags.update(friends, camera, mode === 'driving' && hudWanted),
+    /** The running scores of everyone in the room, or null outside one. */
+    setRoomScores(drivers) {
+      if (mode === 'driving') hud.setRoomScores(drivers);
     },
     /** Diagnostics snapshot for the F3 panel (the object hud.update has always taken). */
     updateStats: (now, info) => hud.update(now, info),
